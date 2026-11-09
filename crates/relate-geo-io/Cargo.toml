@@ -1,0 +1,39 @@
+[package]
+name = "relate-geo-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Format readers and writers (plan §5): one `FeatureSource` trait, one
+# reader per format (feature-gated), writers for the exporters. M1 ships
+# GeoJSON and CSV; Shapefile, FlatGeobuf, GeoParquet, GeoPackage and GPX
+# land with M2.
+
+[features]
+default = ["shapefile", "flatgeobuf", "geoparquet", "geopackage", "gpx"]
+shapefile = ["dep:shapefile"]
+flatgeobuf = ["dep:flatgeobuf", "dep:geo-traits"]
+geoparquet = ["dep:parquet", "dep:arrow-array", "dep:arrow-schema"]
+geopackage = ["dep:rusqlite"]
+gpx = ["dep:gpx"]
+
+[dependencies]
+relate-geo = { path = "../relate-geo" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+geo = { workspace = true }
+geojson = { workspace = true }
+csv = { workspace = true }
+wkt = { workspace = true }
+shapefile = { workspace = true, optional = true, features = ["geo-types"] }
+flatgeobuf = { workspace = true, optional = true }
+geo-traits = { version = "0.3", optional = true }
+parquet = { workspace = true, optional = true }
+arrow-array = { workspace = true, optional = true }
+arrow-schema = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+gpx = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = "3"

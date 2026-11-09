@@ -1,0 +1,6 @@
+{"type":"FeatureCollection","features":[
+ {"type":"Feature","id":"z-cx","properties":{"zone":"CX","desc":"Central Commercial"},
+  "geometry":{"type":"Polygon","coordinates":[[[-122.6785,45.5175],[-122.6755,45.5175],[-122.6755,45.5205],[-122.6785,45.5205],[-122.6785,45.5175]]]}},
+ {"type":"Feature","id":"z-rx","properties":{"zone":"RX","desc":"Central Residential"},
+  "geometry":{"type":"Polygon","coordinates":[[[-122.6795,45.5165],[-122.6785,45.5165],[-122.6785,45.5175],[-122.6795,45.5175],[-122.6795,45.5165]]]}}
+]}

@@ -1,0 +1,29 @@
+{
+  "kind": "command",
+  "name": "geo-import",
+  "version": "0.1.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "label", "default": "Feature"},
+    {"kind": "string", "name": "layer", "default": ""},
+    {"kind": "string", "name": "key", "default": ""},
+    {"kind": "integer", "name": "srid", "default": 0},
+    {"kind": "string", "name": "wkt-column", "default": ""},
+    {"kind": "string", "name": "lon-column", "default": ""},
+    {"kind": "string", "name": "lat-column", "default": ""},
+    {"kind": "integer", "name": "simplify-m", "default": 0},
+    {"kind": "integer", "name": "max-vertices", "default": 50000},
+    {"kind": "repeatable", "name": "h3", "default": []},
+    {"kind": "string", "name": "bbox", "default": ""},
+    {"kind": "integer", "name": "limit", "default": 0},
+    {"kind": "integer", "name": "offset", "default": 0},
+    {"kind": "boolean", "name": "point-index", "default": true},
+    {"kind": "repeatable", "name": "props", "default": []},
+    {"kind": "boolean", "name": "layer-node", "default": false}
+  ],
+  "positional": {"name": "FILE"},
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "geo-import",
+  "hidden": false
+}

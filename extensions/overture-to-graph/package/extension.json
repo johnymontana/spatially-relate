@@ -1,0 +1,19 @@
+{
+  "kind": "command",
+  "name": "overture-to-graph",
+  "version": "0.1.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "theme", "default": ""},
+    {"kind": "string", "name": "bbox", "default": ""},
+    {"kind": "string", "name": "release", "default": ""},
+    {"kind": "boolean", "name": "connect-places", "default": false},
+    {"kind": "integer", "name": "max-rows", "default": 0},
+    {"kind": "integer", "name": "offset", "default": 0}
+  ],
+  "positional": {"name": "PATH_OR_URL"},
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "overture-to-graph",
+  "hidden": false
+}

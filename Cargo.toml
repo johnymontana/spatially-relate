@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "extensions/*", "tests/e2e"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/johnymontana/spatially-relate"
+
+[workspace.dependencies]
+# The extension wire kit. Upstream publishes no tags yet, so this pins the
+# verified commit (relate v0.16.1, MCP revision 2025-06-18). Switch to
+# `tag = "v0.16.1"` once upstream publishes release tags (plan §3.4).
+relate-wire = { git = "https://github.com/relatedb/relate.git", rev = "43a395c" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+
+geo = "0.33"
+wkt = "0.14"
+geojson = "1"
+rstar = "0.14"
+h3o = "0.11"
+geographiclib-rs = "0.2"
+proj4rs = "0.1"
+crs-definitions = "0.6"
+spade = "2.15"
+petgraph = "0.8"
+
+csv = "1.4"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+shapefile = "0.9"
+flatgeobuf = "6"
+parquet = { version = "60", features = ["arrow"] }
+arrow-array = "60"
+arrow-schema = "60"
+rusqlite = { version = "0.32", features = ["bundled"] }
+gpx = "0.10"
+osmpbf = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

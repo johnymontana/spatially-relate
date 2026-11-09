@@ -1,0 +1,88 @@
+name: release
+
+# Plan §7.3: manual dispatch per package; four build legs (macOS and Linux,
+# amd64 and arm64); tarballs holding exactly `extension.json` and the
+# executable; a tag `<name>-v<X.Y.Z>`; a GitHub release; and a smoke
+# install with `--github` on a runner.
+#
+# Asset naming is the install contract: `<name>-<version>-<os>-<arch>.tar.gz`
+# resolves through `relate extension install <name> --github OWNER/REPO@TAG`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to release (crate name under extensions/)
+        required: true
+        type: choice
+        options:
+          - geo-import
+          - geo-enrich
+          - osm-to-graph
+          - gtfs-to-graph
+          - overture-to-graph
+          - geo-route
+          - geo-export
+      version:
+        description: Version (must match package/extension.json, e.g. 0.1.0)
+        required: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-14, target: aarch64-apple-darwin }
+          - { os: macos-13, target: x86_64-apple-darwin }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release -p ${{ inputs.package }} --target ${{ matrix.target }}
+      - name: Pack (exactly the manifest and the executable)
+        run: |
+          set -euo pipefail
+          pkg=${{ inputs.package }}
+          ver=${{ inputs.version }}
+          dir="dist/$pkg"
+          mkdir -p "$dir"
+          cp "extensions/$pkg/package/extension.json" "$dir/"
+          cp "target/${{ matrix.target }}/release/$pkg" "$dir/"
+          tar -czf "$pkg-$ver-${{ matrix.os }}-${{ runner.arch }}.tar.gz" -C dist "$pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.package }}-${{ inputs.version }}-${{ matrix.os }}
+          path: ./*.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.package }}-v${{ inputs.version }}
+          name: ${{ inputs.package }} v${{ inputs.version }}
+          files: ./*.tar.gz
+
+  smoke:
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - name: Install and run through the mount
+        run: |
+          set -euo pipefail
+          relate extension install ${{ inputs.package }} \
+            --github johnymontana/spatially-relate@${{ inputs.package }}-v${{ inputs.version }}
+          relate extension list

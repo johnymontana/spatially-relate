@@ -1,0 +1,27 @@
+{
+  "kind": "command",
+  "name": "geo-route",
+  "version": "0.1.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "edge-type", "default": "SEGMENT"},
+    {"kind": "string", "name": "node-label", "default": "Junction"},
+    {"kind": "string", "name": "weight", "default": "lengthM"},
+    {"kind": "integer", "name": "speed-kph", "default": 30},
+    {"kind": "string", "name": "mode", "default": ""},
+    {"kind": "string", "name": "pairs", "default": ""},
+    {"kind": "string", "name": "origin", "default": ""},
+    {"kind": "repeatable", "name": "bands", "default": []},
+    {"kind": "string", "name": "snap-label", "default": ""},
+    {"kind": "string", "name": "facility-label", "default": ""},
+    {"kind": "integer", "name": "k", "default": 5},
+    {"kind": "boolean", "name": "steps", "default": false},
+    {"kind": "boolean", "name": "reachable", "default": false},
+    {"kind": "boolean", "name": "write", "default": true},
+    {"kind": "string", "name": "out", "default": ""}
+  ],
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "geo-route",
+  "hidden": false
+}

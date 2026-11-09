@@ -1,0 +1,27 @@
+[package]
+name = "gtfs-to-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The `gtfs-to-graph` extension (plan §6.5): a GTFS feed (zip or
+# directory) to a time-dependent transit graph — Stop/Route/Trip nodes,
+# NEXT_STOP chains, TRANSFER radius edges, WALK snaps to a street graph —
+# with calendar expansion for one service day. `package/extension.json`
+# is the manifest the release tarballs ship beside this executable.
+
+[dependencies]
+relate-geo = { path = "../../crates/relate-geo" }
+relate-geo-child = { path = "../../crates/relate-geo-child" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+geo = { workspace = true }
+csv = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "gtfs-to-graph"
+path = "src/main.rs"

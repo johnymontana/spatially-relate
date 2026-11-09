@@ -1,0 +1,18 @@
+[package]
+name = "relate-geo-child"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The thin layer over relate-wire every spatially-relate package shares
+# (plan §5): the session bootstrap, schema DDL, budgeted windowed writes,
+# adaptively paged reads, the GeoImportRun record, the summary helpers,
+# and identifier validation so no flag value is spliced into Cypher
+# unquoted (§7.1).
+
+[dependencies]
+relate-wire = { workspace = true }
+relate-geo = { path = "../relate-geo" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

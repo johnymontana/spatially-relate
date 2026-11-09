@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  unit:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --exclude e2e
+
+  extension-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the packages
+        run: cargo build --release -p geo-import -p geo-enrich -p osm-to-graph -p gtfs-to-graph -p overture-to-graph -p geo-route -p geo-export
+      - name: Assemble and check every package (plan §7.2, mount layer)
+        run: |
+          set -euo pipefail
+          for pkg in geo-import geo-enrich osm-to-graph gtfs-to-graph overture-to-graph geo-route geo-export; do
+            dist="dist/$pkg"
+            mkdir -p "$dist"
+            cp "extensions/$pkg/package/extension.json" "$dist/"
+            cp "target/release/$pkg" "$dist/"
+            relate extension check "$dist"
+          done
+
+  e2e:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the reference host (the pinned relate checkout)
+        run: |
+          git clone --depth 1 https://github.com/relatedb/relate /tmp/relate
+          cargo build --release -p relate-cli --manifest-path /tmp/relate/Cargo.toml
+          echo "RELATE_BIN=/tmp/relate/target/release/relate" >> "$GITHUB_ENV"
+      - name: Build the packages (debug profile is what the harness finds)
+        run: cargo build -p geo-import -p geo-enrich -p osm-to-graph -p gtfs-to-graph -p overture-to-graph -p geo-route -p geo-export
+      - run: cargo test -p e2e

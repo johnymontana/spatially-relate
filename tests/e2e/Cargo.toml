@@ -1,0 +1,19 @@
+[package]
+name = "e2e"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The end-to-end harness (plan §7.2): drives the real `relate` binary —
+# installs each package with `--from` into a temporary XDG_CONFIG_HOME,
+# runs it into a temporary store, and asserts with `relate query`.
+#
+# Gated on RELATE_BIN (path to a relate binary); the tests no-op with a
+# skip note when it is unset, so `cargo test` stays hermetic.
+
+[dependencies]
+serde_json = { workspace = true }
+tempfile = "3"
+zip = { workspace = true }
+gtfs-to-graph = { path = "../../extensions/gtfs-to-graph" }

@@ -1,0 +1,24 @@
+{
+  "kind": "command",
+  "name": "geo-enrich",
+  "version": "0.1.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "from", "default": ""},
+    {"kind": "string", "name": "to", "default": ""},
+    {"kind": "string", "name": "predicate", "default": ""},
+    {"kind": "string", "name": "type", "default": ""},
+    {"kind": "integer", "name": "distance-m", "default": 0},
+    {"kind": "integer", "name": "k", "default": 5},
+    {"kind": "integer", "name": "res", "default": 9},
+    {"kind": "repeatable", "name": "props", "default": []},
+    {"kind": "boolean", "name": "directed", "default": false},
+    {"kind": "string", "name": "from-where", "default": ""},
+    {"kind": "string", "name": "to-where", "default": ""},
+    {"kind": "boolean", "name": "dry-run", "default": false}
+  ],
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "geo-enrich",
+  "hidden": false
+}

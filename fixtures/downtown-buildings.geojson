@@ -1,0 +1,10 @@
+{"type":"FeatureCollection","features":[
+ {"type":"Feature","id":"b1","properties":{"name":"Pioneer Tower","floors":42},
+  "geometry":{"type":"Polygon","coordinates":[[[-122.6780,45.5180],[-122.6770,45.5180],[-122.6770,45.5190],[-122.6780,45.5190],[-122.6780,45.5180]]]}},
+ {"type":"Feature","id":"b2","properties":{"name":"Morrison Block","floors":12},
+  "geometry":{"type":"Polygon","coordinates":[[[-122.6770,45.5180],[-122.6760,45.5180],[-122.6760,45.5190],[-122.6770,45.5190],[-122.6770,45.5180]]]}},
+ {"type":"Feature","id":"b3","properties":{"name":"Alder House","floors":8},
+  "geometry":{"type":"Polygon","coordinates":[[[-122.6780,45.5190],[-122.6770,45.5190],[-122.6770,45.5200],[-122.6780,45.5200],[-122.6780,45.5190]]]}},
+ {"type":"Feature","id":"b4","properties":{"name":"Yamhill Lofts","floors":6},
+  "geometry":{"type":"Polygon","coordinates":[[[-122.6790,45.5170],[-122.6785,45.5170],[-122.6785,45.5175],[-122.6790,45.5175],[-122.6790,45.5170]]]}}
+]}

@@ -1,0 +1,19 @@
+{
+  "kind": "command",
+  "name": "gtfs-to-graph",
+  "version": "0.1.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "date", "default": ""},
+    {"kind": "integer", "name": "transfer-m", "default": 200},
+    {"kind": "string", "name": "walk-to", "default": "Junction"},
+    {"kind": "boolean", "name": "time-expanded", "default": false},
+    {"kind": "integer", "name": "limit", "default": 0},
+    {"kind": "integer", "name": "offset", "default": 0}
+  ],
+  "positional": {"name": "FEED"},
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "gtfs-to-graph",
+  "hidden": false
+}
