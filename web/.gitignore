@@ -1,0 +1,10 @@
+# The wasm-bindgen output of crates/relate-geo-web, copied in by
+# scripts/ensure-bridge.mjs (predev/prebuild).
+src/gen/
+
+# Vite build output
+dist/
+
+# Playwright
+test-results/
+playwright-report/
