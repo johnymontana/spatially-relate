@@ -1,0 +1,84 @@
+# The showcase site (docs/design/spatial-showcase/design.md, D10/D11/D14):
+# build the datasets, execute the notebooks, render the Quarto site — the
+# notebook pages plus the built app as static assets — and publish it to
+# GitHub Pages at https://johnymontana.github.io/spatially-relate/.
+#
+# The weekly schedule is the drift job: it reruns the dataset builds and the
+# notebook execution against the live sources, so a source that has moved is
+# seen here and not by a reader.
+name: site
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "43 4 * * 1" # weekly, Mondays: datasets + notebooks against the live sources
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Bump together with the `relate-wire` tag in Cargo.toml (see ci.yml).
+  RELATE_VERSION: v1.2.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/install-relate
+        with:
+          version: ${{ env.RELATE_VERSION }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: quarto-dev/quarto-actions/setup-quarto@v2
+
+      - name: Notebooks' Python environment
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install relate-db jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn
+
+      - name: Build the datasets
+        run: |
+          sh examples/tools/build_data.sh
+          sh examples/tools/build_data.sh pdx
+          sh examples/tools/build_data.sh h3-fusion
+          sh examples/tools/build_data.sh fixtures
+
+      - name: Build the app
+        working-directory: examples/app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build the site (executes the notebooks)
+        run: QUARTO_PYTHON=$PWD/.venv/bin/python quarto render examples/site --execute
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: examples/site/_site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

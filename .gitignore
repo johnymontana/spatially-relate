@@ -51,3 +51,11 @@ examples/app/dist/
 # The showcase app's Playwright artifacts (smoke suite)
 examples/app/test-results/
 examples/app/playwright-report/
+
+# The showcase site: Quarto output, the notebooks copied in by the pre-render
+# hook (examples/site/_notebooks.py), and the app bundle copied in by the
+# post-render hook (examples/site/_app.py)
+examples/site/.quarto/
+examples/site/_site/
+examples/site/notebooks/
+examples/site/app/
