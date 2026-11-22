@@ -12,6 +12,7 @@
 
 # The optional Python package's launcher venv (docs/geo-enrich-py.md)
 .venv/
+.pytest_cache/
 
 # macOS
 .DS_Store
@@ -31,3 +32,10 @@ out/
 
 # Committed test fixtures are exempt from the geodata rules above
 !/fixtures/**/*.pbf
+
+# The examples' built stores and generated replay scripts (rebuilt by
+# examples/tools; the one committed script is examples/app/public/stores/)
+/examples/data/
+
+# Python bytecode
+__pycache__/
