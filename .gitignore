@@ -39,3 +39,11 @@ out/
 
 # Python bytecode
 __pycache__/
+
+# Generated showcase replay scripts (examples/tools/build_data.sh); the one
+# committed script is fixtures.cypher
+examples/app/public/stores/*.cypher
+!examples/app/public/stores/fixtures.cypher
+
+# The showcase app's build output (vite)
+examples/app/dist/
