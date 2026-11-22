@@ -1,0 +1,112 @@
+---
+title: "02 — GeoPandas/Shapely round-trip"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+The convention stores geometry as WKT strings in the `geom` property, which is exactly
+what Shapely parses. That makes the round-trip — store → GeoDataFrame → analysis →
+store — a few lines of code.
+
+```{python}
+import relate
+import geopandas as gpd
+import shapely
+
+conn = relate.connect("../data/fixtures", read_only=True)
+```
+
+## Store → GeoDataFrame
+
+Query the convention columns, parse `geom` with Shapely, declare WGS 84:
+
+```{python}
+def read_features(cypher):
+    rows = conn.execute(cypher).fetchall()
+    geometry = gpd.GeoSeries.from_wkt([r.pop("geom") for r in rows])
+    return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
+
+buildings = read_features(
+    "MATCH (b:Feature) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
+)
+buildings
+```
+
+```{python}
+zoning = read_features(
+    "MATCH (z:Feature) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.desc AS desc, z.geom AS geom"
+)
+zoning
+```
+
+The WKT round-trips exactly — coordinates are stored at the convention's 7 decimals,
+so Shapely sees the same geometry the importer wrote:
+
+```{python}
+wkt = conn.execute("MATCH (b:Feature {key: 'b1'}) RETURN b.geom AS geom").single()["geom"]
+poly = shapely.from_wkt(wkt)
+poly.wkt == wkt, poly.area > 0
+```
+
+## Analysis in GeoPandas
+
+Which zone is each building in? A spatial join in one line — and because everything is
+WGS 84, reproject to a local CRS (EPSG:2913, the Oregon Statewide Lambert the regional
+parcel data ships in) for metric buffering:
+
+```{python}
+assigned = buildings.sjoin(zoning[["zone", "geometry"]], predicate="within").drop(columns="index_right")
+assigned[["key", "name", "zone"]]
+```
+
+```{python}
+buffers = buildings.to_crs(2913).buffer(25).to_crs(4326)  # 25 m around each footprint
+buffers.area.sum()
+```
+
+## GeoDataFrame → store
+
+Write the analysis back where it can be joined with everything else. Convention-shaped
+nodes MERGE on a stable `key`; geometry goes back in as WKT. A scratch in-memory store
+keeps the shared `fixtures` store untouched:
+
+```{python}
+mem = relate.connect(":memory:")
+
+for _, row in zoning.iterrows():
+    mem.execute(
+        "MERGE (z:Zone {key: $key}) SET z.zone = $zone, z.geom = $geom, z.geomType = 'Polygon', "
+        "z.srid = 4326",
+        {"key": row.key, "zone": row.zone, "geom": row.geometry.wkt},
+    )
+for _, row in assigned.iterrows():
+    mem.execute(
+        "MERGE (b:Building {key: $key}) SET b.name = $name, b.geom = $geom, b.geomType = 'Polygon', "
+        "b.srid = 4326",
+        {"key": row.key, "name": row["name"], "geom": row.geometry.wkt},
+    )
+    mem.execute(
+        "MATCH (b:Building {key: $b}), (z:Zone {key: $z}) MERGE (b)-[:IN_ZONE]->(z)",
+        {"b": row.key, "z": "z-" + row.zone.lower()},
+    )
+mem.execute("MATCH (b:Building)-[:IN_ZONE]->(z:Zone) RETURN b.name AS building, z.zone AS zone").fetchall()
+```
+
+And the round-trip closes: query the written store straight back into a GeoDataFrame.
+
+```{python}
+rows = mem.execute("MATCH (z:Zone) RETURN z.zone AS zone, z.geom AS geom").fetchall()
+back = gpd.GeoDataFrame(rows, geometry=gpd.GeoSeries.from_wkt([r["geom"] for r in rows]), crs=4326)
+back
+```
+
+```{python}
+conn.close()
+mem.close()
+```
+
+Next: [03 — lonboard/deck.gl interactive maps](03-lonboard-deckgl-maps.qmd).

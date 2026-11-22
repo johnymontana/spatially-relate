@@ -1,0 +1,122 @@
+---
+title: "07 — Cross-domain queries on the `pdx` store"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+The `pdx` store puts five datasets in one graph — Overture places, buildings, streets and
+divisions, one TriMet service day, and Metro RLIS tax parcels, all windowed to downtown
+Portland (`sh examples/tools/build_data.sh pdx`). Co-location is the point: Cypher cannot
+join across connections, so a parcel, its transit stop, the places around it and the
+county it sits in must be one store.
+
+```{python}
+import relate
+
+conn = relate.connect("../data/pdx", read_only=True)
+```
+
+```{python}
+conn.execute(
+    "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS n ORDER BY n DESC"
+).to_df()
+```
+
+## Transit meets streets
+
+`gtfs-to-graph --walk-to Junction` snapped every stop to the street network — 595
+`WALK` edges are the seam between the transit and street layers:
+
+```{python}
+conn.execute("""
+MATCH (s:Stop)-[w:WALK]->(j:Junction)
+RETURN s.name AS stop, round(w.distanceM) AS metres ORDER BY metres LIMIT 5
+""").fetchall()
+```
+
+## The timetable is a graph
+
+With `--time-expanded`, one scheduled call is a `StopTime` node; `RIDE` chains them along
+a trip. First MAX departure of the 08:00 hour from Pioneer Square South:
+
+```{python}
+conn.execute("""
+MATCH (s:Stop {name: 'Pioneer Square South MAX Station'})<-[:AT]-(st:StopTime)
+WHERE st.departsS > 28800 AND st.departsS < 32400
+WITH st ORDER BY st.departsS LIMIT 1
+MATCH (st)-[:RIDE]->(later:StopTime)-[:AT]->(dest:Stop)
+RETURN dest.name AS firstRideTo, later.arrivesS AS arrivesS
+""").fetchall()
+```
+
+## Places × transit
+
+Everything is WGS 84, so `point.distance` in metres crosses domains for free — what is
+within a 250 m walk of that stop?
+
+```{python}
+conn.execute("""
+MATCH (s:Stop {name: 'Pioneer Square South MAX Station'})
+MATCH (p:Place) WHERE point.distance(p.loc, s.loc) < 250 AND p.category IS NOT NULL
+RETURN p.category AS category, count(*) AS n ORDER BY n DESC LIMIT 8
+""").fetchall()
+```
+
+## Parcels × transit
+
+The RLIS taxlots were reprojected from EPSG:2913 on import (recorded as `sourceSrid`),
+so the same distance predicate works on parcels — the assessed value within 100 m of the
+stop:
+
+```{python}
+conn.execute("""
+MATCH (s:Stop {name: 'Pioneer Square South MAX Station'})
+MATCH (p:Parcel) WHERE point.distance(p.loc, s.loc) < 100
+RETURN count(p) AS parcels, round(sum(p.ASSESSVAL) / 1e6, 1) AS assessedMillions
+""").fetchall()
+```
+
+## Divisions: containment as traversal
+
+Overture divisions carry their hierarchy as `PART_OF` edges — a named square climbs to
+its country without touching geometry at all:
+
+```{python}
+conn.execute("""
+MATCH (d:Division {name: 'Pioneer Courthouse Square'})-[:PART_OF*]->(p)
+RETURN p.name AS name, p.subtype AS subtype
+""").fetchall()
+```
+
+And when geometry *is* needed, pull both sides into GeoPandas (WKT → Shapely, as in
+[02](02-geopandas-shapely-round-trip.qmd)) and spatial-join — places per macrohood:
+
+```{python}
+import geopandas as gpd
+
+def read_features(cypher):
+    rows = conn.execute(cypher).fetchall()
+    geometry = gpd.GeoSeries.from_wkt([r.pop("geom") for r in rows])
+    return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
+
+hoods = read_features(
+    "MATCH (d:Division {subtype: 'macrohood'}) RETURN d.name AS macrohood, d.geom AS geom"
+)
+places = read_features(
+    "MATCH (p:Place) RETURN p.key AS key, p.category AS category, p.geom AS geom"
+)
+per_hood = places.sjoin(hoods, predicate="within")
+per_hood.groupby("macrohood").size().sort_values(ascending=False).head(8)
+```
+
+Five datasets, one query language, one store — that is the showcase.
+
+```{python}
+conn.close()
+```
+
+Next: [08 — rebuild a dataset yourself](08-rebuild-a-dataset.qmd).

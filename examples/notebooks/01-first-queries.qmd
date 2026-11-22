@@ -1,0 +1,150 @@
+---
+title: "01 — First queries: relate-db basics"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+The showcase stores are ordinary [Relate](https://relate.run) directory stores, written by
+this repository's spatial extension packages following the geometry-as-properties
+convention (`docs/conventions.md`). The Python package [`relate-db`](https://pypi.org/project/relate-db/)
+(import name `relate`) opens one directly — no server, no driver setup:
+
+```{python}
+import relate
+
+STORE = "../data/fixtures"   # built by: sh ../tools/build_data.sh fixtures
+conn = relate.connect(STORE, read_only=True)
+```
+
+`fixtures` is the tiny offline store: synthetic Overture-shaped places, buildings,
+divisions and a street network, plus the committed downtown GeoJSON/CSV fixtures —
+all placed on a 0.001° lattice in downtown Portland.
+
+## What is in the store?
+
+`conn.execute` runs a Cypher statement and returns a cursor of dict rows:
+
+```{python}
+labels = conn.execute(
+    "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS n ORDER BY n DESC"
+).fetchall()
+labels
+```
+
+```{python}
+conn.execute(
+    "MATCH ()-[r]->() RETURN type(r) AS type, count(*) AS n ORDER BY n DESC"
+).fetchall()
+```
+
+Every node a spatial package writes carries the convention: a stable `key`, a `loc`
+point (SRID 4326), the full geometry as WKT in `geom`, `geomType`, a `bbox` list, and
+geodesic measures (`areaM2`, `perimeterM`, `lengthM`) where they apply.
+
+```{python}
+conn.execute("MATCH (p:Place) RETURN p.key, p.name, p.category, p.geom ORDER BY p.key LIMIT 5").fetchall()
+```
+
+`loc` comes back as a `relate.Point`; `geom` is the WKT string:
+
+```{python}
+row = conn.execute("MATCH (z:Feature {key: 'z-cx'}) RETURN z.geomType, z.bbox, z.areaM2, z.srid").single()
+row
+```
+
+## Spatial patterns in plain Cypher
+
+A bounding-box pre-filter without parsing any WKT — the convention's documented pattern:
+
+```{python}
+conn.execute("""
+MATCH (p:Place)
+WHERE point.withinBBox(p.loc,
+      point({longitude: -122.681, latitude: 45.519}),
+      point({longitude: -122.676, latitude: 45.522}))
+RETURN p.name AS name, p.category AS category ORDER BY name
+""").fetchall()
+```
+
+Everything is WGS 84, so `point.distance` answers in metres — the nearest places to
+Pioneer Square:
+
+```{python}
+conn.execute("""
+MATCH (p:Place)
+WITH p, point.distance(p.loc, point({longitude: -122.6775, latitude: 45.5189})) AS d
+ORDER BY d
+RETURN p.name AS name, p.category AS category, round(d) AS metres LIMIT 5
+""").fetchall()
+```
+
+The street network is `(:Junction)` nodes joined by directed `SEGMENT` arcs, one per
+direction of travel:
+
+```{python}
+conn.execute("""
+MATCH (a:Junction)-[s:SEGMENT {car: true}]->(b:Junction)
+RETURN s.name AS street, a.key AS from, b.key AS to, round(s.lengthM) AS metres
+ORDER BY street, from LIMIT 8
+""").fetchall()
+```
+
+## Provenance: every import recorded itself
+
+Each run that wrote to the store left one `(:GeoImportRun)` node with its tool,
+status, counts and full arguments — the summary a package prints is rendered from that
+same record:
+
+```{python}
+conn.execute("""
+MATCH (r:GeoImportRun)
+RETURN r.tool AS tool, r.status AS status, r.written AS written, r.source AS source
+ORDER BY r.startedAtMs
+""").fetchall()
+```
+
+## pandas out of the box
+
+`cursor.to_df()` hands the result to pandas (install the `pandas` extra):
+
+```{python}
+df = conn.execute("""
+MATCH (b:Building)
+RETURN b.key AS key, b.name AS name, b.height AS height, round(b.areaM2, 1) AS area_m2
+ORDER BY key
+""").to_df()
+df
+```
+
+## Write something yourself
+
+A store is not read-only by nature — `fixtures` is opened read-only here only because
+it is a shared artifact. A convention-shaped node just needs a `key` and a `loc`;
+an in-memory store is a good scratch pad:
+
+```{python}
+mem = relate.connect(":memory:")
+mem.execute("""
+MERGE (p:Place {key: 'my-place'})
+SET p.name = 'Somewhere New',
+    p.loc = point({longitude: -122.6770, latitude: 45.5195}),
+    p.geom = 'POINT(-122.677 45.5195)', p.geomType = 'Point',
+    p.bbox = [-122.677, 45.5195, -122.677, 45.5195], p.srid = 4326
+""")
+conn.execute("""
+MATCH (p:Place)
+WITH p, point.distance(p.loc, point({longitude: -122.677, latitude: 45.5195})) AS d
+ORDER BY d RETURN p.name AS nearest_fixture_place, round(d) AS metres LIMIT 1
+""").fetchall()
+```
+
+```{python}
+conn.close()
+mem.close()
+```
+
+Next: [02 — GeoPandas/Shapely round-trip](02-geopandas-shapely-round-trip.qmd).
