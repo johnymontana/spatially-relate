@@ -11,19 +11,26 @@ import relateWasmUrl from "@relate/relate-wasm/relate_bg.wasm?url";
 import bridgeInit, {
   inspect,
   importFile,
+  importOverture,
+  importUrl,
   exportStore,
 } from "./gen/relate_geo_web.js";
 import bridgeWasmUrl from "./gen/relate_geo_web_bg.wasm?url";
 
 export interface Request {
   id: number;
-  op: "ping" | "inspect" | "import" | "export" | "query";
+  op: "ping" | "inspect" | "import" | "export" | "query" | "overture" | "url";
   format?: string;
   bytes?: Uint8Array;
   sidecars?: [string, Uint8Array][];
   name?: string;
   optsJson?: string;
   query?: string;
+  theme?: string;
+  release?: string;
+  bbox?: string;
+  polygon?: string;
+  url?: string;
 }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -69,6 +76,21 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         break;
       case "export":
         result = exportStore(store, m.optsJson!);
+        break;
+      case "overture":
+        result = JSON.parse(
+          await importOverture(
+            store,
+            m.theme!,
+            m.release!,
+            m.bbox,
+            m.polygon,
+            m.optsJson,
+          ),
+        );
+        break;
+      case "url":
+        result = JSON.parse(await importUrl(store, m.url!, m.optsJson));
         break;
       case "query":
         result = JSON.parse(store.execute(m.query!, null));
