@@ -155,6 +155,60 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
     fn layout(&self, meta: &ArrowReaderMetadata) -> io::Result<Layout> {
         layout_of(meta)
     }
+
+    /// The byte ranges of the file that [`Self::features`] will ask the
+    /// [`ChunkReader`] for, given the clip and projection currently set:
+    /// the projected column chunks of the row groups the clip leaves
+    /// (the covering column's chunks among them, when the clip filters
+    /// rows). The footer is not part of it — `schema()` already read it.
+    /// A remote caller fetches exactly these ranges before streaming;
+    /// a local caller never needs them.
+    pub fn data_ranges(&mut self) -> io::Result<Vec<std::ops::Range<u64>>> {
+        let meta = self.metadata()?;
+        let layout = self.layout(&meta)?;
+        let parquet_meta = meta.metadata();
+        let descr = parquet_meta.file_metadata().schema_descr_ptr();
+        let roots = projection_roots(meta.schema(), &layout, &self.opts);
+        let mask = ProjectionMask::roots(&descr, roots);
+        let mut leaves: Vec<usize> = (0..descr.num_columns())
+            .filter(|leaf| mask.leaf_included(*leaf))
+            .collect();
+        let groups: Vec<usize> = match self.opts.clip.and_then(|clip| {
+            let covering = layout.covering.clone()?;
+            let leaves = covering_leaves(parquet_meta, &covering)?;
+            Some((clip, leaves))
+        }) {
+            Some((clip, covering)) => {
+                for leaf in covering {
+                    if !leaves.contains(&leaf) {
+                        leaves.push(leaf);
+                    }
+                }
+                parquet_meta
+                    .row_groups()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, rg)| {
+                        row_group_box(rg, covering).is_none_or(|b| rects_intersect(&b, &clip))
+                    })
+                    .map(|(i, _)| i)
+                    .collect()
+            }
+            None => (0..parquet_meta.num_row_groups()).collect(),
+        };
+        let mut ranges: Vec<std::ops::Range<u64>> = groups
+            .iter()
+            .flat_map(|rg| {
+                leaves.iter().map(move |leaf| {
+                    let (start, len) = parquet_meta.row_group(*rg).column(*leaf).byte_range();
+                    start..start + len
+                })
+            })
+            .collect();
+        ranges.sort_by_key(|r| (r.start, r.end));
+        ranges.dedup();
+        Ok(ranges)
+    }
 }
 
 /// The layout a footer describes: geometry column, CRS, covering, id.
@@ -1313,6 +1367,93 @@ mod tests {
             2,
             "one open for the footer (cached), one for the pass"
         );
+    }
+
+    /// A remote caller that fetches exactly `data_ranges` before it
+    /// streams never misses: every `get_bytes` of the decode pass lands
+    /// in one of the planned ranges.
+    #[test]
+    fn data_ranges_cover_every_read_of_the_pass() {
+        use parquet::file::reader::{ChunkReader, Length};
+        use std::ops::Range;
+        use std::sync::Mutex;
+
+        /// Serves the whole file, and records every range asked for.
+        #[derive(Clone)]
+        struct Recorded {
+            bytes: bytes::Bytes,
+            asked: Arc<Mutex<Vec<Range<u64>>>>,
+        }
+        impl Length for Recorded {
+            fn len(&self) -> u64 {
+                self.bytes.len() as u64
+            }
+        }
+        impl ChunkReader for Recorded {
+            type T = std::io::Cursor<bytes::Bytes>;
+            fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
+                Ok(std::io::Cursor::new(self.bytes.slice(start as usize..)))
+            }
+            fn get_bytes(
+                &self,
+                start: u64,
+                length: usize,
+            ) -> parquet::errors::Result<bytes::Bytes> {
+                self.asked
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(start..start + length as u64);
+                ChunkReader::get_bytes(&self.bytes, start, length)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(dir.path(), PlacesFile::default());
+        let asked: Arc<Mutex<Vec<Range<u64>>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut src = GeoparquetSource::from_opener(
+            "recorded",
+            {
+                let bytes = bytes::Bytes::from(std::fs::read(&path).unwrap());
+                let asked = asked.clone();
+                move || {
+                    Ok(Recorded {
+                        bytes: bytes.clone(),
+                        asked: asked.clone(),
+                    })
+                }
+            },
+            &ReadOptions::default(),
+        );
+        src.set_clip(Some(Rect::new(
+            geo::Coord {
+                x: -122.7501,
+                y: 44.0,
+            },
+            geo::Coord {
+                x: -122.6509,
+                y: 46.0,
+            },
+        )));
+        src.set_columns(Some(vec!["confidence".into()]));
+        let ranges = src.data_ranges().unwrap();
+        assert!(!ranges.is_empty());
+        // Only the decode pass is judged: the footer reads above were the
+        // remote caller's `open`, not the stream.
+        asked.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let hits = rows(&mut src);
+        assert_eq!(hits.len(), 100);
+        assert_eq!(
+            hits[0].key, "place-0250",
+            "the clip did what it was expected to"
+        );
+        // Every range the decode pass asked for sits inside one planned
+        // range (the footer was read before, by `data_ranges`/`schema`).
+        for r in asked.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            assert!(
+                ranges.iter().any(|p| p.start <= r.start && r.end <= p.end),
+                "read {r:?} outside every planned range {ranges:?}"
+            );
+        }
     }
 
     #[test]

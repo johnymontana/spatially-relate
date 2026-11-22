@@ -19,12 +19,17 @@
 
 #![deny(unused_must_use)]
 
+mod remote;
 mod session;
 
+use geo::BoundingRect;
+use overture_to_graph::theme::features;
+use overture_to_graph::{Envelope, Opts, Theme};
 use relate_geo_child::Session;
 use relate_geo_io::Format;
 use serde_json::{json, Value};
 use session::WebSession;
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 /// The local input kinds: the six byte-readable feature formats, an OSM
@@ -184,6 +189,272 @@ pub fn import_file(
             run_import(&mut session, |s| gtfs_to_graph::import_feed(s, &opts, feed))
         }
     }
+}
+
+/// An Overture theme the browser can read over range requests: the
+/// one-pass feature themes. `divisions` and `transportation` are several
+/// passes over their files, which a fetch-driven read cannot interleave.
+fn feature_kind(theme: &str) -> Result<&'static features::Kind, JsError> {
+    let parsed = Theme::parse(theme.trim()).map_err(js_err)?;
+    Ok(match parsed {
+        Theme::Places => &features::PLACES,
+        Theme::Buildings => &features::BUILDINGS,
+        other => {
+            return Err(JsError::new(&format!(
+                "--theme {} needs several passes over its files, which a browser read cannot \
+                 interleave with fetch; import it with the CLI (this bridge reads {})",
+                other.name(),
+                "places, buildings"
+            )))
+        }
+    })
+}
+
+/// The import area: a `minLon,minLat,maxLon,maxLat` bbox, or a GeoJSON
+/// Polygon/MultiPolygon geometry (whose bounding box stands in for the
+/// remote read and the window, the polygon itself for the exact test).
+/// One of the two is required — the rule the CLI's Overture and
+/// `geo-import` envelopes state in one sentence.
+fn area(
+    bbox: Option<String>,
+    polygon: Option<String>,
+) -> Result<(Option<String>, Option<geo::Geometry<f64>>), JsError> {
+    let polygon = match polygon.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        None => None,
+        Some(text) => {
+            let geom: geojson::Geometry = serde_json::from_str(text)
+                .map_err(|e| JsError::new(&format!("polygon is not a GeoJSON geometry: {e}")))?;
+            let geom = geo::Geometry::try_from(geom)
+                .map_err(|e| JsError::new(&format!("polygon is not a GeoJSON geometry: {e}")))?;
+            match geom {
+                geo::Geometry::Polygon(_) | geo::Geometry::MultiPolygon(_) => Some(geom),
+                _ => {
+                    return Err(JsError::new(
+                        "polygon must be a GeoJSON Polygon or MultiPolygon geometry",
+                    ))
+                }
+            }
+        }
+    };
+    let bbox = bbox
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            polygon.as_ref().map(|p| {
+                let r = p.bounding_rect().unwrap_or_else(|| {
+                    geo::Rect::new(geo::Coord { x: 0.0, y: 0.0 }, geo::Coord { x: 0.0, y: 0.0 })
+                });
+                format!(
+                    "{:.7},{:.7},{:.7},{:.7}",
+                    r.min().x,
+                    r.min().y,
+                    r.max().x,
+                    r.max().y
+                )
+            })
+        });
+    Ok((bbox, polygon))
+}
+
+/// Import an Overture theme from the public bucket into the store behind
+/// `db`: the theme's part files listed against the bucket's REST
+/// interface, then read over HTTP range requests through the browser's
+/// `fetch` API — the footers, then only the column chunks of the row
+/// groups the bbox clip leaves. The pipeline, the rows and the statements
+/// are `overture-to-graph`'s own (the feature themes).
+///
+/// `theme` is `places` or `buildings`; `release` is a release id
+/// (`2026-11-18.0`) or `latest`; `bbox` is `minLon,minLat,maxLon,maxLat`;
+/// `polygon` is a GeoJSON Polygon or MultiPolygon geometry (its bounding
+/// box stands in for the bbox, the polygon for the exact test). One of
+/// `bbox` and `polygon` is required — a remote read without an area is
+/// refused with one sentence, the same rule as the CLI. `optsJson` holds
+/// the package's other flags (`max-rows`, `offset`, `raw-props`). The
+/// summary is the run record as one JSON object, its `reader` detail
+/// carrying the requests made and the bytes fetched.
+#[wasm_bindgen(js_name = importOverture)]
+pub async fn import_overture(
+    db: JsValue,
+    theme: String,
+    release: String,
+    bbox: Option<String>,
+    polygon: Option<String>,
+    opts_json: Option<String>,
+) -> Result<String, JsError> {
+    let kind = feature_kind(&theme)?;
+    let (bbox, clip) = area(bbox, polygon)?;
+
+    let mut v: Value = match opts_json.as_deref().map(str::trim) {
+        None | Some("") => json!({}),
+        Some(text) => serde_json::from_str(text)
+            .map_err(|e| JsError::new(&format!("opts is not a JSON object: {e}")))?,
+    };
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| JsError::new("opts must be a JSON object"))?;
+    obj.insert("theme".into(), json!(theme.trim()));
+    obj.insert("release".into(), json!(release.trim()));
+    if let Some(bbox) = &bbox {
+        obj.insert("bbox".into(), json!(bbox));
+    }
+
+    let traffic = Arc::new(remote::Traffic::default());
+    let resolved = if release.trim() == "latest" {
+        remote::overture_latest_release(&traffic)
+            .await
+            .map_err(js_err)?
+    } else {
+        release.trim().to_string()
+    };
+    obj.insert("release".into(), json!(resolved));
+    let envelope: Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let opts: Opts = envelope.opts().map_err(js_err)?;
+    let window = envelope.window_label();
+
+    let prefix = relate_geo_io::remote::overture_release_prefix(
+        &resolved,
+        kind.theme.name(),
+        kind.type_name,
+    );
+    let base = relate_geo_io::remote::s3_base(
+        relate_geo_io::remote::OVERTURE_BUCKET,
+        relate_geo_io::remote::OVERTURE_REGION,
+    );
+    let key = prefix
+        .trim_start_matches("s3://")
+        .split_once('/')
+        .map(|(_, key)| key)
+        .unwrap_or_default()
+        .to_string();
+    let objects = remote::list_parquet_objects(&base, &key, &traffic)
+        .await
+        .map_err(js_err)?;
+    let label = format!("theme={} ({} part files)", kind.theme.name(), objects.len());
+    let urls: Vec<(String, String)> = objects
+        .iter()
+        .map(|(k, _)| {
+            let name = k.rsplit('/').next().unwrap_or(k).to_string();
+            let url = format!("{base}/{}", relate_geo_io::remote::encode(k, true));
+            (name, url)
+        })
+        .collect();
+
+    // The projection the theme reads: the wasm read fetches exactly the
+    // ranges of those columns (or all of them with --raw-props).
+    let read = relate_geo_io::ReadOptions {
+        clip: opts.bbox,
+        ..Default::default()
+    };
+    let mut parts = remote::Parts::overture(urls, &read, traffic.clone())
+        .await
+        .map_err(js_err)?;
+    let schema = parts.schema().map_err(|e| js_err(e.to_string()))?;
+    overture_to_graph::theme::check_wgs84(&schema, &label).map_err(js_err)?;
+    parts.set_columns((!opts.raw_props).then(|| kind.projection(&schema)));
+    parts.fetch().await.map_err(js_err)?;
+    let mut source: Box<dyn relate_geo_io::FeatureSource> = Box::new(parts);
+    let mut outside_polygon = None;
+    if let Some(polygon) = clip {
+        let clip = remote::PolygonClip::new(source, polygon);
+        outside_polygon = Some(clip.dropped_handle());
+        source = Box::new(clip);
+    }
+
+    let mut session = WebSession::new(db, "overture-to-graph", v).map_err(js_err)?;
+    session.run().window = window;
+    session.run().detail("release", resolved);
+    session.run().detail("theme", kind.theme.name());
+    run_import(&mut session, |s| {
+        let (headline, starters) = features::run_source(s, &opts, kind, source, schema, &label)?;
+        if let Some(dropped) = &outside_polygon {
+            s.run().detail(
+                "outsidePolygon",
+                dropped.load(std::sync::atomic::Ordering::Relaxed),
+            );
+        }
+        s.finish(&headline, &starters).map_err(|e| e.to_string())
+    })
+}
+
+/// Import a `http(s)://` URL into the store behind `db`: a GeoParquet
+/// object read over HTTP range requests (the same two phases as
+/// `importOverture`), or a GeoJSON document fetched whole. The pipeline is
+/// `geo-import`'s own, flags and all; the same rule as the CLI holds: a
+/// remote read without a `bbox` is refused with one sentence, unless
+/// `allow-full-remote` says otherwise. Any other extension is refused.
+#[wasm_bindgen(js_name = importUrl)]
+pub async fn import_url(
+    db: JsValue,
+    url: &str,
+    opts_json: Option<String>,
+) -> Result<String, JsError> {
+    let text = shown_url(url);
+    if !(text.starts_with("https://") || text.starts_with("http://")) {
+        return Err(JsError::new(&format!(
+            "{text}: not a remote URL — importUrl takes http(s):// URLs of GeoParquet or \
+             GeoJSON files"
+        )));
+    }
+    let v = envelope(opts_json, "FILE", url)?;
+    let envelope: geo_import::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let opts = envelope.opts().map_err(js_err)?;
+    let path = text.split(['?', '#']).next().unwrap_or(text);
+    let file = path.rsplit('/').next().unwrap_or_default();
+    let ext = file
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "parquet" | "geoparquet" => {
+            let traffic = Arc::new(remote::Traffic::default());
+            let mut parts =
+                remote::Parts::one(url, &relate_geo_io::ReadOptions::default(), traffic)
+                    .await
+                    .map_err(js_err)?;
+            let schema = parts.schema().map_err(|e| js_err(e.to_string()))?;
+            // The clip import_source will set, in the source's CRS (the
+            // ranges fetched now are the ranges it will ask for).
+            if let Some(bbox) = &opts.window.bbox {
+                let crs = match (opts.srid, &schema.crs) {
+                    (Some(s), _) => relate_geo::crs::Crs::from_epsg(Some(s)),
+                    (None, Some(c)) => c.clone(),
+                    (None, None) => relate_geo::crs::Crs::Wgs84,
+                };
+                let transformer =
+                    relate_geo::crs::Transformer::new(&crs).map_err(|e| js_err(e.to_string()))?;
+                parts.set_clip(transformer.rect_from_wgs84(bbox));
+            }
+            parts.fetch().await.map_err(js_err)?;
+            let source: Box<dyn relate_geo_io::FeatureSource> = Box::new(parts);
+            let mut session = WebSession::new(db, "geo-import", v).map_err(js_err)?;
+            run_import(&mut session, |s| {
+                geo_import::import_source(s, &opts, source)
+            })
+        }
+        "geojson" | "json" => {
+            let traffic = Arc::new(remote::Traffic::default());
+            let reply = remote::fetch_all(url, &traffic).await.map_err(js_err)?;
+            let source = relate_geo_io::open_bytes(Format::GeoJson, reply, Vec::new(), &opts.read)
+                .map_err(|e| js_err(format!("cannot read {text}: {e}")))?;
+            let mut session = WebSession::new(db, "geo-import", v).map_err(js_err)?;
+            run_import(&mut session, |s| {
+                geo_import::import_source(s, &opts, source)
+            })
+        }
+        other => Err(JsError::new(&format!(
+            "{text}: remote reads take GeoParquet (.parquet) and GeoJSON (.geojson) URLs; \
+             download the .{other} file and import it with importFile"
+        ))),
+    }
+}
+
+/// The URL as shown in messages: without its query string.
+fn shown_url(url: &str) -> &str {
+    url.split('?').next().unwrap_or(url)
 }
 
 /// Export the store behind `db`: the nodes of `label` or the

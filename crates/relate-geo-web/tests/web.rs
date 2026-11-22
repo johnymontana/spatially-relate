@@ -17,10 +17,51 @@ extern "C" {
 
     #[wasm_bindgen(method)]
     fn execute(this: &RelateDb, query: &str, params_json: Option<String>) -> String;
+
+    /// A one-file HTTP server on 127.0.0.1 that honours `Range` requests
+    /// (js/relate.js): `{ url, close }`.
+    #[wasm_bindgen(js_name = serveBytes)]
+    fn serve_bytes(bytes: &[u8]) -> js_sys::Promise;
 }
 
 const BUILDINGS: &[u8] = include_bytes!("../../../fixtures/downtown-buildings.geojson");
 const OSM_PBF: &[u8] = include_bytes!("../../../fixtures/osm/contract.osm.pbf");
+const PARQUET: &[u8] = include_bytes!("../../../fixtures/overture/places/part-00000.parquet");
+
+/// Serve `bytes` on 127.0.0.1: `(url, close)`.
+async fn serve(bytes: &'static [u8]) -> (String, JsValue) {
+    let server = wasm_bindgen_futures::JsFuture::from(serve_bytes(bytes))
+        .await
+        .unwrap();
+    let url = js_sys::Reflect::get(&server, &"url".into())
+        .unwrap()
+        .as_string()
+        .unwrap();
+    (url, server)
+}
+
+fn close(server: &JsValue) {
+    js_sys::Reflect::get(server, &"close".into())
+        .unwrap()
+        .dyn_into::<js_sys::Function>()
+        .unwrap()
+        .call0(server)
+        .unwrap();
+}
+
+/// The error text of a failed remote import.
+async fn error_of<T>(future: impl std::future::Future<Output = Result<T, JsError>>) -> String {
+    match future.await {
+        Ok(_) => panic!("the remote import succeeded"),
+        Err(e) => {
+            let v: JsValue = e.into();
+            js_sys::Reflect::get(&v, &"message".into())
+                .ok()
+                .and_then(|m| m.as_string())
+                .unwrap_or_else(|| format!("{v:?}"))
+        }
+    }
+}
 
 /// One aggregate query's answer: the first row's `c` column.
 fn count(db: &RelateDb, statement: &str) -> f64 {
@@ -222,4 +263,139 @@ fn export_returns_a_parseable_feature_collection_and_csv() {
     assert!(header.iter().any(|c| c == "geom"), "{header:?}");
     let rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(rows.len(), features);
+}
+
+// The remote imports: a real Overture release over range requests, and
+// `http(s)://` URLs of GeoParquet and GeoJSON over a local server that
+// honours `Range`.
+
+const OVERTURE_BOX: &str = "-122.70,45.50,-122.64,45.54";
+
+#[wasm_bindgen_test]
+async fn an_overture_places_import_reads_ranges_not_files() {
+    let db = memory_db();
+    let text = relate_geo_web::import_overture(
+        db.clone().into(),
+        "places".into(),
+        "latest".into(),
+        Some(OVERTURE_BOX.into()),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let summary: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(summary["tool"], "overture-to-graph");
+
+    // The reader stats are the fetch's: a footer per part file, then the
+    // ranges the clip's row groups need — never a whole file (places is
+    // tens of gigabytes; the box fetches megabytes).
+    let reader = &summary["details"]["reader"];
+    let requests = reader["requests"].as_u64().unwrap_or(0);
+    let footers = reader["footerRequests"].as_u64().unwrap_or(0);
+    let fetched = reader["bytesFetched"].as_u64().unwrap_or(0);
+    assert!(footers >= 16, "one footer per part file: {reader}");
+    assert!(
+        requests > footers,
+        "data ranges beyond the footers: {reader}"
+    );
+    assert!(
+        fetched < 200_000_000,
+        "the box fetched {fetched} bytes; a part file alone is ~750 MB"
+    );
+    let groups = reader["rowGroups"].as_u64().unwrap_or(0);
+    let read = reader["rowGroupsRead"].as_u64().unwrap_or(0);
+    assert!(
+        read > 0 && read < groups,
+        "{read} of {groups} row groups: {reader}"
+    );
+
+    let places = count(&db, "MATCH (p:Place) RETURN count(p) AS c");
+    assert!(places > 1000.0, "{summary}");
+    assert_eq!(summary["nodesCreated"].as_f64().unwrap(), places);
+    let record = run_record(&db, summary["run"].as_str().unwrap());
+    assert_eq!(record["tool"], "overture-to-graph");
+    assert_eq!(record["status"], "complete");
+    assert_eq!(record["nodesCreated"].as_f64().unwrap(), places);
+}
+
+#[wasm_bindgen_test]
+async fn a_remote_read_without_an_area_is_refused_in_one_sentence() {
+    let db = memory_db();
+    // The CLI's Overture recipe: `--release needs --bbox`.
+    let e = error_of(relate_geo_web::import_overture(
+        db.clone().into(),
+        "places".into(),
+        "latest".into(),
+        None,
+        None,
+        None,
+    ))
+    .await;
+    assert!(e.contains("--bbox"), "{e}");
+    // geo-import's rule: a remote read needs a bbox.
+    let e = error_of(relate_geo_web::import_url(
+        db.into(),
+        "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/\
+         2026-11-18.0/theme=places/type=place/part-00000-047b6c4a-e1ce-54ab-895f-\
+         b2ed88289785-c000.zstd.parquet",
+        None,
+    ))
+    .await;
+    assert!(e.contains("--bbox"), "{e}");
+}
+
+#[wasm_bindgen_test]
+async fn a_geoparquet_url_import_reads_over_range_requests() {
+    let db = memory_db();
+    let (url, server) = serve(PARQUET).await;
+    let text = relate_geo_web::import_url(
+        db.clone().into(),
+        &format!("{url}/places.parquet"),
+        Some("{\"bbox\": \"-123,45,-122,46\"}".into()),
+    )
+    .await
+    .unwrap();
+    close(&server);
+    let summary: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(summary["tool"], "geo-import");
+    let reader = &summary["details"]["reader"];
+    assert!(
+        reader["requests"].as_u64().unwrap_or(0) > 0,
+        "the fetch shows in the reader stats: {reader}"
+    );
+    let features = count(&db, "MATCH (n:Feature) RETURN count(n) AS c");
+    assert!(features > 0.0, "{summary}");
+    assert_eq!(summary["nodesCreated"].as_f64().unwrap(), features);
+}
+
+#[wasm_bindgen_test]
+async fn a_geojson_url_import_fetches_the_document() {
+    let db = memory_db();
+    let (url, server) = serve(BUILDINGS).await;
+    let text = relate_geo_web::import_url(
+        db.clone().into(),
+        &format!("{url}/buildings.geojson"),
+        Some("{\"bbox\": \"-123,45,-122,46\"}".into()),
+    )
+    .await
+    .unwrap();
+    close(&server);
+    let summary: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(summary["status"], "complete", "{summary}");
+    let features = building_features();
+    assert_eq!(summary["nodesCreated"].as_f64().unwrap(), features);
+
+    // Another format is refused, in one sentence.
+    let (url, server) = serve(PARQUET).await;
+    let err = error_of(relate_geo_web::import_url(
+        db.into(),
+        &format!("{url}/fixture.csv"),
+        Some("{\"bbox\": \"-123,45,-122,46\"}".into()),
+    ))
+    .await;
+    close(&server);
+    assert!(err.contains("remote reads take GeoParquet"), "{err}");
 }

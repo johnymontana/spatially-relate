@@ -45,42 +45,67 @@
 //! `bytes_fetched` (response bodies: listing, footers and data),
 //! `footer_requests` / `footer_bytes`, `files` against `files_read`, and
 //! `row_groups_total` / `row_groups_read` / `row_groups_matched`.
+//!
+//! # The browser
+//!
+//! The pieces that need no HTTP client of their own — the URL forms, the
+//! `ListObjectsV2` reply parsing, the range merge plan, the Overture
+//! bucket's name and region — compile for every target that has GeoParquet
+//! (they are the `pub` items below without an HTTP signature). The wasm
+//! bridge (`crates/relate-geo-web`) drives them over the browser `fetch`
+//! API; only the `remote` feature pulls in `ureq`.
 
-use bytes::{Bytes, BytesMut};
-use parquet::errors::{ParquetError, Result as ParquetResult};
-use parquet::file::reader::{ChunkReader, Length};
-use std::collections::{HashMap, VecDeque};
-use std::io::{self, Read};
+use std::io;
 use std::ops::Range;
+
+#[cfg(feature = "remote")]
+use bytes::{Bytes, BytesMut};
+#[cfg(feature = "remote")]
+use parquet::errors::{ParquetError, Result as ParquetResult};
+#[cfg(feature = "remote")]
+use parquet::file::reader::{ChunkReader, Length};
+#[cfg(feature = "remote")]
+use std::collections::{HashMap, VecDeque};
+#[cfg(feature = "remote")]
+use std::io::Read;
+#[cfg(feature = "remote")]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(feature = "remote")]
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+#[cfg(feature = "remote")]
 use std::time::Duration;
 
+#[cfg(feature = "remote")]
 use crate::{FeatureSource, Format, ReadOptions};
 
+#[cfg(feature = "remote")]
 mod source;
-#[cfg(test)]
+#[cfg(all(test, feature = "remote"))]
 pub(crate) mod test_server;
 
 /// The public Overture Maps bucket (anonymous access, `us-west-2`).
 pub const OVERTURE_BUCKET: &str = "overturemaps-us-west-2";
-const OVERTURE_REGION: &str = "us-west-2";
+/// The Overture bucket's region.
+pub const OVERTURE_REGION: &str = "us-west-2";
 
 /// What every request says it is: the crate and its version, nothing
 /// about the user or the machine.
 pub const USER_AGENT: &str = concat!("spatially-relate/", env!("CARGO_PKG_VERSION"));
 
 /// Attempts per request (connection errors, 5xx and 429 are retried).
+#[cfg(feature = "remote")]
 const ATTEMPTS: u32 = 3;
 /// Requests in flight at once, across every reader of the process.
+#[cfg(feature = "remote")]
 const MAX_IN_FLIGHT: usize = 16;
 /// Worker threads for a batch of footers or of column-chunk ranges.
+#[cfg(feature = "remote")]
 pub(crate) const WORKERS: usize = 8;
 
 /// The tail of an object fetched first, before its footer length is known.
-pub(crate) const DEFAULT_TAIL: u64 = 256 * 1024;
+pub const DEFAULT_TAIL: u64 = 256 * 1024;
 /// The largest tail fetched on a guess.
-pub(crate) const MAX_TAIL: u64 = 16 * 1024 * 1024;
+pub const MAX_TAIL: u64 = 16 * 1024 * 1024;
 /// Two wanted ranges closer than this are fetched as one request: a
 /// round trip costs more than this many bytes do.
 pub const COALESCE_GAP: u64 = 512 * 1024;
@@ -89,9 +114,12 @@ pub const COALESCE_GAP: u64 = 512 * 1024;
 pub const MAX_PART: u64 = 8 * 1024 * 1024;
 /// The first window of an on-demand sequential read; it doubles while
 /// the reads stay sequential.
+#[cfg(feature = "remote")]
 const FIRST_WINDOW: u64 = 1024 * 1024;
+#[cfg(feature = "remote")]
 const MAX_WINDOW: u64 = 16 * 1024 * 1024;
 /// On-demand windows kept in memory.
+#[cfg(feature = "remote")]
 const DEMAND_CACHE: u64 = 64 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
@@ -99,6 +127,7 @@ const DEMAND_CACHE: u64 = 64 * 1024 * 1024;
 // ---------------------------------------------------------------------------
 
 /// Requests made and bytes received, shared by everything one source does.
+#[cfg(feature = "remote")]
 #[derive(Debug, Default)]
 pub(crate) struct Traffic {
     pub(crate) requests: AtomicU64,
@@ -108,6 +137,7 @@ pub(crate) struct Traffic {
 }
 
 /// What a request is for.
+#[cfg(feature = "remote")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
     Listing,
@@ -115,6 +145,7 @@ pub(crate) enum Class {
     Data,
 }
 
+#[cfg(feature = "remote")]
 impl Traffic {
     fn request(&self, class: Class) {
         self.requests.fetch_add(1, Ordering::Relaxed);
@@ -132,9 +163,11 @@ impl Traffic {
 }
 
 // ---------------------------------------------------------------------------
-// The HTTP layer
+// The HTTP layer (the `remote` feature; the browser bridge drives the
+// helpers below it over `fetch` instead)
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "remote")]
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -156,13 +189,16 @@ fn agent() -> &'static ureq::Agent {
 }
 
 /// A counting gate: at most [`MAX_IN_FLIGHT`] requests at once.
+#[cfg(feature = "remote")]
 struct Gate {
     free: Mutex<usize>,
     freed: Condvar,
 }
 
+#[cfg(feature = "remote")]
 struct Permit(&'static Gate);
 
+#[cfg(feature = "remote")]
 impl Drop for Permit {
     fn drop(&mut self) {
         *self.0.free.lock().unwrap_or_else(|e| e.into_inner()) += 1;
@@ -170,6 +206,7 @@ impl Drop for Permit {
     }
 }
 
+#[cfg(feature = "remote")]
 fn permit() -> Permit {
     static GATE: OnceLock<Gate> = OnceLock::new();
     let gate = GATE.get_or_init(|| Gate {
@@ -184,6 +221,7 @@ fn permit() -> Permit {
     Permit(gate)
 }
 
+#[cfg(feature = "remote")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verb {
     Get,
@@ -191,6 +229,7 @@ enum Verb {
 }
 
 /// One HTTP exchange, as far as this module cares.
+#[cfg(feature = "remote")]
 #[derive(Debug)]
 struct Reply {
     status: u16,
@@ -208,6 +247,7 @@ fn shown(url: &str) -> &str {
     url.split('?').next().unwrap_or(url)
 }
 
+#[cfg(feature = "remote")]
 struct Ask<'a> {
     verb: Verb,
     url: &'a str,
@@ -218,12 +258,14 @@ struct Ask<'a> {
     follow: bool,
 }
 
+#[cfg(feature = "remote")]
 enum Failure {
     /// Worth another attempt.
     Transient(String),
     Permanent(String),
 }
 
+#[cfg(feature = "remote")]
 fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
     let mut req = match ask.verb {
         Verb::Get => agent().get(ask.url),
@@ -295,6 +337,7 @@ fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
 
 /// One request with retries: up to [`ATTEMPTS`] attempts, backing off, on
 /// connection errors and on 5xx / 429 replies. Every attempt is counted.
+#[cfg(feature = "remote")]
 fn fetch(ask: &Ask<'_>, traffic: &Traffic, class: Class) -> io::Result<Reply> {
     let mut last = String::new();
     for attempt in 0..ATTEMPTS {
@@ -328,6 +371,7 @@ fn fetch(ask: &Ask<'_>, traffic: &Traffic, class: Class) -> io::Result<Reply> {
 }
 
 /// A reply that is not what was asked for, as an error naming the URL.
+#[cfg(feature = "remote")]
 fn status_error(url: &str, reply: &Reply) -> io::Error {
     let url = shown(url);
     let said = String::from_utf8_lossy(&reply.body);
@@ -359,6 +403,7 @@ fn status_error(url: &str, reply: &Reply) -> io::Error {
 
 /// Run `work` over `items` on up to `threads` threads; the results come
 /// back in input order, or the first error does.
+#[cfg(feature = "remote")]
 pub(crate) fn parallel<T: Send, R: Send>(
     items: Vec<T>,
     threads: usize,
@@ -417,6 +462,7 @@ pub(crate) fn parallel<T: Send, R: Send>(
 // ---------------------------------------------------------------------------
 
 /// Where a remote path points.
+#[cfg(feature = "remote")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Location {
     /// One object, by its `http(s)://` URL.
@@ -425,10 +471,12 @@ pub(crate) enum Location {
     S3 { bucket: String, key: String },
 }
 
+#[cfg(feature = "remote")]
 fn invalid(text: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, text)
 }
 
+#[cfg(feature = "remote")]
 pub(crate) fn parse_url(url: &str) -> io::Result<Location> {
     let Some((scheme, rest)) = url.split_once("://") else {
         return Err(invalid(format!("{url}: not a remote URL")));
@@ -470,7 +518,7 @@ pub(crate) fn parse_url(url: &str) -> io::Result<Location> {
 }
 
 /// Percent-encode for a URL path (`/` kept) or a query value (`/` encoded).
-fn encode(text: &str, keep_slash: bool) -> String {
+pub fn encode(text: &str, keep_slash: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
         let plain = b.is_ascii_alphanumeric()
@@ -487,7 +535,7 @@ fn encode(text: &str, keep_slash: bool) -> String {
 
 /// The endpoint of a bucket in a region: virtual-hosted, or path-style for
 /// a bucket name with dots (which no wildcard certificate covers).
-fn s3_base(bucket: &str, region: &str) -> String {
+pub fn s3_base(bucket: &str, region: &str) -> String {
     if bucket.contains('.') {
         format!("https://s3.{region}.amazonaws.com/{bucket}")
     } else {
@@ -508,6 +556,7 @@ pub fn s3_https_url(bucket: &str, region: &str, key: &str) -> String {
     format!("{}/{}", s3_base(bucket, region), encode(key, true))
 }
 
+#[cfg(feature = "remote")]
 fn valid_region(region: &str) -> bool {
     !region.is_empty()
         && region.len() <= 32
@@ -517,6 +566,7 @@ fn valid_region(region: &str) -> bool {
 }
 
 /// The region named by the environment, if any.
+#[cfg(feature = "remote")]
 fn env_region() -> Option<String> {
     ["AWS_REGION", "AWS_DEFAULT_REGION"]
         .into_iter()
@@ -529,6 +579,7 @@ fn env_region() -> Option<String> {
 /// whose reply — a 200, a 301 or a 403 alike — carries the region in
 /// `x-amz-bucket-region`. `None` when it does not say (or cannot be
 /// reached); a bucket that does not exist is an error.
+#[cfg(feature = "remote")]
 fn probe_region(bucket: &str, traffic: &Traffic) -> io::Result<Option<String>> {
     let probe = if bucket.contains('.') {
         format!("https://s3.amazonaws.com/{bucket}")
@@ -561,6 +612,7 @@ fn probe_region(bucket: &str, traffic: &Traffic) -> io::Result<Option<String>> {
 /// what S3 says in `x-amz-bucket-region` (it sends the header with any
 /// reply from the global endpoint, the 301 and the 403 included), else
 /// `AWS_REGION` / `AWS_DEFAULT_REGION`, else `us-east-1`.
+#[cfg(feature = "remote")]
 fn region_of(bucket: &str, traffic: &Traffic) -> io::Result<String> {
     if bucket == OVERTURE_BUCKET {
         return Ok(OVERTURE_REGION.to_string());
@@ -585,13 +637,13 @@ fn region_of(bucket: &str, traffic: &Traffic) -> io::Result<String> {
 }
 
 /// Whether a key (or URL path) names a single GeoParquet object.
-fn is_parquet_name(name: &str) -> bool {
+pub fn is_parquet_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.ends_with(".parquet") || name.ends_with(".geoparquet")
 }
 
 /// The file name of a key or URL path (query string dropped).
-fn base_name(path: &str) -> &str {
+pub fn base_name(path: &str) -> &str {
     let path = shown(path).trim_end_matches('/');
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -609,13 +661,13 @@ pub struct RemoteObject {
 
 /// One page of a `ListObjectsV2` reply.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListPage {
+pub struct ListPage {
     /// `(key, size)` of each `<Contents>`.
-    pub(crate) objects: Vec<(String, u64)>,
+    pub objects: Vec<(String, u64)>,
     /// Each `<CommonPrefixes><Prefix>`.
-    pub(crate) prefixes: Vec<String>,
+    pub prefixes: Vec<String>,
     /// The continuation token, when the listing is truncated.
-    pub(crate) next: Option<String>,
+    pub next: Option<String>,
 }
 
 /// The text of the first `<name>…</name>` in `xml`, entities resolved.
@@ -688,7 +740,7 @@ fn xml_unescape(text: &str) -> String {
 
 /// Parse one `ListBucketResult` document (by hand: four element names are
 /// all that is needed, which is no reason for an XML dependency).
-pub(crate) fn parse_list_page(xml: &str) -> io::Result<ListPage> {
+pub fn parse_list_page(xml: &str) -> io::Result<ListPage> {
     if !xml.contains("<ListBucketResult") {
         return Err(io::Error::other(format!(
             "not an S3 listing: {}",
@@ -721,6 +773,7 @@ pub(crate) fn parse_list_page(xml: &str) -> io::Result<ListPage> {
 
 /// Every page of a `ListObjectsV2` listing of `prefix` at the endpoint
 /// `base` (`https://<bucket>.s3.<region>.amazonaws.com`).
+#[cfg(feature = "remote")]
 pub(crate) fn list_at(
     base: &str,
     prefix: &str,
@@ -766,6 +819,7 @@ pub(crate) fn list_at(
 }
 
 /// The key prefix of a directory: `a/b` and `a/b/` are both `a/b/`.
+#[cfg(feature = "remote")]
 fn dir_prefix(key: &str) -> String {
     if key.is_empty() || key.ends_with('/') {
         key.to_string()
@@ -776,7 +830,7 @@ fn dir_prefix(key: &str) -> String {
 
 /// The GeoParquet objects of a listing, sorted by key. Names that start
 /// with `_` or `.` are skipped, as in a local directory.
-fn parquet_objects(page: ListPage) -> Vec<(String, u64)> {
+pub fn parquet_objects(page: ListPage) -> Vec<(String, u64)> {
     let mut objects: Vec<(String, u64)> = page
         .objects
         .into_iter()
@@ -790,6 +844,7 @@ fn parquet_objects(page: ListPage) -> Vec<(String, u64)> {
     objects
 }
 
+#[cfg(feature = "remote")]
 fn list_counted(url: &str, traffic: &Traffic) -> io::Result<Vec<RemoteObject>> {
     let Location::S3 { bucket, key } = parse_url(url)? else {
         return Err(invalid(format!(
@@ -819,6 +874,7 @@ fn list_counted(url: &str, traffic: &Traffic) -> io::Result<Vec<RemoteObject>> {
 /// The `.parquet` objects under an `s3://bucket/prefix/`, sorted by key
 /// (the bucket must allow anonymous listing). The URLs are `s3://` URLs
 /// that [`open`] and [`open_objects`] take.
+#[cfg(feature = "remote")]
 pub fn list(url: &str) -> io::Result<Vec<RemoteObject>> {
     list_counted(url, &Traffic::default())
 }
@@ -834,7 +890,30 @@ pub fn overture_release_prefix(release: &str, theme: &str, kind: &str) -> String
 }
 
 /// The release ids in the Overture bucket, oldest first (they sort by
+/// date: `2026-11-18.0`). The prefixes come from a `release/` listing
+/// with the `/` delimiter ([`parse_list_page`]).
+pub fn release_ids(prefixes: &[String]) -> Vec<String> {
+    prefixes
+        .iter()
+        .filter_map(|p| p.strip_prefix("release/"))
+        .map(|p| p.trim_end_matches('/').to_string())
+        .filter(|id| {
+            !id.is_empty() && !id.contains('/') && id.starts_with(|c: char| c.is_ascii_digit())
+        })
+        .collect()
+}
+
+/// The newest Overture release id (the lexicographically greatest).
+#[cfg(feature = "remote")]
+pub fn overture_latest_release() -> io::Result<String> {
+    overture_releases()?
+        .pop()
+        .ok_or_else(|| io::Error::other("no Overture release"))
+}
+
+/// The release ids in the Overture bucket, oldest first (they sort by
 /// date: `2026-11-18.0`).
+#[cfg(feature = "remote")]
 pub fn overture_releases() -> io::Result<Vec<String>> {
     let base = s3_base(OVERTURE_BUCKET, OVERTURE_REGION);
     let page = list_at(&base, "release/", Some("/"), &Traffic::default())?;
@@ -848,25 +927,6 @@ pub fn overture_releases() -> io::Result<Vec<String>> {
         ));
     }
     Ok(releases)
-}
-
-/// `release/2026-11-18.0/` → `2026-11-18.0`.
-fn release_ids(prefixes: &[String]) -> Vec<String> {
-    prefixes
-        .iter()
-        .filter_map(|p| p.strip_prefix("release/"))
-        .map(|p| p.trim_end_matches('/').to_string())
-        .filter(|id| {
-            !id.is_empty() && !id.contains('/') && id.starts_with(|c: char| c.is_ascii_digit())
-        })
-        .collect()
-}
-
-/// The newest Overture release id (the lexicographically greatest).
-pub fn overture_latest_release() -> io::Result<String> {
-    overture_releases()?
-        .pop()
-        .ok_or_else(|| io::Error::other("no Overture release"))
 }
 
 // ---------------------------------------------------------------------------
@@ -912,18 +972,21 @@ pub fn plan_requests(
         .collect()
 }
 
+#[cfg(feature = "remote")]
 #[derive(Debug)]
 struct Segment {
     start: u64,
     data: Bytes,
 }
 
+#[cfg(feature = "remote")]
 impl Segment {
     fn end(&self) -> u64 {
         self.start + self.data.len() as u64
     }
 }
 
+#[cfg(feature = "remote")]
 #[derive(Debug)]
 struct Cache {
     /// Fetched ahead ([`RangeReader::prefetch`], the footer): kept until
@@ -937,6 +1000,7 @@ struct Cache {
     window: u64,
 }
 
+#[cfg(feature = "remote")]
 #[derive(Debug)]
 struct Inner {
     url: String,
@@ -963,13 +1027,14 @@ struct Inner {
 ///   downloads the rest of the object.
 ///
 /// Clones share the cache and the counters.
+#[cfg(feature = "remote")]
 #[derive(Debug, Clone)]
 pub struct RangeReader {
     inner: Arc<Inner>,
 }
 
 /// `bytes 0-99/1234` → `(0, 99, 1234)`.
-fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+pub fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
     let rest = value.trim().strip_prefix("bytes")?.trim_start();
     let (span, total) = rest.split_once('/')?;
     let (first, last) = span.split_once('-')?;
@@ -980,6 +1045,7 @@ fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
     ))
 }
 
+#[cfg(feature = "remote")]
 fn no_ranges(url: &str, status: u16) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
@@ -992,6 +1058,7 @@ fn no_ranges(url: &str, status: u16) -> io::Error {
 }
 
 /// GET `start..end` of `url`: a 206 with exactly those bytes.
+#[cfg(feature = "remote")]
 fn get_range(url: &str, range: Range<u64>, traffic: &Traffic, class: Class) -> io::Result<Bytes> {
     let want = range.end - range.start;
     let reply = fetch(
@@ -1025,6 +1092,7 @@ fn get_range(url: &str, range: Range<u64>, traffic: &Traffic, class: Class) -> i
     Ok(Bytes::from(reply.body))
 }
 
+#[cfg(feature = "remote")]
 impl RangeReader {
     /// Open one object: an `https://` / `http://` URL, or an `s3://bucket/key`
     /// of a public bucket.
@@ -1267,12 +1335,14 @@ impl RangeReader {
     }
 }
 
+#[cfg(feature = "remote")]
 impl Length for RangeReader {
     fn len(&self) -> u64 {
         self.inner.len
     }
 }
 
+#[cfg(feature = "remote")]
 impl ChunkReader for RangeReader {
     type T = RangeRead;
 
@@ -1318,6 +1388,7 @@ impl ChunkReader for RangeReader {
 
 /// The sequential reader of a [`RangeReader`]: serves cached bytes, and
 /// otherwise fetches forward one window at a time.
+#[cfg(feature = "remote")]
 #[derive(Debug)]
 pub struct RangeRead {
     reader: RangeReader,
@@ -1325,6 +1396,7 @@ pub struct RangeRead {
     buf: Bytes,
 }
 
+#[cfg(feature = "remote")]
 impl Read for RangeRead {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() || self.pos >= self.reader.inner.len {
@@ -1349,6 +1421,7 @@ impl Read for RangeRead {
 
 /// The HTTP(S) URL of one remote object (`s3://` mapped to the bucket's
 /// public endpoint).
+#[cfg(feature = "remote")]
 fn object_url(url: &str, traffic: &Traffic) -> io::Result<String> {
     match parse_url(url)? {
         Location::Http(u) => Ok(u),
@@ -1364,6 +1437,7 @@ fn object_url(url: &str, traffic: &Traffic) -> io::Result<String> {
 
 /// Only GeoParquet is read remotely: say so for a URL that names another
 /// format.
+#[cfg(feature = "remote")]
 fn refuse_other_formats(url: &str) -> io::Result<()> {
     let path = std::path::Path::new(shown(url));
     match Format::from_path(path) {
@@ -1383,6 +1457,7 @@ fn refuse_other_formats(url: &str) -> io::Result<()> {
 /// Open a remote path as one source: an `https://` object, an `s3://`
 /// object, or an `s3://` prefix (every `.parquet` object under it, in key
 /// order). See the module docs for the rules.
+#[cfg(feature = "remote")]
 pub fn open(url: &str, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>> {
     let traffic = Arc::new(Traffic::default());
     let entries = match parse_url(url)? {
@@ -1431,6 +1506,7 @@ pub fn open(url: &str, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>>
 /// Open a chosen set of remote GeoParquet objects (from [`list`], or any
 /// `https://` / `s3://` object URLs) as one source, read in the order
 /// given. `label` names the source in messages.
+#[cfg(feature = "remote")]
 pub fn open_objects(
     label: &str,
     objects: &[RemoteObject],
@@ -1459,7 +1535,7 @@ pub fn open_objects(
     )))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "remote"))]
 // A `&[0..10]` here is one byte range, not a mistyped `(0..10).collect()`.
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
