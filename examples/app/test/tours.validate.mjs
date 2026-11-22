@@ -38,7 +38,7 @@ execFileSync(join(appRoot, "node_modules", ".bin", "esbuild"), [
   `--outdir=${outdir}`,
 ]);
 const { TOURS } = await import(pathToFileURL(join(outdir, "tours.js")).href);
-const { REPLAY_CHUNK, parseReplayScript } = await import(
+const { parseReplayScript, replayStatements } = await import(
   pathToFileURL(join(outdir, "replay.js")).href
 );
 
@@ -47,17 +47,8 @@ const script = readFileSync(
   join(appRoot, "public", "stores", "fixtures.cypher"),
   "utf8",
 );
-const statements = parseReplayScript(script);
 const db = new relate.RelateDb();
-for (let i = 0; i < statements.length; i += REPLAY_CHUNK) {
-  for (const wire of db.executeScript(
-    statements.slice(i, i + REPLAY_CHUNK).join("\n"),
-    null,
-  )) {
-    const env = JSON.parse(wire);
-    if (env.error) throw new Error(`fixtures replay failed: ${env.error}`);
-  }
-}
+replayStatements(db, parseReplayScript(script));
 const loaded = JSON.parse(db.execute("MATCH (n) RETURN count(n) AS n", null));
 console.log(`fixtures replayed: ${loaded.rows[0].n} nodes`);
 
