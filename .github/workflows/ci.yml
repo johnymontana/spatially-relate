@@ -145,6 +145,7 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" # the suite drives system Chrome
         run: |
           npm ci
+          npm run test:tours
           npm run test:smoke
       - uses: quarto-dev/quarto-actions/setup-quarto@v2
       - name: Site build

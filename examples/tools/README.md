@@ -17,6 +17,8 @@ their downloads in `examples/data/downloads/`.
 
 - `relate` >= 1.2.0 on `PATH` (the script checks).
 - `cargo` (release channel), `curl`, `unzip`.
+- `python3` with the `relate-db` wheel installed (`examples/tools/requirements.txt`),
+  for the replay dump every build ends with.
 - The five extension packages the builds use — `geo-import`, `geo-enrich`,
   `geo-route`, `overture-to-graph`, `gtfs-to-graph` — are built from this repo
   on first run (`cargo build --release`) and installed into a data-local
@@ -81,9 +83,18 @@ $ relate run overture-to-graph ../../fixtures/overture/places --theme places -d 
 $ relate run overture-to-graph ../../fixtures/overture/buildings.parquet --theme buildings -d ../data/fixtures
 $ relate run overture-to-graph ../../fixtures/overture/divisions --theme divisions -d ../data/fixtures
 $ relate run overture-to-graph ../../fixtures/overture/transportation --theme transportation -d ../data/fixtures
-$ relate run geo-import ../../fixtures/downtown-buildings.geojson -d ../data/fixtures
-$ relate run geo-import ../../fixtures/downtown-zoning.geojson -d ../data/fixtures
-$ relate run geo-import ../../fixtures/downtown-pois.csv -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-buildings.geojson --label Building -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-zoning.geojson --label Zone -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-pois.csv --label Poi --key name -d ../data/fixtures
+$ relate run geo-enrich --from Building --to Zone --predicate within -d ../data/fixtures
+```
+
+Every build ends by dumping the store to the app's replay script — the file
+the browser app fetches (`examples/app/public/stores/<store>.cypher`, via
+`dump_replay.py`), so a rebuild and the served scripts cannot diverge:
+
+```console
+$ python3 dump_replay.py ../data/fixtures ../../app/public/stores/fixtures.cypher
 ```
 
 Smoke-check a built store:

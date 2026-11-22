@@ -137,16 +137,21 @@ storeSelectEl.addEventListener("change", () => void selectStore(storeSelectEl.va
 
 // --- The map --------------------------------------------------------------
 
+/** Put a query result's geometry-bearing rows on the map (a no-op on an
+ * error envelope). */
+function paintFeatures(envelope: Envelope): void {
+  if (envelope.error) return;
+  const fc = envelopeToFeatures(envelope);
+  setFeatures(map, fc);
+  app.featureCount = fc.features.length;
+  if (fc.features.length > 0) fitToFeatures(map, fc);
+}
+
 /** Run a query and put its geometry-bearing rows on the map; returns the
  * envelope for the console table. */
 async function runToMap(cypher: string): Promise<Envelope> {
   const { envelope } = await client.query(cypher);
-  if (!envelope.error) {
-    const fc = envelopeToFeatures(envelope);
-    setFeatures(map, fc);
-    app.featureCount = fc.features.length;
-    if (fc.features.length > 0) fitToFeatures(map, fc);
-  }
+  paintFeatures(envelope);
   return envelope;
 }
 
@@ -267,12 +272,7 @@ function renderEnvelope(env: Envelope, elapsedMs?: number): void {
 consoleRunEl.addEventListener("click", async () => {
   try {
     const { envelope, elapsedMs } = await client.query(consoleInput.value);
-    if (!envelope.error) {
-      const fc = envelopeToFeatures(envelope);
-      setFeatures(map, fc);
-      app.featureCount = fc.features.length;
-      if (fc.features.length > 0) fitToFeatures(map, fc);
-    }
+    paintFeatures(envelope);
     renderEnvelope(envelope, elapsedMs);
   } catch (e) {
     const div = document.createElement("div");

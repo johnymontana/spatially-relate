@@ -116,13 +116,19 @@ def test_dump_refuses_node_without_key(tmp_path):
 
 
 def test_committed_fixture_script_replays():
-    """The committed app fixture script round-trips into an empty store."""
+    """The committed app fixture script round-trips into an empty store.
+
+    The script is dumped from the store `build_data.sh fixtures` builds (the
+    synthetic Overture fixtures plus the downtown GeoJSON/CSV imports, with
+    their run records), so the counts below cover the whole canonical store.
+    """
     conn = replay(FIXTURE_SCRIPT)
     try:
-        assert conn.execute("MATCH (n:Building) RETURN count(n) AS c").single()["c"] == 4
+        assert conn.execute("MATCH (n:Building) RETURN count(n) AS c").single()["c"] == 10
         assert conn.execute("MATCH (n:Zone) RETURN count(n) AS c").single()["c"] == 2
         assert conn.execute("MATCH (n:Poi) RETURN count(n) AS c").single()["c"] == 4
-        assert conn.execute("MATCH ()-[r:WITHIN]->() RETURN count(r) AS c").single()["c"] == 4
+        assert conn.execute("MATCH (n:Place) RETURN count(n) AS c").single()["c"] == 10
+        assert conn.execute("MATCH ()-[r:WITHIN]->() RETURN count(r) AS c").single()["c"] == 6
 
         # Spot-check one relationship and one point property against the
         # committed fixtures/ data.
@@ -136,7 +142,7 @@ def test_committed_fixture_script_replays():
         b1 = conn.execute("MATCH (n:Building {key: 'b1'}) RETURN n AS n").single()["n"]
         assert b1["loc"].longitude == pytest.approx(-122.6775)
         assert b1["loc"].latitude == pytest.approx(45.5185)
-        assert b1["geom"].startswith("POLYGON ((")
+        assert b1["geom"].startswith("POLYGON((")
         assert b1["bbox"] == [-122.678, 45.518, -122.677, 45.519]
     finally:
         conn.close()

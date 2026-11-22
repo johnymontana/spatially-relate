@@ -26,29 +26,29 @@ relate.initSync(
   ),
 );
 
-// src/tours.ts is TypeScript with extensionless imports; bundle it with the
-// esbuild vite already depends on, then import the bundle.
-const bundle = join(mkdtempSync(join(tmpdir(), "tours-")), "tours.mjs");
+// src/tours.ts and src/replay.ts are TypeScript with extensionless imports;
+// bundle them with the esbuild vite already depends on, then import the
+// bundles.
+const outdir = mkdtempSync(join(tmpdir(), "tours-"));
 execFileSync(join(appRoot, "node_modules", ".bin", "esbuild"), [
   join(appRoot, "src", "tours.ts"),
+  join(appRoot, "src", "replay.ts"),
   "--bundle",
   "--format=esm",
-  `--outfile=${bundle}`,
+  `--outdir=${outdir}`,
 ]);
-const { TOURS } = await import(pathToFileURL(bundle).href);
+const { TOURS } = await import(pathToFileURL(join(outdir, "tours.js")).href);
+const { REPLAY_CHUNK, parseReplayScript } = await import(
+  pathToFileURL(join(outdir, "replay.js")).href
+);
 
-// The fixtures store, replayed the way the worker does it (one statement per
-// line, `//` header comments stripped, `;`-terminated).
+// The fixtures store, replayed the way the worker does it (src/replay.ts).
 const script = readFileSync(
   join(appRoot, "public", "stores", "fixtures.cypher"),
   "utf8",
 );
-const statements = script
-  .split("\n")
-  .map((line) => line.trim())
-  .filter((line) => line !== "" && !line.startsWith("//"));
+const statements = parseReplayScript(script);
 const db = new relate.RelateDb();
-const REPLAY_CHUNK = 25; // the worker's chunk size (src/worker.ts)
 for (let i = 0; i < statements.length; i += REPLAY_CHUNK) {
   for (const wire of db.executeScript(
     statements.slice(i, i + REPLAY_CHUNK).join("\n"),
