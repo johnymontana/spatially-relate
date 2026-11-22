@@ -147,6 +147,6 @@ jobs:
           npm ci
           npm run test:tours
           npm run test:smoke
-      - uses: quarto-dev/quarto-actions/setup-quarto@v2
+      - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
         run: quarto render examples/site
