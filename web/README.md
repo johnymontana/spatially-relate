@@ -1,0 +1,63 @@
+# web/ — spatial web import
+
+A Vite + TypeScript + MapLibre GL app that runs the spatially-relate
+pipelines in the browser. Dragging a local file onto the map imports it
+through the `relate-geo-web` wasm bridge (`crates/relate-geo-web`) into a
+Relate store that lives in a dedicated worker with `opfs://` persistence
+(`@relate/relate-wasm`, `RelateDb.open("opfs://spatial-web-import")`), so
+a reload keeps everything imported.
+
+## Run it
+
+```sh
+npm ci
+npm run dev      # http://localhost:5199
+```
+
+or build and serve the production bundle:
+
+```sh
+npm ci && npm run build
+npm run preview  # http://localhost:5199
+```
+
+`predev`/`prebuild` (`scripts/ensure-bridge.mjs`) copy the bridge's
+wasm-bindgen package into `src/gen/`, building it with
+`wasm-pack build --target web` in `../crates/relate-geo-web` when it is
+missing — so the first run needs Rust and wasm-pack (see the repository
+AGENTS.md).
+
+## What it does
+
+- **Import** — drop a file anywhere on the map (or click the dropzone):
+  `.geojson`, `.csv` (WKT), `.shp` with its `.shx`/`.dbf`/`.prj`
+  sidecars from the same drop, `.fgb`, `.parquet`, `.gpx`, `.pbf` (OSM)
+  and `.zip` (GTFS) — the eight byte-readable input kinds. The run
+  summary (the stored `GeoImportRun` record) shows in the panel.
+- **Map** — imported features render as one GeoJSON layer, re-read from
+  the store through the bridge's `exportStore` (fill / line / circle by
+  geometry kind), including after a reload.
+- **Console** — run any Cypher against the store; results render as a
+  table with the engine's write stats underneath.
+- **Export** — buttons download the store as GeoJSON (one merged
+  FeatureCollection) or CSV (one file per label), produced by the
+  bridge's `exportStore`.
+
+The base map is a blank background style — no tile server is needed, so
+the app works fully offline.
+
+## Smoke check
+
+```sh
+npm run test:smoke
+```
+
+drives the app in a real browser (Playwright, using the installed Google
+Chrome; if Chrome is absent, `npx playwright install chromium` and drop
+`channel: "chrome"` from `playwright.config.ts`). It imports
+`../fixtures/downtown-buildings.geojson`, asserts the run summary reports
+`complete` and the map layer holds the four features, runs
+`MATCH (n:Feature) RETURN count(n)` in the console, then reloads the page
+and asserts the nodes and the layer are still there — the OPFS
+persistence check. The page exposes a small `window.__app` handle
+(`featureCount`, `lastSummary`) for the assertions.
