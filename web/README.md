@@ -42,6 +42,12 @@ AGENTS.md).
 - **Map** — imported features render as one GeoJSON layer, re-read from
   the store through the bridge's `exportStore` (fill / line / circle by
   geometry kind), including after a reload.
+- **Basemap** — a PMTiles vector basemap under the features, over the
+  `pmtiles://` protocol (built with `@protomaps/basemaps`, light
+  flavor). The Layers panel points it at another archive: a `pmtiles://`
+  (or plain `https://`) URL, or a local `.pmtiles` file. An unreachable
+  archive falls back to the blank background — the status line reports
+  it and the app keeps working.
 - **Console** — run any Cypher against the store; results render as a
   table with the engine's write stats underneath.
 - **Export** — buttons download the store as GeoJSON (one merged
@@ -67,8 +73,10 @@ area's bbox as geo-import's `--bbox`. A remote read without a bbox is
 refused — the CLI's own rule, surfaced as the status line ("a remote
 read needs --bbox").
 
-The base map is a blank background style — no tile server is needed, so
-the app works fully offline.
+The base map starts from the pinned Protomaps archive
+(`DEFAULT_BASEMAP_URL` in `src/map.ts`) and falls back to a blank
+background when the archive is unreachable — no tile server is needed
+for the rest of the app, which works fully offline.
 
 ## Browser checks (headless e2e)
 
@@ -97,5 +105,13 @@ Chrome; if Chrome is absent, `npx playwright install chromium` and drop
 - **export** — clicks Download GeoJSON and parses the downloaded
   FeatureCollection.
 
+- **export** — clicks Download GeoJSON and parses the downloaded
+  FeatureCollection.
+- **shell** — the status bar's viewport readout follows a pan; the layer
+  list toggles an imported label on and off.
+- **basemap** — the style carries the pinned `pmtiles://` source on
+  load (no tile fetch required), and an unreachable basemap URL falls
+  back to the blank background with the failure in the status line.
+
 The page exposes a small `window.__app` handle (`featureCount`,
-`lastSummary`, `query`, `setArea`) for the assertions.
+`lastSummary`, `query`, `setArea`, the `map`) for the assertions.

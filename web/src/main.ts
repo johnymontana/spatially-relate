@@ -9,6 +9,8 @@ import {
   fitToFeatures,
   setVisibleLabels,
   showArea,
+  setBasemapUrl,
+  setBasemapFile,
   Sketch,
   type Area,
 } from "./map";
@@ -56,6 +58,10 @@ const searchInputEl = document.getElementById(
 const searchGoEl = document.getElementById("search-go")!;
 const urlInputEl = document.getElementById("url-input") as HTMLInputElement;
 const urlImportEl = document.getElementById("url-import")!;
+const basemapUrlEl = document.getElementById("basemap-url") as HTMLInputElement;
+const basemapUrlApplyEl = document.getElementById("basemap-url-apply")!;
+const basemapFileEl = document.getElementById("basemap-file") as HTMLInputElement;
+const basemapFileButtonEl = document.getElementById("basemap-file-button")!;
 
 const bridge = new Bridge();
 const map = createMap(document.getElementById("map")!);
@@ -178,6 +184,31 @@ async function searchPlace(): Promise<void> {
 searchGoEl.addEventListener("click", () => void searchPlace());
 searchInputEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") void searchPlace();
+});
+
+// --- The basemap control --------------------------------------------------
+
+basemapUrlApplyEl.addEventListener("click", () => {
+  const raw = basemapUrlEl.value.trim();
+  if (!raw) {
+    setStatus("enter a pmtiles:// URL for the basemap", "error");
+    return;
+  }
+  setStatus(`setting basemap ${raw}…`);
+  setBasemapUrl(map, raw)
+    .then(() => setStatus(`basemap set: ${raw}`, "ready"))
+    .catch((e) => importError("basemap", e));
+});
+
+basemapFileButtonEl.addEventListener("click", () => basemapFileEl.click());
+basemapFileEl.addEventListener("change", () => {
+  const file = (basemapFileEl.files ?? [])[0];
+  basemapFileEl.value = "";
+  if (!file) return;
+  setStatus(`setting basemap ${file.name}…`);
+  setBasemapFile(map, file)
+    .then(() => setStatus(`basemap set: ${file.name}`, "ready"))
+    .catch((e) => importError("basemap", e));
 });
 
 // --- The remote imports ---------------------------------------------------

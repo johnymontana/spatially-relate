@@ -37,6 +37,19 @@
         <section>
           <h2>Layers</h2>
           <div id="layer-list"></div>
+          <div class="row">
+            <input
+              id="basemap-url"
+              type="text"
+              placeholder="pmtiles://… or https://… .pmtiles"
+              spellcheck="false"
+            />
+            <button id="basemap-url-apply">Set basemap</button>
+          </div>
+          <div class="row">
+            <button id="basemap-file-button">Use a local .pmtiles file</button>
+            <input id="basemap-file" type="file" accept=".pmtiles" hidden />
+          </div>
         </section>
 
         <section>
