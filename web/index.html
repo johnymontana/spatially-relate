@@ -23,6 +23,53 @@
       </section>
 
       <section>
+        <h2>Remote import</h2>
+        <div class="row">
+          <select id="overture-theme">
+            <option value="places">places</option>
+            <option value="buildings">buildings</option>
+          </select>
+          <select id="overture-release">
+            <option value="latest">latest release</option>
+            <option value="2026-11-18.0">2026-11-18.0</option>
+          </select>
+          <button id="overture-import">Import Overture</button>
+        </div>
+        <div class="row">
+          <button id="draw-bbox">Draw bbox</button>
+          <button id="draw-polygon">Draw polygon</button>
+          <button id="clear-area">Clear area</button>
+        </div>
+        <p id="area-label">no import area — draw one on the map or search a place below</p>
+      </section>
+
+      <section>
+        <h2>Find a place</h2>
+        <div class="row">
+          <input
+            id="search-input"
+            type="text"
+            placeholder="place name (Nominatim)"
+            spellcheck="false"
+          />
+          <button id="search-go">Search</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Import from URL</h2>
+        <div class="row">
+          <input
+            id="url-input"
+            type="text"
+            placeholder="https://… .parquet or .geojson"
+            spellcheck="false"
+          />
+          <button id="url-import">Import URL</button>
+        </div>
+      </section>
+
+      <section>
         <h2>Run summary</h2>
         <pre id="summary">no import yet</pre>
       </section>

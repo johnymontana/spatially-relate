@@ -65,6 +65,24 @@ export class Bridge {
     return this.call("import", { format, bytes, sidecars, name });
   }
 
+  /** Remote Overture import: a feature theme over the drawn area (a bbox
+   * or polygon string, one of the two required) or `latest`/a release id. */
+  importOverture(
+    theme: string,
+    release: string,
+    bbox: string | undefined,
+    polygon: string | undefined,
+    optsJson: string | undefined,
+  ): Promise<RunSummary> {
+    return this.call("overture", { theme, release, bbox, polygon, optsJson });
+  }
+
+  /** Remote import of a http(s):// GeoParquet or GeoJSON URL (geo-import's
+   * pipeline; optsJson its flags, e.g. a bbox or allow-full-remote). */
+  importUrl(url: string, optsJson: string | undefined): Promise<RunSummary> {
+    return this.call("url", { url, optsJson });
+  }
+
   /** The exported document text (geojson FeatureCollection, geojsonl or CSV). */
   exportStore(optsJson: string): Promise<string> {
     return this.call<string>("export", { optsJson });

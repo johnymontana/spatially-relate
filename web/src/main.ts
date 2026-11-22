@@ -2,8 +2,15 @@
  * summary panel, the Cypher console and the export buttons. All store
  * work happens in the dedicated worker (see worker.ts / bridge.ts). */
 
-import { Bridge, type Envelope } from "./bridge";
-import { createMap, setFeatures, fitToFeatures } from "./map";
+import { Bridge, type Envelope, type RunSummary } from "./bridge";
+import {
+  createMap,
+  setFeatures,
+  fitToFeatures,
+  showArea,
+  Sketch,
+  type Area,
+} from "./map";
 
 /** The eight local input kinds, by file extension (the bridge's
  * `format` names). `.shx`/`.dbf`/`.prj` travel as shapefile sidecars. */
@@ -29,6 +36,23 @@ const consoleInput = document.getElementById(
 ) as HTMLTextAreaElement;
 const consoleRunEl = document.getElementById("console-run")!;
 const consoleResultsEl = document.getElementById("console-results")!;
+const overtureThemeEl = document.getElementById(
+  "overture-theme",
+) as HTMLSelectElement;
+const overtureReleaseEl = document.getElementById(
+  "overture-release",
+) as HTMLSelectElement;
+const overtureImportEl = document.getElementById("overture-import")!;
+const drawBboxEl = document.getElementById("draw-bbox")!;
+const drawPolygonEl = document.getElementById("draw-polygon")!;
+const clearAreaEl = document.getElementById("clear-area")!;
+const areaLabelEl = document.getElementById("area-label")!;
+const searchInputEl = document.getElementById(
+  "search-input",
+) as HTMLInputElement;
+const searchGoEl = document.getElementById("search-go")!;
+const urlInputEl = document.getElementById("url-input") as HTMLInputElement;
+const urlImportEl = document.getElementById("url-import")!;
 
 const bridge = new Bridge();
 const map = createMap(document.getElementById("map")!);
@@ -41,6 +65,149 @@ function setStatus(text: string, kind: "" | "ready" | "error" = ""): void {
   statusEl.textContent = text;
   statusEl.className = kind;
 }
+
+function showSummary(summary: RunSummary): void {
+  app.lastSummary = summary;
+  summaryEl.textContent = JSON.stringify(summary, null, 2);
+}
+
+function importError(what: string, e: unknown): void {
+  setStatus(`${what} failed: ${e instanceof Error ? e.message : e}`, "error");
+}
+
+// --- The import area: drawn on the map or from a place search -------------
+
+const sketch = new Sketch(map);
+let area: Area | null = null;
+
+function setArea(next: Area | null): void {
+  area = next;
+  showArea(map, next);
+  areaLabelEl.textContent = next
+    ? `import area: ${next.label}`
+    : "no import area — draw one on the map or search a place below";
+}
+
+drawBboxEl.addEventListener("click", () => {
+  sketch.start("bbox", (a) => {
+    setArea(a);
+    if (a) setStatus(`import area set: ${a.label}`, "ready");
+    else setStatus("draw cancelled");
+  });
+  setStatus("drag on the map to draw a bbox (Esc cancels)");
+});
+
+drawPolygonEl.addEventListener("click", () => {
+  sketch.start("polygon", (a) => {
+    setArea(a);
+    if (a) setStatus(`import area set: ${a.label}`, "ready");
+    else setStatus("draw cancelled");
+  });
+  setStatus("click vertices on the map; click the first to close (Esc cancels)");
+});
+
+clearAreaEl.addEventListener("click", () => {
+  sketch.cancel();
+  setArea(null);
+  setStatus("import area cleared");
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") sketch.cancel();
+});
+
+/** The Nominatim hit as it comes back. */
+interface Place {
+  display_name: string;
+  boundingbox: [string, string, string, string]; // south, north, west, east
+}
+
+async function searchPlace(): Promise<void> {
+  const q = searchInputEl.value.trim();
+  if (!q) return;
+  sketch.cancel();
+  setStatus(`searching “${q}”…`);
+  try {
+    const reply = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`,
+    );
+    const hits = (await reply.json()) as Place[];
+    if (!Array.isArray(hits) || hits.length === 0) {
+      setStatus(`no place found for “${q}”`, "error");
+      return;
+    }
+    const [south, north, west, east] = hits[0].boundingbox.map(Number);
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north],
+      ],
+      { padding: 60, duration: 0 },
+    );
+    setArea({
+      bbox: `${west},${south},${east},${north}`,
+      label: hits[0].display_name,
+    });
+    setStatus(`import area set: ${hits[0].display_name}`, "ready");
+  } catch (e) {
+    importError("search", e);
+  }
+}
+
+searchGoEl.addEventListener("click", () => void searchPlace());
+searchInputEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void searchPlace();
+});
+
+// --- The remote imports ---------------------------------------------------
+
+overtureImportEl.addEventListener("click", async () => {
+  if (!area || (!area.bbox && !area.polygon)) {
+    setStatus("no import area — draw a bbox or polygon, or search a place", "error");
+    return;
+  }
+  const theme = overtureThemeEl.value;
+  const release = overtureReleaseEl.value;
+  setStatus(`importing Overture ${theme} (${release})…`);
+  try {
+    const summary = await bridge.importOverture(
+      theme,
+      release,
+      area.bbox,
+      area.polygon,
+      undefined,
+    );
+    showSummary(summary);
+    setStatus(`imported Overture ${theme}: ${summary.status}`, "ready");
+    await refreshMap();
+  } catch (e) {
+    importError("Overture import", e);
+  }
+});
+
+urlImportEl.addEventListener("click", async () => {
+  const url = urlInputEl.value.trim();
+  if (!url) {
+    setStatus("enter a URL to import", "error");
+    return;
+  }
+  // geo-import's rule: a remote read needs a bbox unless
+  // allow-full-remote; pass the drawn area's bbox when there is one and
+  // let a refusal surface as the error it is.
+  const opts: Record<string, unknown> = {};
+  if (area?.bbox) opts.bbox = area.bbox;
+  const optsJson = Object.keys(opts).length > 0 ? JSON.stringify(opts) : undefined;
+  sketch.cancel();
+  setStatus(`importing ${url}…`);
+  try {
+    const summary = await bridge.importUrl(url, optsJson);
+    showSummary(summary);
+    setStatus(`imported ${url}: ${summary.status}`, "ready");
+    await refreshMap();
+  } catch (e) {
+    importError("URL import", e);
+  }
+});
 
 /** Labels of nodes carrying a geometry (`geom` WKT or a `loc` point). */
 async function geometryLabels(): Promise<string[]> {
@@ -107,12 +274,11 @@ async function handleFiles(files: File[]): Promise<void> {
   try {
     const bytes = new Uint8Array(await primary.arrayBuffer());
     const summary = await bridge.importFile(format, bytes, sidecars, primary.name);
-    app.lastSummary = summary;
-    summaryEl.textContent = JSON.stringify(summary, null, 2);
+    showSummary(summary);
     setStatus(`imported ${primary.name}: ${summary.status}`, "ready");
     await refreshMap();
   } catch (e) {
-    setStatus(`import failed: ${e instanceof Error ? e.message : e}`, "error");
+    importError("import", e);
   }
 }
 
