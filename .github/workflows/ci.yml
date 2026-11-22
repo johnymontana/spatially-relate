@@ -119,3 +119,34 @@ jobs:
       - run: cargo test -p e2e -- --ignored
         env:
           SPATIALLY_RELATE_NETWORK_TESTS: "1"
+
+  # The examples (docs/design/spatial-showcase/design.md, D14): the cheap,
+  # hermetic layers only — replay-script tests, the app smoke suite, and the
+  # site build (notebooks render unexecuted; the site workflow executes them).
+  examples:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Hermetic replay tests
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r examples/tools/requirements.txt
+          (cd examples/tools && ../../.venv/bin/python -m pytest test_dump_replay.py -q)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: App smoke suite
+        working-directory: examples/app
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" # the suite drives system Chrome
+        run: |
+          npm ci
+          npm run test:tours
+          npm run test:smoke
+      - uses: quarto-dev/quarto-actions/setup@v2
+      - name: Site build
+        run: quarto render examples/site

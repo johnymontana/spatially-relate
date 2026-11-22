@@ -1,0 +1,97 @@
+---
+title: "03 — lonboard / deck.gl interactive maps"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+[lonboard](https://developmentseed.org/lonboard/) renders GeoDataFrames as GPU-accelerated
+[deck.gl](https://deck.gl) layers — a good fit for convention stores, whose WKT geometries
+become GeoDataFrames in one step (see [02](02-geopandas-shapely-round-trip.qmd)).
+
+```{python}
+import relate
+import geopandas as gpd
+
+conn = relate.connect("../data/fixtures", read_only=True)
+
+def read_features(cypher):
+    rows = conn.execute(cypher).fetchall()
+    geometry = gpd.GeoSeries.from_wkt([r.pop("geom") for r in rows])
+    return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
+
+buildings = read_features(
+    "MATCH (b:Building) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
+)
+places = read_features(
+    "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, p.geom AS geom"
+)
+```
+
+## One map, three deck.gl layers
+
+Buildings as extruded `PolygonLayer` columns, places as a `ScatterplotLayer`, and the
+street network's `SEGMENT` arcs as a `PathLayer` — every layer straight from a Cypher
+query:
+
+```{python}
+from lonboard import Map, PathLayer, PolygonLayer, ScatterplotLayer
+
+segments = read_features(
+    "MATCH ()-[s:SEGMENT]->() RETURN DISTINCT s.key AS key, s.name AS name, s.class AS class, s.geom AS geom"
+)
+
+building_layer = PolygonLayer.from_geopandas(
+    buildings,
+    get_fill_color=[90, 140, 220, 180],
+    get_elevation=(buildings["floors"] * 3).to_numpy(),  # one deck.gl storey ≈ 3 m
+    extruded=True,
+    auto_highlight=True,
+)
+place_layer = ScatterplotLayer.from_geopandas(
+    places,
+    get_fill_color=[220, 80, 60],
+    get_radius=12,
+    radius_min_pixels=4,
+)
+street_layer = PathLayer.from_geopandas(segments, get_color=[80, 80, 80], width_min_pixels=1)
+```
+
+```{python}
+m = Map(
+    [street_layer, building_layer, place_layer],
+    view_state={"longitude": -122.6785, "latitude": 45.5195, "zoom": 15.5, "pitch": 45},
+)
+m
+```
+
+Hover a footprint for its tooltip; drag to pan, right-drag to rotate.
+
+## Colour by attribute
+
+deck.gl accessors take per-row values, so a category palette is a column lookup:
+
+```{python}
+import numpy as np
+
+palette = {"cafe": [160, 60, 160], "bookstore": [40, 160, 80], "bank": [200, 160, 40]}
+by_category = ScatterplotLayer.from_geopandas(
+    places,
+    get_fill_color=np.array([palette.get(c, [120, 120, 120]) for c in places["category"]], dtype=np.uint8),
+    get_radius=15,
+    radius_min_pixels=5,
+)
+Map(
+    [building_layer, by_category],
+    view_state={"longitude": -122.6785, "latitude": 45.5195, "zoom": 15.5},
+)
+```
+
+```{python}
+conn.close()
+```
+
+Next: [04 — folium/ipyleaflet + contextily basemaps](04-folium-contextily-basemaps.qmd).

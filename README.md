@@ -102,6 +102,7 @@ crates/relate-geo-child   the session layer over relate-wire: counted writes, th
                           capacity guard, paged reads, the run record, all Cypher
 extensions/<package>      one executable + package/extension.json each
 skills/spatially-relate   the agent skill
+examples/                 the showcase: dataset build scripts, the explorer app, the notebooks and the Quarto site
 fixtures/                 small original or synthetic test data
 tests/e2e/                drives a real relate binary
 docs/                     the convention, recipes, benchmarks

@@ -1,0 +1,118 @@
+# Example dataset build tooling
+
+Builds the three example stores into `examples/data/`:
+
+| Store | Command | Source | Network? |
+| --- | --- | --- | --- |
+| `pdx` | `./build_data.sh pdx` | Overture places, buildings, transportation, divisions; one TriMet GTFS service day; Metro RLIS taxlots — all co-located in one store | yes |
+| `h3-fusion` | `./build_data.sh h3-fusion` | Overture places and buildings on one H3 res-9 lattice (`geo-enrich --predicate h3`) | yes |
+| `fixtures` | `./build_data.sh fixtures` | the committed `fixtures/` data (synthetic Overture-shaped GeoParquet, downtown GeoJSON/CSV) | no |
+
+`./build_data.sh` with no argument builds all three. Every build starts from an
+empty store directory: everything under `examples/data/` is a generated
+artifact (gitignored), so a rebuild is always clean. The networked builds cache
+their downloads in `examples/data/downloads/`.
+
+## Requirements
+
+- `relate` >= 1.2.0 on `PATH` (the script checks).
+- `cargo` (release channel), `curl`, `unzip`.
+- `python3` with the `relate-db` wheel installed (`examples/tools/requirements.txt`),
+  for the replay dump every build ends with.
+- The five extension packages the builds use — `geo-import`, `geo-enrich`,
+  `geo-route`, `overture-to-graph`, `gtfs-to-graph` — are built from this repo
+  on first run (`cargo build --release`) and installed into a data-local
+  relate config at `examples/data/xdg/`; nothing outside `examples/data/` is
+  written. The script always uses that config, so a pre-existing global
+  install is neither used nor touched.
+
+## Sources (pinned)
+
+| Source | Value | Licence |
+| --- | --- | --- |
+| Overture release | `2026-11-18.0` (schema v2.0.0) | Overture places CDLA-Permissive 2.0; buildings and transportation derive from OpenStreetMap, ODbL |
+| TriMet GTFS | `https://developer.trimet.org/schedule/gtfs.zip`, service day `20261118` | TriMet open data |
+| Parcels | Metro RLIS "Taxlots (Public) - Download" item `9d3c396ffad44649bc7451465aa300f0` (`taxlots_public.zip`, ~220 MB, EPSG:2913) | [RLIS Open Database End User License Agreement](https://rlisdiscovery.oregonmetro.gov/pages/open-database-license) |
+| Bbox | `-122.7000000,45.5000000,-122.6400000,45.5400000` (downtown Portland, `minLon,minLat,maxLon,maxLat`) | — |
+
+Each has an environment override: `OVERTURE_RELEASE`, `TRIMET_GTFS_URL`,
+`GTFS_DATE`, `MAX_TRIPS`, `PARCELS_URL`, `PDX_BBOX`. The GTFS date must fall inside the
+feed's service window; bump `GTFS_DATE` when the feed has moved past
+`20261118`. `MAX_TRIPS` windows the time-expanded timetable (default 1000
+trips): the full service day is ~300k `StopTime` nodes, which no browser
+replay survives.
+
+The parcels shapefile is projected (NAD83 Oregon Statewide Lambert, feet,
+EPSG:2913); the build passes `--srid 2913` explicitly and `geo-import`
+reprojects to WGS 84, clipping to the bbox, per the convention (WGS 84 only).
+
+## What each build runs
+
+`pdx` — downtown Portland in one graph, so cross-domain queries join without
+leaving the store:
+
+```console
+$ relate run overture-to-graph --theme places         --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
+$ relate run overture-to-graph --theme buildings      --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
+$ relate run overture-to-graph --theme transportation --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
+$ relate run overture-to-graph --theme divisions      --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
+$ relate run gtfs-to-graph ../data/downloads/trimet.zip --date 20261118 --walk-to Junction --time-expanded --max-trips "$MAX_TRIPS" -d ../data/pdx
+$ relate run geo-import ../data/downloads/taxlots/taxlots.shp --label Parcel --key TLID --srid 2913 --bbox $PDX_BBOX -d ../data/pdx
+$ relate run geo-route --mode isochrone --origin -122.6794,45.5189 --weight time --bands 600 --bands 900 --reachable -d ../data/pdx
+$ relate run geo-enrich --from Place    --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 900" -d ../data/pdx
+$ relate run geo-enrich --from Building --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 600" -d ../data/pdx
+$ relate run geo-enrich --from Parcel   --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 900" -d ../data/pdx
+$ relate run geo-enrich --from Parcel   --to Division  --predicate within --to-where "n.subtype = 'county'" -d ../data/pdx
+```
+
+The walk-shed is Pioneer Courthouse Square at ten- and fifteen-minute bands
+(`docs/recipes/walkshed.md`); the parcels join the division hierarchy at the
+county level (`docs/recipes/containment.md`).
+
+`h3-fusion` — places and buildings compared cell by cell on one lattice:
+
+```console
+$ relate run overture-to-graph --theme places    --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/h3-fusion
+$ relate run overture-to-graph --theme buildings --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/h3-fusion
+$ relate run geo-enrich --from Place    --predicate h3 --res 9 -d ../data/h3-fusion
+$ relate run geo-enrich --from Building --predicate h3 --res 9 -d ../data/h3-fusion
+```
+
+`fixtures` — the same shapes at toy scale, offline:
+
+```console
+$ relate run overture-to-graph ../../fixtures/overture/places --theme places -d ../data/fixtures
+$ relate run overture-to-graph ../../fixtures/overture/buildings.parquet --theme buildings -d ../data/fixtures
+$ relate run overture-to-graph ../../fixtures/overture/divisions --theme divisions -d ../data/fixtures
+$ relate run overture-to-graph ../../fixtures/overture/transportation --theme transportation -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-buildings.geojson --label Building -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-zoning.geojson --label Zone -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-pois.csv --label Poi --key name -d ../data/fixtures
+$ relate run geo-enrich --from Building --to Zone --predicate within -d ../data/fixtures
+```
+
+Every build ends by dumping the store to the app's replay script — the file
+the browser app fetches (`examples/app/public/stores/<store>.cypher`, via
+`dump_replay.py`), so a rebuild and the served scripts cannot diverge:
+
+```console
+$ python3 dump_replay.py ../data/fixtures ../../app/public/stores/fixtures.cypher
+```
+
+Smoke-check a built store:
+
+```console
+$ relate query -d ../data/fixtures "MATCH (n) RETURN count(n) AS c"
+```
+
+## Notes
+
+- Every count a run prints is the host's own; a re-run over an existing store
+  merges on stable keys and creates nothing new. The script still starts each
+  store fresh so a build is reproducible.
+- One TriMet service day with `--time-expanded` windowed to `MAX_TRIPS`
+  (default 1000) trips is ~59k `StopTime` nodes; the unwindowed service day is
+  ~300k — and the whole-feed timetable (no `--date`) takes minutes and ~6 GB —
+  do not.
+- `GTFS_DATE` must be a service day the feed covers; a feed older or newer
+  than the pinned date fails (or imports an empty day).

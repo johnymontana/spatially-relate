@@ -1,0 +1,131 @@
+---
+title: "05 — H3 + networkx/osmnx analytics"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+Two analytics integrations over the fixtures store: the
+[h3](https://h3geo.org) hexagonal lattice computed in Python over the store's points,
+and the street network lifted into [networkx](https://networkx.org)/[OSMnx](https://osmnx.readthedocs.io)
+for graph algorithms.
+
+```{python}
+import relate
+import geopandas as gpd
+
+conn = relate.connect("../data/fixtures", read_only=True)
+```
+
+## H3 over store points
+
+`loc` is a WGS 84 point, which is all `h3.latlng_to_cell` needs. Cell assignment that
+`geo-enrich --predicate h3` would store on `IN_CELL` edges can equally be derived
+on the Python side:
+
+```{python}
+import h3
+
+places = conn.execute(
+    "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, p.loc AS loc"
+).fetchall()
+for row in places:
+    row["cell"] = h3.latlng_to_cell(row["loc"].y, row["loc"].x, 9)
+places[:3]
+```
+
+```{python}
+import pandas as pd
+
+counts = pd.DataFrame(places).groupby("cell").size().rename("places").reset_index()
+counts
+```
+
+Cells become polygons with `cell_to_boundary` (H3 answers lat/lng; Shapely wants
+lng/lat — mind the order):
+
+```{python}
+import shapely
+
+cells = gpd.GeoDataFrame(
+    counts,
+    geometry=[shapely.Polygon([(lng, lat) for lat, lng in h3.cell_to_boundary(c)]) for c in counts["cell"]],
+    crs=4326,
+)
+cells.plot(column="places", legend=True, cmap="YlOrRd", edgecolor="grey")
+```
+
+And lattice neighbourhoods are one call — every cell touching the busiest one:
+
+```{python}
+busy = counts.sort_values("places", ascending=False).iloc[0]["cell"]
+len(h3.grid_disk(busy, 1))
+```
+
+## The street network as a networkx graph
+
+`SEGMENT` arcs are already directed and carry geodesic `lengthM` — a legal MultiDiGraph
+edge list straight from Cypher:
+
+```{python}
+import networkx as nx
+
+junctions = conn.execute("MATCH (j:Junction) RETURN j.key AS key, j.loc AS loc").fetchall()
+arcs = conn.execute(
+    "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) "
+    "RETURN a.key AS u, b.key AS v, s.key AS key, s.lengthM AS length, s.name AS name, s.geom AS geom"
+).fetchall()
+
+G = nx.MultiDiGraph(crs="EPSG:4326")  # osmnx reads the CRS from G.graph
+for j in junctions:
+    G.add_node(j["key"], x=j["loc"].x, y=j["loc"].y)
+for a in arcs:
+    G.add_edge(
+        a["u"], a["v"], key=a["key"], length=a["length"], name=a["name"],
+        geometry=shapely.from_wkt(a["geom"]),
+    )
+G.number_of_nodes(), G.number_of_edges()
+```
+
+## OSMnx algorithms on the store graph
+
+OSMnx's converters and algorithms work on any well-formed networkx graph, so the
+store's network plugs straight in — no OSM download involved:
+
+```{python}
+import osmnx as ox
+
+nodes_gdf, edges_gdf = ox.convert.graph_to_gdfs(G)
+nodes_gdf.head(3)
+```
+
+```{python}
+route = ox.routing.shortest_path(G, ["c5"], ["c10"], weight="length")[0]
+route
+```
+
+```{python}
+fig, ax = ox.plot.plot_graph_route(
+    G, route, route_color="crimson", route_linewidth=3, node_size=40, bgcolor="white"
+)
+```
+
+Snap an arbitrary point onto the network with `nearest_nodes` — the same job
+`geo-route` does in-store with `NEAREST_NODE` edges:
+
+```{python}
+square = conn.execute(
+    "MATCH (p:Poi {name: 'Pioneer Square'}) RETURN p.loc AS loc"
+).single()
+nearest = ox.distance.nearest_nodes(G, X=[square["loc"].x], Y=[square["loc"].y])[0]
+nearest
+```
+
+```{python}
+conn.close()
+```
+
+Next: [06 — DuckDB/GeoParquet interchange](06-duckdb-geoparquet-interchange.qmd).

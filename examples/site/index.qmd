@@ -1,0 +1,60 @@
+---
+title: "The spatially-relate showcase"
+---
+
+The examples in this repository show what a spatial knowledge graph built with
+[Relate](https://relate.run) looks like when it leaves the command line. Every
+store here was written by this repository's spatial extension packages
+(`overture-to-graph`, `gtfs-to-graph`, `geo-import`, `geo-enrich`, `geo-route`)
+following the geometry-as-properties convention (`docs/conventions.md`), then
+reused two ways from the same directory store:
+
+- **The [explorer app](app/index.html)** — a Vite + MapLibre app that loads
+  prebuilt stores into the browser through `@relate/relate-wasm` (replayed
+  from generated Cypher scripts), explores them on a map and in a free Cypher
+  console, and walks them through guided tours.
+- **The notebooks** — executed Python notebooks using `relate-db` against the
+  same stores, from first queries to integrations with the wider geospatial
+  ecosystem (GeoPandas, lonboard, folium, H3, DuckDB).
+
+## The stores
+
+Three stores, all built by `examples/tools/build_data.sh` into
+`examples/data/` (generated, never committed):
+
+| Store | What is in it |
+| --- | --- |
+| `fixtures` | the committed tiny stores — synthetic Overture-shaped places, buildings, divisions and a street network on a downtown-Portland lattice; offline demos and tests |
+| `pdx` | downtown Portland in one graph: Overture places/buildings/streets/divisions, one TriMet GTFS service day, Metro RLIS parcels, ten- and fifteen-minute walk-sheds with enrichment — cross-domain queries join without leaving the store |
+| `h3-fusion` | unrelated Overture themes compared cell by cell on one H3 res-9 lattice |
+
+## The notebooks
+
+01. [First queries: relate-db basics](notebooks/01-first-queries.qmd) — open a
+    directory store, run Cypher, read the convention's properties back.
+02. [GeoPandas/Shapely round-trip](notebooks/02-geopandas-shapely-round-trip.qmd) —
+    WKT geometry properties become GeoDataFrames and back.
+03. [lonboard/deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) — query
+    results on interactive GPU-rendered maps.
+04. [folium + contextily basemaps](notebooks/04-folium-contextily-basemaps.qmd) —
+    leaflet maps over tiled basemaps.
+05. [H3 + networkx/osmnx analytics](notebooks/05-h3-networkx-osmnx-analytics.qmd) —
+    the stored graph meets the wider analytics stack.
+06. [DuckDB/GeoParquet interchange](notebooks/06-duckdb-geoparquet-interchange.qmd) —
+    the store's Parquet shards in SQL.
+07. [Cross-domain PDX](notebooks/07-cross-domain-pdx.qmd) — a parcel, its
+    walk-shed, the stop inside it, the county it sits in: one Cypher query.
+08. [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) — the
+    CLI loop the build scripts automate.
+
+## Run it yourself
+
+```sh
+sh examples/tools/build_data.sh        # the three stores (fixtures is offline)
+cd examples/app && npm ci && npm run build
+quarto render examples/site            # this site, into examples/site/_site/
+```
+
+The notebooks run against the built stores with the
+[`relate-db`](https://pypi.org/project/relate-db/) package (import name
+`relate`); see each notebook's header for its dependencies.
