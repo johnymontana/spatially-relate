@@ -1,0 +1,156 @@
+# spatially-relate: every flag
+
+`relate run <package> --help` lists flag names and kinds only. This is what they mean.
+Booleans are bare flags; everything else is `--flag value`. Every package takes `--json`
+(print the run summary as one JSON object) and the host's `-d <store>`.
+
+## geo-inspect `<FILE>`
+
+Describe a file (or directory, glob, `s3://` or `https://` path) before importing. Writes
+nothing.
+
+| Flag | Meaning |
+| --- | --- |
+| `--layer` | The layer of a GeoPackage |
+| `--srid` | Treat the file as this EPSG code (as `geo-import --srid` would) |
+| `--sample` | Features to scan for types, null rates and uniqueness (default 10000) |
+| `--full` | Scan everything instead of a sample |
+| `--bbox` | Inspect only features inside `minLon,minLat,maxLon,maxLat` |
+| `--wkt-column`, `--lon-column`, `--lat-column`, `--types` | CSV handling, as in `geo-import` |
+
+## geo-import `<FILE>`
+
+Any GeoJSON, CSV, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX file (or directory,
+glob, `s3://`/`https://` GeoParquet) to nodes of one label.
+
+| Flag | Meaning |
+| --- | --- |
+| `--label` | The node label (default `Feature`) |
+| `--key` | The property to use as each node's stable key. Without it: the format's own feature id, else a content hash |
+| `--props` | Repeatable: keep only these properties (default: all) |
+| `--srid` | The source's EPSG code, when the file does not declare it or declares it wrongly |
+| `--layer` | GeoPackage layer |
+| `--wkt-column` / `--lon-column`, `--lat-column` | CSV: where the geometry is, when not obvious from the header |
+| `--types` | CSV: force column types, `zip:string,pop:int` |
+| `--bbox` | Import only features whose bounding box intersects `minLon,minLat,maxLon,maxLat` (WGS 84, whatever the source CRS) |
+| `--limit`, `--offset` | Import a window of the features; the summary prints the command that continues |
+| `--simplify-m` | Simplify lines and polygons with this tolerance in metres |
+| `--max-vertices` | Skip (and name) a feature with more vertices than this after simplification (default 50000) |
+| `--h3` | Repeatable resolution: also store the H3 cell of each feature as `h3r<res>` |
+| `--flatten` | Lift one level of nested fields to `parent_child` properties instead of storing them as JSON strings |
+| `--no-point-index` | Do not create the point index on `loc` |
+| `--strict` | Fail on the first feature that cannot be imported instead of skipping it |
+| `--allow-full-remote` | Allow a remote read with no `--bbox` |
+
+## overture-to-graph `[PATH_OR_URL]`
+
+Overture Maps themes, from a local extract or straight from the public bucket.
+
+| Flag | Meaning |
+| --- | --- |
+| `--theme` | `places`, `buildings`, `divisions` or `transportation` (required) |
+| `--release` | Read from the public bucket: a release id (`2026-11-18.0`) or `latest`. Needs `--bbox`. Instead of a path |
+| `--bbox` | `minLon,minLat,maxLon,maxLat` |
+| `--max-rows`, `--offset` | A window of features (segments for transportation); not for divisions |
+| `--raw-props` | Also keep the nested source columns whole as `raw_<column>` JSON strings |
+| `--subtypes` | Transportation: comma list of `road`, `rail`, `water` (default `road`, which includes footways, steps and paths) |
+| `--segments`, `--connectors` | Transportation: the two inputs, when they are separate local files |
+| `--segment-nodes` | Transportation: also write each segment as a `(:Segment)` node |
+| `--simplify-m`, `--max-vertices` | Buildings and divisions: as in `geo-import` (default: no cap) |
+
+## osm-to-graph `<FILE.osm.pbf>`
+
+An OpenStreetMap extract as a street network.
+
+| Flag | Meaning |
+| --- | --- |
+| `--network` | Which ways to import: `all` (default), `drive`, `walk`, `bike` |
+| `--bbox` | Only ways with a node inside the box |
+| `--no-simplify` | Make every way node a junction instead of only real intersections |
+| `--pois` | Also write tagged nodes as `(:Place)` |
+| `--tags` | Repeatable tag key (`amenity`, `shop`): which nodes become places (implies `--pois`) |
+| `--turn-restrictions` | Also store turn restrictions (experimental; routing ignores them) |
+| `--max-ways`, `--offset` | Import a window of ways |
+
+## gtfs-to-graph `<FEED.zip or directory>`
+
+One service day of a transit feed.
+
+| Flag | Meaning |
+| --- | --- |
+| `--date` | The service day, `YYYYMMDD`. Always pass it |
+| `--time-expanded` | Also store the timetable (`StopTime`, `RIDE`, `WAIT`); needed for transit routing |
+| `--transfer-m` | Stops within this many metres get a `TRANSFER` (default 200; 0 turns it off) |
+| `--walk-to` | The street-network label stops are joined to with `WALK` (default `Junction`; empty to skip) |
+| `--walk-max-m` | Do not join a stop farther than this from the network (default 250) |
+| `--max-trips`, `--offset` | A window of trips for the timetable (only with `--time-expanded`) |
+
+## geo-enrich
+
+Relate two labels spatially. Needs `--from` and `--predicate`.
+
+| Flag | Meaning |
+| --- | --- |
+| `--from`, `--to` | The two labels (`--to` defaults to `--from`: a self-join) |
+| `--predicate` | `within`, `contains`, `covers`, `intersects`, `touches`, `overlaps`, `crosses`, `equals` (on full geometries); `dwithin` (radius); `knn` (nearest); `h3` (hexagon grid); `delaunay`, `voronoi` (mesh adjacency) |
+| `--type` | The relationship type to write (default from the predicate: `WITHIN`, `TOUCHES`, `NEAR`, `IN_CELL`, `ADJACENT`, …). Use it to keep two results apart |
+| `--distance-m` | Radius for `dwithin` |
+| `--k` | Neighbours for `knn` (default 5) |
+| `--res` | H3 resolution (default 9, about 0.1 km² per cell) |
+| `--props` | Repeatable measures to store on each relationship: `distanceM`, `sharedBoundaryM`, `overlapAreaM2`, `overlapFraction` |
+| `--geometry` | `dwithin` between full geometries (edge to edge) instead of between representative points |
+| `--tolerance-m` | How close two boundaries must run to count as touching (default 0.05; 0 is exact) |
+| `--directed` | For a symmetric self-join, write both directions instead of one per pair |
+| `--from-where`, `--to-where` | A Cypher predicate over `n` narrowing that side: `"n.band = 800"`, `"n.category = 'park'"` |
+| `--bbox` | Only from-side features whose `loc` is in the box |
+| `--from-limit`, `--from-cursor` | Process a window of from-side nodes; the summary prints the continuation |
+| `--dry-run` | Count what would be written (`details.pairs`); write nothing |
+
+## geo-route
+
+Routing over a street network already in the store. Needs `--mode`.
+
+| Flag | Meaning |
+| --- | --- |
+| `--mode` | `isochrone`, `pairs`, `snap`, `matrix`, `nearest-facility`, `transit` |
+| `--profile` | `walk` (default), `bike`, `drive`: which streets may be used and how fast. `drive` respects one-way streets |
+| `--weight` | `distance` (metres, default), `time` (seconds), or a numeric relationship property |
+| `--origin` | Isochrone origin: `lon,lat` (snapped to the network) or a junction key |
+| `--origins-from`, `--origins-where` | Isochrones around every feature of a label, optionally filtered by a predicate over `n` |
+| `--origins-limit`, `--origins-cursor` | A window of those origins |
+| `--bands` | Repeatable band limit in the weight's unit (metres, or seconds with `--weight time`) |
+| `--reachable` | Isochrone: also link every reached junction to its band with `REACHABLE {cost}` |
+| `--pairs` | `pairs` mode: a CSV with `fromKey,toKey` or `fromLon,fromLat,toLon,toLat` |
+| `--steps` | `pairs` mode: also write the path as `ROUTE_STEP {seq}` relationships |
+| `--snap-label` | `snap`, `matrix`, `nearest-facility`: the features to attach to the network |
+| `--facility-label` | `nearest-facility`: the destinations |
+| `--k` | How many neighbours (`matrix` default 5, `nearest-facility` default 1) |
+| `--max-snap-m` | Do not snap a feature farther than this from the network (default 250); it is counted in a warning |
+| `--any-component` | Allow snapping to disconnected fragments of the network |
+| `--from-stop`, `--to-stop`, `--depart` | `transit` mode: stop keys and `HH:MM` |
+| `--node-label`, `--edge-type` | The network's label and relationship type, when not `Junction`/`SEGMENT` |
+| `--out` | Also write the results to this GeoJSON file |
+| `--no-write` | Write only the file, nothing to the store (needs `--out`) |
+
+## geo-export
+
+Write a label (or relationships with geometry) to a file. Writes nothing to the store.
+
+| Flag | Meaning |
+| --- | --- |
+| `--label` or `--rel-type` | What to export: nodes of a label, or relationships of a type that carry `geom` (street `SEGMENT`s). Exactly one |
+| `--out` | The file to write (required). `.geojson`, `.geojsonl` or `.csv` picks the format |
+| `--format` | `geojson`, `geojsonl` or `csv`, when the extension does not say |
+| `--props` | Repeatable: export only these properties (default: all) |
+| `--no-props` | Geometry and key only |
+| `--where` | A Cypher predicate over `n` (or `r`) |
+| `--bbox`, `--limit` | Restrict what is exported |
+| `--rels-as-lines` | With `--rel-type`: draw relationships without `geom` as straight lines between their endpoints |
+| `--overwrite` | Replace an existing file |
+
+## geo-describe
+
+| Flag | Meaning |
+| --- | --- |
+| `--label` | Describe one label, with its property names |
+| `--runs` | How many recent runs to list (default 10) |

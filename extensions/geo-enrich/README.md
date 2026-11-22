@@ -1,54 +1,97 @@
 # geo-enrich
 
 Compute spatial relationships between two labelled sets already in the store and write them
-back as graph relationships. The graph-native package — after it runs, your Cypher traverses
-precomputed topology instead of recomputing geometry ([docs/conventions.md](../../docs/conventions.md)).
+back as graph relationships. After it runs, your Cypher traverses precomputed topology
+instead of recomputing geometry ([docs/conventions.md](../../docs/conventions.md)).
 
 ```
-relate run geo-enrich [flags]
+relate run geo-enrich --from <Label> --predicate <name> [flags] -d <store>
 ```
 
-Flags (from `package/extension.json`):
+## Flags
 
 | Flag | Kind | Default | Meaning |
 | --- | --- | --- | --- |
 | `--from` | string | required | The driving label |
-| `--to` | string | `--from` | The other label |
-| `--predicate` | string | required | `intersects` \| `touches` \| `within` \| `contains` \| `overlaps` \| `crosses` \| `covers` \| `equals` \| `dwithin` \| `knn` \| `h3` \| `delaunay` \| `voronoi` |
-| `--type` | string | per §3.2 | Override the relationship type |
-| `--distance-m` | integer | — | Radius for `dwithin` |
+| `--to` | string | `--from` | The other label. Omitted, the join is a self-join |
+| `--predicate` | string | required | `intersects`, `touches`, `within`, `contains`, `overlaps`, `crosses`, `covers`, `equals`, `dwithin`, `knn`, `h3`, `delaunay`, `voronoi` |
+| `--type` | string | by predicate | Override the relationship type (`TOUCHES`, `NEAR`, `IN_CELL`, `ADJACENT`, …) |
+| `--distance-m` | integer | — | Radius in metres for `dwithin` |
 | `--k` | integer | `5` | Neighbours for `knn` |
 | `--res` | integer | `9` | Resolution for `h3` |
 | `--props` | repeatable | — | Measured properties to write: `overlapAreaM2`, `overlapFraction`, `sharedBoundaryM`, `distanceM` |
-| `--directed` | boolean | `false` | Keep both directions on self-joins (default merges undirected pairs) |
-| `--from-where`, `--to-where` | string | — | Extra read-only `WHERE` fragments applied to the paged reads |
-| `--dry-run` | boolean | `false` | Count pairs, write nothing |
+| `--tolerance-m` | string | `0.05` | Boundary tolerance in metres for `touches` and `sharedBoundaryM`. `0` is exact DE-9IM |
+| `--geometry` | boolean | off | `dwithin` measures edge to edge between full geometries instead of between representative points |
+| `--directed` | boolean | off | On a symmetric self-join, write both directions instead of one relationship per pair |
+| `--from-where`, `--to-where` | string | — | A Cypher predicate over `n` applied to that side's read, for example `"n.floors > 10"`. Predicates only: no `;`, comments or writing keywords |
+| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat`: only from-side features whose `loc` is inside |
+| `--from-cursor` | integer | `0` | Start at this from-node (a previous run's `nextOffset`) |
+| `--from-limit` | integer | `0` (all) | Process at most this many from-nodes, then print how to continue |
+| `--dry-run` | boolean | off | Count what would be written; write and record nothing |
+| `--json` | boolean | off | Print the run summary as one JSON object |
 
-Notes:
+Booleans are bare flags. Write `--flag value`, never `--flag=value`; a value that starts
+with `-` (a western-hemisphere bbox) is fine after the space.
 
-- `dwithin` and `knn` operate on each node's `loc` (the convention guarantees one), with
-  geodesic distances and R-tree candidate generation. `knn` writes `rank` (1 = nearest).
-- `h3` writes `(:H3Cell {key, res})` nodes, `(feature)-[:IN_CELL {res}]->(cell)` edges, and
-  `[:ADJACENT]` edges between cells present in the data.
-- The `--to` set is held in child memory (an R-tree of bboxes). A few million simple
-  polygons is fine; national parcel layers should partition with `--to-where` (or a bbox on
-  the import side).
-- `delaunay`/`voronoi` build the mesh over the from-set's `loc` points and write
-  `ADJACENT {distanceM}` edges (Voronoi adjacency is the Delaunay dual; same edge set).
-- Writes are `MERGE`s, so re-running is safe; an exhausted byte budget resumes by re-running.
+## Direction
 
-Examples:
+- **Symmetric** predicates (`touches`, `intersects`, `overlaps`, `crosses`, `equals`,
+  `dwithin`, `delaunay`, `voronoi`): a self-join writes one relationship per unordered pair,
+  from the smaller key to the larger. Match it undirected: `(a)-[:TOUCHES]-(b)`.
+- **Asymmetric** predicates (`within`, `contains`, `covers`, `knn`): always written in the
+  direction that holds. `(a)-[:WITHIN]->(b)` means a is within b, in a self-join too. `knn`
+  writes `k` relationships out of every from-node, each with its `rank`.
+
+## Distance
+
+`dwithin` and `knn` use each node's `loc` by default. Candidates come from an index on the
+sphere and are ranked by geodesic distance, so the answer is right at any latitude and
+across the antimeridian. `--geometry` makes `dwithin` measure between the full geometries
+(a parcel's edge to a river, not its centroid to the river's midpoint); it reads `geom` on
+both sides.
+
+## Scale and resuming
+
+The `--to` set is held in memory with its index; the from-side streams. A run is one
+session of any size: there is no byte budget. To bound a run, use `--from-limit`; the
+summary's `continuation` is the full command for the next window, and a windowed sequence
+writes exactly what one run would. If the store runs out of capacity the run stops cleanly
+with status `capacity` and a `nextOffset`; raise the store's size limit and continue from
+there. Writes are `MERGE`s, so repeating any part is safe.
+
+`h3`, `delaunay` and `voronoi` describe the whole set and take no window.
+
+Measured on 19,689 Overture places in downtown Portland: a 100 m `dwithin` self-join wrote
+957,033 relationships in 52 s at 412 MB peak (release build, relate 1.2.0).
+
+## Lattice and mesh modes
+
+- `h3` writes `(:H3Cell {key, res})` nodes, `(feature)-[:IN_CELL {res}]->(cell)`
+  relationships, and `[:ADJACENT]` relationships (both directions) between cells present in
+  the data.
+- `delaunay`/`voronoi` triangulate the from-set's `loc` points in a local metric frame and
+  write `ADJACENT {distanceM}`. Points with identical coordinates are joined to each other
+  at distance 0 rather than dropped.
+
+## Examples
 
 ```console
-# The county adjacency (dual) graph
+# The county adjacency (dual) graph, with shared border lengths
 $ relate run geo-enrich --from County --predicate touches --props sharedBoundaryM -d ./store
 
 # Parcels inside flood zones, with the overlap measured
 $ relate run geo-enrich --from Parcel --to FloodZone --predicate within \
-    --type IN_FLOOD_ZONE --props overlapAreaM2 overlapFraction -d ./store
+    --type IN_FLOOD_ZONE --props overlapAreaM2 --props overlapFraction -d ./store
 
-# Every POI's 5 nearest transit stops
+# Every place's 5 nearest transit stops
 $ relate run geo-enrich --from Place --to Stop --predicate knn --k 5 --props distanceM -d ./store
+
+# Parcels within 100 m of a river, edge to edge
+$ relate run geo-enrich --from Parcel --to River --predicate dwithin --distance-m 100 \
+    --geometry --props distanceM -d ./store
+
+# Size a join before writing it
+$ relate run geo-enrich --from Place --predicate dwithin --distance-m 300 --dry-run -d ./store
 
 # The H3 lattice at resolution 9 over all buildings
 $ relate run geo-enrich --from Building --predicate h3 --res 9 -d ./store

@@ -1,0 +1,25 @@
+[package]
+name = "geo-inspect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The `geo-inspect` extension: what is in a file, before importing it —
+# format, layers, CRS and how it would be handled, feature count, extent,
+# columns with types and null rates, key candidates, row sizes, and the
+# `geo-import` command to run. Reads the file only; never the store.
+
+[dependencies]
+relate-geo = { path = "../../crates/relate-geo" }
+relate-geo-io = { path = "../../crates/relate-geo-io" }
+relate-geo-child = { path = "../../crates/relate-geo-child" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+geo = { workspace = true }
+
+[[bin]]
+name = "geo-inspect"
+path = "src/main.rs"
+
+[dev-dependencies]
+tempfile = "3"

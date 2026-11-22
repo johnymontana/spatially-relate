@@ -1,0 +1,9 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type": "Feature", "id": "good-1", "properties": {"n": 1}, "geometry": {"type": "Point", "coordinates": [-122.6775, 45.5189]}},
+    {"type": "Feature", "id": "bad", "properties": {"n": 2}, "geometry": {"type": "Polygon", "coordinates": "these are not coordinates"}},
+    {"type": "Feature", "id": "good-2", "properties": {"n": 3}, "geometry": {"type": "Point", "coordinates": [-122.6815, 45.5231]}},
+    {"type": "Feature", "id": "good-3", "properties": {"n": 4}, "geometry": {"type": "Point", "coordinates": [-122.6779, 45.5184]}}
+  ]
+}

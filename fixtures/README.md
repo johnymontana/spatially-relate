@@ -1,16 +1,17 @@
 # Fixtures
 
-Small, hand-authored fixtures exercising every reader and the enrich modes. They are
-synthetic but geographically placed in downtown Portland, Oregon (the plan's fixture city,
-§11) so the coordinates are realistic and the recipes' queries return plausible answers.
+Small test data. Everything here is original or synthetic: no licensed data is committed.
 
-| File | Contents |
+| Path | Contents |
 | --- | --- |
-| `downtown-buildings.geojson` | Four adjacent polygon "building footprints" with ids, names and floor counts |
+| `downtown-buildings.geojson` | Four adjacent polygon "building footprints" in downtown Portland with ids, names and floor counts |
 | `downtown-zoning.geojson` | Two overlapping zoning polygons (`CX`, `RX`) that contain the buildings |
 | `downtown-pois.csv` | Four POIs with `name,kind,lon,lat` (the lon/lat CSV path) |
+| `adversarial/` | Hand-made files for the cases the review found broken: clockwise rings and holes, nested squares, a `key` property, leading-zero ids, NAD83 and UTM sources with and without a readable `.prj`, an antimeridian polygon, bad WKB. See its README |
+| `osm/` | A synthetic OpenStreetMap PBF covering the network contract (one-way, reversed one-way, footway, private road, roundabout, turn restrictions). See its README |
+| `overture/` | Synthetic Overture-shaped GeoParquet: places, buildings, a division hierarchy, a small street network. See its README |
 
-These are original data (no licence restrictions). The plan's real-data fixtures — Portland
-Metro RLIS building footprints and zoning, TriMet GTFS, OSM and Overture extracts — are
-downloaded by the M1 acceptance benchmarks and are not committed here; record their licences
-when they are added.
+Real data used for the recorded recipes and benchmarks (Overture Maps extracts and the
+TriMet GTFS feed) is fetched at run time and never committed. If you add real data, keep it
+small and record its licence beside it: Overture places are CDLA-Permissive 2.0; Overture
+buildings and transportation derive from OpenStreetMap and are ODbL, as is any OSM extract.

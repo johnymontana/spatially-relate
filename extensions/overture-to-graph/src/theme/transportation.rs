@@ -1,437 +1,952 @@
-//! The transportation theme: connectors and segments, plus the derived
-//! routable form — `(:Connector)-[:SEGMENT]->(:Connector)` split at every
-//! interior connector (plan §6.4). The parquet decode is narrow: `id`,
-//! `geometry` (WKB), `connectors` (list of `{connector_id, at}`), `class`,
-//! `subtype`.
+//! The transportation theme as the street network of
+//! `docs/conventions.md`: connectors become `(:Connector:Junction)`
+//! nodes, and every stretch of a segment between two consecutive
+//! connectors becomes one `SEGMENT` relationship per direction of travel
+//! (`relate_geo::arcs`), exactly as `osm-to-graph` writes OpenStreetMap.
+//!
+//! The passes of one run:
+//!
+//! 1. *(windowed runs only)* the selected segments are scanned for the
+//!    connectors this run needs and the box they lie in;
+//! 2. the connectors are read into a table of id → coordinates (the
+//!    needed ones of that box when windowed, otherwise all of them);
+//! 3. the segments are streamed, cut at their connectors, and written a
+//!    chunk at a time: the chunk's new junctions, then its arcs.
+//!
+//! Nothing of a segment is held once its chunk is written; the table is
+//! 32 bytes a connector.
 
-use geo::Coord;
-use serde_json::Value;
+use geo::{BoundingRect, Coord, Geometry, Point, Rect};
+use relate_geo::arcs::{arc_rows, Piece};
+use relate_geo::profile::Access;
+use relate_geo::{Feature, StoredGeometry};
+use relate_geo_child::statements::{self, network as net, overture};
+use relate_geo_child::RealSession;
+use relate_geo_io::is_record_error;
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
 
-use crate::cypher;
-use crate::{parquet_files, starters, stop_status, Opts, ThemeOutcome};
-use relate_geo::model::StoredGeometry;
-use relate_geo_child::session::RealSession;
+use super::{feature_row, open, present_columns};
+use crate::network::{
+    connector_refs, directions, max_speed_kph, road_flags, road_surface, split, ConnectorTable,
+    Directions, IdSet, RuleTally,
+};
+use crate::window::in_bbox;
+use crate::{flatten, has_typed_dir, source_err, typed_path, Opts, Theme};
 
-/// Run the transportation theme: connectors, segment nodes with
-/// `ENDPOINT` edges, and the derived routable `(:Connector)-[:SEGMENT]->`
-/// graph (§6.4).
-pub fn run(session: &mut RealSession, opts: &Opts) -> Result<ThemeOutcome, String> {
-    let connectors = read_connectors(opts)?;
-    let segments = read_segments(opts)?;
+/// The segment columns an arc is built from.
+const SEGMENT_COLUMNS: &[&str] = &[
+    "subtype",
+    "class",
+    "connectors",
+    "access_restrictions",
+    "speed_limits",
+    "names",
+    "road_surface",
+    "road_flags",
+];
 
-    // Connectors.
-    let conn_rows = connectors
-        .iter()
-        .map(|c| serde_json::json!({"key": c.id, "lon": c.coord.x, "lat": c.coord.y}));
-    session
-        .write_budgeted(cypher::merge_connector(), conn_rows)
-        .map_err(String::from)?;
+/// Segments per chunk, and the arc rows that end a chunk early.
+const CHUNK_SEGMENTS: u64 = 2_000;
+const CHUNK_ARCS: usize = 10_000;
 
-    // Segment nodes with the §3.1 set, plus ENDPOINT membership edges.
-    let seg_rows: Vec<Value> = segments
-        .iter()
-        .map(|s| -> Result<Value, String> {
-            let geom = geo::Geometry::LineString(s.line.clone());
-            let stored = StoredGeometry::encode(&geom).map_err(|e| e.to_string())?;
-            Ok(stored.row(&s.id, Some(4326), Default::default(), Default::default()))
-        })
-        .collect::<Result<_, _>>()?;
-    let status = session
-        .write_budgeted(cypher::merge_segment_node(), seg_rows.into_iter())
-        .map_err(String::from)?;
-    let (written_segments, seg_next) = stop_status(status, 0, opts.offset);
+/// A segment's subtype; a file without the column is a road network.
+fn subtype_of(f: &Feature) -> &str {
+    f.props
+        .get("subtype")
+        .and_then(Value::as_str)
+        .unwrap_or("road")
+}
 
-    let ep_rows: Vec<Value> = segments
-        .iter()
-        .flat_map(|s| {
-            s.connectors
-                .iter()
-                .map(move |(cid, at)| serde_json::json!({"c": cid, "s": s.id, "at": at}))
-        })
-        .collect();
-    let n_endpoints = ep_rows.len() as u64;
-    session
-        .write_budgeted(cypher::merge_endpoint(), ep_rows.into_iter())
-        .map_err(String::from)?;
+/// What was made of the segments of the chunks that landed.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Tally {
+    pub segments: u64,
+    pub pieces: u64,
+    /// Pieces nobody may travel in either direction: not written.
+    pub closed_pieces: u64,
+    /// Pieces not written for want of a connector, the segments they
+    /// belong to, and the references that found no connector.
+    pub lost_pieces: u64,
+    pub cut_segments: u64,
+    pub missing_refs: u64,
+    pub first_missing: Option<(String, String)>,
+    pub rules: RuleTally,
+    pub on_vertex: u64,
+    pub interpolated: u64,
+    pub degenerate: u64,
+}
 
-    // The derived routable graph.
-    let mut edge_rows = Vec::new();
-    for s in &segments {
-        for e in split_segment(s) {
-            let geom = geo::Geometry::LineString(e.line);
-            let stored = StoredGeometry::encode(&geom).map_err(|e| e.to_string())?;
-            let mut props = serde_json::Map::new();
-            if let Some(m) = stored.length_m {
-                props.insert("lengthM".into(), serde_json::json!(m));
-            }
-            if let Some(c) = &e.class {
-                props.insert("class".into(), serde_json::json!(c));
-            }
-            props.insert("geom".into(), serde_json::json!(stored.geom));
-            props.insert(
-                "bbox".into(),
-                Value::Array(stored.bbox.iter().map(|v| serde_json::json!(v)).collect()),
-            );
-            edge_rows.push(serde_json::json!({
-                "key": e.key, "from": e.from, "to": e.to, "props": props,
-            }));
+impl Tally {
+    fn add(&mut self, o: Tally) {
+        self.segments += o.segments;
+        self.pieces += o.pieces;
+        self.closed_pieces += o.closed_pieces;
+        self.lost_pieces += o.lost_pieces;
+        self.cut_segments += o.cut_segments;
+        self.missing_refs += o.missing_refs;
+        if self.first_missing.is_none() {
+            self.first_missing = o.first_missing;
+        }
+        self.rules.add(&o.rules);
+        self.on_vertex += o.on_vertex;
+        self.interpolated += o.interpolated;
+        self.degenerate += o.degenerate;
+    }
+}
+
+/// The rows of the segments read since the last write.
+#[derive(Debug, Default)]
+pub struct Chunk {
+    /// The ordinal of the chunk's first segment: where a run resumes
+    /// when the chunk does not land.
+    pub start: u64,
+    pub junctions: Vec<Value>,
+    pub arcs: Vec<Value>,
+    pub segment_nodes: Vec<Value>,
+    pub endpoints: Vec<Value>,
+    /// Source records that could not be used, and why.
+    pub skips: Vec<String>,
+    pub tally: Tally,
+}
+
+/// The junction row of a connector: a point with the whole convention.
+fn junction_row(id: &str, at: Coord<f64>) -> Result<Value, String> {
+    let stored = StoredGeometry::encode(&Geometry::Point(Point(at)))
+        .map_err(|e| format!("connector '{id}': {e}"))?;
+    Ok(stored.row(id, None, Map::new(), Map::new()))
+}
+
+/// Turn one selected segment into rows of `chunk`. `written` is every
+/// connector whose junction row this run has already made.
+pub fn build(
+    f: &Feature,
+    table: &ConnectorTable,
+    written: &mut IdSet,
+    segment_nodes: bool,
+    chunk: &mut Chunk,
+) {
+    chunk.tally.segments += 1;
+    let key = f.key.as_str();
+    if key.is_empty() {
+        chunk.skips.push("a segment without an id".into());
+        return;
+    }
+    let Geometry::LineString(line) = &f.geometry else {
+        chunk
+            .skips
+            .push(format!("segment '{key}': its geometry is not a line"));
+        return;
+    };
+    let refs = connector_refs(f.props.get("connectors"));
+    if refs.len() < 2 {
+        chunk
+            .skips
+            .push(format!("segment '{key}' names fewer than two connectors"));
+        return;
+    }
+    let subtype = subtype_of(f);
+    let road = subtype == "road";
+    let class = f
+        .props
+        .get("class")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let name = flatten::primary_name(&f.props);
+
+    let cut = split(line, &refs, |id| table.get(id));
+    let t = &mut chunk.tally;
+    t.lost_pieces += cut.lost as u64;
+    t.cut_segments += u64::from(cut.lost > 0);
+    t.missing_refs += cut.missing.len() as u64;
+    if t.first_missing.is_none() {
+        if let Some(c) = cut.missing.first() {
+            t.first_missing = Some((key.to_string(), c.clone()));
         }
     }
-    let n_edges = edge_rows.len() as u64;
-    session
-        .write_budgeted(cypher::merge_routable_segment(), edge_rows.into_iter())
-        .map_err(String::from)?;
+    t.on_vertex += cut.on_vertex as u64;
+    t.interpolated += cut.interpolated as u64;
+    t.degenerate += cut.degenerate as u64;
 
-    let written = connectors.len() as u64 + written_segments + n_endpoints + n_edges;
-    Ok(ThemeOutcome {
-        written,
-        next_offset: seg_next,
-        summary: format!(
-            "imported {} connectors, {written_segments} segments ({n_endpoints} endpoints), {n_edges} routable edges",
-            connectors.len()
+    let mut junction = |id: &str, chunk: &mut Chunk| {
+        if written.contains(id) {
+            return;
+        }
+        if let Some(at) = table.get(id) {
+            match junction_row(id, at) {
+                Ok(row) => {
+                    written.insert(id);
+                    chunk.junctions.push(row);
+                }
+                Err(e) => chunk.skips.push(e),
+            }
+        }
+    };
+
+    for piece in &cut.pieces {
+        let (a, b) = (piece.a, piece.b);
+        // Rail and water are in the graph for what they are; nobody
+        // walks, cycles or drives along them.
+        let dirs = if road {
+            directions(
+                class,
+                f.props.get("access_restrictions"),
+                a,
+                b,
+                &mut chunk.tally.rules,
+            )
+        } else {
+            Directions {
+                forward: Access::ALL,
+                backward: Access::ALL,
+                oneway: false,
+            }
+        };
+        let mut extra = Map::new();
+        if let Some(surface) = road_surface(f.props.get("road_surface"), a, b) {
+            extra.insert("roadSurface".into(), json!(surface));
+        }
+        let flags = road_flags(f.props.get("road_flags"), a, b);
+        if !flags.is_empty() {
+            extra.insert("roadFlags".into(), json!(flags));
+        }
+        let mut rows = arc_rows(&Piece {
+            source_key: key,
+            piece: piece.ordinal,
+            from: &piece.from,
+            to: &piece.to,
+            line: &piece.line,
+            class,
+            subtype,
+            forward: dirs.forward,
+            backward: dirs.backward,
+            oneway: dirs.oneway,
+            maxspeed_kph: max_speed_kph(f.props.get("speed_limits"), a, b),
+            name,
+            extra,
+        });
+        if rows.is_empty() {
+            chunk.tally.closed_pieces += 1;
+            continue;
+        }
+        if !road {
+            for row in &mut rows {
+                for mode in ["foot", "bike", "car"] {
+                    row["props"][mode] = json!(false);
+                }
+            }
+        }
+        chunk.tally.pieces += 1;
+        junction(&piece.from, chunk);
+        junction(&piece.to, chunk);
+        chunk.arcs.extend(rows);
+    }
+
+    if segment_nodes {
+        let mut props = Map::new();
+        if let Some(n) = name {
+            props.insert("name".into(), json!(n));
+        }
+        props.insert("class".into(), json!(class));
+        props.insert("subtype".into(), json!(subtype));
+        match feature_row("segment", key, &f.geometry, props, 0.0, 0) {
+            Ok(row) => {
+                chunk.segment_nodes.push(row);
+                for r in refs.iter().filter(|r| table.get(&r.id).is_some()) {
+                    junction(&r.id, chunk);
+                    chunk
+                        .endpoints
+                        .push(json!({"c": r.id, "s": key, "at": r.at}));
+                }
+            }
+            Err(e) => chunk.skips.push(e),
+        }
+    }
+}
+
+/// The statements of the run's phases.
+struct Statements {
+    junctions: String,
+    arcs: String,
+    segment_nodes: String,
+}
+
+/// Write one chunk: its junctions first, so every arc finds its ends.
+/// `Ok(false)` when the store ran out of room before the chunk was
+/// whole; nothing of it is tallied then, and the run resumes at its
+/// first segment.
+fn flush(
+    session: &mut RealSession,
+    statements: &Statements,
+    chunk: &mut Chunk,
+    total: &mut Tally,
+) -> Result<bool, String> {
+    let chunk = std::mem::take(chunk);
+    let phases: [(&str, &str, Vec<Value>); 4] = [
+        ("junctions", &statements.junctions, chunk.junctions),
+        (
+            "segment-nodes",
+            &statements.segment_nodes,
+            chunk.segment_nodes,
         ),
-        starters: [
-            starters("Segment"),
-            vec!["MATCH (a:Connector)-[s:SEGMENT]->(b:Connector) RETURN a.key, b.key, round(s.lengthM) AS m LIMIT 25".into()],
-        ]
-        .concat(),
-    })
-}
-
-/// Read connector parquet files: `id` + `geometry` (WKB point).
-fn read_connectors(opts: &Opts) -> Result<Vec<Connector>, String> {
-    let mut out = Vec::new();
-    for file in parquet_files(&opts.path, "connector")? {
-        decode_parquet(
-            &file,
-            &["id", "geometry"],
-            &mut |cols| {
-                let id = as_str(cols.get("id"))?;
-                let coord = decode_point(cols.get("geometry"))?;
-                Some(Connector { id, coord })
-            },
-            &mut out,
-        )?;
+        ("segments", &statements.arcs, chunk.arcs),
+        ("endpoints", overture::merge_endpoint(), chunk.endpoints),
+    ];
+    for (phase, statement, rows) in phases {
+        if rows.is_empty() {
+            continue;
+        }
+        let report = session
+            .write(phase, statement, rows.into_iter())
+            .map_err(String::from)?;
+        if !report.complete() {
+            return Ok(false);
+        }
     }
-    Ok(out)
-}
-
-/// Read segment parquet files: `id`, `geometry` (WKB linestring),
-/// `connectors` (list of `{connector_id, at}`), `class`, `subtype`.
-fn read_segments(opts: &Opts) -> Result<Vec<SegmentRow>, String> {
-    let mut out = Vec::new();
-    for file in parquet_files(&opts.path, "segment")? {
-        decode_parquet(
-            &file,
-            &["id", "geometry", "connectors", "class", "subtype"],
-            &mut |cols| {
-                let id = as_str(cols.get("id"))?;
-                let line = decode_linestring(cols.get("geometry"))?;
-                let connectors = decode_connectors(cols.get("connectors"));
-                let class = cols
-                    .get("class")
-                    .and_then(|v| v.as_str().map(str::to_string));
-                let subtype = cols
-                    .get("subtype")
-                    .and_then(|v| v.as_str().map(str::to_string));
-                Some(SegmentRow {
-                    id,
-                    line,
-                    connectors,
-                    class,
-                    subtype,
-                })
-            },
-            &mut out,
-        )?;
+    for reason in chunk.skips {
+        session.run().skip(reason);
     }
-    Ok(out)
+    total.add(chunk.tally);
+    Ok(true)
 }
 
-/// The narrow arrow decode: stream record batches, project the named
-/// columns to per-row JSON-ish values. Only the shapes Overture ships are
-/// handled (utf8/binary/list-of-struct); anything else is skipped, not an
-/// error.
-fn decode_parquet<T>(
-    file: &std::path::Path,
-    columns: &[&str],
-    row_fn: &mut dyn FnMut(std::collections::HashMap<String, Value>) -> Option<T>,
-    out: &mut Vec<T>,
-) -> Result<(), String> {
-    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-    let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let builder = ParquetRecordBatchReaderBuilder::try_new(f).map_err(|e| e.to_string())?;
-    let reader = builder.build().map_err(|e| e.to_string())?;
-    for batch in reader {
-        let batch = batch.map_err(|e| e.to_string())?;
-        let n = batch.num_rows();
-        for i in 0..n {
-            let mut cols = std::collections::HashMap::new();
-            for name in columns {
-                let Some(col) = batch.column_by_name(name) else {
+/// Where the segments and the connectors are.
+pub fn locate(opts: &Opts) -> Result<(PathBuf, PathBuf), String> {
+    let find = |flag: &Option<PathBuf>, type_name: &str| -> Result<PathBuf, String> {
+        if let Some(path) = flag {
+            return Ok(path.clone());
+        }
+        let base = opts
+            .path
+            .as_deref()
+            .ok_or("the transportation theme needs --segments and --connectors, or a directory")?;
+        if has_typed_dir(base, Theme::Transportation, type_name) {
+            Ok(typed_path(base, Theme::Transportation, type_name))
+        } else {
+            Err(format!(
+                "{} has no type={type_name}/ directory: pass a transportation theme directory \
+                 (type=segment/ and type=connector/ inside it), or name the data with \
+                 --segments <path> and --connectors <path>",
+                base.display()
+            ))
+        }
+    };
+    Ok((
+        find(&opts.segments, "segment")?,
+        find(&opts.connectors, "connector")?,
+    ))
+}
+
+fn grow(extent: &mut Option<Rect<f64>>, r: Rect<f64>) {
+    *extent = Some(match *extent {
+        None => r,
+        Some(e) => Rect::new(
+            Coord {
+                x: e.min().x.min(r.min().x),
+                y: e.min().y.min(r.min().y),
+            },
+            Coord {
+                x: e.max().x.max(r.max().x),
+                y: e.max().y.max(r.max().y),
+            },
+        ),
+    });
+}
+
+/// Import the transportation theme. Returns the headline and starters.
+pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+    let (segments_path, connectors_path) = locate(opts)?;
+    session.run().source = segments_path.display().to_string();
+    session
+        .run()
+        .detail("connectorsSource", connectors_path.display().to_string());
+    session.run().detail("subtypes", json!(opts.subtypes));
+
+    let geo = |e: relate_geo::Error| e.to_string();
+    let mut ddl = vec![
+        statements::range_index("Junction").map_err(geo)?,
+        statements::point_index("Junction").map_err(geo)?,
+    ];
+    if opts.segment_nodes {
+        ddl.push(statements::range_index("Segment").map_err(geo)?);
+        ddl.push(statements::point_index("Segment").map_err(geo)?);
+    }
+    session.ensure_schema(&ddl).map_err(String::from)?;
+    let statements = Statements {
+        junctions: net::merge_junction(Some("Connector")).map_err(geo)?,
+        arcs: net::merge_segment("Junction").map_err(geo)?,
+        segment_nodes: statements::merge_feature("Segment", false).map_err(geo)?,
+    };
+
+    let selected = |f: &Feature| {
+        let subtype = subtype_of(f);
+        opts.subtypes.iter().any(|s| s == subtype)
+    };
+    let (offset, limit) = (opts.offset, opts.limit);
+    let window_end = limit.map(|l| offset + l);
+    let past_window = |ordinal: u64| window_end.is_some_and(|end| ordinal >= end);
+
+    // 1. A windowed run reads only the connectors its segments name.
+    let windowed = opts.bbox.is_some() || limit.is_some() || offset > 0;
+    let mut needed: Option<(IdSet, Option<Rect<f64>>)> = None;
+    if windowed {
+        let (mut source, schema) = open(&segments_path, opts.bbox, None)?;
+        source.set_columns(Some(present_columns(&schema, &["subtype", "connectors"])));
+        let (mut ids, mut extent, mut ordinal) = (IdSet::default(), None, 0u64);
+        for item in source
+            .features()
+            .map_err(|e| source_err(&segments_path, e))?
+        {
+            let f = match item {
+                Ok(f) => f,
+                Err(e) if is_record_error(&e) => continue,
+                Err(e) => return Err(source_err(&segments_path, e)),
+            };
+            if !selected(&f) || !in_bbox(&f, opts.bbox.as_ref()) {
+                continue;
+            }
+            ordinal += 1;
+            if ordinal <= offset {
+                continue;
+            }
+            if past_window(ordinal - 1) {
+                break;
+            }
+            for r in connector_refs(f.props.get("connectors")) {
+                ids.insert(&r.id);
+            }
+            if let Some(r) = f.geometry.bounding_rect() {
+                grow(&mut extent, r);
+            }
+        }
+        needed = Some((ids, extent));
+    }
+
+    // 2. The connectors.
+    let mut table = ConnectorTable::default();
+    let mut connectors_read = 0u64;
+    let mut bad_connectors: Vec<String> = Vec::new();
+    let connectors_reader = {
+        // A hair wider than the segments' own box: a connector on its
+        // edge must not be lost to the reader's float covering.
+        let clip = needed.as_ref().and_then(|(_, extent)| *extent).map(|e| {
+            let pad = 1e-6;
+            Rect::new(
+                Coord {
+                    x: e.min().x - pad,
+                    y: e.min().y - pad,
+                },
+                Coord {
+                    x: e.max().x + pad,
+                    y: e.max().y + pad,
+                },
+            )
+        });
+        let nothing_needed = needed.as_ref().is_some_and(|(ids, _)| ids.is_empty());
+        let (mut source, _) = open(&connectors_path, clip, Some(Vec::new()))?;
+        if !nothing_needed {
+            for item in source
+                .features()
+                .map_err(|e| source_err(&connectors_path, e))?
+            {
+                let f = match item {
+                    Ok(f) => f,
+                    Err(e) if is_record_error(&e) => {
+                        bad_connectors.push(e.to_string());
+                        continue;
+                    }
+                    Err(e) => return Err(source_err(&connectors_path, e)),
+                };
+                connectors_read += 1;
+                let Geometry::Point(p) = &f.geometry else {
+                    bad_connectors.push(format!("connector '{}' is not a point", f.key));
                     continue;
                 };
-                if let Some(v) = cell_json(col.as_ref(), i) {
-                    cols.insert(name.to_string(), v);
+                if needed.as_ref().is_none_or(|(ids, _)| ids.contains(&f.key)) {
+                    table.insert(&f.key, p.0);
                 }
             }
-            if let Some(row) = row_fn(cols) {
-                out.push(row);
+        }
+        source.stats().to_json()
+    };
+    drop(needed);
+
+    // 3. The segments, a chunk at a time.
+    let (mut source, schema) = open(&segments_path, opts.bbox, None)?;
+    source.set_columns(Some(present_columns(&schema, SEGMENT_COLUMNS)));
+    let mut written = IdSet::default();
+    let mut total = Tally::default();
+    let mut chunk = Chunk {
+        start: offset,
+        ..Chunk::default()
+    };
+    let (mut ordinal, mut outside_bbox) = (0u64, 0u64);
+    let mut more = false;
+    let mut stopped_at: Option<u64> = None;
+    {
+        let features = source
+            .features()
+            .map_err(|e| source_err(&segments_path, e))?;
+        for item in features {
+            let f = match item {
+                Ok(f) => f,
+                Err(e) if is_record_error(&e) => {
+                    // A record of this window: after its first segment
+                    // and before the one that ends it.
+                    if ordinal >= offset && !past_window(ordinal) {
+                        chunk.skips.push(e.to_string());
+                    }
+                    continue;
+                }
+                Err(e) => return Err(source_err(&segments_path, e)),
+            };
+            if !selected(&f) {
+                continue;
+            }
+            if !in_bbox(&f, opts.bbox.as_ref()) {
+                outside_bbox += 1;
+                continue;
+            }
+            let this = ordinal;
+            ordinal += 1;
+            if this < offset {
+                continue;
+            }
+            if past_window(this) {
+                more = true;
+                break;
+            }
+            build(&f, &table, &mut written, opts.segment_nodes, &mut chunk);
+            if chunk.tally.segments >= CHUNK_SEGMENTS || chunk.arcs.len() >= CHUNK_ARCS {
+                let start = chunk.start;
+                if !flush(session, &statements, &mut chunk, &mut total)? {
+                    stopped_at = Some(start);
+                    break;
+                }
+                chunk.start = this + 1;
             }
         }
     }
-    Ok(())
-}
+    if stopped_at.is_none() {
+        let start = chunk.start;
+        if !flush(session, &statements, &mut chunk, &mut total)? {
+            stopped_at = Some(start);
+        }
+    }
+    let segments_reader = source.stats().to_json();
 
-/// One arrow cell as JSON (the narrow shape set above).
-fn cell_json(col: &dyn arrow_array::Array, row: usize) -> Option<Value> {
-    use arrow_array::{Array, BinaryArray, ListArray, StringArray, StructArray};
-    if col.is_null(row) {
-        return None;
+    match stopped_at {
+        Some(start) => session.continue_from("offset", start as i64),
+        None if more => session.continue_from("offset", (offset + limit.unwrap_or(0)) as i64),
+        None => {}
     }
-    if let Some(a) = col.as_any().downcast_ref::<StringArray>() {
-        return Some(Value::String(a.value(row).to_string()));
-    }
-    if let Some(a) = col.as_any().downcast_ref::<arrow_array::LargeStringArray>() {
-        return Some(Value::String(a.value(row).to_string()));
-    }
-    if let Some(a) = col.as_any().downcast_ref::<BinaryArray>() {
-        return Some(Value::Array(
-            a.value(row).iter().map(|b| Value::from(*b)).collect(),
+
+    // What the user should know.
+    if total.lost_pieces > 0 {
+        let (segment, connector) = total.first_missing.clone().unwrap_or_default();
+        session.run().warn(format!(
+            "{} pieces of {} segments were not written: {} connector references are not in \
+             the connector data (a clipped extract?); the segments were cut there. First: \
+             segment '{segment}' at connector '{connector}'",
+            total.lost_pieces, total.cut_segments, total.missing_refs
         ));
     }
-    if let Some(a) = col.as_any().downcast_ref::<arrow_array::Float64Array>() {
-        return Some(Value::from(a.value(row)));
+    if !bad_connectors.is_empty() {
+        session.run().warn(format!(
+            "{} connector records could not be read (first: {})",
+            bad_connectors.len(),
+            bad_connectors[0]
+        ));
     }
-    if let Some(a) = col.as_any().downcast_ref::<ListArray>() {
-        let v = a.value(row);
-        let mut items = Vec::new();
-        for j in 0..v.len() {
-            if let Some(s) = v.as_any().downcast_ref::<StructArray>() {
-                let mut m = serde_json::Map::new();
-                for (fi, field) in s.fields().iter().enumerate() {
-                    if let Some(x) = cell_json(s.column(fi).as_ref(), j) {
-                        m.insert(field.name().clone(), x);
-                    }
-                }
-                items.push(Value::Object(m));
-            } else if let Some(x) = cell_json(v.as_ref(), j) {
-                items.push(x);
-            }
-        }
-        return Some(Value::Array(items));
+    if total.interpolated > 0 {
+        session.run().warn(format!(
+            "{} connectors are on no vertex of their segment and were placed by their linear \
+             reference",
+            total.interpolated
+        ));
     }
-    None
-}
-
-fn as_str(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str).map(str::to_string)
-}
-
-/// WKB bytes ride as a JSON byte array (the narrow decode's Binary form).
-fn wkb_bytes(v: Option<&Value>) -> Option<Vec<u8>> {
-    let Value::Array(bytes) = v? else { return None };
-    bytes
-        .iter()
-        .map(Value::as_u64)
-        .map(|b| b.map(|b| b as u8))
-        .collect()
-}
-
-fn decode_point(v: Option<&Value>) -> Option<Coord<f64>> {
-    let bytes = wkb_bytes(v)?;
-    let g = relate_geo_io::wkb::parse_wkb(&bytes).ok()?;
-    match g {
-        geo::Geometry::Point(p) => Some(p.0),
-        _ => None,
+    let run = session.run();
+    run.detail("segmentsWritten", total.segments);
+    run.detail("pieces", total.pieces);
+    run.detail("closedPieces", total.closed_pieces);
+    run.detail("lostPieces", total.lost_pieces);
+    run.detail("missingConnectorRefs", total.missing_refs);
+    run.detail("connectorsRead", connectors_read);
+    run.detail("connectorsLoaded", table.len() as u64);
+    run.detail("connectorTableBytes", table.len() as u64 * 32);
+    run.detail(
+        "accessRules",
+        json!({
+            "applied": total.rules.applied,
+            "conditional": total.rules.conditional,
+            "otherModes": total.rules.other_modes,
+            "elsewhere": total.rules.elsewhere,
+            "malformed": total.rules.malformed,
+        }),
+    );
+    run.detail(
+        "cuts",
+        json!({
+            "onVertex": total.on_vertex,
+            "interpolated": total.interpolated,
+            "degenerate": total.degenerate,
+        }),
+    );
+    if opts.bbox.is_some() {
+        run.detail("outsideBbox", outside_bbox);
     }
-}
+    run.detail(
+        "reader",
+        json!({"segments": segments_reader, "connectors": connectors_reader}),
+    );
 
-fn decode_linestring(v: Option<&Value>) -> Option<geo::LineString<f64>> {
-    let bytes = wkb_bytes(v)?;
-    match relate_geo_io::wkb::parse_wkb(&bytes).ok()? {
-        geo::Geometry::LineString(ls) => Some(ls),
-        _ => None,
+    // The headline: the host's counts, phase by phase.
+    let tally = session.run_ref();
+    let (junctions, arcs) = (tally.phase("junctions"), tally.phase("segments"));
+    let mut text = format!(
+        "merged {} junctions ({} created) and {} SEGMENT arcs ({} created)",
+        junctions.rows_sent,
+        junctions.counts.nodes_created,
+        arcs.rows_sent,
+        arcs.counts.relationships_created,
+    );
+    text.push_str(&match stopped_at {
+        // The chunk the store filled in is not whole: its rows that
+        // landed are counted above, its segments are the next run's.
+        Some(_) => format!("; {} segments are complete", total.segments),
+        None => format!(" from {} segments", total.segments),
+    });
+    if opts.segment_nodes {
+        let (nodes, ends) = (tally.phase("segment-nodes"), tally.phase("endpoints"));
+        text.push_str(&format!(
+            ", {} :Segment nodes ({} created) with {} ENDPOINT relationships ({} created)",
+            nodes.rows_sent,
+            nodes.counts.nodes_created,
+            ends.rows_sent,
+            ends.counts.relationships_created
+        ));
     }
-}
+    text.push_str(&format!(", in {}", segments_path.display()));
 
-/// The connectors list: `[{connector_id, at}, …]`.
-fn decode_connectors(v: Option<&Value>) -> Vec<(String, f64)> {
-    let Some(Value::Array(items)) = v else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            let m = item.as_object()?;
-            let id = m.get("connector_id").and_then(Value::as_str)?.to_string();
-            let at = m.get("at").and_then(Value::as_f64)?;
-            Some((id, at))
-        })
-        .collect()
+    let starters = vec![
+        "MATCH (j:Junction) RETURN count(j) AS junctions".to_string(),
+        "MATCH ()-[s:SEGMENT]->() RETURN s.class AS class, count(*) AS arcs, \
+         round(sum(s.lengthM)) AS metres ORDER BY metres DESC"
+            .to_string(),
+        "MATCH (a:Junction)-[s:SEGMENT {car: true}]->(b:Junction) \
+         RETURN a.key, b.key, s.name, round(s.lengthM) AS metres LIMIT 25"
+            .to_string(),
+    ];
+    Ok((text, starters))
 }
-
-/// One connector (Overture `connector` type).
-#[derive(Debug, Clone)]
-pub struct Connector {
-    pub id: String,
-    pub coord: Coord<f64>,
-}
-
-/// One segment with its linearly-referenced connectors.
-#[derive(Debug, Clone)]
-pub struct SegmentRow {
-    pub id: String,
-    pub line: geo::LineString<f64>,
-    /// (connector_id, at ∈ [0,1]); always contains the 0/1 endpoints in
-    /// real data.
-    pub connectors: Vec<(String, f64)>,
-    pub class: Option<String>,
-    pub subtype: Option<String>,
-}
-
-/// The derived routable edge: one piece of a segment between consecutive
-/// connectors.
-#[derive(Debug, Clone)]
-pub struct RoutableEdge {
-    pub key: String,
-    pub from: String,
-    pub to: String,
-    pub line: geo::LineString<f64>,
-    pub class: Option<String>,
-}
-
-/// Split a segment at its interior connectors (§6.4). `at` values are
-/// fractions along the line; pieces outside [0,1] or degenerate are
-/// skipped. Returns edges ordered along the segment.
-pub fn split_segment(seg: &SegmentRow) -> Vec<RoutableEdge> {
-    let mut cuts: Vec<(String, f64)> = seg.connectors.clone();
-    cuts.sort_by(|a, b| a.1.total_cmp(&b.1));
-    cuts.dedup_by(|a, b| a.1 == b.1);
-    let mut out = Vec::new();
-    for pair in cuts.windows(2) {
-        let (from_id, a) = &pair[0];
-        let (to_id, b) = &pair[1];
-        if b - a < 1e-12 || *a < -1e-9 || *b > 1.0 + 1e-9 {
-            continue;
-        }
-        let Some(piece) = line_substring(&seg.line, (*a).max(0.0), (*b).min(1.0)) else {
-            continue;
-        };
-        if piece.0.len() < 2 {
-            continue;
-        }
-        out.push(RoutableEdge {
-            key: format!("{}/{}-{}", seg.id, out.len(), to_id),
-            from: from_id.clone(),
-            to: to_id.clone(),
-            line: piece,
-            class: seg.class.clone(),
-        });
-    }
-    out
-}
-
-/// The [a, b] fraction range of a linestring (Euclidean). geo 0.33 has no
-/// substring; this walks the polyline once, interpolating the cut points.
-fn line_substring(ls: &geo::LineString<f64>, a: f64, b: f64) -> Option<geo::LineString<f64>> {
-    let total: f64 = ls
-        .lines()
-        .map(|l| {
-            let d = l.end - l.start;
-            (d.x * d.x + d.y * d.y).sqrt()
-        })
-        .sum();
-    if total == 0.0 {
-        return None;
-    }
-    let (start_d, end_d) = (a * total, b * total);
-    let mut out: Vec<Coord<f64>> = Vec::new();
-    let mut acc = 0.0;
-    for line in ls.lines() {
-        let d = line.end - line.start;
-        let seg_len = (d.x * d.x + d.y * d.y).sqrt();
-        let seg_end = acc + seg_len;
-        if seg_end < start_d || acc > end_d {
-            acc = seg_end;
-            continue;
-        }
-        if acc >= start_d && acc <= end_d && out.last().map(|c| *c != line.start).unwrap_or(true) {
-            out.push(line.start);
-        }
-        if start_d > acc && start_d <= seg_end {
-            let t = (start_d - acc) / seg_len.max(f64::EPSILON);
-            out.push(line.start + d * t);
-        }
-        if end_d >= acc && end_d <= seg_end {
-            let t = (end_d - acc) / seg_len.max(f64::EPSILON);
-            out.push(line.start + d * t);
-        }
-        acc = seg_end;
-    }
-    // Dedupe consecutive equals, keep order.
-    let mut dedup: Vec<Coord<f64>> = Vec::with_capacity(out.len());
-    for c in out {
-        if dedup.last().map(|p| *p != c).unwrap_or(true) {
-            dedup.push(c);
-        }
-    }
-    (dedup.len() >= 2).then_some(geo::LineString(dedup))
-}
-
-#[allow(dead_code)]
-fn unused(_: &Opts, _: Value) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use relate_geo::wkt_io::parse;
 
-    fn seg(connectors: &[(&str, f64)]) -> SegmentRow {
-        SegmentRow {
-            id: "seg-1".into(),
-            line: geo::LineString(
-                (0..=10)
-                    .map(|i| Coord {
-                        x: i as f64 * 0.001,
-                        y: 0.0,
-                    })
-                    .collect(),
-            ),
-            connectors: connectors
-                .iter()
-                .map(|(id, at)| (id.to_string(), *at))
+    fn table() -> ConnectorTable {
+        let mut t = ConnectorTable::default();
+        for (id, x) in [("a", -122.680), ("b", -122.679), ("c", -122.678)] {
+            t.insert(id, Coord { x, y: 45.52 });
+        }
+        t
+    }
+
+    fn segment(key: &str, props: Value) -> Feature {
+        let mut f = Feature::new(
+            key,
+            parse("LINESTRING(-122.68 45.52,-122.679 45.52,-122.678 45.52)").unwrap(),
+        );
+        f.props = props.as_object().unwrap().clone();
+        f
+    }
+
+    fn connectors(list: &[(&str, f64)]) -> Value {
+        Value::Array(
+            list.iter()
+                .map(|(id, at)| json!({"connector_id": id, "at": at}))
                 .collect(),
-            class: Some("primary".into()),
-            subtype: Some("road".into()),
+        )
+    }
+
+    fn built(f: &Feature, segment_nodes: bool) -> Chunk {
+        let mut chunk = Chunk::default();
+        build(
+            f,
+            &table(),
+            &mut IdSet::default(),
+            segment_nodes,
+            &mut chunk,
+        );
+        chunk
+    }
+
+    fn keys(rows: &[Value]) -> Vec<&str> {
+        rows.iter().map(|r| r["key"].as_str().unwrap()).collect()
+    }
+
+    /// F-09: a two-way road is two arcs per piece, each carrying the
+    /// contract's properties; the old code wrote one, in digitised
+    /// direction only.
+    #[test]
+    fn a_two_way_road_is_an_arc_each_way_per_piece() {
+        let f = segment(
+            "seg",
+            json!({
+                "subtype": "road", "class": "residential",
+                "names": {"primary": "SW Main St"},
+                "connectors": connectors(&[("a", 0.0), ("b", 0.5), ("c", 1.0)]),
+                "speed_limits": [{"max_speed": {"value": 20, "unit": "mph"}}],
+                "road_surface": [{"value": "paved"}],
+                "road_flags": [{"values": ["is_bridge"], "between": [0.5, 1.0]}],
+            }),
+        );
+        let chunk = built(&f, false);
+        assert_eq!(
+            keys(&chunk.arcs),
+            ["seg/0/f", "seg/0/r", "seg/1/f", "seg/1/r"]
+        );
+        assert_eq!(keys(&chunk.junctions), ["a", "b", "c"]);
+        let (f0, r1) = (&chunk.arcs[0], &chunk.arcs[3]);
+        assert_eq!((&f0["from"], &f0["to"]), (&json!("a"), &json!("b")));
+        assert_eq!((&r1["from"], &r1["to"]), (&json!("c"), &json!("b")));
+        let p = &f0["props"];
+        assert_eq!(p["sourceKey"], "seg");
+        assert_eq!(p["class"], "residential");
+        assert_eq!(p["subtype"], "road");
+        assert_eq!(p["name"], "SW Main St");
+        assert_eq!(p["roadSurface"], "paved");
+        assert!(p.get("roadFlags").is_none());
+        assert_eq!(r1["props"]["roadFlags"], json!(["is_bridge"]));
+        assert!((p["maxspeedKph"].as_f64().unwrap() - 32.186_88).abs() < 1e-9);
+        assert_eq!(
+            (&p["foot"], &p["bike"], &p["car"]),
+            (&json!(true), &json!(true), &json!(true))
+        );
+        assert_eq!(p["oneway"], false);
+        assert_eq!(p["geom"], "LINESTRING(-122.68 45.52,-122.679 45.52)");
+        assert_eq!(
+            r1["props"]["geom"],
+            "LINESTRING(-122.678 45.52,-122.679 45.52)"
+        );
+        // A junction is a point with the whole convention.
+        let j = &chunk.junctions[0];
+        assert_eq!(j["geom"], "POINT(-122.68 45.52)");
+        assert_eq!(j["geomType"], "Point");
+        assert_eq!((&j["lon"], &j["lat"]), (&json!(-122.68), &json!(45.52)));
+        assert_eq!(
+            chunk.tally,
+            Tally {
+                segments: 1,
+                pieces: 2,
+                on_vertex: 3,
+                ..Tally::default()
+            }
+        );
+        assert!(chunk.skips.is_empty());
+    }
+
+    #[test]
+    fn a_one_way_road_keeps_a_walkable_reverse_arc() {
+        let f = segment(
+            "one",
+            json!({
+                "subtype": "road", "class": "secondary",
+                "connectors": connectors(&[("a", 0.0), ("c", 1.0)]),
+                "access_restrictions": [{"access_type": "denied", "when": {"heading": "backward"}}],
+            }),
+        );
+        let chunk = built(&f, false);
+        assert_eq!(keys(&chunk.arcs), ["one/0/f", "one/0/r"]);
+        let (fwd, rev) = (&chunk.arcs[0]["props"], &chunk.arcs[1]["props"]);
+        assert_eq!((&fwd["car"], &fwd["oneway"]), (&json!(true), &json!(true)));
+        assert_eq!(
+            (&rev["car"], &rev["bike"], &rev["foot"], &rev["oneway"]),
+            (&json!(false), &json!(false), &json!(true), &json!(true))
+        );
+        assert_eq!(chunk.tally.rules.applied, 1);
+    }
+
+    /// A motorway against its direction is nobody's: one arc, not two.
+    #[test]
+    fn a_direction_nobody_may_use_is_not_written() {
+        let f = segment(
+            "mw",
+            json!({
+                "class": "motorway",
+                "connectors": connectors(&[("a", 0.0), ("c", 1.0)]),
+                "access_restrictions": [{"access_type": "denied", "when": {"heading": "backward"}}],
+            }),
+        );
+        assert_eq!(keys(&built(&f, false).arcs), ["mw/0/f"]);
+        // A road closed to everyone: no arcs, and no junctions for it.
+        let f = segment(
+            "closed",
+            json!({
+                "class": "service",
+                "connectors": connectors(&[("a", 0.0), ("c", 1.0)]),
+                "access_restrictions": [{"access_type": "denied"}],
+            }),
+        );
+        let chunk = built(&f, false);
+        assert!(chunk.arcs.is_empty() && chunk.junctions.is_empty());
+        assert_eq!((chunk.tally.pieces, chunk.tally.closed_pieces), (0, 1));
+    }
+
+    /// F-09: rail is in the graph when asked for, and no street profile
+    /// can travel it.
+    #[test]
+    fn rail_is_written_for_no_street_mode() {
+        let f = segment(
+            "tram",
+            json!({
+                "subtype": "rail", "class": "tram",
+                "connectors": connectors(&[("a", 0.0), ("c", 1.0)]),
+            }),
+        );
+        let chunk = built(&f, false);
+        assert_eq!(keys(&chunk.arcs), ["tram/0/f", "tram/0/r"]);
+        for arc in &chunk.arcs {
+            let p = &arc["props"];
+            assert_eq!(p["subtype"], "rail");
+            assert_eq!(p["class"], "tram");
+            assert_eq!(
+                (&p["foot"], &p["bike"], &p["car"]),
+                (&json!(false), &json!(false), &json!(false))
+            );
         }
     }
 
+    /// F-35: a connector the data lacks costs the pieces that end on it,
+    /// is counted, and is not fatal.
     #[test]
-    fn splits_at_interior_connectors() {
-        let s = seg(&[("a", 0.0), ("b", 0.5), ("c", 1.0)]);
-        let edges = split_segment(&s);
-        assert_eq!(edges.len(), 2);
-        assert_eq!(edges[0].from, "a");
-        assert_eq!(edges[0].to, "b");
-        assert_eq!(edges[1].from, "b");
-        // The first piece covers the first half of the line's x extent.
-        let xs: Vec<f64> = edges[0].line.0.iter().map(|c| c.x).collect();
-        assert!((*xs.last().unwrap() - 0.005).abs() < 1e-6, "{xs:?}");
+    fn a_missing_connector_is_counted_not_fatal() {
+        let f = segment(
+            "cut",
+            json!({
+                "class": "residential",
+                "connectors": connectors(&[("a", 0.0), ("b", 0.5), ("gone", 1.0)]),
+            }),
+        );
+        let chunk = built(&f, false);
+        assert_eq!(keys(&chunk.arcs), ["cut/0/f", "cut/0/r"]);
+        assert_eq!(keys(&chunk.junctions), ["a", "b"]);
+        let t = &chunk.tally;
+        assert_eq!((t.lost_pieces, t.cut_segments, t.missing_refs), (1, 1, 1));
+        assert_eq!(
+            t.first_missing,
+            Some(("cut".to_string(), "gone".to_string()))
+        );
+        assert!(chunk.skips.is_empty());
     }
 
     #[test]
-    fn endpoint_only_segments_yield_one_edge() {
-        let s = seg(&[("a", 0.0), ("c", 1.0)]);
-        let edges = split_segment(&s);
-        assert_eq!(edges.len(), 1);
-        assert_eq!(edges[0].line.0.len(), 11);
+    fn a_junction_is_written_once_a_run() {
+        let mut chunk = Chunk::default();
+        let mut written = IdSet::default();
+        let first = segment(
+            "s1",
+            json!({"class": "residential", "connectors": connectors(&[("a", 0.0), ("b", 0.5)])}),
+        );
+        let second = segment(
+            "s2",
+            json!({"class": "residential", "connectors": connectors(&[("b", 0.5), ("c", 1.0)])}),
+        );
+        build(&first, &table(), &mut written, false, &mut chunk);
+        build(&second, &table(), &mut written, false, &mut chunk);
+        assert_eq!(keys(&chunk.junctions), ["a", "b", "c"]);
+        assert_eq!(written.len(), 3);
     }
 
     #[test]
-    fn out_of_range_cuts_are_skipped() {
-        let s = seg(&[("a", 0.0), ("bad", 1.5), ("c", 1.0)]);
-        let edges = split_segment(&s);
-        assert_eq!(edges.len(), 1);
-        assert_eq!(edges[0].to, "c");
+    fn unusable_segments_are_skipped_with_a_reason() {
+        let no_connectors = segment("lonely", json!({"class": "residential"}));
+        let chunk = built(&no_connectors, false);
+        assert_eq!(
+            chunk.skips,
+            ["segment 'lonely' names fewer than two connectors"]
+        );
+        let mut polygon = segment(
+            "area",
+            json!({"connectors": connectors(&[("a", 0.0), ("c", 1.0)])}),
+        );
+        polygon.geometry = parse("POLYGON((0 0,1 0,1 1,0 0))").unwrap();
+        assert_eq!(
+            built(&polygon, false).skips,
+            ["segment 'area': its geometry is not a line"]
+        );
+        assert_eq!(
+            built(&segment("", json!({})), false).skips,
+            ["a segment without an id"]
+        );
+    }
+
+    #[test]
+    fn segment_nodes_ride_along_when_asked() {
+        let f = segment(
+            "seg",
+            json!({
+                "class": "residential", "names": {"primary": "SW Main St"},
+                "connectors": connectors(&[("a", 0.0), ("b", 0.5), ("gone", 1.0)]),
+            }),
+        );
+        let chunk = built(&f, true);
+        assert_eq!(keys(&chunk.segment_nodes), ["seg"]);
+        let node = &chunk.segment_nodes[0];
+        assert_eq!(node["geomType"], "LineString");
+        assert_eq!(
+            node["props"],
+            json!({"name": "SW Main St", "class": "residential", "subtype": "road"})
+        );
+        assert_eq!(
+            chunk.endpoints,
+            [
+                json!({"c": "a", "s": "seg", "at": 0.0}),
+                json!({"c": "b", "s": "seg", "at": 0.5}),
+            ]
+        );
+        assert!(built(&f, false).segment_nodes.is_empty());
+    }
+
+    #[test]
+    fn the_network_files_are_found_or_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let mut opts = Opts {
+            theme: Theme::Transportation,
+            path: Some(base.to_path_buf()),
+            segments: None,
+            connectors: None,
+            bbox: None,
+            offset: 0,
+            limit: None,
+            raw_props: false,
+            subtypes: vec!["road".into()],
+            segment_nodes: false,
+            simplify_m: 0.0,
+            max_vertices: 0,
+        };
+        let e = locate(&opts).unwrap_err();
+        assert!(e.contains("has no type=segment/ directory"), "{e}");
+        assert!(
+            e.contains("--segments <path> and --connectors <path>"),
+            "{e}"
+        );
+        std::fs::create_dir_all(base.join("type=segment")).unwrap();
+        std::fs::create_dir_all(base.join("type=connector")).unwrap();
+        assert_eq!(
+            locate(&opts).unwrap(),
+            (base.join("type=segment"), base.join("type=connector"))
+        );
+        // A flag wins over the directory, for its own type only.
+        opts.connectors = Some(PathBuf::from("elsewhere/connectors.parquet"));
+        assert_eq!(
+            locate(&opts).unwrap(),
+            (
+                base.join("type=segment"),
+                PathBuf::from("elsewhere/connectors.parquet")
+            )
+        );
     }
 }

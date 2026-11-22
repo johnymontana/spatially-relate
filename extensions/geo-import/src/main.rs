@@ -10,5 +10,10 @@ use relate_geo_child::run;
 const NAME: &str = "geo-import";
 
 fn main() {
-    run::<Envelope, _>(NAME, env!("CARGO_PKG_VERSION"), import)
+    run::<Envelope, _>(
+        NAME,
+        env!("CARGO_PKG_VERSION"),
+        include_str!("../package/extension.json"),
+        import,
+    )
 }

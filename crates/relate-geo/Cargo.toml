@@ -6,8 +6,8 @@ license.workspace = true
 
 # The shared geometry kernel for every spatially-relate package: the
 # geometry-as-properties convention encoder, geodesic measures, DE-9IM
-# predicates, the R-tree, CRS reprojection, simplification, H3, the stream
-# budget accountant, and the wire-JSON point codec. No MCP, no file
+# predicates, the spatial indexes, CRS reprojection, simplification, H3,
+# the travel profiles, and the wire-JSON point codec. No MCP, no file
 # formats, no I/O — packages stay thin, and this crate is reusable if an
 # in-engine family ever appears (plan §5).
 
@@ -24,9 +24,12 @@ h3o = { workspace = true }
 geographiclib-rs = { workspace = true }
 proj4rs = { workspace = true, optional = true }
 crs-definitions = { workspace = true, optional = true }
+proj4wkt = { workspace = true, optional = true }
 spade = { workspace = true }
-petgraph = { workspace = true }
 
 [features]
 default = ["proj"]
-proj = ["dep:proj4rs", "dep:crs-definitions"]
+proj = ["dep:proj4rs", "dep:crs-definitions", "dep:proj4wkt"]
+
+[dev-dependencies]
+proptest = { workspace = true }

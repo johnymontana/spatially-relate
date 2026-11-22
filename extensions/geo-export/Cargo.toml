@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The `geo-export` extension (plan §6.7): a labelled set, a relationship
-# set, or a route back to a file. GeoJSON and CSV in this release;
-# GeoParquet and FlatGeobuf writers land with the arrow chunk.
+# The `geo-export` extension: the nodes of a label, or the relationships
+# of a type, back to a file with their properties. GeoJSON, newline-
+# delimited GeoJSON and CSV (WKT); read-only on the store.
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }

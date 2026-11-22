@@ -1,431 +1,534 @@
-//! The `osm-to-graph` extension (plan §6.3). The PBF parse + graph build
-//! live in [`build`] (session-free, unit-tested); this module is the MCP
-//! half: envelope, schema, windowed writes, run record, summary.
+//! `osm-to-graph`: an OpenStreetMap PBF extract as the street network of
+//! `docs/conventions.md`: `(:Junction)` nodes joined by one `SEGMENT`
+//! relationship per direction of travel, each saying whether feet,
+//! bicycles and cars may use it.
+//!
+//! - [`build`]: what tags mean, junctions, splitting, rows (no I/O).
+//! - [`pbf`]: reading the file in passes.
+//! - [`pipeline`]: the passes of one import, writing through a sink.
+//! - this module: the envelope, the session behind the sink, the summary.
+//!
+//! Every count in the summary is the host's (`WriteReport`s folded into
+//! the run record), and the cursor a windowed run hands on is a way
+//! ordinal and nothing else.
+
+#![deny(unused_must_use)]
 
 pub mod build;
-pub mod cypher;
+pub mod pbf;
+pub mod pipeline;
 
-use build::{build_network, kept_way, poi_tags, NetworkRows, Profile, RawRestriction, RawWay};
-use relate_geo::model::StoredGeometry;
-use relate_geo_child::{session::RealSession, statements, RunRecord, WriteStatus};
-use relate_geo_io::Window;
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+#[cfg(test)]
+#[allow(dead_code)]
+mod fixture;
+
+use build::{Network, DEFAULT_PLACE_KEYS};
+use pipeline::{Phase, Plan, Sink, Written};
+use relate_geo_child::statements::{self, network, osm};
+use relate_geo_child::RealSession;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::path::PathBuf;
 
-/// The request envelope (kebab-case flag names verbatim).
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// The request envelope: the manifest's flags verbatim (kebab-case).
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Envelope {
-    #[serde(rename = "FILE", default)]
+    #[serde(rename = "FILE", default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    #[serde(default)]
-    pub bbox: String,
+    /// Which ways to import: `all`, `drive`, `walk` or `bike`.
     #[serde(default = "default_network")]
     pub network: String,
-    #[serde(default = "default_true")]
-    pub simplify: bool,
+    /// `minLon,minLat,maxLon,maxLat`: ways with a node inside, places inside.
+    #[serde(default)]
+    pub bbox: String,
+    /// Make every node of a way a junction instead of keeping shape
+    /// points inside segments.
+    #[serde(default)]
+    pub no_simplify: bool,
+    /// Write tagged nodes as `(:Place)`.
     #[serde(default)]
     pub pois: bool,
-    #[serde(default)]
-    pub boundaries: bool,
-    #[serde(default = "default_true")]
-    pub turn_restrictions: bool,
+    /// The tag keys that make a node a place (implies `--pois`).
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Store turn restrictions (experimental).
+    #[serde(default)]
+    pub turn_restrictions: bool,
+    /// Ways per run (0 = all).
     #[serde(default)]
     pub max_ways: i64,
+    /// The first way of this run: an ordinal among the selected ways.
     #[serde(default)]
     pub offset: i64,
+    /// Print the run summary as one JSON object (handled by the session).
+    #[serde(default)]
+    pub json: bool,
 }
 
 fn default_network() -> String {
-    "drive".into()
-}
-fn default_true() -> bool {
-    true
-}
-
-pub struct Opts {
-    pub file: PathBuf,
-    pub network: String,
-    pub window: Window,
-    pub profile: Profile,
-    pub simplify: bool,
-    pub pois: bool,
-    pub turn_restrictions: bool,
-    pub tags: Vec<String>,
-    pub max_ways: Option<usize>,
-    pub offset: usize,
+    "all".into()
 }
 
 impl Envelope {
-    pub fn opts(&self) -> Result<Opts, String> {
+    /// Validate the flags and lower them into a [`Plan`].
+    pub fn plan(&self) -> Result<Plan, String> {
         let file = self
             .file
             .as_ref()
-            .ok_or("the FILE positional is required (.osm.pbf)")?;
+            .ok_or("the FILE positional is required (an .osm.pbf extract)")?;
         let file = PathBuf::from(file);
         if !file.is_file() {
             return Err(format!("not a file: {}", file.display()));
         }
-        if self.boundaries {
-            return Err(
-                "--boundaries (admin polygons with PART_OF hierarchies) is deferred: \
-                 relation ring assembly lands in a later release"
-                    .into(),
-            );
-        }
         let bbox = if self.bbox.is_empty() {
             None
         } else {
-            Some(Window::parse_bbox(&self.bbox)?)
+            Some(parse_bbox(&self.bbox)?)
         };
-        Ok(Opts {
-            network: self.network.clone(),
+        if self.max_ways < 0 || self.offset < 0 {
+            return Err("--max-ways and --offset must not be negative".into());
+        }
+        if self.tags.iter().any(|t| t.trim().is_empty()) {
+            return Err("--tags takes a tag key, such as amenity".into());
+        }
+        let place_keys = if !self.tags.is_empty() {
+            Some(self.tags.iter().map(|t| t.trim().to_string()).collect())
+        } else if self.pois {
+            Some(DEFAULT_PLACE_KEYS.iter().map(|k| k.to_string()).collect())
+        } else {
+            None
+        };
+        Ok(Plan {
             file,
-            window: Window {
-                bbox,
-                offset: self.offset.max(0) as usize,
-                limit: (self.max_ways > 0).then_some(self.max_ways as usize),
-            },
-            profile: Profile::parse(&self.network)?,
-            simplify: self.simplify,
-            pois: self.pois,
+            network: Network::parse(&self.network)?,
+            bbox,
+            simplify: !self.no_simplify,
+            place_keys,
             turn_restrictions: self.turn_restrictions,
-            tags: self.tags.clone(),
-            max_ways: (self.max_ways > 0).then_some(self.max_ways as usize),
-            offset: self.offset.max(0) as usize,
+            offset: self.offset as u64,
+            max_ways: (self.max_ways > 0).then_some(self.max_ways as u64),
         })
+    }
+
+    fn window_label(&self) -> String {
+        let mut label = format!("network={} offset={}", self.network, self.offset);
+        if self.max_ways > 0 {
+            label.push_str(&format!(" max-ways={}", self.max_ways));
+        }
+        if !self.bbox.is_empty() {
+            label.push_str(&format!(" bbox={}", self.bbox));
+        }
+        label
     }
 }
 
-/// The parsed PBF: kept ways, needed node coordinates, restrictions, POIs.
-struct Parsed {
-    nodes: HashMap<i64, (f64, f64)>,
-    ways: Vec<RawWay>,
-    restrictions: Vec<RawRestriction>,
-    pois: Vec<build::RawNode>,
-    total_kept_ways: usize,
-    windowed: bool,
+/// `minLon,minLat,maxLon,maxLat` in degrees, as units of 1e-7 degrees
+/// (the unit the file stores coordinates in).
+fn parse_bbox(s: &str) -> Result<[i64; 4], String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() != 4 {
+        return Err(format!(
+            "--bbox expects minLon,minLat,maxLon,maxLat, got '{s}'"
+        ));
+    }
+    let mut b = [0i64; 4];
+    for (slot, part) in b.iter_mut().zip(&parts) {
+        let v = part
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && v.abs() <= 180.0)
+            .ok_or_else(|| format!("--bbox number '{part}' is not a coordinate"))?;
+        *slot = (v * 1e7).round() as i64;
+    }
+    if b[0] > b[2] || b[1] > b[3] {
+        return Err(format!("--bbox min exceeds max in '{s}'"));
+    }
+    Ok(b)
 }
 
-/// Two passes over the PBF: ways + relations first (collecting referenced
-/// node ids), then node coordinates for exactly those ids (plus POIs).
-fn parse_pbf(opts: &Opts) -> Result<Parsed, String> {
-    use osmpbf::{Element, ElementReader};
-    let reader = ElementReader::from_path(&opts.file)
-        .map_err(|e| format!("cannot open {}: {e}", opts.file.display()))?;
+/// The session as the pipeline's sink: each phase has its statement, and
+/// every write's report goes into the run record.
+struct SessionSink<'s> {
+    session: &'s mut RealSession,
+    places: String,
+    junctions: String,
+    segments: String,
+    no_turns: String,
+    only_turns: String,
+}
 
-    // Pass 1: ways (profile-filtered, windowed) and restrictions.
-    let mut ways = Vec::new();
-    let mut needed: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
-    let mut restrictions = Vec::new();
-    let mut kept = 0usize;
-    let mut skipped_by_window = 0usize;
-    reader
-        .for_each(|element| {
-            match element {
-                Element::Way(w) => {
-                    let way = RawWay {
-                        id: w.id(),
-                        refs: w.refs().collect(),
-                        tags: w
-                            .tags()
-                            .map(|(k, v)| (k.to_string(), v.to_string()))
-                            .collect(),
-                    };
-                    if !kept_way(&way, opts.profile) {
-                        return;
-                    }
-                    kept += 1;
-                    // The way window pages by kept-way ordinal, so a
-                    // resumed run continues exactly (§3.3).
-                    if kept - 1 < opts.offset {
-                        skipped_by_window += 1;
-                        return;
-                    }
-                    if let Some(max) = opts.max_ways {
-                        if ways.len() >= max {
-                            skipped_by_window += 1;
-                            return;
-                        }
-                    }
-                    for r in &way.refs {
-                        needed.insert(*r);
-                    }
-                    ways.push(way);
-                }
-                Element::Relation(r) => {
-                    if !opts.turn_restrictions {
-                        return;
-                    }
-                    let tags: Vec<(String, String)> = r
-                        .tags()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
-                        .collect();
-                    let is_restriction =
-                        tags.iter().any(|(k, v)| k == "type" && v == "restriction");
-                    if !is_restriction {
-                        return;
-                    }
-                    let kind = tags
-                        .iter()
-                        .find(|(k, _)| k == "restriction")
-                        .map(|(_, v)| v.clone())
-                        .unwrap_or_default();
-                    let mut from_way = None;
-                    let mut via_node = None;
-                    let mut to_way = None;
-                    for m in r.members() {
-                        let Ok(role) = m.role() else { continue };
-                        match (role, m.member_type) {
-                            ("from", osmpbf::RelMemberType::Way) => from_way = Some(m.member_id),
-                            ("to", osmpbf::RelMemberType::Way) => to_way = Some(m.member_id),
-                            ("via", osmpbf::RelMemberType::Node) => via_node = Some(m.member_id),
-                            _ => {}
-                        }
-                    }
-                    if let (Some(f), Some(v), Some(t)) = (from_way, via_node, to_way) {
-                        restrictions.push(RawRestriction {
-                            from_way: f,
-                            via_node: v,
-                            to_way: t,
-                            kind,
-                        });
-                    }
-                }
-                _ => {}
-            }
+impl Sink for SessionSink<'_> {
+    fn write(&mut self, phase: Phase, rows: Vec<Value>) -> Result<Written, String> {
+        let statement = match phase {
+            Phase::Places => &self.places,
+            Phase::Junctions => &self.junctions,
+            Phase::Segments => &self.segments,
+            Phase::NoTurns => &self.no_turns,
+            Phase::OnlyTurns => &self.only_turns,
+        };
+        let report = self
+            .session
+            .write(phase.name(), statement, rows.into_iter())
+            .map_err(String::from)?;
+        Ok(Written {
+            rows: report.rows_sent,
+            complete: report.complete(),
         })
-        .map_err(|e| format!("cannot parse {}: {e}", opts.file.display()))?;
-
-    // Pass 2: node coordinates for referenced ids, and POIs.
-    let reader = ElementReader::from_path(&opts.file)
-        .map_err(|e| format!("cannot open {}: {e}", opts.file.display()))?;
-    let mut nodes = HashMap::new();
-    let mut pois = Vec::new();
-    let clip = opts.window.bbox;
-    reader
-        .for_each(|element| {
-            let (id, lon, lat, tags) = match &element {
-                Element::Node(n) => (
-                    n.id(),
-                    n.lon(),
-                    n.lat(),
-                    n.tags()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
-                        .collect::<Vec<_>>(),
-                ),
-                Element::DenseNode(n) => (
-                    n.id(),
-                    n.lon(),
-                    n.lat(),
-                    n.tags()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
-                        .collect::<Vec<_>>(),
-                ),
-                _ => return,
-            };
-            let in_clip = clip
-                .map(|c| {
-                    lon >= c.min().x && lon <= c.max().x && lat >= c.min().y && lat <= c.max().y
-                })
-                .unwrap_or(true);
-            if needed.contains(&id) {
-                nodes.insert(id, (lon, lat));
-            }
-            if opts.pois && in_clip {
-                let raw = build::RawNode { id, lon, lat, tags };
-                if poi_tags(&raw).is_some() {
-                    pois.push(raw);
-                }
-            }
-        })
-        .map_err(|e| format!("cannot parse {}: {e}", opts.file.display()))?;
-
-    Ok(Parsed {
-        nodes,
-        ways,
-        restrictions,
-        pois,
-        total_kept_ways: kept,
-        windowed: skipped_by_window > 0,
-    })
+    }
 }
 
 /// One import over the session.
-pub fn import(mut session: RealSession, envelope: Envelope) -> Result<(), String> {
-    let opts = envelope.opts()?;
-    let parsed = parse_pbf(&opts)?;
+pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+    let plan = envelope.plan()?;
+    session.run().source = plan.file.display().to_string();
+    session.run().window = envelope.window_label();
 
-    session
-        .ensure_schema(&[
-            statements::range_index("Junction").map_err(|e| e.to_string())?,
-            statements::point_index("Junction").map_err(|e| e.to_string())?,
-            statements::range_index("Place").map_err(|e| e.to_string())?,
-            statements::point_index("Place").map_err(|e| e.to_string())?,
-        ])
-        .map_err(String::from)?;
+    let geo = |e: relate_geo::Error| e.to_string();
+    let mut ddl = vec![
+        statements::range_index("Junction").map_err(geo)?,
+        statements::point_index("Junction").map_err(geo)?,
+    ];
+    if plan.place_keys.is_some() {
+        ddl.push(statements::range_index("Place").map_err(geo)?);
+        ddl.push(statements::point_index("Place").map_err(geo)?);
+    }
+    session.ensure_schema(&ddl).map_err(String::from)?;
 
-    let (net, _, _) = build_network(
-        &parsed.nodes,
-        &parsed.ways,
-        &parsed.restrictions,
-        &opts.tags,
-        opts.simplify,
-    );
-    let NetworkRows {
-        junctions,
-        segments,
-        restrictions,
-        ..
-    } = net;
-
-    // Phase 1: junctions (small rows, no geometry).
-    let junction_rows = junctions.iter().filter_map(|id| {
-        parsed
-            .nodes
-            .get(id)
-            .map(|(lon, lat)| json!({"key": id.to_string(), "lon": lon, "lat": lat}))
-    });
-    session
-        .write_budgeted(cypher::merge_junction(), junction_rows)
-        .map_err(String::from)?;
-
-    // Phase 2: segments with geometry (the budget-heavy phase). One-way
-    // streets are one edge; two-way streets are two edges sharing a wayId
-    // (§6.3).
-    let seg_rows: Vec<Value> = segments
-        .iter()
-        .flat_map(|s| segment_rows(s, &opts))
-        .collect();
-    let n_segments = seg_rows.len();
-    let status = session
-        .write_budgeted(cypher::merge_segment(), seg_rows.into_iter())
-        .map_err(String::from)?;
-    let (written_segments, exhausted) = match status {
-        WriteStatus::Done => (n_segments, false),
-        WriteStatus::BudgetExhausted { written } => (written, true),
+    let outcome = {
+        let mut sink = SessionSink {
+            places: osm::merge_place().map_err(geo)?,
+            junctions: network::merge_junction(None).map_err(geo)?,
+            segments: network::merge_segment("Junction").map_err(geo)?,
+            no_turns: osm::merge_no_turn(),
+            only_turns: osm::merge_only_turn(),
+            session: &mut *session,
+        };
+        pipeline::run(&plan, &mut sink)?
     };
 
-    // Phase 3: turn restrictions.
-    let rel_rows = restrictions.iter().map(|(from, to, via, kind)| {
-        json!({"from": from.to_string(), "to": to.to_string(), "via": via.to_string(), "kind": kind})
-    });
-    session
-        .write_budgeted(cypher::merge_turn_restriction(), rel_rows)
-        .map_err(String::from)?;
-
-    // Phase 4: POIs.
-    let mut n_pois = 0usize;
-    if opts.pois && !exhausted {
-        let poi_rows = parsed.pois.iter().map(|p| {
-            n_pois += 1;
-            let mut props = Map::new();
-            for (k, v) in &p.tags {
-                props.insert(k.clone(), Value::String(v.clone()));
-            }
-            json!({"key": p.id.to_string(), "lon": p.lon, "lat": p.lat, "props": props})
-        });
-        session
-            .write_budgeted(cypher::merge_place(), poi_rows)
-            .map_err(String::from)?;
+    for reason in outcome.skips {
+        session.run().skip(reason);
+    }
+    for warning in outcome.warnings {
+        session.run().warn(warning);
+    }
+    if let Some(next) = outcome.next_offset {
+        session.continue_from("offset", next as i64);
+    }
+    let run = session.run();
+    run.detail("network", envelope.network.clone());
+    run.detail("waysSelected", outcome.ways_selected);
+    run.detail("waysWritten", outcome.ways_written);
+    run.detail("nodesIndexed", outcome.nodes_indexed);
+    run.detail("junctionsInFile", outcome.junctions_in_file);
+    run.detail("nodeTableBytes", outcome.table_bytes);
+    if !outcome.restriction_skips.is_empty() {
+        let skipped: serde_json::Map<String, Value> = outcome
+            .restriction_skips
+            .iter()
+            .map(|(why, n)| (why.id().to_string(), json!(n)))
+            .collect();
+        run.detail("turnRestrictionsNotStored", skipped);
     }
 
-    let next_offset = exhausted.then_some(
-        (opts.offset + opts.max_ways.unwrap_or(usize::MAX).min(written_segments)) as i64,
-    );
-    session
-        .record_run(&RunRecord {
-            tool: "osm-to-graph",
-            source: opts.file.display().to_string(),
-            window: format!("network={} offset={}", opts.network, opts.offset),
-            next_offset,
-            written: written_segments as u64,
-        })
-        .map_err(String::from)?;
-
+    // The headline: the host's counts, phase by phase.
+    let tally = session.run_ref();
+    let (junctions, segments) = (tally.phase("junctions"), tally.phase("segments"));
     let mut text = format!(
-        "imported {} junctions, {} segments ({} ways kept, {} restrictions, {} POIs) from {}",
-        junctions.len(),
-        written_segments,
-        parsed.total_kept_ways,
-        restrictions.len(),
-        n_pois,
-        opts.file.display()
+        "merged {} junctions ({} created) and {} segments ({} created) from {} of {} ways",
+        junctions.rows_sent,
+        junctions.counts.nodes_created,
+        segments.rows_sent,
+        segments.counts.relationships_created,
+        outcome.ways_written,
+        outcome.ways_selected,
     );
-    if parsed.windowed || exhausted {
+    if plan.place_keys.is_some() {
+        let places = tally.phase("places");
         text.push_str(&format!(
-            " — windowed; continue with: relate run osm-to-graph {} --network {} --offset {}",
-            opts.file.display(),
-            opts.network,
-            opts.offset + opts.max_ways.unwrap_or(written_segments.max(1))
+            ", {} places ({} created)",
+            places.rows_sent, places.counts.nodes_created
         ));
     }
+    if plan.turn_restrictions {
+        let (no, only) = (tally.phase("no-turns"), tally.phase("only-turns"));
+        text.push_str(&format!(
+            ", {} turn restrictions ({} created)",
+            no.rows_sent + only.rows_sent,
+            no.counts.relationships_created + only.counts.relationships_created
+        ));
+    }
+    text.push_str(&format!(", in {}", plan.file.display()));
+
     let starters = vec![
-        "MATCH (j:Junction) RETURN count(j) AS junctions".into(),
-        "MATCH ()-[s:SEGMENT]->() RETURN s.highway AS highway, count(*) AS n, round(sum(s.lengthM)) AS metres ORDER BY metres DESC".into(),
-        "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) RETURN a.key, b.key, round(s.lengthM) AS m LIMIT 25".into(),
+        "MATCH (j:Junction) RETURN count(j) AS junctions".to_string(),
+        "MATCH ()-[s:SEGMENT]->() RETURN s.class AS class, count(*) AS arcs, \
+         round(sum(s.lengthM)) AS metres ORDER BY metres DESC"
+            .to_string(),
+        "MATCH (a:Junction)-[s:SEGMENT {car: true}]->(b:Junction) \
+         RETURN a.key, b.key, s.name, round(s.lengthM) AS metres LIMIT 25"
+            .to_string(),
     ];
-    session
-        .report_output(&text, &starters)
-        .map_err(String::from)?;
-    Ok(())
+    session.finish(&text, &starters).map_err(String::from)
 }
 
-/// One segment's rows: forward, plus reverse for two-way streets. The
-/// §3.1 geometry property set rides on the relationship.
-fn segment_rows(s: &build::Segment, opts: &Opts) -> Vec<Value> {
-    let mut coords: Vec<geo::Coord<f64>> = s
-        .coords
-        .iter()
-        .map(|(lon, lat)| geo::Coord { x: *lon, y: *lat })
-        .collect();
-    if s.reversed {
-        coords.reverse();
-    }
-    let mut props = Map::new();
-    props.insert("wayId".into(), json!(s.way_id));
-    props.insert("highway".into(), json!(s.highway));
-    if let Some(n) = &s.name {
-        props.insert("name".into(), json!(n));
-    }
-    if let Some(ms) = s.maxspeed_kph {
-        props.insert("maxspeedKph".into(), json!(ms));
-    }
-    props.insert("oneway".into(), json!(s.oneway));
-    let mut out = Vec::new();
-    let make = |key: String, from: i64, to: i64, coords: &[geo::Coord<f64>]| -> Option<Value> {
-        let geom = geo::Geometry::LineString(geo::LineString(coords.to_vec()));
-        let stored = StoredGeometry::encode(&geom).ok()?;
-        let mut p = props.clone();
-        if let Some(m) = stored.length_m {
-            p.insert("lengthM".into(), json!(m));
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::{self, Layout, MemberKind};
+
+    const MANIFEST: &str = include_str!("../package/extension.json");
+
+    #[test]
+    fn the_manifest_and_the_envelope_name_the_same_flags() {
+        relate_geo_child::testing::assert_manifest_matches_envelope::<Envelope>(MANIFEST);
+        let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+        // No boolean defaults to true: the host could not turn it off (F-37).
+        for flag in manifest["flags"].as_array().unwrap() {
+            if flag["kind"] == "boolean" {
+                assert_eq!(flag["default"], false, "{flag}");
+            }
         }
-        p.insert("geom".into(), json!(stored.geom));
-        p.insert(
-            "bbox".into(),
-            Value::Array(stored.bbox.iter().map(|v| json!(v)).collect()),
+    }
+
+    fn envelope(file: &std::path::Path, extra: Value) -> Envelope {
+        let mut args = relate_geo_child::testing::default_envelope(MANIFEST);
+        args["FILE"] = json!(file.display().to_string());
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        serde_json::from_value(args).unwrap()
+    }
+
+    #[test]
+    fn flags_lower_into_a_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.osm.pbf");
+        std::fs::write(&file, b"").unwrap();
+
+        let plan = envelope(&file, json!({})).plan().unwrap();
+        assert_eq!(plan.network, Network::All);
+        assert!(plan.simplify);
+        assert!(plan.place_keys.is_none());
+        assert!(!plan.turn_restrictions, "turn restrictions are opt-in");
+        assert_eq!((plan.offset, plan.max_ways), (0, None));
+
+        let plan = envelope(
+            &file,
+            json!({"network": "drive", "no-simplify": true, "pois": true,
+                   "bbox": "-122.7,45.5,-122.6,45.6", "max-ways": 500, "offset": 1500}),
+        )
+        .plan()
+        .unwrap();
+        assert_eq!(plan.network, Network::Drive);
+        assert!(!plan.simplify);
+        assert_eq!(plan.place_keys.unwrap(), ["amenity", "shop", "tourism"]);
+        assert_eq!(
+            plan.bbox,
+            Some([-1_227_000_000, 455_000_000, -1_226_000_000, 456_000_000])
         );
-        Some(json!({
-            "key": key,
-            "from": from.to_string(),
-            "to": to.to_string(),
-            "props": p,
-        }))
-    };
-    if let Some(r) = make(format!("{}/f", s.key), s.from, s.to, &coords) {
-        out.push(r);
+        assert_eq!((plan.offset, plan.max_ways), (1500, Some(500)));
+
+        // --tags names the keys, and asks for places by itself.
+        let plan = envelope(&file, json!({"tags": ["historic", "leisure"]}))
+            .plan()
+            .unwrap();
+        assert_eq!(plan.place_keys.unwrap(), ["historic", "leisure"]);
+
+        for bad in [
+            json!({"network": "fly"}),
+            json!({"bbox": "1,2,3"}),
+            json!({"bbox": "3,2,1,4"}),
+            json!({"bbox": "a,2,3,4"}),
+            json!({"offset": -1}),
+            json!({"max-ways": -5}),
+            json!({"tags": [" "]}),
+        ] {
+            assert!(envelope(&file, bad.clone()).plan().is_err(), "{bad}");
+        }
+        let mut missing = envelope(&file, json!({}));
+        missing.file = Some(dir.path().join("absent.pbf").display().to_string());
+        assert!(missing.plan().unwrap_err().contains("not a file"));
+        missing.file = None;
+        assert!(missing.plan().unwrap_err().contains("FILE"));
     }
-    if !s.oneway {
-        let mut rev = coords.clone();
-        rev.reverse();
-        if let Some(r) = make(format!("{}/r", s.key), s.to, s.from, &rev) {
-            out.push(r);
+
+    #[test]
+    fn the_continuation_carries_every_flag() {
+        let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+        let args = json!({
+            "FILE": "city.osm.pbf", "network": "drive", "bbox": "-122.7,45.5,-122.6,45.6",
+            "no-simplify": true, "pois": true, "tags": ["amenity"], "turn-restrictions": true,
+            "max-ways": 500, "offset": 0, "json": false
+        });
+        assert_eq!(
+            relate_geo_child::continuation(&manifest, &args, "offset", 500),
+            "relate run osm-to-graph city.osm.pbf --network drive \
+             --bbox -122.7,45.5,-122.6,45.6 --no-simplify --pois --tags amenity \
+             --turn-restrictions --max-ways 500 --offset 500 -d <store>"
+        );
+    }
+
+    // ---- the fixture writer, read back by the reader the package uses ----
+
+    /// Everything `osmpbf` reads from `bytes`, as a document.
+    fn read_back(bytes: &[u8]) -> fixture::Osm {
+        use osmpbf::{Element, ElementReader, RelMemberType};
+        let tags = |t: &mut dyn Iterator<Item = (&str, &str)>| -> fixture::Tags {
+            t.map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        };
+        let mut osm = fixture::Osm::default();
+        ElementReader::new(std::io::Cursor::new(bytes))
+            .for_each(|element| match element {
+                Element::Node(n) => osm.nodes.push(fixture::Node {
+                    id: n.id(),
+                    lon: f64::from(n.decimicro_lon()) / 1e7,
+                    lat: f64::from(n.decimicro_lat()) / 1e7,
+                    tags: tags(&mut n.tags()),
+                }),
+                Element::DenseNode(n) => osm.nodes.push(fixture::Node {
+                    id: n.id(),
+                    lon: f64::from(n.decimicro_lon()) / 1e7,
+                    lat: f64::from(n.decimicro_lat()) / 1e7,
+                    tags: tags(&mut n.tags()),
+                }),
+                Element::Way(w) => osm.ways.push(fixture::Way {
+                    id: w.id(),
+                    refs: w.refs().collect(),
+                    tags: tags(&mut w.tags()),
+                }),
+                Element::Relation(r) => osm.relations.push(fixture::Relation {
+                    id: r.id(),
+                    members: r
+                        .members()
+                        .map(|m| fixture::Member {
+                            kind: match m.member_type {
+                                RelMemberType::Node => MemberKind::Node,
+                                RelMemberType::Way => MemberKind::Way,
+                                RelMemberType::Relation => MemberKind::Relation,
+                            },
+                            id: m.member_id,
+                            role: m.role().unwrap().to_string(),
+                        })
+                        .collect(),
+                    tags: tags(&mut r.tags()),
+                }),
+            })
+            .unwrap();
+        osm
+    }
+
+    /// The same document with coordinates on the 1e-7 degree lattice the
+    /// format stores.
+    fn snapped(mut osm: fixture::Osm) -> fixture::Osm {
+        for n in &mut osm.nodes {
+            n.lon = (n.lon * 1e7).round() / 1e7;
+            n.lat = (n.lat * 1e7).round() / 1e7;
+        }
+        osm
+    }
+
+    #[test]
+    fn the_fixture_writer_round_trips_through_osmpbf() {
+        let osm = fixture::contract();
+        assert_eq!(osm.nodes.len(), 24);
+        assert_eq!((osm.ways.len(), osm.relations.len()), (12, 4));
+        for layout in [
+            Layout::default(),
+            Layout {
+                dense: false,
+                ..Layout::default()
+            },
+            Layout {
+                block: 5,
+                zlib: true,
+                ..Layout::default()
+            },
+            Layout {
+                dense: false,
+                block: 1,
+                zlib: true,
+            },
+        ] {
+            let back = read_back(&osm.to_pbf_with(layout));
+            assert_eq!(back, snapped(osm.clone()), "{layout:?}");
         }
     }
-    let _ = opts;
-    out
+
+    #[test]
+    fn the_writer_handles_awkward_values() {
+        let mut osm = fixture::Osm::default();
+        // Negative and large ids, both hemispheres, the antimeridian,
+        // non-ASCII tags, ids that go down as well as up.
+        osm.node(-7, -179.9999999, -89.9999999, &[]);
+        osm.node(
+            12_345_678_901,
+            179.9999999,
+            89.9999999,
+            &[("name", "Zürich ☕")],
+        );
+        osm.node(5, 0.0, 0.0, &[("a", "b"), ("c", "")]);
+        osm.way(9_000_000_000, &[12_345_678_901, -7, 5, -7], &[]);
+        osm.way(3, &[], &[("highway", "path")]);
+        osm.relation(
+            1,
+            &[
+                (MemberKind::Relation, 77, ""),
+                (MemberKind::Node, -7, "via"),
+                (MemberKind::Way, 9_000_000_000, "from"),
+            ],
+            &[],
+        );
+        for (dense, zlib) in [(true, false), (false, false), (true, true), (false, true)] {
+            let layout = Layout {
+                dense,
+                block: 2,
+                zlib,
+            };
+            assert_eq!(read_back(&osm.to_pbf_with(layout)), osm, "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn a_zlib_blob_larger_than_one_stored_block_reads_back() {
+        // 20,000 nodes in one block: about 100 kB, two stored blocks.
+        let osm = fixture::grid(100);
+        let layout = Layout {
+            block: 20_000,
+            zlib: true,
+            ..Layout::default()
+        };
+        let bytes = osm.to_pbf_with(layout);
+        assert!(bytes.len() > 2 * 0xffff);
+        assert_eq!(read_back(&bytes), snapped(osm));
+    }
+
+    #[test]
+    fn the_committed_fixture_is_what_the_generator_writes() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/osm/contract.osm.pbf"
+        );
+        let committed = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(
+            committed == fixture::contract().to_pbf(),
+            "fixtures/osm/contract.osm.pbf is stale: regenerate it (fixtures/osm/README.md)"
+        );
+    }
+
+    #[test]
+    fn the_grid_has_the_shape_its_tests_rely_on() {
+        let osm = fixture::grid(60);
+        assert_eq!(osm.nodes.len(), 60 * 60 + 2 * 60 * 59);
+        // Every edge is covered exactly once.
+        let edges: usize = osm.ways.iter().map(|w| (w.refs.len() - 1) / 2).sum();
+        assert_eq!(edges, 2 * 60 * 59);
+        assert!(osm.ways.len() > 2_500, "{}", osm.ways.len());
+        // Most ways pass through a crossing they do not end at.
+        let through = osm.ways.iter().filter(|w| w.refs.len() > 3).count();
+        assert!(through * 10 > osm.ways.len() * 9);
+    }
 }

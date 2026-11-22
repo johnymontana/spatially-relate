@@ -1,22 +1,38 @@
 //! The `geo-enrich` logic (plan §6.2): read two labelled sets through
 //! paged reads, compute spatial relationships in the child (R-tree +
-//! DE-9IM / radius / kNN / H3), and write them back as relationships.
+//! DE-9IM / radius / kNN / H3 / mesh), and write them back as
+//! relationships.
+//!
+//! Three rules this module exists to keep (each was a silent wrong
+//! answer once):
+//!
+//! - **Direction.** A symmetric predicate on a self-join is written once
+//!   per unordered pair, smaller key to larger. An asymmetric one
+//!   (`within`, `contains`, `covers`, `knn`) is always written in the
+//!   direction that holds.
+//! - **Distance.** Nearest-neighbour and radius candidates come from an
+//!   index on the sphere and are ranked by geodesic distance; degree
+//!   space is never used as a metric.
+//! - **Counts.** Every number in the summary is the host's count of what
+//!   was written, and a run that stops early says where to resume.
 
-use geo::{Coord, Geometry};
+#![deny(unused_must_use)]
+
+use geo::{BoundingRect, Coord, Geometry, Rect};
 use relate_geo::grid;
-use relate_geo::index::SpatialIndex;
+use relate_geo::index::{PointIndex, SpatialIndex};
 use relate_geo::measure;
 use relate_geo::predicate::{self, Predicate};
 use relate_geo::wire;
 use relate_geo::wkt_io;
-use relate_geo_child::{session::RealSession, statements, RunRecord, SessionError, WriteStatus};
-use serde::Deserialize;
+use relate_geo_child::{check_fragment, statements, RealSession, SessionError};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The request envelope (flag names verbatim, kebab-case).
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Envelope {
     #[serde(default)]
     pub from: String,
@@ -40,8 +56,27 @@ pub struct Envelope {
     pub from_where: String,
     #[serde(default)]
     pub to_where: String,
+    /// Restrict the from-side to features whose `loc` is in this box.
+    #[serde(default)]
+    pub bbox: String,
+    /// Start at the from-node with this id (a previous run's
+    /// `nextOffset`).
+    #[serde(default)]
+    pub from_cursor: i64,
+    /// Process at most this many from-nodes in this run (0 = all).
+    #[serde(default)]
+    pub from_limit: i64,
+    /// Boundary tolerance in metres for `touches` and `sharedBoundaryM`.
+    #[serde(default)]
+    pub tolerance_m: String,
+    /// `dwithin` between full geometries (edge to edge) instead of
+    /// between representative points.
+    #[serde(default)]
+    pub geometry: bool,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub json: bool,
 }
 
 fn default_k() -> i64 {
@@ -51,12 +86,11 @@ fn default_res() -> i64 {
     9
 }
 
-/// The modes §6.2 ships in M1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mode {
     /// A DE-9IM predicate over full geometries.
     De9im(Predicate),
-    /// Radius join over `loc` points.
+    /// Radius join, in metres.
     DWithin(f64),
     /// k nearest neighbours over `loc` points.
     Knn(usize),
@@ -69,6 +103,28 @@ pub enum Mode {
     Voronoi,
 }
 
+impl Mode {
+    fn name(&self) -> String {
+        match self {
+            Self::De9im(p) => p.default_rel_type().to_lowercase(),
+            Self::DWithin(d) => format!("dwithin {d} m"),
+            Self::Knn(k) => format!("knn {k}"),
+            Self::H3(r) => format!("h3 res {}", u8::from(*r)),
+            Self::Delaunay => "delaunay".into(),
+            Self::Voronoi => "voronoi".into(),
+        }
+    }
+
+    /// Whether `a R b` implies `b R a`.
+    fn symmetric(&self) -> bool {
+        match self {
+            Self::De9im(p) => predicate::is_symmetric(*p),
+            Self::DWithin(_) | Self::Delaunay | Self::Voronoi => true,
+            Self::Knn(_) | Self::H3(_) => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Opts {
     pub from: String,
@@ -79,7 +135,24 @@ pub struct Opts {
     pub directed: bool,
     pub from_where: Option<String>,
     pub to_where: Option<String>,
+    pub from_cursor: i64,
+    pub from_limit: Option<u64>,
+    pub tolerance_m: f64,
+    pub geometry: bool,
     pub dry_run: bool,
+}
+
+impl Opts {
+    fn self_join(&self) -> bool {
+        self.from == self.to
+    }
+
+    /// One relationship per unordered pair, smaller key to larger: only
+    /// for a symmetric relationship within one label, and only when the
+    /// user did not ask for both directions.
+    fn undirected(&self) -> bool {
+        self.self_join() && !self.directed && self.mode.symmetric()
+    }
 }
 
 impl Envelope {
@@ -88,6 +161,12 @@ impl Envelope {
             return Err("--from <label> is required".into());
         }
         let mode = match self.predicate.as_str() {
+            "" => {
+                return Err(format!(
+                    "--predicate is required (one of: {}, dwithin, knn, h3, delaunay, voronoi)",
+                    Predicate::ALL.join(", ")
+                ))
+            }
             "dwithin" => {
                 if self.distance_m <= 0 {
                     return Err("--predicate dwithin needs --distance-m > 0".into());
@@ -116,6 +195,61 @@ impl Envelope {
             self.r#type.clone()
         };
         let opt = |s: &String| (!s.is_empty()).then(|| s.clone());
+        let mut from_where = opt(&self.from_where);
+        if let Some(w) = &from_where {
+            check_fragment("from-where", w)?;
+        }
+        let to_where = opt(&self.to_where);
+        if let Some(w) = &to_where {
+            check_fragment("to-where", w)?;
+        }
+        if !self.bbox.is_empty() {
+            let r = parse_bbox(&self.bbox)?;
+            // Built from parsed numbers only, so safe to splice.
+            let clip = format!(
+                "point.withinBBox(n.loc, point({{longitude: {}, latitude: {}}}), \
+                 point({{longitude: {}, latitude: {}}}))",
+                r.min().x,
+                r.min().y,
+                r.max().x,
+                r.max().y
+            );
+            from_where = Some(match from_where {
+                Some(w) => format!("({w}) AND {clip}"),
+                None => clip,
+            });
+        }
+        if self.from_cursor < 0 || self.from_limit < 0 {
+            return Err("--from-cursor and --from-limit must be non-negative".into());
+        }
+        let windowed = self.from_cursor > 0 || self.from_limit > 0;
+        if windowed && matches!(mode, Mode::H3(_) | Mode::Delaunay | Mode::Voronoi) {
+            return Err(format!(
+                "--from-cursor/--from-limit do not apply to --predicate {}: a lattice or mesh is \
+                 a property of the whole set",
+                self.predicate
+            ));
+        }
+        let tolerance_m = if self.tolerance_m.is_empty() {
+            predicate::DEFAULT_TOLERANCE_M
+        } else {
+            self.tolerance_m
+                .parse::<f64>()
+                .ok()
+                .filter(|t| t.is_finite() && *t >= 0.0)
+                .ok_or_else(|| {
+                    format!(
+                        "--tolerance-m '{}' is not a non-negative number",
+                        self.tolerance_m
+                    )
+                })?
+        };
+        if self.geometry && !matches!(mode, Mode::DWithin(_)) {
+            return Err(
+                "--geometry applies to --predicate dwithin only (kNN uses representative points)"
+                    .into(),
+            );
+        }
         Ok(Opts {
             to: opt(&self.to).unwrap_or_else(|| self.from.clone()),
             from: self.from.clone(),
@@ -123,237 +257,280 @@ impl Envelope {
             rel_type,
             props: self.props.clone(),
             directed: self.directed,
-            from_where: opt(&self.from_where),
-            to_where: opt(&self.to_where),
+            from_where,
+            to_where,
+            from_cursor: self.from_cursor,
+            from_limit: (self.from_limit > 0).then_some(self.from_limit as u64),
+            tolerance_m,
+            geometry: self.geometry,
             dry_run: self.dry_run,
         })
     }
 }
 
-/// One side of the join, in memory: keys plus geometries or points.
+fn parse_bbox(s: &str) -> Result<Rect<f64>, String> {
+    let parts: Vec<f64> = s
+        .split(',')
+        .map(|p| {
+            p.trim()
+                .parse::<f64>()
+                .map_err(|e| format!("--bbox number '{p}': {e}"))
+        })
+        .collect::<Result<_, _>>()?;
+    if parts.len() != 4 || parts.iter().any(|v| !v.is_finite()) {
+        return Err(format!(
+            "--bbox expects minLon,minLat,maxLon,maxLat, got '{s}'"
+        ));
+    }
+    if parts[0] > parts[2] || parts[1] > parts[3] {
+        return Err(format!("--bbox min exceeds max in '{s}'"));
+    }
+    Ok(Rect::new(
+        Coord {
+            x: parts[0],
+            y: parts[1],
+        },
+        Coord {
+            x: parts[2],
+            y: parts[3],
+        },
+    ))
+}
+
+/// What a side needs in memory.
+#[derive(Clone, Copy, PartialEq)]
+enum Need {
+    Points,
+    Geometries,
+}
+
+/// The to-side of the join, in memory.
 struct Side {
+    ids: Vec<i64>,
     keys: Vec<String>,
     geoms: Vec<Geometry<f64>>,
     points: Vec<Coord<f64>>,
-    index: SpatialIndex,
+    boxes: SpatialIndex,
+    sphere: PointIndex,
 }
 
-/// Read a label's `key` + `geom` (WKT) or `loc` (point) pages into memory.
+/// One node read from either side.
+struct Node {
+    id: i64,
+    key: String,
+    geom: Option<Geometry<f64>>,
+    point: Option<Coord<f64>>,
+}
+
+fn decode_node(row: &Value, label: &str, need: Need) -> Result<Node, String> {
+    let id = row
+        .get("id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("a :{label} row has no id"))?;
+    let key = row
+        .get("key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("a :{label} node has no key property (was it imported by a spatially-relate package?)"))?
+        .to_string();
+    let (geom, point) = match need {
+        Need::Points => {
+            let c = row
+                .get("loc")
+                .and_then(wire::decode_point)
+                .ok_or_else(|| format!(":{label} node '{key}' has no loc"))?;
+            (None, Some(c))
+        }
+        Need::Geometries => {
+            let wkt = row
+                .get("geom")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!(":{label} node '{key}' has no geom"))?;
+            let g = wkt_io::parse(wkt).map_err(|e| format!(":{label} node '{key}': {e}"))?;
+            (Some(g), None)
+        }
+    };
+    Ok(Node {
+        id,
+        key,
+        geom,
+        point,
+    })
+}
+
+fn columns(need: Need) -> &'static [&'static str] {
+    match need {
+        Need::Points => &["loc"],
+        Need::Geometries => &["geom"],
+    }
+}
+
+/// Read a whole label into memory.
 fn read_side(
     session: &mut RealSession,
     label: &str,
     extra_where: Option<&String>,
-    points_only: bool,
-) -> Result<Side, SessionError> {
-    let columns: &[&str] = if points_only { &["loc"] } else { &["geom"] };
-    let stmt = statements::paged_read(label, columns, extra_where.map(String::as_str))
-        .map_err(SessionError::Geo)?;
-    let mut keys = Vec::new();
-    let mut geoms = Vec::new();
-    let mut points = Vec::new();
-    for row in session.read_paged(&stmt, 512)? {
-        let row = row?;
-        let key = row
-            .get("key")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SessionError::Msg(format!("a :{label} node has no key property")))?
-            .to_string();
-        if points_only {
-            let c = row
-                .get("loc")
-                .and_then(wire::decode_point)
-                .ok_or_else(|| SessionError::Msg(format!(":{label} node '{key}' has no loc")))?;
-            points.push(c);
-            geoms.push(Geometry::Point(geo::Point(c)));
-        } else {
-            let wkt = row
-                .get("geom")
-                .and_then(Value::as_str)
-                .ok_or_else(|| SessionError::Msg(format!(":{label} node '{key}' has no geom")))?;
-            let g = wkt_io::parse(wkt)
-                .map_err(|e| SessionError::Msg(format!(":{label} node '{key}': {e}")))?;
-            geoms.push(g);
-            points.push(Coord::zero());
+    need: Need,
+) -> Result<Side, String> {
+    let stmt = statements::paged_read(label, columns(need), extra_where.map(String::as_str))
+        .map_err(|e| e.to_string())?;
+    let mut side = Side {
+        ids: Vec::new(),
+        keys: Vec::new(),
+        geoms: Vec::new(),
+        points: Vec::new(),
+        boxes: SpatialIndex::bulk_load(&[]),
+        sphere: PointIndex::bulk_load(&[]),
+    };
+    for row in session
+        .read_paged(&stmt, 512)
+        .map_err(|e: SessionError| e.to_string())?
+    {
+        let node = decode_node(&row.map_err(String::from)?, label, need)?;
+        side.ids.push(node.id);
+        side.keys.push(node.key);
+        if let Some(g) = node.geom {
+            side.geoms.push(g);
         }
-        keys.push(key);
+        if let Some(p) = node.point {
+            side.points.push(p);
+        }
     }
-    let index = SpatialIndex::bulk_load(&geoms);
-    Ok(Side {
-        keys,
-        geoms,
-        points,
-        index,
-    })
+    match need {
+        Need::Points => side.sphere = PointIndex::bulk_load(&side.points),
+        Need::Geometries => side.boxes = SpatialIndex::bulk_load(&side.geoms),
+    }
+    Ok(side)
 }
 
 /// One enrichment run.
-pub fn enrich(mut session: RealSession, envelope: Envelope) -> Result<(), String> {
+pub fn enrich(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
     let opts = envelope.opts()?;
-    let outcome = match opts.mode {
-        Mode::De9im(_) => run_de9im(&mut session, &opts),
-        Mode::DWithin(_) => run_dwithin(&mut session, &opts),
-        Mode::Knn(_) => run_knn(&mut session, &opts),
-        Mode::H3(_) => run_h3(&mut session, &opts),
-        Mode::Delaunay | Mode::Voronoi => run_mesh(&mut session, &opts),
+    session.run().source = format!("{} → {}", opts.from, opts.to);
+    session.run().window = window_label(&opts);
+    session.run().dry_run = opts.dry_run;
+    session.run().detail("predicate", opts.mode.name());
+    session.run().detail("type", opts.rel_type.clone());
+    let (message, starters) = match opts.mode {
+        Mode::De9im(_) | Mode::DWithin(_) | Mode::Knn(_) => run_pairs(session, &opts),
+        Mode::H3(_) => run_h3(session, &opts),
+        Mode::Delaunay | Mode::Voronoi => run_mesh(session, &opts),
     }?;
-    session
-        .record_run(&RunRecord {
-            tool: "geo-enrich",
-            source: format!("{} → {}", opts.from, opts.to),
-            window: window_label(&opts),
-            next_offset: None,
-            written: outcome.written,
-        })
-        .map_err(String::from)?;
-    session
-        .report_output(&outcome.summary, &outcome.starters)
-        .map_err(String::from)?;
-    Ok(())
-}
-
-pub struct Outcome {
-    pub written: u64,
-    pub summary: String,
-    pub starters: Vec<String>,
+    session.finish(&message, &starters).map_err(String::from)
 }
 
 fn window_label(opts: &Opts) -> String {
-    let mut s = format!("predicate={:?}", opts.mode);
+    let mut s = format!("predicate={}", opts.mode.name());
+    if opts.from_cursor > 0 {
+        s.push_str(&format!(" from-cursor={}", opts.from_cursor));
+    }
+    if let Some(l) = opts.from_limit {
+        s.push_str(&format!(" from-limit={l}"));
+    }
     if opts.from_where.is_some() || opts.to_where.is_some() {
         s.push_str(" filtered");
-    }
-    if opts.dry_run {
-        s.push_str(" dry-run");
     }
     s
 }
 
-/// The DE-9IM mode: bbox candidates, exact predicate, measured props.
-/// The from-side streams a page at a time so reads and writes interleave
-/// through the one session.
-fn run_de9im(session: &mut RealSession, opts: &Opts) -> Result<Outcome, String> {
-    let Mode::De9im(pred) = opts.mode else {
-        unreachable!()
-    };
-    let to = read_side(session, &opts.to, opts.to_where.as_ref(), false).map_err(String::from)?;
-    let self_join = opts.from == opts.to;
+/// One match against the to-side: its index there, and the relationship
+/// properties.
+type Match = (usize, Map<String, Value>);
 
-    let stmt = if self_join && !opts.directed {
-        statements::merge_rel_undirected(&opts.from, &opts.to, &opts.rel_type)
-    } else {
-        statements::merge_rel(&opts.from, &opts.to, &opts.rel_type)
-    }
-    .map_err(|e| e.to_string())?;
-
-    let from_stmt = statements::paged_read(&opts.from, &["geom"], opts.from_where.as_deref())
-        .map_err(|e| e.to_string())?;
-    let mut pairs: u64 = 0;
-    let mut written: u64 = 0;
-    let mut exhausted = false;
-    let mut after = -1;
-    loop {
-        let (page, next) = session
-            .read_page(&from_stmt, after, 512)
-            .map_err(String::from)?;
-        if page.is_empty() {
-            break;
-        }
-        let mut page_rows = Vec::new();
-        for row in &page {
-            page_rows.extend(de9im_rows_for(row, &to, pred, opts, self_join)?);
-        }
-        pairs += page_rows.len() as u64;
-        if !opts.dry_run {
-            match session
-                .write_budgeted(&stmt, page_rows.into_iter())
-                .map_err(String::from)?
-            {
-                WriteStatus::Done => written = pairs,
-                WriteStatus::BudgetExhausted { written: n } => {
-                    written += n as u64;
-                    exhausted = true;
-                    break;
+/// The rows one from-node yields against the to-side.
+fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
+    let mut out = Vec::new();
+    match opts.mode {
+        Mode::De9im(pred) => {
+            let ga = a.geom.as_ref().expect("geometries were read");
+            let abox = ga
+                .bounding_rect()
+                .ok_or_else(|| format!("from-node '{}' has an empty geometry", a.key))?;
+            let tolerant = pred == Predicate::Touches && opts.tolerance_m > 0.0;
+            let candidates = if tolerant {
+                let (w, s, e, n) = measure::expand_rect_m(&abox, opts.tolerance_m);
+                to.boxes.candidates_wrapping(w, s, e, n)
+            } else {
+                to.boxes.candidates(&abox).collect()
+            };
+            for j in candidates {
+                if to.ids[j] == a.id {
+                    continue; // never relate a feature to itself
+                }
+                let gb = &to.geoms[j];
+                let holds = if tolerant {
+                    predicate::touches_within(ga, gb, opts.tolerance_m)
+                } else {
+                    predicate::eval(pred, ga, gb)
+                };
+                if holds {
+                    out.push((j, measure_props(ga, gb, opts, None)));
                 }
             }
         }
-        match next {
-            Some(a) => after = a,
-            None => break,
-        }
-    }
-    if opts.dry_run {
-        return Ok(dry_run_outcome(opts, pairs));
-    }
-    Ok(Outcome {
-        written,
-        summary: format!(
-            "wrote {written} :{} relationships (:{} → :{}){}",
-            opts.rel_type,
-            opts.from,
-            opts.to,
-            if exhausted {
-                " — budget exhausted; re-run to continue (MERGE is idempotent)"
-            } else {
-                ""
+        Mode::DWithin(radius) if opts.geometry => {
+            let ga = a.geom.as_ref().expect("geometries were read");
+            let abox = ga
+                .bounding_rect()
+                .ok_or_else(|| format!("from-node '{}' has an empty geometry", a.key))?;
+            let (w, s, e, n) = measure::expand_rect_m(&abox, radius);
+            for j in to.boxes.candidates_wrapping(w, s, e, n) {
+                if to.ids[j] == a.id {
+                    continue;
+                }
+                let Some(d) = measure::geometry_distance_m(ga, &to.geoms[j]) else {
+                    continue;
+                };
+                if d <= radius {
+                    out.push((j, distance_props(opts, d, None)));
+                }
             }
-        ),
-        starters: vec![format!(
-            "MATCH (a:`{}`)-[r:`{}`]->(b:`{}`) RETURN a.key, b.key LIMIT 25",
-            opts.from, opts.rel_type, opts.to
-        )],
-    })
-}
-
-/// The rows one from-feature yields against the to-side.
-fn de9im_rows_for(
-    row: &Value,
-    to: &Side,
-    pred: Predicate,
-    opts: &Opts,
-    self_join: bool,
-) -> Result<Vec<Value>, String> {
-    let key = row
-        .get("key")
-        .and_then(Value::as_str)
-        .ok_or("a from-node has no key")?;
-    let wkt = row
-        .get("geom")
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("from-node '{key}' has no geom"))?;
-    let a = wkt_io::parse(wkt).map_err(|e| format!("from-node '{key}': {e}"))?;
-    let abox = geo::BoundingRect::bounding_rect(&a)
-        .ok_or_else(|| format!("from-node '{key}' has an empty geometry"))?;
-    let mut out = Vec::new();
-    for j in to.index.candidates(&abox) {
-        let b = &to.geoms[j];
-        if self_join && to.keys[j] == key {
-            continue; // never relate a feature to itself
         }
-        if !predicate::eval(pred, &a, b) {
-            continue;
+        Mode::DWithin(radius) => {
+            let c = a.point.expect("points were read");
+            for (j, d) in to.sphere.within_m(c, radius) {
+                if to.ids[j] != a.id {
+                    out.push((j, distance_props(opts, d, None)));
+                }
+            }
         }
-        let props = measure_props(&a, b, &opts.props, None);
-        out.push(rel_row(
-            key,
-            &to.keys[j],
-            props,
-            self_join && !opts.directed,
-        ));
+        Mode::Knn(k) => {
+            let c = a.point.expect("points were read");
+            for (rank, (j, d)) in to
+                .sphere
+                .nearest(c, k, |j| to.ids[j] == a.id)
+                .into_iter()
+                .enumerate()
+            {
+                out.push((j, distance_props(opts, d, Some(rank + 1))));
+            }
+        }
+        _ => unreachable!("lattice and mesh modes do not pair"),
     }
     Ok(out)
+}
+
+fn distance_props(opts: &Opts, d: f64, rank: Option<usize>) -> Map<String, Value> {
+    let mut props = Map::new();
+    if opts.props.iter().any(|p| p == "distanceM") {
+        props.insert("distanceM".into(), json!(d));
+    }
+    if let Some(r) = rank {
+        props.insert("rank".into(), json!(r));
+    }
+    props
 }
 
 /// The optional measured properties of §3.2.
 fn measure_props(
     a: &Geometry<f64>,
     b: &Geometry<f64>,
-    requested: &[String],
+    opts: &Opts,
     distance_m: Option<f64>,
 ) -> Map<String, Value> {
     let mut props = Map::new();
-    let wants = |n: &str| requested.iter().any(|r| r == n);
+    let wants = |n: &str| opts.props.iter().any(|r| r == n);
     if wants("overlapAreaM2") || wants("overlapFraction") || wants("sharedBoundaryM") {
-        let o = predicate::overlap(a, b);
+        let o = predicate::overlap_with(a, b, opts.tolerance_m);
         if wants("overlapAreaM2") {
             if let Some(v) = o.area_m2 {
                 props.insert("overlapAreaM2".into(), json!(v));
@@ -371,206 +548,142 @@ fn measure_props(
         }
     }
     if wants("distanceM") {
-        if let Some(d) = distance_m {
+        if let Some(d) = distance_m.or_else(|| measure::geometry_distance_m(a, b)) {
             props.insert("distanceM".into(), json!(d));
         }
     }
     props
 }
 
-/// One relationship row; self-joins write low-key → high-key so the
-/// undirected pair merges onto one relationship.
-fn rel_row(a: &str, b: &str, props: Map<String, Value>, undirected: bool) -> Value {
-    let mut row = Map::new();
-    if undirected && b < a {
-        row.insert("lo".into(), json!(b));
-        row.insert("hi".into(), json!(a));
-    } else if undirected {
-        row.insert("lo".into(), json!(a));
-        row.insert("hi".into(), json!(b));
-    } else {
-        row.insert("a".into(), json!(a));
-        row.insert("b".into(), json!(b));
-    }
-    row.insert("props".into(), Value::Object(props));
-    Value::Object(row)
-}
-
-/// The radius mode over `loc` points.
-fn run_dwithin(session: &mut RealSession, opts: &Opts) -> Result<Outcome, String> {
-    let Mode::DWithin(radius) = opts.mode else {
-        unreachable!()
+/// The pairing modes (DE-9IM, radius, kNN). The to-side is held in
+/// memory with its index; the from-side streams a page at a time so
+/// reads and writes interleave through the one session. Endpoints are
+/// written by node id.
+fn run_pairs(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+    let need = match opts.mode {
+        Mode::De9im(_) => Need::Geometries,
+        Mode::DWithin(_) if opts.geometry => Need::Geometries,
+        _ => Need::Points,
     };
-    let to = read_side(session, &opts.to, opts.to_where.as_ref(), true).map_err(String::from)?;
-    let self_join = opts.from == opts.to;
-
-    let from_stmt = statements::paged_read(&opts.from, &["loc"], opts.from_where.as_deref())
+    let to = read_side(session, &opts.to, opts.to_where.as_ref(), need)?;
+    let undirected = opts.undirected();
+    let stmt = statements::merge_rel_by_id(&opts.from, &opts.to, &opts.rel_type)
         .map_err(|e| e.to_string())?;
+    let from_stmt = statements::paged_read(&opts.from, columns(need), opts.from_where.as_deref())
+        .map_err(|e| e.to_string())?;
+
     let mut pairs: u64 = 0;
-    let mut after = -1;
-    loop {
+    let mut from_nodes: u64 = 0;
+    let mut after = opts.from_cursor - 1;
+    let mut resume: Option<i64> = None;
+    'pages: loop {
         let (page, next) = session
-            .read_page(&from_stmt, after, 1024)
+            .read_page(&from_stmt, after, 512)
             .map_err(String::from)?;
         if page.is_empty() {
             break;
         }
-        let mut page_rows = Vec::new();
+        let page_start = page[0]
+            .get("id")
+            .and_then(Value::as_i64)
+            .unwrap_or(after + 1);
+        let mut rows = Vec::new();
+        let mut last_id = after;
+        let mut limit_hit = false;
         for row in &page {
-            let Some(key) = row.get("key").and_then(Value::as_str) else {
-                return Err("a from-node has no key".into());
-            };
-            let Some(c) = row.get("loc").and_then(wire::decode_point) else {
-                return Err(format!("from-node '{key}' has no loc"));
-            };
-            for j in to.index.within_radius_m(c, radius) {
-                let d = measure::haversine_m(c, to.points[j]);
-                if d > radius || (self_join && to.keys[j] == key) {
-                    continue;
+            if opts.from_limit.is_some_and(|l| from_nodes >= l) {
+                limit_hit = true;
+                break;
+            }
+            let a = decode_node(row, &opts.from, need)?;
+            from_nodes += 1;
+            last_id = a.id;
+            for (j, props) in matches_for(&a, &to, opts)? {
+                if undirected {
+                    // Each unordered pair is met twice, once from each
+                    // end; keep the meeting from the smaller key.
+                    if a.key >= to.keys[j] {
+                        continue;
+                    }
                 }
-                let props = measure_props(
-                    &Geometry::Point(geo::Point(c)),
-                    &Geometry::Point(geo::Point(to.points[j])),
-                    &opts.props,
-                    Some(d),
-                );
-                page_rows.push(rel_row(
-                    key,
-                    &to.keys[j],
-                    props,
-                    self_join && !opts.directed,
-                ));
+                rows.push(json!({"a": a.id, "b": to.ids[j], "props": props}));
             }
         }
-        pairs += page_rows.len() as u64;
-        if !write_pairs_page(session, opts, page_rows)? && !opts.dry_run {
-            break; // budget exhausted
+        pairs += rows.len() as u64;
+        if !opts.dry_run && !rows.is_empty() {
+            let report = session
+                .write("relationships", &stmt, rows.into_iter())
+                .map_err(String::from)?;
+            if !report.complete() {
+                // The page did not fully land; MERGE makes redoing it safe.
+                resume = Some(page_start);
+                break 'pages;
+            }
+        }
+        if limit_hit {
+            resume = Some(last_id + 1);
+            break;
         }
         match next {
             Some(a) => after = a,
             None => break,
         }
     }
-    Ok(pairs_outcome(opts, pairs, &format!("within {radius} m")))
-}
+    if let Some(cursor) = resume {
+        session.continue_from("from-cursor", cursor);
+    }
+    session.run().detail("pairs", pairs);
+    session.run().detail("fromNodes", from_nodes);
 
-/// The kNN mode over `loc` points.
-fn run_knn(session: &mut RealSession, opts: &Opts) -> Result<Outcome, String> {
-    let Mode::Knn(k) = opts.mode else {
-        unreachable!()
+    let how = match opts.mode {
+        Mode::DWithin(r) if opts.geometry => format!(", within {r} m edge to edge"),
+        Mode::DWithin(r) => format!(", within {r} m"),
+        Mode::Knn(k) => format!(", {k} nearest"),
+        _ => String::new(),
     };
-    let to = read_side(session, &opts.to, opts.to_where.as_ref(), true).map_err(String::from)?;
-    let self_join = opts.from == opts.to;
-
-    let from_stmt = statements::paged_read(&opts.from, &["loc"], opts.from_where.as_deref())
-        .map_err(|e| e.to_string())?;
-    let mut pairs: u64 = 0;
-    let mut after = -1;
-    loop {
-        let (page, next) = session
-            .read_page(&from_stmt, after, 1024)
-            .map_err(String::from)?;
-        if page.is_empty() {
-            break;
-        }
-        let mut page_rows = Vec::new();
-        for row in &page {
-            let Some(key) = row.get("key").and_then(Value::as_str) else {
-                return Err("a from-node has no key".into());
-            };
-            let Some(c) = row.get("loc").and_then(wire::decode_point) else {
-                return Err(format!("from-node '{key}' has no loc"));
-            };
-            // k+1 candidates so a self-join's own point never crowds out a
-            // neighbour; re-rank by true haversine.
-            let mut cand: Vec<(usize, f64)> = to
-                .index
-                .nearest_candidates(c, k + 1)
-                .into_iter()
-                .map(|j| (j, measure::haversine_m(c, to.points[j])))
-                .filter(|(j, _)| !self_join || to.keys[*j] != key)
-                .collect();
-            cand.sort_by(|a, b| a.1.total_cmp(&b.1));
-            for (rank, (j, d)) in cand.into_iter().take(k).enumerate() {
-                let mut props = measure_props(
-                    &Geometry::Point(geo::Point(c)),
-                    &Geometry::Point(geo::Point(to.points[j])),
-                    &opts.props,
-                    Some(d),
-                );
-                props.insert("rank".into(), json!(rank + 1));
-                page_rows.push(rel_row(
-                    key,
-                    &to.keys[j],
-                    props,
-                    self_join && !opts.directed,
-                ));
-            }
-        }
-        pairs += page_rows.len() as u64;
-        if !write_pairs_page(session, opts, page_rows)? && !opts.dry_run {
-            break;
-        }
-        match next {
-            Some(a) => after = a,
-            None => break,
-        }
+    let arrow = if undirected { "—" } else { "→" };
+    if opts.dry_run {
+        return Ok((
+            format!(
+                "dry run: {pairs} :{} relationships would be written (:{} {arrow} :{}{how})",
+                opts.rel_type, opts.from, opts.to
+            ),
+            vec![],
+        ));
     }
-    Ok(pairs_outcome(opts, pairs, &format!("{k} nearest")))
-}
-
-/// Write one page of pair rows; `Ok(false)` means the budget ran out.
-fn write_pairs_page(
-    session: &mut RealSession,
-    opts: &Opts,
-    page_rows: Vec<Value>,
-) -> Result<bool, String> {
-    if opts.dry_run || page_rows.is_empty() {
-        return Ok(true);
-    }
-    let stmt = if opts.from == opts.to && !opts.directed {
-        statements::merge_rel_undirected(&opts.from, &opts.to, &opts.rel_type)
+    let phase = session.run_ref().phase("relationships");
+    let pattern = if undirected {
+        format!(
+            "(a:`{}`)-[r:`{}`]-(b:`{}`)",
+            opts.from, opts.rel_type, opts.to
+        )
     } else {
-        statements::merge_rel(&opts.from, &opts.to, &opts.rel_type)
-    }
-    .map_err(|e| e.to_string())?;
-    Ok(matches!(
-        session
-            .write_budgeted(&stmt, page_rows.into_iter())
-            .map_err(String::from)?,
-        WriteStatus::Done
+        format!(
+            "(a:`{}`)-[r:`{}`]->(b:`{}`)",
+            opts.from, opts.rel_type, opts.to
+        )
+    };
+    let starter = if opts.props.iter().any(|p| p == "distanceM") {
+        format!("MATCH {pattern} RETURN a.key, b.key, round(r.distanceM) AS m ORDER BY m LIMIT 25")
+    } else {
+        format!("MATCH {pattern} RETURN a.key, b.key LIMIT 25")
+    };
+    Ok((
+        format!(
+            "merged {} :{} relationships ({} created) from {from_nodes} :{} nodes (:{} {arrow} :{}{how})",
+            phase.rows_sent,
+            opts.rel_type,
+            phase.counts.relationships_created,
+            opts.from,
+            opts.from,
+            opts.to
+        ),
+        vec![starter],
     ))
 }
 
-/// The point-mode outcome (kNN/dwithin write per page; the summary counts
-/// pairs, which equals written rows unless the budget stopped the run).
-fn pairs_outcome(opts: &Opts, pairs: u64, how: &str) -> Outcome {
-    Outcome {
-        written: if opts.dry_run { 0 } else { pairs },
-        summary: if opts.dry_run {
-            format!(
-                "dry run: {pairs} pairs would be written as :{} (:{} → :{}, {how})",
-                opts.rel_type, opts.from, opts.to
-            )
-        } else {
-            format!(
-                "wrote {pairs} :{} relationships (:{} → :{}, {how})",
-                opts.rel_type, opts.from, opts.to
-            )
-        },
-        starters: if opts.dry_run {
-            vec![]
-        } else {
-            vec![format!(
-                "MATCH (a:`{}`)-[r:`{}`]->(b:`{}`) RETURN a.key, b.key, r.distanceM AS m ORDER BY m LIMIT 25",
-                opts.from, opts.rel_type, opts.to
-            )]
-        },
-    }
-}
-
 /// The H3 lattice mode: `IN_CELL` edges plus `ADJACENT` cell edges.
-fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<Outcome, String> {
+fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let Mode::H3(res) = opts.mode else {
         unreachable!()
     };
@@ -582,33 +695,13 @@ fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<Outcome, String> {
     let mut cells: BTreeSet<String> = BTreeSet::new();
     let mut edges: Vec<(String, String)> = Vec::new();
     for row in session.read_paged(&from_stmt, 1024).map_err(String::from)? {
-        let row = row.map_err(String::from)?;
-        let key = row
-            .get("key")
-            .and_then(Value::as_str)
-            .ok_or("a from-node has no key")?;
-        let c = row
-            .get("loc")
-            .and_then(wire::decode_point)
-            .ok_or_else(|| format!("from-node '{key}' has no loc"))?;
-        let cell = grid::cell_of(c, res).map_err(|e| e.to_string())?;
+        let node = decode_node(&row.map_err(String::from)?, &opts.from, Need::Points)?;
+        let cell =
+            grid::cell_of(node.point.expect("points were read"), res).map_err(|e| e.to_string())?;
         cells.insert(cell.clone());
-        edges.push((key.to_string(), cell));
+        edges.push((node.key, cell));
     }
-    let pairs = edges.len() as u64;
-    if opts.dry_run {
-        return Ok(dry_run_outcome(opts, pairs));
-    }
-
-    let cell_stmt = statements::merge_in_cell(&opts.from).map_err(|e| e.to_string())?;
-    let rows = edges
-        .iter()
-        .map(|(key, cell)| json!({"key": key, "cell": cell, "res": res_u8}));
-    session
-        .write_budgeted(&cell_stmt, rows)
-        .map_err(String::from)?;
-
-    // ADJACENT edges: each cell's 1-ring, deduplicated by ordering.
+    // ADJACENT edges: each cell's 1-ring, one row per unordered pair.
     let mut adj: BTreeMap<(String, String), ()> = BTreeMap::new();
     for c in &cells {
         for n in grid::grid_disk(c, 1).map_err(|e| e.to_string())? {
@@ -622,92 +715,124 @@ fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<Outcome, String> {
             }
         }
     }
-    let n_adj = adj.len() as u64;
+    session.run().detail("cells", cells.len() as u64);
+    if opts.dry_run {
+        session.run().detail("pairs", edges.len() as u64);
+        return Ok((
+            format!(
+                "dry run: {} :IN_CELL relationships into {} cells at res {res_u8} and {} adjacent cell pairs would be written",
+                edges.len(),
+                cells.len(),
+                adj.len()
+            ),
+            vec![],
+        ));
+    }
+
+    let cell_stmt = statements::merge_in_cell(&opts.from).map_err(|e| e.to_string())?;
+    let rows = edges
+        .iter()
+        .map(|(key, cell)| json!({"key": key, "cell": cell, "res": res_u8}));
+    let in_cell = session
+        .write("in_cell", &cell_stmt, rows)
+        .map_err(String::from)?;
+    // A store that filled up during IN_CELL refuses ADJACENT too; the
+    // session reports the capacity stop and both true counts.
     let rows = adj.into_keys().map(|(a, b)| json!({"a": a, "b": b}));
-    session
-        .write_budgeted(statements::merge_cell_adjacent(), rows)
+    let adjacent = session
+        .write("adjacent", statements::merge_cell_adjacent(), rows)
         .map_err(String::from)?;
 
-    Ok(Outcome {
-        written: pairs + n_adj,
-        summary: format!(
-            "wrote {pairs} :IN_CELL edges into {} cells at res {res_u8} and {n_adj} :ADJACENT cell edges",
-            cells.len()
+    Ok((
+        format!(
+            "merged {} :IN_CELL relationships ({} created) into {} cells at res {res_u8}, and {} adjacent cell pairs ({} :ADJACENT relationships created){}",
+            in_cell.rows_sent,
+            in_cell.counts.relationships_created,
+            cells.len(),
+            adjacent.rows_sent,
+            adjacent.counts.relationships_created,
+            if in_cell.complete() && adjacent.complete() { "" } else { " — incomplete" }
         ),
-        starters: vec![
+        vec![
             "MATCH (c:`H3Cell`) RETURN c.key, c.res LIMIT 25".into(),
             format!(
                 "MATCH (n:`{}`)-[:`IN_CELL`]->(c:`H3Cell`) RETURN c.key AS cell, count(*) AS n ORDER BY n DESC LIMIT 10",
                 opts.from
             ),
         ],
-    })
+    ))
 }
 
-/// The mesh modes (M2): Delaunay or Voronoi adjacency over the from-set's
-/// `loc` points, written as `ADJACENT {distanceM}` edges. The mesh is a
-/// property of one set, so `--to` is ignored and self-join is implied.
-fn run_mesh(session: &mut RealSession, opts: &Opts) -> Result<Outcome, String> {
-    let from =
-        read_side(session, &opts.from, opts.from_where.as_ref(), true).map_err(String::from)?;
-    let adjacency = match opts.mode {
-        Mode::Delaunay => relate_geo::mesh::delaunay(&from.points),
-        Mode::Voronoi => relate_geo::mesh::voronoi(&from.points),
-        _ => unreachable!(),
-    }
-    .map_err(|e| e.to_string())?;
-    let which = match opts.mode {
-        Mode::Delaunay => "delaunay",
-        Mode::Voronoi => "voronoi",
+/// The mesh modes: Delaunay or Voronoi adjacency over the from-set's
+/// `loc` points, written as `ADJACENT {distanceM}` relationships. The
+/// mesh is a property of one set, so `--to` is ignored and the
+/// relationship is symmetric (one per pair, smaller key to larger).
+fn run_mesh(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+    let from = read_side(session, &opts.from, opts.from_where.as_ref(), Need::Points)?;
+    let (adjacency, which) = match opts.mode {
+        Mode::Delaunay => (relate_geo::mesh::delaunay(&from.points), "delaunay"),
+        Mode::Voronoi => (relate_geo::mesh::voronoi(&from.points), "voronoi"),
         _ => unreachable!(),
     };
+    let adjacency = adjacency.map_err(|e| e.to_string())?;
     let pairs = adjacency.len() as u64;
+    session.run().detail("pairs", pairs);
     if opts.dry_run {
-        return Ok(dry_run_outcome(opts, pairs));
+        return Ok((
+            format!(
+                "dry run: {pairs} :{} relationships would be written over :{} ({which} adjacency)",
+                opts.rel_type, opts.from
+            ),
+            vec![],
+        ));
     }
-    let stmt = statements::merge_rel_undirected(&opts.from, &opts.from, &opts.rel_type)
+    let stmt = statements::merge_rel_by_id(&opts.from, &opts.from, &opts.rel_type)
         .map_err(|e| e.to_string())?;
     let rows = adjacency.iter().map(|e| {
-        let (a, b) = (&from.keys[e.a], &from.keys[e.b]);
-        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-        json!({"lo": lo, "hi": hi, "props": {"distanceM": e.distance_m}})
+        let (lo, hi) = if from.keys[e.a] <= from.keys[e.b] {
+            (e.a, e.b)
+        } else {
+            (e.b, e.a)
+        };
+        json!({"a": from.ids[lo], "b": from.ids[hi], "props": {"distanceM": e.distance_m}})
     });
-    let status = session.write_budgeted(&stmt, rows).map_err(String::from)?;
-    let written = match status {
-        WriteStatus::Done => pairs,
-        WriteStatus::BudgetExhausted { written } => written as u64,
-    };
-    Ok(Outcome {
-        written,
-        summary: format!(
-            "wrote {written} :{} edges over :{} ({which} adjacency)",
-            opts.rel_type, opts.from
+    let report = session
+        .write("relationships", &stmt, rows)
+        .map_err(String::from)?;
+    Ok((
+        format!(
+            "merged {} :{} relationships ({} created) over :{} ({which} adjacency){}",
+            report.rows_sent,
+            opts.rel_type,
+            report.counts.relationships_created,
+            opts.from,
+            if report.complete() { "" } else { " — incomplete" }
         ),
-        starters: vec![format!(
-            "MATCH (a:`{}`)-[r:`{}`]->(b:`{}`) RETURN a.key, b.key, round(r.distanceM) AS m ORDER BY m LIMIT 25",
+        vec![format!(
+            "MATCH (a:`{}`)-[r:`{}`]-(b:`{}`) RETURN a.key, b.key, round(r.distanceM) AS m ORDER BY m LIMIT 25",
             opts.from, opts.rel_type, opts.from
         )],
-    })
-}
-
-fn dry_run_outcome(opts: &Opts, n: u64) -> Outcome {
-    Outcome {
-        written: 0,
-        summary: format!(
-            "dry run: {n} pairs would be written as :{} (:{} → :{})",
-            opts.rel_type, opts.from, opts.to
-        ),
-        starters: vec![],
-    }
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn opts(json: Value) -> Result<Opts, String> {
+        Envelope::opts(&serde_json::from_value::<Envelope>(json).unwrap())
+    }
+
+    #[test]
+    fn the_manifest_and_the_envelope_agree() {
+        relate_geo_child::testing::assert_manifest_matches_envelope::<Envelope>(include_str!(
+            "../package/extension.json"
+        ));
+    }
+
     #[test]
     fn the_envelope_decodes_kebab_case_flags() {
-        let e: Envelope = serde_json::from_value(serde_json::json!({
+        let o = opts(json!({
             "from": "Building",
             "predicate": "dwithin",
             "distance-m": 500,
@@ -715,34 +840,91 @@ mod tests {
             "type": "NEAR"
         }))
         .unwrap();
-        let o = e.opts().unwrap();
         assert!(matches!(o.mode, Mode::DWithin(d) if d == 500.0));
         assert_eq!(o.from_where.as_deref(), Some("n.floors > 10"));
         assert_eq!(o.rel_type, "NEAR");
-        // to defaults to from; the undirected merge applies.
+        // to defaults to from.
         assert_eq!(o.to, "Building");
+    }
+
+    /// The review's F-01: only symmetric predicates may take the
+    /// one-relationship-per-pair shortcut on a self-join.
+    #[test]
+    fn only_symmetric_self_joins_are_undirected() {
+        let self_join =
+            |p: &str| opts(json!({"from": "Zone", "predicate": p, "distance-m": 10})).unwrap();
+        for p in [
+            "touches",
+            "intersects",
+            "overlaps",
+            "crosses",
+            "equals",
+            "dwithin",
+            "delaunay",
+        ] {
+            assert!(self_join(p).undirected(), "{p} is symmetric");
+        }
+        for p in ["within", "contains", "covers", "knn"] {
+            assert!(!self_join(p).undirected(), "{p} must keep its direction");
+        }
+        // Two labels are never undirected; --directed opts out.
+        let two = opts(json!({"from": "A", "to": "B", "predicate": "touches"})).unwrap();
+        assert!(!two.undirected());
+        let forced = opts(json!({"from": "A", "predicate": "touches", "directed": true})).unwrap();
+        assert!(!forced.undirected());
     }
 
     #[test]
     fn mode_defaults_and_refusals() {
-        let mk = |json: serde_json::Value| -> Opts {
-            Envelope::opts(&serde_json::from_value::<Envelope>(json).unwrap()).unwrap()
-        };
-        let err = |json: serde_json::Value| -> String {
-            Envelope::opts(&serde_json::from_value::<Envelope>(json).unwrap()).unwrap_err()
-        };
         assert_eq!(
-            mk(json!({"from": "A", "predicate": "touches"})).rel_type,
+            opts(json!({"from": "A", "predicate": "touches"}))
+                .unwrap()
+                .rel_type,
             "TOUCHES"
         );
         assert_eq!(
-            mk(json!({"from": "A", "predicate": "knn"})).rel_type,
+            opts(json!({"from": "A", "predicate": "knn"}))
+                .unwrap()
+                .rel_type,
             "NEAR"
         );
-        let e = err(json!({"from": "A", "predicate": "dwithin", "distance-m": 0}));
+        let e = opts(json!({"from": "A", "predicate": "dwithin", "distance-m": 0})).unwrap_err();
         assert!(e.contains("--distance-m"));
-        assert!(mk(json!({"from": "A", "predicate": "delaunay"})).rel_type == "ADJACENT");
-        // from is required.
-        assert!(Envelope::opts(&serde_json::from_value::<Envelope>(json!({})).unwrap()).is_err());
+        assert_eq!(
+            opts(json!({"from": "A", "predicate": "delaunay"}))
+                .unwrap()
+                .rel_type,
+            "ADJACENT"
+        );
+        // from and predicate are required.
+        assert!(opts(json!({})).is_err());
+        assert!(opts(json!({"from": "A"}))
+            .unwrap_err()
+            .contains("--predicate"));
+        // A window makes no sense for a lattice.
+        let e = opts(json!({"from": "A", "predicate": "h3", "from-limit": 10})).unwrap_err();
+        assert!(e.contains("whole set"), "{e}");
+        // --geometry is a dwithin option.
+        assert!(opts(json!({"from": "A", "predicate": "knn", "geometry": true})).is_err());
+    }
+
+    #[test]
+    fn fragments_and_windows_are_validated() {
+        let e = opts(
+            json!({"from": "A", "predicate": "touches", "from-where": "true) DETACH DELETE n //"}),
+        )
+        .unwrap_err();
+        assert!(e.contains("--from-where"), "{e}");
+        let o = opts(json!({
+            "from": "A", "predicate": "touches", "from-where": "n.x > 1",
+            "bbox": "-123,45,-122,46", "tolerance-m": "0.5", "from-cursor": 40, "from-limit": 10
+        }))
+        .unwrap();
+        let w = o.from_where.unwrap();
+        assert!(w.starts_with("(n.x > 1) AND point.withinBBox(n.loc"), "{w}");
+        assert_eq!(o.tolerance_m, 0.5);
+        assert_eq!((o.from_cursor, o.from_limit), (40, Some(10)));
+        assert!(opts(json!({"from": "A", "predicate": "touches", "bbox": "1,2,3"})).is_err());
+        assert!(opts(json!({"from": "A", "predicate": "touches", "tolerance-m": "-1"})).is_err());
     }
 }

@@ -4,18 +4,22 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Format readers and writers (plan §5): one `FeatureSource` trait, one
-# reader per format (feature-gated), writers for the exporters. M1 ships
-# GeoJSON and CSV; Shapefile, FlatGeobuf, GeoParquet, GeoPackage and GPX
-# land with M2.
+# Format readers and writers: one `open()` door and one `FeatureSource`
+# contract for every format (see the crate docs), one reader per format
+# (feature-gated), writers for the exporters.
 
 [features]
-default = ["shapefile", "flatgeobuf", "geoparquet", "geopackage", "gpx"]
+default = ["shapefile", "flatgeobuf", "geoparquet", "geopackage", "gpx", "remote"]
 shapefile = ["dep:shapefile"]
 flatgeobuf = ["dep:flatgeobuf", "dep:geo-traits"]
 geoparquet = ["dep:parquet", "dep:arrow-array", "dep:arrow-schema"]
 geopackage = ["dep:rusqlite"]
 gpx = ["dep:gpx"]
+# Remote GeoParquet over HTTP range requests (`https://`, public `s3://`).
+# Brings in `ureq` with rustls + `ring` (C/assembly): the one approved
+# non-pure-Rust exception besides the bundled SQLite. Off, a remote path
+# is refused with one sentence.
+remote = ["geoparquet", "dep:ureq", "dep:bytes"]
 
 [dependencies]
 relate-geo = { path = "../relate-geo" }
@@ -34,6 +38,25 @@ arrow-array = { workspace = true, optional = true }
 arrow-schema = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 gpx = { workspace = true, optional = true }
+ureq = { workspace = true, optional = true }
+# Already in the tree through `parquet` (its `ChunkReader` returns `Bytes`).
+bytes = { version = "1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+proptest = { workspace = true }
+# Test fixtures only (both already in the tree through `parquet`).
+arrow-buffer = "60"
+bytes = "1"
+
+[[example]]
+name = "make_fixtures"
+required-features = ["shapefile", "geoparquet", "geopackage", "flatgeobuf"]
+
+[[example]]
+name = "remote_read"
+required-features = ["remote"]
+
+[[test]]
+name = "remote"
+required-features = ["remote"]

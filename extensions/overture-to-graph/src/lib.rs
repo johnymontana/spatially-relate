@@ -1,216 +1,762 @@
-//! `overture-to-graph` (plan §6.4): Overture Maps themes from local
-//! GeoParquet files (or a theme directory). The schema handling is
-//! session-free and unit-tested with synthetic parquet fixtures; remote
-//! `s3://` reads are refused with a pointer to the deferral note.
+//! `overture-to-graph`: Overture Maps themes from GeoParquet into the
+//! shapes of `docs/conventions.md`.
+//!
+//! - [`flatten`]: nested Overture columns as flat properties (no I/O).
+//! - [`network`]: segments cut at their connectors, access per direction,
+//!   speed limits (no I/O).
+//! - [`window`]: one `--bbox`/`--offset`/`--max-rows` window over one
+//!   stream of features (no session).
+//! - [`theme`]: the runners, one per theme, each reading through
+//!   `relate_geo_io::open` and writing through the session.
+//! - this module: the envelope, where a theme's files are, the summary.
+//!
+//! Every count in the summary is the host's (`WriteReport`s folded into
+//! the run record). Paths are handed to `relate_geo_io::open` as given,
+//! so whatever it can read (a file, a directory, a glob, an `https://`
+//! object or an `s3://` prefix) this package can import; [`typed_path`]
+//! only fills in the `theme=…/type=…` levels of a release.
 
-pub mod cypher;
+#![deny(unused_must_use)]
+
+pub mod flatten;
+pub mod network;
 pub mod theme;
+pub mod window;
 
-use relate_geo_child::{session::RealSession, statements, RunRecord, WriteStatus};
-use relate_geo_io::Window;
-use serde::Deserialize;
-use serde_json::Value;
-use std::path::PathBuf;
+#[cfg(test)]
+#[allow(dead_code)]
+mod fixture;
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+use geo::Rect;
+use relate_geo_child::RealSession;
+use relate_geo_io::{is_remote, Window};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The request envelope: the manifest's flags verbatim (kebab-case).
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Envelope {
-    #[serde(rename = "PATH_OR_URL", default)]
+    /// A parquet file, a directory of part files, a glob, or a theme
+    /// directory with `type=…` subdirectories.
+    #[serde(
+        rename = "PATH_OR_URL",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub path_or_url: Option<String>,
+    /// `places`, `buildings`, `divisions` or `transportation`.
     #[serde(default)]
     pub theme: String,
+    /// `minLon,minLat,maxLon,maxLat`.
     #[serde(default)]
     pub bbox: String,
-    #[serde(default)]
-    pub release: String,
-    #[serde(default)]
-    pub connect_places: bool,
+    /// Features per run (0 = all); segments for `transportation`.
     #[serde(default)]
     pub max_rows: i64,
+    /// The first feature of this run, counted after the bbox test.
     #[serde(default)]
     pub offset: i64,
+    /// Also keep the nested source columns whole, as `raw_<column>`.
+    #[serde(default)]
+    pub raw_props: bool,
+    /// Transportation: the segment subtypes to import, comma-separated.
+    #[serde(default = "default_subtypes")]
+    pub subtypes: String,
+    /// Transportation: where the segments are, when not under PATH.
+    #[serde(default)]
+    pub segments: String,
+    /// Transportation: where the connectors are, when not under PATH.
+    #[serde(default)]
+    pub connectors: String,
+    /// Transportation: also write `(:Segment)` feature nodes.
+    #[serde(default)]
+    pub segment_nodes: bool,
+    /// Polygons: simplification tolerance in metres (0 = none).
+    #[serde(default)]
+    pub simplify_m: i64,
+    /// Polygons: a per-feature vertex cap (0 = none).
+    #[serde(default)]
+    pub max_vertices: i64,
+    /// Read straight from the public Overture bucket instead of a local
+    /// path: a release id such as `2026-11-18.0`, or `latest`.
+    #[serde(default)]
+    pub release: String,
+    /// Print the run summary as one JSON object (handled by the session).
+    #[serde(default)]
+    pub json: bool,
 }
 
+/// Where a release lives in the public Overture bucket.
+pub fn release_base(release: &str) -> String {
+    format!(
+        "s3://{}/release/{release}",
+        relate_geo_io::remote::OVERTURE_BUCKET
+    )
+}
+
+fn default_subtypes() -> String {
+    "road".into()
+}
+
+/// An Overture theme this package imports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Theme {
-    Transportation,
     Places,
     Buildings,
     Divisions,
+    Transportation,
 }
 
-#[derive(Debug)]
+impl Theme {
+    pub const NAMES: &'static [&'static str] =
+        &["places", "buildings", "divisions", "transportation"];
+
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "places" => Ok(Self::Places),
+            "buildings" => Ok(Self::Buildings),
+            "divisions" => Ok(Self::Divisions),
+            "transportation" => Ok(Self::Transportation),
+            "" => Err(format!(
+                "--theme is required: one of {}",
+                Self::NAMES.join(", ")
+            )),
+            other => Err(format!(
+                "unknown --theme '{other}': this package imports {}",
+                Self::NAMES.join(", ")
+            )),
+        }
+    }
+
+    /// The theme's name: the flag value, and the `theme=<name>`
+    /// directory of a release.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Places => "places",
+            Self::Buildings => "buildings",
+            Self::Divisions => "divisions",
+            Self::Transportation => "transportation",
+        }
+    }
+
+    /// The feature types (`type=<name>` directories) the theme reads.
+    pub fn types(self) -> &'static [&'static str] {
+        match self {
+            Self::Places => &["place"],
+            Self::Buildings => &["building"],
+            Self::Divisions => &["division_area", "division"],
+            Self::Transportation => &["segment", "connector"],
+        }
+    }
+}
+
+/// The segment subtypes of the transportation theme.
+pub const SUBTYPES: &[&str] = &["road", "rail", "water"];
+
+/// The validated invocation.
+#[derive(Debug, Clone)]
 pub struct Opts {
-    pub path: PathBuf,
     pub theme: Theme,
-    pub window: Window,
-    pub connect_places: bool,
-    pub offset: usize,
+    /// The positional, exactly as given.
+    pub path: Option<PathBuf>,
+    pub segments: Option<PathBuf>,
+    pub connectors: Option<PathBuf>,
+    pub bbox: Option<Rect<f64>>,
+    pub offset: u64,
+    pub limit: Option<u64>,
+    pub raw_props: bool,
+    pub subtypes: Vec<String>,
+    pub segment_nodes: bool,
+    pub simplify_m: f64,
+    pub max_vertices: usize,
 }
 
 impl Envelope {
+    /// Validate the flags. A flag the theme does not read is an error,
+    /// not a no-op.
     pub fn opts(&self) -> Result<Opts, String> {
-        let path = self
-            .path_or_url
-            .as_ref()
-            .ok_or("the PATH_OR_URL positional is required")?;
-        if path.starts_with("s3://") || path.starts_with("http://") || path.starts_with("https://")
-        {
-            return Err(format!(
-                "remote reads ({path}) are deferred: download the theme's parquet files locally \
-                 (e.g. with the aws CLI or curl) and pass a local path. See docs/recipes/overture.md"
-            ));
-        }
-        let theme = match self.theme.as_str() {
-            "transportation" => Theme::Transportation,
-            "places" => Theme::Places,
-            "buildings" => Theme::Buildings,
-            "divisions" => Theme::Divisions,
-            other => {
-                return Err(format!(
-                    "--theme must be transportation|places|buildings|divisions, got '{other}'"
-                ))
+        let theme = Theme::parse(self.theme.trim())?;
+        let given = |s: &str| (!s.trim().is_empty()).then(|| PathBuf::from(s.trim()));
+        let path = self.path_or_url.as_deref().and_then(given);
+        let (segments, connectors) = (given(&self.segments), given(&self.connectors));
+        let name = theme.name();
+        // `--release` stands in for the path: the theme is read from the
+        // public bucket. (`latest` is resolved to an id before this runs.)
+        let release = self.release.trim();
+        let path = match (path, release.is_empty()) {
+            (Some(_), false) => {
+                return Err(
+                    "pass either a path or --release, not both: --release reads the theme \
+                     from the public Overture bucket"
+                        .into(),
+                )
             }
+            (None, false) => {
+                if segments.is_some() || connectors.is_some() {
+                    return Err("--release cannot be combined with --segments/--connectors".into());
+                }
+                if self.bbox.trim().is_empty() {
+                    return Err(format!(
+                        "--release needs --bbox: the {name} theme of a release is tens to \
+                         hundreds of gigabytes, and only the part inside the box is fetched"
+                    ));
+                }
+                Some(PathBuf::from(release_base(release)))
+            }
+            (path, true) => path,
         };
-        let path = PathBuf::from(path);
-        if !path.exists() {
-            return Err(format!("no such path: {}", path.display()));
+
+        let transport = theme == Theme::Transportation;
+        if !transport {
+            let refuse = |flag: &str| {
+                Err(format!(
+                    "--{flag} applies to --theme transportation, not --theme {name}"
+                ))
+            };
+            if segments.is_some() {
+                return refuse("segments");
+            }
+            if connectors.is_some() {
+                return refuse("connectors");
+            }
+            if self.segment_nodes {
+                return refuse("segment-nodes");
+            }
+            if self.subtypes.trim() != default_subtypes() {
+                return refuse("subtypes");
+            }
         }
-        let bbox = if self.bbox.is_empty() {
+        if transport && self.raw_props {
+            return Err(
+                "--raw-props applies to places, buildings and divisions; a SEGMENT arc keeps \
+                 the properties the network contract names"
+                    .into(),
+            );
+        }
+        let polygons = matches!(theme, Theme::Buildings | Theme::Divisions);
+        for (flag, value) in [
+            ("simplify-m", self.simplify_m),
+            ("max-vertices", self.max_vertices),
+        ] {
+            if value != 0 && !polygons {
+                return Err(format!(
+                    "--{flag} applies to the polygon themes (buildings, divisions), not \
+                     --theme {name}"
+                ));
+            }
+        }
+        if self.simplify_m < 0 || self.max_vertices < 0 {
+            return Err("--simplify-m and --max-vertices must not be negative".into());
+        }
+        if self.max_rows < 0 || self.offset < 0 {
+            return Err("--max-rows and --offset must not be negative".into());
+        }
+        if theme == Theme::Divisions && (self.max_rows != 0 || self.offset != 0) {
+            return Err(
+                "--max-rows and --offset do not apply to --theme divisions: areas are chosen \
+                 and the hierarchy is resolved over the whole input. Use --bbox to import a \
+                 region"
+                    .into(),
+            );
+        }
+
+        let needs_path = !(transport && segments.is_some() && connectors.is_some());
+        if path.is_none() && needs_path {
+            return Err(if transport {
+                "the transportation theme needs its segments and its connectors: pass a \
+                 directory that holds type=segment/ and type=connector/, or --segments <path> \
+                 and --connectors <path>"
+                    .into()
+            } else {
+                format!(
+                    "the PATH_OR_URL positional is required: the {name} theme's parquet file, \
+                     a directory of them, or a glob"
+                )
+            });
+        }
+
+        let mut subtypes: Vec<String> = Vec::new();
+        for s in self.subtypes.split(',').map(str::trim) {
+            if !SUBTYPES.contains(&s) {
+                return Err(format!(
+                    "--subtypes takes a comma-separated list of {}, got '{}'",
+                    SUBTYPES.join(", "),
+                    self.subtypes
+                ));
+            }
+            if !subtypes.iter().any(|x| x == s) {
+                subtypes.push(s.to_string());
+            }
+        }
+
+        let bbox = if self.bbox.trim().is_empty() {
             None
         } else {
-            Some(Window::parse_bbox(&self.bbox)?)
+            Some(Window::parse_bbox(self.bbox.trim())?)
         };
         Ok(Opts {
-            path,
             theme,
-            window: Window {
-                bbox,
-                offset: self.offset.max(0) as usize,
-                limit: (self.max_rows > 0).then_some(self.max_rows as usize),
-            },
-            connect_places: self.connect_places,
-            offset: self.offset.max(0) as usize,
+            path,
+            segments,
+            connectors,
+            bbox,
+            offset: self.offset as u64,
+            limit: (self.max_rows > 0).then_some(self.max_rows as u64),
+            raw_props: self.raw_props,
+            subtypes,
+            segment_nodes: self.segment_nodes,
+            simplify_m: self.simplify_m as f64,
+            max_vertices: self.max_vertices as usize,
         })
+    }
+
+    fn window_label(&self) -> String {
+        let mut label = format!("theme={} offset={}", self.theme.trim(), self.offset);
+        if self.max_rows > 0 {
+            label.push_str(&format!(" max-rows={}", self.max_rows));
+        }
+        if !self.bbox.trim().is_empty() {
+            label.push_str(&format!(" bbox={}", self.bbox.trim()));
+        }
+        label
+    }
+}
+
+/// Where the `type=<type_name>` data of `theme` is, given the path the
+/// user passed. The result goes to `relate_geo_io::open` unchanged.
+///
+/// Overture's releases are laid out as
+/// `<release>/theme=<theme>/type=<type>/part-*.parquet`. Any level of
+/// that may be passed: a release root, a theme directory, a type
+/// directory, or (the usual case for an extract) a single file or a
+/// directory of part files. A local path is probed for the
+/// subdirectories; a remote one cannot be listed here, so the missing
+/// levels are appended by name.
+pub fn typed_path(base: &Path, theme: Theme, type_name: &str) -> PathBuf {
+    let typed = format!("type={type_name}");
+    let themed = format!("theme={}", theme.name());
+    if is_remote(base) {
+        let given = base.to_string_lossy();
+        let text = given.trim_end_matches('/');
+        return PathBuf::from(if text.ends_with(".parquet") {
+            // One object.
+            text.to_string()
+        } else if text.contains("type=") {
+            format!("{text}/")
+        } else if text.contains("theme=") {
+            format!("{text}/{typed}/")
+        } else {
+            format!("{text}/{themed}/{typed}/")
+        });
+    }
+    [base.join(&typed), base.join(&themed).join(&typed)]
+        .into_iter()
+        .find(|p| p.is_dir())
+        .unwrap_or_else(|| base.to_path_buf())
+}
+
+/// Whether `base` holds a `type=<type_name>` directory for `theme` (or is
+/// a remote directory, where the layout is taken on trust).
+pub fn has_typed_dir(base: &Path, theme: Theme, type_name: &str) -> bool {
+    if is_remote(base) {
+        !base.to_string_lossy().ends_with(".parquet")
+    } else {
+        typed_path(base, theme, type_name) != base
+    }
+}
+
+/// A source the reader could not open or read, named.
+pub fn source_err(path: &Path, e: impl std::fmt::Display) -> String {
+    let text = e.to_string();
+    if text.contains(&*path.to_string_lossy()) {
+        text
+    } else {
+        format!("{}: {text}", path.display())
     }
 }
 
 /// One import over the session.
-pub fn import(mut session: RealSession, envelope: Envelope) -> Result<(), String> {
+pub fn import(session: &mut RealSession, mut envelope: Envelope) -> Result<(), String> {
+    if envelope.release.trim() == "latest" {
+        envelope.release = relate_geo_io::remote::overture_latest_release()
+            .map_err(|e| format!("cannot list the Overture releases: {e}"))?;
+    }
+    if !envelope.release.trim().is_empty() {
+        session.run().detail("release", envelope.release.trim());
+    }
     let opts = envelope.opts()?;
-    // Schema before the first write.
-    session
-        .ensure_schema(&[
-            statements::range_index("Connector").map_err(|e| e.to_string())?,
-            statements::range_index("Segment").map_err(|e| e.to_string())?,
-            statements::range_index("Place").map_err(|e| e.to_string())?,
-            statements::range_index("Building").map_err(|e| e.to_string())?,
-            statements::range_index("Division").map_err(|e| e.to_string())?,
-        ])
-        .map_err(String::from)?;
-
-    let outcome = match opts.theme {
-        Theme::Places => theme::places::run(&mut session, &opts),
-        Theme::Buildings => theme::buildings::run(&mut session, &opts),
-        Theme::Divisions => theme::divisions::run(&mut session, &opts),
-        Theme::Transportation => theme::transportation::run(&mut session, &opts),
+    session.run().window = envelope.window_label();
+    session.run().detail("theme", opts.theme.name());
+    let (headline, starters) = match opts.theme {
+        Theme::Places => theme::features::run(session, &opts, &theme::features::PLACES),
+        Theme::Buildings => theme::features::run(session, &opts, &theme::features::BUILDINGS),
+        Theme::Divisions => theme::divisions::run(session, &opts),
+        Theme::Transportation => theme::transportation::run(session, &opts),
     }?;
-
-    session
-        .record_run(&RunRecord {
-            tool: "overture-to-graph",
-            source: opts.path.display().to_string(),
-            window: format!("theme={:?} offset={}", opts.theme, opts.offset),
-            next_offset: outcome.next_offset,
-            written: outcome.written,
-        })
-        .map_err(String::from)?;
-    session
-        .report_output(&outcome.summary, &outcome.starters)
-        .map_err(String::from)?;
-    Ok(())
+    session.finish(&headline, &starters).map_err(String::from)
 }
-
-pub struct ThemeOutcome {
-    pub written: u64,
-    pub next_offset: Option<i64>,
-    pub summary: String,
-    pub starters: Vec<String>,
-}
-
-/// Resolve the parquet files for a path: a single file, or the theme
-/// directory's `type=<t>` subdirectories.
-pub fn parquet_files(path: &std::path::Path, type_name: &str) -> Result<Vec<PathBuf>, String> {
-    if path.is_file() {
-        return Ok(vec![path.to_path_buf()]);
-    }
-    let mut out = Vec::new();
-    let type_dir = path.join(format!("type={type_name}"));
-    let dir = if type_dir.is_dir() {
-        type_dir
-    } else {
-        path.to_path_buf()
-    };
-    let mut stack = vec![dir];
-    while let Some(d) = stack.pop() {
-        for entry in
-            std::fs::read_dir(&d).map_err(|e| format!("cannot read {}: {e}", d.display()))?
-        {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let p = entry.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().map(|e| e == "parquet").unwrap_or(false) {
-                out.push(p);
-            }
-        }
-    }
-    out.sort();
-    if out.is_empty() {
-        return Err(format!("no .parquet files under {}", path.display()));
-    }
-    Ok(out)
-}
-
-/// A budget-stop → continuation offset shared by the theme runners.
-pub fn stop_status(status: WriteStatus, written: u64, offset: usize) -> (u64, Option<i64>) {
-    match status {
-        WriteStatus::Done => (written, None),
-        WriteStatus::BudgetExhausted { written: n } => (n as u64, Some((offset + n) as i64)),
-    }
-}
-
-/// Collect a theme's starter queries.
-pub fn starters(label: &str) -> Vec<String> {
-    vec![
-        format!("MATCH (n:`{label}`) RETURN count(n) AS n"),
-        format!("MATCH (n:`{label}`) RETURN n.key, n.geomType LIMIT 10"),
-    ]
-}
-
-#[allow(unused)]
-fn _v(_: Value) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
+
+    const MANIFEST: &str = include_str!("../package/extension.json");
 
     #[test]
-    fn remote_paths_refuse_clearly() {
-        let e: Envelope = serde_json::from_value(serde_json::json!({
-            "PATH_OR_URL": "s3://overturemaps-us-west-2/release/2026-01/theme=transportation",
-            "theme": "transportation"
-        }))
-        .unwrap();
-        assert!(e.opts().unwrap_err().contains("deferred"));
+    fn a_release_stands_in_for_the_path() {
+        let env = |v: Value| serde_json::from_value::<Envelope>(v).unwrap().opts();
+        let o = env(json!({"theme": "places", "release": "2026-11-18.0", "bbox": "-122.7,45.5,-122.6,45.6"}))
+            .unwrap();
+        assert_eq!(
+            typed_path(o.path.as_deref().unwrap(), Theme::Places, "place").to_string_lossy(),
+            "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/"
+        );
+        // No box, no remote read.
+        let e = env(json!({"theme": "places", "release": "2026-11-18.0"})).unwrap_err();
+        assert!(e.contains("--release needs --bbox"), "{e}");
+        // A path and a release together are ambiguous.
+        let e = env(
+            json!({"PATH_OR_URL": "x", "theme": "places", "release": "latest", "bbox": "0,0,1,1"}),
+        )
+        .unwrap_err();
+        assert!(e.contains("not both"), "{e}");
     }
 
     #[test]
-    fn theme_is_required_and_validated() {
-        let e: Envelope = serde_json::from_value(serde_json::json!({
-            "PATH_OR_URL": "fixtures"
+    fn the_manifest_and_the_envelope_name_the_same_flags() {
+        relate_geo_child::testing::assert_manifest_matches_envelope::<Envelope>(MANIFEST);
+        let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+        let flags = manifest["flags"].as_array().unwrap();
+        // No boolean defaults to true: the host could not turn it off (F-37).
+        for flag in flags {
+            if flag["kind"] == "boolean" {
+                assert_eq!(flag["default"], false, "{flag}");
+            }
+        }
+        // F-50: `--connect-places` was declared and never read; it is
+        // gone. `--release` was the same and now reads the public bucket.
+        assert!(flags.iter().all(|f| f["name"] != "connect-places"));
+    }
+
+    fn envelope(extra: Value) -> Envelope {
+        let mut args = relate_geo_child::testing::default_envelope(MANIFEST);
+        args["PATH_OR_URL"] = json!("data/overture");
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        serde_json::from_value(args).unwrap()
+    }
+
+    #[test]
+    fn flags_lower_into_opts() {
+        let o = envelope(json!({
+            "theme": "places", "bbox": "-122.7,45.5,-122.6,45.6",
+            "max-rows": 500, "offset": 1000, "raw-props": true,
         }))
+        .opts()
         .unwrap();
-        assert!(e.opts().unwrap_err().contains("--theme"));
+        assert_eq!(o.theme, Theme::Places);
+        assert_eq!((o.offset, o.limit, o.raw_props), (1000, Some(500), true));
+        assert_eq!(o.bbox.unwrap().min().x, -122.7);
+        assert_eq!(o.subtypes, ["road"]);
+        assert_eq!((o.max_vertices, o.simplify_m), (0, 0.0));
+        let o = envelope(json!({"theme": "divisions", "max-vertices": 20000, "simplify-m": 25}))
+            .opts()
+            .unwrap();
+        assert_eq!((o.max_vertices, o.simplify_m), (20_000, 25.0));
+
+        let o = envelope(json!({
+            "theme": "transportation", "subtypes": "road, rail,road",
+            "segments": "seg.parquet", "connectors": "conn/", "segment-nodes": true,
+        }))
+        .opts()
+        .unwrap();
+        assert_eq!(o.subtypes, ["road", "rail"]);
+        assert_eq!(o.segments.unwrap(), PathBuf::from("seg.parquet"));
+        assert!(o.segment_nodes && o.limit.is_none());
+    }
+
+    /// Item 9: an unknown theme names the valid ones.
+    #[test]
+    fn the_theme_is_required_and_validated() {
+        let e = envelope(json!({})).opts().unwrap_err();
+        assert!(e.contains("--theme is required"), "{e}");
+        assert!(
+            e.contains("places, buildings, divisions, transportation"),
+            "{e}"
+        );
+        let e = envelope(json!({"theme": "addresses"})).opts().unwrap_err();
+        assert!(e.contains("unknown --theme 'addresses'"), "{e}");
+        assert!(
+            e.contains("places, buildings, divisions, transportation"),
+            "{e}"
+        );
+    }
+
+    /// F-50: a flag the theme does not read is refused, never ignored.
+    #[test]
+    fn a_flag_the_theme_does_not_read_is_an_error() {
+        let refused = |extra: Value| envelope(extra).opts().unwrap_err();
+        for (flag, value) in [
+            ("segments", json!("s.parquet")),
+            ("connectors", json!("c.parquet")),
+            ("segment-nodes", json!(true)),
+            ("subtypes", json!("road,rail")),
+        ] {
+            let e = refused(json!({"theme": "places", flag: value}));
+            assert!(
+                e.contains(&format!("--{flag} applies to --theme transportation")),
+                "{e}"
+            );
+        }
+        let e = refused(json!({"theme": "transportation", "raw-props": true}));
+        assert!(e.contains("--raw-props applies to places"), "{e}");
+        let e = refused(json!({"theme": "places", "simplify-m": 5}));
+        assert!(
+            e.contains("--simplify-m applies to the polygon themes"),
+            "{e}"
+        );
+        let e = refused(json!({"theme": "transportation", "max-vertices": 5}));
+        assert!(
+            e.contains("--max-vertices applies to the polygon themes"),
+            "{e}"
+        );
+        let e = refused(json!({"theme": "divisions", "max-rows": 10}));
+        assert!(e.contains("do not apply to --theme divisions"), "{e}");
+        let e = refused(json!({"theme": "transportation", "subtypes": "road,tram"}));
+        assert!(
+            e.contains("--subtypes takes a comma-separated list of road, rail, water"),
+            "{e}"
+        );
+        let e = refused(json!({"theme": "buildings", "offset": -1}));
+        assert!(e.contains("must not be negative"), "{e}");
+        let e = refused(json!({"theme": "places", "bbox": "1,2,3"}));
+        assert!(e.contains("--bbox expects"), "{e}");
+    }
+
+    #[test]
+    fn the_path_is_required_unless_both_network_files_are_named() {
+        let mut args = relate_geo_child::testing::default_envelope(MANIFEST);
+        args["theme"] = json!("places");
+        let e: Envelope = serde_json::from_value(args.clone()).unwrap();
+        assert!(e
+            .opts()
+            .unwrap_err()
+            .contains("PATH_OR_URL positional is required"));
+        args["theme"] = json!("transportation");
+        let e: Envelope = serde_json::from_value(args.clone()).unwrap();
+        let err = e.opts().unwrap_err();
+        assert!(
+            err.contains("--segments <path> and --connectors <path>"),
+            "{err}"
+        );
+        args["segments"] = json!("s.parquet");
+        args["connectors"] = json!("c.parquet");
+        let e: Envelope = serde_json::from_value(args).unwrap();
+        assert!(e.opts().unwrap().path.is_none());
+    }
+
+    /// The continuation of a windowed run carries every flag.
+    #[test]
+    fn the_continuation_carries_every_flag() {
+        let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+        let args = json!({
+            "PATH_OR_URL": "data/places", "theme": "places", "bbox": "-122.7,45.5,-122.6,45.6",
+            "max-rows": 500, "offset": 0, "raw-props": true, "subtypes": "road",
+            "segments": "", "connectors": "", "segment-nodes": false, "simplify-m": 0,
+            "max-vertices": 0, "json": true,
+        });
+        let c = relate_geo_child::continuation(&manifest, &args, "offset", 500);
+        for part in [
+            "relate run overture-to-graph",
+            "data/places",
+            "--theme places",
+            "--bbox -122.7,45.5,-122.6,45.6",
+            "--max-rows 500",
+            "--offset 500",
+            "--raw-props",
+        ] {
+            assert!(c.contains(part), "{part} missing from: {c}");
+        }
+        assert!(!c.contains("--subtypes"), "a default is not repeated: {c}");
+    }
+
+    #[test]
+    fn a_theme_is_found_at_any_level_of_a_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A bare directory of part files is itself the data.
+        assert_eq!(typed_path(root, Theme::Places, "place"), root);
+        assert!(!has_typed_dir(root, Theme::Places, "place"));
+        // A theme directory.
+        std::fs::create_dir_all(root.join("type=segment")).unwrap();
+        assert_eq!(
+            typed_path(root, Theme::Transportation, "segment"),
+            root.join("type=segment")
+        );
+        assert!(has_typed_dir(root, Theme::Transportation, "segment"));
+        assert!(!has_typed_dir(root, Theme::Transportation, "connector"));
+        // A release root.
+        let building = root.join("theme=buildings").join("type=building");
+        std::fs::create_dir_all(&building).unwrap();
+        assert_eq!(typed_path(root, Theme::Buildings, "building"), building);
+        // A file is itself.
+        let file = root.join("places.parquet");
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(typed_path(&file, Theme::Places, "place"), file);
+    }
+
+    /// Item 8: a remote path is completed by name and handed to the
+    /// reader, whose own refusal (or, later, whose data) comes back.
+    #[test]
+    fn a_remote_path_is_completed_by_name_and_left_to_the_reader() {
+        let release = "s3://overturemaps-us-west-2/release/2026-11-18.0";
+        // The prefix the reader's own helper names for a release.
+        let want = format!("{release}/theme=places/type=place/");
+        for given in [
+            release.to_string(),
+            format!("{release}/"),
+            format!("{release}/theme=places"),
+            format!("{release}/theme=places/type=place/"),
+        ] {
+            assert_eq!(
+                typed_path(Path::new(&given), Theme::Places, "place"),
+                PathBuf::from(&want),
+                "{given}"
+            );
+        }
+        assert!(has_typed_dir(
+            Path::new(release),
+            Theme::Divisions,
+            "division"
+        ));
+        // A single remote object is itself.
+        let object = "https://example.com/extracts/places.parquet";
+        assert_eq!(
+            typed_path(Path::new(object), Theme::Places, "place"),
+            PathBuf::from(object)
+        );
+        assert!(!has_typed_dir(Path::new(object), Theme::Places, "place"));
+        // Opts do not touch the path: no custom refusal here.
+        let mut e = envelope(json!({"theme": "places"}));
+        e.path_or_url = Some(release.to_string());
+        assert_eq!(e.opts().unwrap().path.unwrap(), PathBuf::from(release));
+    }
+
+    /// Every feature of a file, as the reader hands it over.
+    fn read(path: &Path) -> Vec<String> {
+        let mut source = relate_geo_io::open(path, &relate_geo_io::ReadOptions::default()).unwrap();
+        source
+            .features()
+            .unwrap()
+            .map(|f| match f {
+                Ok(f) => format!(
+                    "{} {} {}",
+                    f.key,
+                    relate_geo::wkt_io::to_wkt(&f.geometry),
+                    Value::Object(f.props)
+                ),
+                Err(e) => format!("unreadable: {e}"),
+            })
+            .collect()
+    }
+
+    /// `fixtures/overture/` is what `examples/overture-fixture.rs` writes:
+    /// compared feature by feature through the reader, so a new `parquet`
+    /// release that encodes the same rows differently does not fail it.
+    #[test]
+    fn the_committed_fixtures_are_what_the_generator_writes() {
+        let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/overture");
+        let fresh = tempfile::tempdir().unwrap();
+        fixture::write_all(fresh.path());
+        for table in fixture::all() {
+            let want = read(&fresh.path().join(table.path));
+            assert_eq!(want.len(), table.rows.len(), "{}", table.path);
+            assert_eq!(
+                read(&committed.join(table.path)),
+                want,
+                "{} is stale: run `cargo run -p overture-to-graph --example overture-fixture \
+                 -- fixtures/overture`",
+                table.path
+            );
+        }
+    }
+
+    /// The fixtures have the shape the themes read: nested columns intact,
+    /// GERS-style ids as keys, one unreadable place.
+    #[test]
+    fn the_fixtures_have_overtures_shape() {
+        let root = tempfile::tempdir().unwrap();
+        fixture::write_all(root.path());
+        let places = read(&root.path().join("places"));
+        assert_eq!(places.len(), 11, "two part files read as one stream");
+        assert!(
+            places[0].starts_with("place-00 POINT(-122.68 45.5201) {"),
+            "{}",
+            places[0]
+        );
+        assert!(
+            places[0].contains(r#""names":{"primary":"Lattice Coffee"}"#),
+            "{}",
+            places[0]
+        );
+        assert!(
+            places[0].contains(r#""addresses":[{"country":"TL","freeform":"100 Lattice St""#),
+            "{}",
+            places[0]
+        );
+        assert_eq!(
+            places
+                .iter()
+                .filter(|p| p.starts_with("unreadable"))
+                .count(),
+            1
+        );
+        let segments = read(&root.path().join("transportation/type=segment"));
+        assert_eq!(segments.len(), 10);
+        let oak = segments.iter().find(|s| s.starts_with("seg-oak ")).unwrap();
+        assert!(
+            oak.contains(r#"{"at":0.5,"connector_id":"c6"}"#)
+                && oak.contains(r#""subtype":"road""#),
+            "{oak}"
+        );
+        let first = segments
+            .iter()
+            .find(|s| s.starts_with("seg-first "))
+            .unwrap();
+        assert!(
+            first.contains(r#"{"access_type":"denied","when":{"heading":"backward"}}"#),
+            "{first}"
+        );
+        let divisions = read(&root.path().join("divisions/type=division"));
+        assert!(
+            divisions.iter().any(|d| d.starts_with("div-far ")
+                && d.contains(r#""parent_division_id":"div-south""#)
+                && d.contains(
+                    r#"{"division_id":"div-south","name":"South Region","subtype":"region"}"#
+                )),
+            "{divisions:?}"
+        );
+        let areas = read(&root.path().join("divisions/type=division_area"));
+        assert_eq!(
+            areas
+                .iter()
+                .filter(|a| a.contains(r#""division_id":"div-country""#))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn themes_name_their_release_directories() {
+        for name in Theme::NAMES {
+            let t = Theme::parse(name).unwrap();
+            assert_eq!(t.name(), *name);
+            assert!(!t.types().is_empty());
+        }
+        assert_eq!(Theme::Divisions.types(), ["division_area", "division"]);
     }
 }

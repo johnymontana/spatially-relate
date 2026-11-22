@@ -40,7 +40,6 @@ fn setup() -> Option<(Env, std::path::PathBuf)> {
 #[test]
 fn import_writes_the_convention() {
     let Some((env, store)) = setup() else {
-        eprintln!("skipping: no relate binary (set RELATE_BIN)");
         return;
     };
     let rows = env.query(
@@ -68,10 +67,9 @@ fn import_writes_the_convention() {
 #[test]
 fn enrich_writes_topology_and_proximity() {
     let Some((env, store)) = setup() else {
-        eprintln!("skipping: no relate binary (set RELATE_BIN)");
         return;
     };
-    env.run_ext(
+    let touches = env.run_checked(
         "geo-enrich",
         &store,
         &[
@@ -83,6 +81,7 @@ fn enrich_writes_topology_and_proximity() {
             "sharedBoundaryM",
         ],
     );
+    assert_eq!(touches["relationshipsCreated"], 3);
     // The dual graph of four blocks: b1-b2, b1-b3 share full edges;
     // b2-b3 touch at one point; b4 touches nobody (it sits SW of the
     // block). TOUCHES admits point contact, so 3 pairs.
@@ -95,7 +94,7 @@ fn enrich_writes_topology_and_proximity() {
     // b1–b2 share a full 0.001° edge: ~111 m of shared boundary.
     assert!(rows[0]["m"].as_f64().unwrap() > 50.0);
 
-    env.run_ext(
+    env.run_checked(
         "geo-enrich",
         &store,
         &[
@@ -113,22 +112,34 @@ fn enrich_writes_topology_and_proximity() {
     );
     assert_eq!(rows.as_array().unwrap().len(), 4);
 
-    // kNN: 4 places × k=2 with the undirected default — reciprocal pairs
-    // merge, leaving the 5 unique undirected nearest pairs of this
-    // fixture.
-    env.run_ext(
+    // kNN is not symmetric, so it is always directed: 4 places × k=2 is
+    // 8 relationships, two out of every place, ranked 1 and 2.
+    let knn = env.run_checked(
         "geo-enrich",
         &store,
         &["--from", "Place", "--predicate", "knn", "--k", "2"],
     );
-    let rows = env.query(&store, "MATCH ()-[r:NEAR]->() RETURN count(r) AS c");
-    assert_eq!(rows[0]["c"], 5);
+    assert_eq!(knn["relationshipsCreated"], 8);
+    let rows = env.query(
+        &store,
+        "MATCH (p:Place)-[r:NEAR]->() RETURN p.key AS p, collect(r.rank) AS ranks ORDER BY p",
+    );
+    assert_eq!(rows.as_array().unwrap().len(), 4);
+    for row in rows.as_array().unwrap() {
+        let mut ranks: Vec<i64> = row["ranks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r.as_i64().unwrap())
+            .collect();
+        ranks.sort_unstable();
+        assert_eq!(ranks, vec![1, 2], "{row}");
+    }
 }
 
 #[test]
 fn windowed_import_equals_one_run() {
     let Some(env) = Env::new() else {
-        eprintln!("skipping: no relate binary (set RELATE_BIN)");
         return;
     };
     env.install("geo-import");
@@ -181,10 +192,9 @@ fn windowed_import_equals_one_run() {
 #[test]
 fn reruns_are_idempotent() {
     let Some((env, store)) = setup() else {
-        eprintln!("skipping: no relate binary (set RELATE_BIN)");
         return;
     };
-    env.run_ext(
+    let again = env.run_checked(
         "geo-import",
         &store,
         &[
@@ -193,6 +203,8 @@ fn reruns_are_idempotent() {
             "Building",
         ],
     );
+    assert_eq!(again["rowsSent"], 4, "the re-run merges all four");
+    assert_eq!(again["nodesCreated"], 0, "and creates none");
     let rows = env.query(&store, "MATCH (n:Building) RETURN count(*) AS c");
     assert_eq!(rows[0]["c"], 4);
 }
@@ -200,10 +212,11 @@ fn reruns_are_idempotent() {
 #[test]
 fn dry_run_counts_without_writing() {
     let Some((env, store)) = setup() else {
-        eprintln!("skipping: no relate binary (set RELATE_BIN)");
         return;
     };
-    let out = env.run_ext(
+    // b1-b2, b1-b3 and b2-b3 intersect: three unordered pairs. (The old
+    // dry run printed 6, counting each pair from both ends.)
+    let dry = env.run_checked(
         "geo-enrich",
         &store,
         &[
@@ -214,7 +227,9 @@ fn dry_run_counts_without_writing() {
             "--dry-run",
         ],
     );
-    assert!(out.contains("dry run: 6 pairs"), "{out}");
+    assert_eq!(dry["status"], "dry-run");
+    assert_eq!(dry["details"]["pairs"], 3);
+    assert_eq!(dry["recorded"], false);
     let rows = env.query(&store, "MATCH ()-[r:INTERSECTS]->() RETURN count(r) AS c");
     assert_eq!(rows[0]["c"], 0);
 }

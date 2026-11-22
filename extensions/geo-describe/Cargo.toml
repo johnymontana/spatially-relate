@@ -1,0 +1,19 @@
+[package]
+name = "geo-describe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The `geo-describe` extension: a read-only description of what a store
+# holds in the geometry-as-properties convention — labels, geometry types
+# and extents, relationship types, and the run records that explain how
+# it got there. Writes nothing.
+
+[dependencies]
+relate-geo-child = { path = "../../crates/relate-geo-child" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "geo-describe"
+path = "src/main.rs"

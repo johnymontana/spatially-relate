@@ -8,7 +8,7 @@ use geo::{Coord, Geometry, LineString, Polygon};
 use geographiclib_rs::{Geodesic, InverseGeodesic, PolygonArea, Winding};
 
 /// The WGS 84 equatorial radius for the haversine fast path (m).
-const MEAN_RADIUS_M: f64 = 6_371_008.8;
+pub const MEAN_RADIUS_M: f64 = 6_371_008.8;
 
 /// Haversine distance in metres between two lon/lat points. Fast path for
 /// radius/kNN candidate checks; stored measures use [`geodesic_distance_m`].
@@ -27,6 +27,46 @@ pub fn geodesic_distance_m(a: Coord<f64>, b: Coord<f64>) -> f64 {
     g.inverse(a.y, a.x, b.y, b.x)
 }
 
+/// The shortest distance in metres between two geometries of any type
+/// (zero when they touch or overlap), measured in a local metric frame
+/// centred between them. Accurate to well under a percent for features
+/// up to tens of kilometres apart, which is the range a radius join
+/// works in; for two points use [`geodesic_distance_m`].
+pub fn geometry_distance_m(a: &Geometry<f64>, b: &Geometry<f64>) -> Option<f64> {
+    use geo::{BoundingRect, Distance, Euclidean};
+    if let (Geometry::Point(pa), Geometry::Point(pb)) = (a, b) {
+        return Some(geodesic_distance_m(pa.0, pb.0));
+    }
+    let (ra, rb) = (a.bounding_rect()?, b.bounding_rect()?);
+    let frame = crate::simplify::LocalFrame::at(
+        (ra.min().x.min(rb.min().x) + ra.max().x.max(rb.max().x)) / 2.0,
+        (ra.min().y.min(rb.min().y) + ra.max().y.max(rb.max().y)) / 2.0,
+    );
+    let to_metric = |g: &Geometry<f64>| {
+        let mut m = g.clone();
+        crate::crs::map_coords(&mut m, &mut |c| Ok(frame.forward(c))).ok()?;
+        Some(m)
+    };
+    Some(Euclidean.distance(&to_metric(a)?, &to_metric(b)?))
+}
+
+/// The degree box that surely contains everything within `radius_m` of
+/// `rect`: `(west, south, east, north)`, which may run past ±180 (pass
+/// it to `SpatialIndex::candidates_wrapping`).
+pub fn expand_rect_m(rect: &geo::Rect<f64>, radius_m: f64) -> (f64, f64, f64, f64) {
+    let m = radius_m * 1.01 + 0.5;
+    let dlat = m / 110_574.0;
+    let south = (rect.min().y - dlat).max(-90.0);
+    let north = (rect.max().y + dlat).min(90.0);
+    let widest_lat = south.abs().max(north.abs());
+    let cos = widest_lat.to_radians().cos();
+    if cos < 1e-6 {
+        return (-180.0, south, 180.0, north);
+    }
+    let dlon = m / (111_320.0 * cos);
+    (rect.min().x - dlon, south, rect.max().x + dlon, north)
+}
+
 /// Geodesic length of a line in metres.
 pub fn geodesic_length_m(ls: &LineString<f64>) -> f64 {
     ls.lines()
@@ -35,7 +75,12 @@ pub fn geodesic_length_m(ls: &LineString<f64>) -> f64 {
 }
 
 /// Geodesic area (unsigned, square metres) and perimeter (metres) of one
-/// ring, including the closing edge.
+/// ring, including the closing edge. The area does not depend on the
+/// ring's winding: the signed area is taken and its magnitude returned,
+/// so a clockwise ring measures its own interior and not the rest of the
+/// planet. (RFC 7946 holes and shapefile exteriors are clockwise.) A ring
+/// enclosing more than a hemisphere is therefore measured as its
+/// complement; that is the documented limit.
 fn ring_area_perimeter(ring: &LineString<f64>) -> (f64, f64) {
     if ring.0.len() < 3 {
         return (0.0, 0.0);
@@ -45,7 +90,7 @@ fn ring_area_perimeter(ring: &LineString<f64>) -> (f64, f64) {
     for c in &ring.0 {
         pa.add_point(c.y, c.x);
     }
-    let (perimeter, area, _) = pa.compute(false);
+    let (perimeter, area, _) = pa.compute(true);
     (area.abs(), perimeter)
 }
 
@@ -126,6 +171,58 @@ mod tests {
         assert!((area - 12_308_000_000.0).abs() / area < 0.01, "{area}");
         let per = m.perimeter_m.unwrap();
         assert!((per - 445_000.0).abs() / per < 0.01, "{per}");
+    }
+
+    /// The review's F-04 cases: winding must not change the answer.
+    #[test]
+    fn area_does_not_depend_on_winding() {
+        let ccw = parse("POLYGON((0 0,1 0,1 1,0 1,0 0))").unwrap();
+        let cw = parse("POLYGON((0 0,0 1,1 1,1 0,0 0))").unwrap();
+        let a = measures(&ccw).area_m2.unwrap();
+        let b = measures(&cw).area_m2.unwrap();
+        assert!((a - b).abs() / a < 1e-12, "{a} vs {b}");
+        assert!(b < 2.0e10, "a clockwise square is not the planet: {b}");
+        // RFC 7946: counter-clockwise exterior, clockwise hole.
+        let holed = parse("POLYGON((0 0,10 0,10 10,0 10,0 0),(2 2,2 4,4 4,4 2,2 2))").unwrap();
+        let outer = parse("POLYGON((0 0,10 0,10 10,0 10,0 0))").unwrap();
+        let hole = parse("POLYGON((2 2,4 2,4 4,2 4,2 2))").unwrap();
+        let got = measures(&holed).area_m2.unwrap();
+        let want = measures(&outer).area_m2.unwrap() - measures(&hole).area_m2.unwrap();
+        assert!(got > 0.0);
+        assert!((got - want).abs() / want < 1e-9, "{got} vs {want}");
+        // Shapefile style: clockwise exterior, counter-clockwise hole.
+        let shp = parse("POLYGON((0 0,0 10,10 10,10 0,0 0),(2 2,4 2,4 4,2 4,2 2))").unwrap();
+        let got = measures(&shp).area_m2.unwrap();
+        assert!((got - want).abs() / want < 1e-9, "{got} vs {want}");
+    }
+
+    #[test]
+    fn geometry_distance_is_edge_to_edge() {
+        // A river (line) 100 m east of a parcel's east wall: the centroid
+        // is 150 m away, the geometry 100 m.
+        let f = crate::simplify::LocalFrame::at(-122.6765, 45.5231);
+        let c = |x: f64, y: f64| f.inverse(Coord { x, y });
+        let parcel = Geometry::Polygon(geo::Polygon::new(
+            LineString(vec![
+                c(0.0, 0.0),
+                c(100.0, 0.0),
+                c(100.0, 100.0),
+                c(0.0, 100.0),
+                c(0.0, 0.0),
+            ]),
+            vec![],
+        ));
+        let river = Geometry::LineString(LineString(vec![c(200.0, -500.0), c(200.0, 500.0)]));
+        let d = geometry_distance_m(&parcel, &river).unwrap();
+        assert!((d - 100.0).abs() < 0.5, "{d}");
+        // Overlapping geometries are zero apart.
+        let inside = Geometry::Point(geo::Point(c(50.0, 50.0)));
+        assert_eq!(geometry_distance_m(&parcel, &inside).unwrap(), 0.0);
+        // The expansion box really contains the radius.
+        let r = geo::BoundingRect::bounding_rect(&parcel).unwrap();
+        let (w, s, e, n) = expand_rect_m(&r, 100.0);
+        let far = c(200.0, 50.0);
+        assert!(w < far.x && far.x < e && s < far.y && far.y < n);
     }
 
     #[test]

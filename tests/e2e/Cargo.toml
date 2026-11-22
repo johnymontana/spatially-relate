@@ -9,11 +9,12 @@ publish = false
 # installs each package with `--from` into a temporary XDG_CONFIG_HOME,
 # runs it into a temporary store, and asserts with `relate query`.
 #
-# Gated on RELATE_BIN (path to a relate binary); the tests no-op with a
-# skip note when it is unset, so `cargo test` stays hermetic.
+# The host is RELATE_BIN when set, else `relate` on PATH; it must be
+# relate >= 1.2.0. Without one the tests skip with a note, so
+# `cargo test` stays hermetic. The harness links no package: it runs the
+# built executables, so build the packages before `cargo test -p e2e`.
 
 [dependencies]
 serde_json = { workspace = true }
 tempfile = "3"
 zip = { workspace = true }
-gtfs-to-graph = { path = "../../extensions/gtfs-to-graph" }

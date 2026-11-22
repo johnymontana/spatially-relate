@@ -18,6 +18,8 @@ on:
         options:
           - geo-import
           - geo-enrich
+          - geo-inspect
+          - geo-describe
           - osm-to-graph
           - gtfs-to-graph
           - overture-to-graph
@@ -45,6 +47,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: The requested version is the manifest's and the crate's
+        shell: bash
+        env:
+          PKG: ${{ inputs.package }}
+          VER: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          got=$(python3 -c "import json,os; print(json.load(open('extensions/' + os.environ['PKG'] + '/package/extension.json'))['version'])")
+          test "$got" = "$VER" || { echo "extension.json says $got, the release asked for $VER" >&2; exit 1; }
       - run: cargo build --release -p ${{ inputs.package }} --target ${{ matrix.target }}
       - name: Pack (exactly the manifest and the executable)
         run: |
@@ -80,6 +91,12 @@ jobs:
     needs: release
     runs-on: macos-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/install-relate
+        with:
+          version: v1.2.0
       - name: Install and run through the mount
         run: |
           set -euo pipefail

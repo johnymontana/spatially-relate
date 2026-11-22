@@ -1,16 +1,24 @@
-//! The session: `relate-wire`'s `McpChild` plus the plan's session
-//! concerns — the byte budget (§3.3), windowed clean stops, adaptively
-//! paged reads, the run record, and the summary.
+//! The session: `relate-wire`'s `McpChild` plus the session concerns every
+//! package shares — chunked writes counted from the host's own results,
+//! the store-capacity guard, adaptively paged reads, and the run record.
+//!
+//! Since relate v1.2.0 a `per-batch` session has no whole-run stream cap
+//! (ADR-0598): its bounds are the per-call caps and the store's live-graph
+//! limit. So the session keeps no byte budget; it watches the
+//! `storeRemainingBytes` every write result reports and stops cleanly at a
+//! chunk boundary when the store is nearly full.
 
 use std::io::BufRead;
 
-use relate_geo::budget::{call_cost, row_bytes, Budget, Pager};
-use relate_wire::mcp::{McpChild, McpChildError, ServerFacts, READ_CYPHER};
+use relate_geo::budget::{row_bytes, Pager};
+use relate_wire::mcp::{
+    CommitFacts, McpChild, McpChildError, ServerFacts, READ_CYPHER, WRITE_CYPHER,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
+use crate::run::{continuation, Counts, Run, Status};
 use crate::statements;
-use crate::RunRecord;
 
 /// A session failure: the wire kit's typed refusals plus the crate's own.
 #[derive(Debug, thiserror::Error)]
@@ -29,40 +37,82 @@ impl From<SessionError> for String {
     }
 }
 
-/// The outcome of a budgeted write phase.
+/// How a write phase ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "a write that stopped early must change what the run reports"]
 pub enum WriteStatus {
     /// Every row landed.
     Done,
-    /// The budget ran out at a row boundary: `written` rows were written;
-    /// the caller stops, records the run, and names the continuation.
-    BudgetExhausted { written: usize },
+    /// The store ran out of room at a chunk boundary; the rows that had
+    /// not shipped were dropped.
+    CapacityExhausted,
 }
 
-/// A live session: the MCP client, the handshake facts, and the byte
-/// budget measured from `maxStreamBytes` (§3.3).
+/// What one write phase did, counted by the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "check `status` (or `complete()`): a stopped write wrote fewer rows than it was given"]
+pub struct WriteReport {
+    /// Rows in the calls the host accepted.
+    pub rows_sent: u64,
+    /// The host's counters summed over those calls.
+    pub counts: Counts,
+    pub status: WriteStatus,
+}
+
+impl WriteReport {
+    /// Whether every row landed.
+    pub fn complete(&self) -> bool {
+        self.status == WriteStatus::Done
+    }
+}
+
+/// The largest page a paged read grows to. The host re-scans per page,
+/// so large labels read fastest in big pages; a page that would not fit
+/// the 8 MiB response line is halved by the pager.
+const MAX_PAGE: usize = 32_768;
+
+/// The share of a capped store kept free so the run record and the
+/// summary still fit after a clean stop.
+const HEADROOM_DIVISOR: u64 = 16;
+/// The headroom's ceiling.
+const HEADROOM_MAX: u64 = 64 * 1024 * 1024;
+
+/// A live session: the MCP client, the handshake facts, the run record,
+/// and the store's remaining capacity as the host last reported it.
 pub struct Session<I: BufRead, O: std::io::Write> {
     child: McpChild<I, O>,
     facts: ServerFacts,
-    budget: Budget,
+    run: Run,
+    manifest: Value,
+    remaining: u64,
+    capacity_stop: bool,
+    continuation: Option<String>,
+    json: bool,
+    finished: bool,
 }
 
 impl Session<std::io::BufReader<std::io::Stdin>, std::io::Stdout> {
     /// The real bootstrap: read the envelope, handshake, and return the
     /// session with the decoded envelope (the package's flag struct).
+    /// `manifest` is the package's own `extension.json` text, used to
+    /// print complete continuation commands.
     pub fn start_stdio<E: DeserializeOwned>(
         name: &str,
         version: &str,
+        manifest: &str,
     ) -> Result<(Self, E), SessionError> {
-        let mut child = McpChild::stdio();
-        let (facts, envelope) = child.start::<E>(name, version)?;
-        let budget = Budget::new(facts.caps.max_stream_bytes);
+        let (child, facts, args) = McpChild::start::<Value>(
+            std::io::BufReader::new(std::io::stdin()),
+            std::io::stdout(),
+            name,
+            version,
+        )?;
+        let envelope: E = serde_json::from_value(args.clone())
+            .map_err(|e| SessionError::Msg(format!("the request envelope does not decode: {e}")))?;
+        let manifest: Value = serde_json::from_str(manifest)
+            .map_err(|e| SessionError::Msg(format!("the embedded manifest is not JSON: {e}")))?;
         Ok((
-            Self {
-                child,
-                facts,
-                budget,
-            },
+            Self::wrap(child, facts, name, version, manifest, args)?,
             envelope,
         ))
     }
@@ -70,13 +120,34 @@ impl Session<std::io::BufReader<std::io::Stdin>, std::io::Stdout> {
 
 impl<I: BufRead, O: std::io::Write> Session<I, O> {
     /// Wrap an already-started client (the tests' fake-host seam).
-    pub fn wrap(child: McpChild<I, O>, facts: ServerFacts) -> Self {
-        let budget = Budget::new(facts.caps.max_stream_bytes);
-        Self {
+    pub fn wrap(
+        child: McpChild<I, O>,
+        facts: ServerFacts,
+        name: &str,
+        version: &str,
+        manifest: Value,
+        args: Value,
+    ) -> Result<Self, SessionError> {
+        if facts.commit_policy != CommitFacts::PerBatch {
+            return Err(SessionError::Msg(
+                "spatially-relate packages run under per-batch framing only; the manifest's \
+                 `commit` must be \"per-batch\""
+                    .into(),
+            ));
+        }
+        let json = args.get("json").and_then(Value::as_bool).unwrap_or(false);
+        let run = Run::new(name, version, &facts.server_info.version, args);
+        Ok(Self {
+            remaining: facts.capacity.store_remaining_bytes,
             child,
             facts,
-            budget,
-        }
+            run,
+            manifest,
+            capacity_stop: false,
+            continuation: None,
+            json,
+            finished: false,
+        })
     }
 
     /// The handshake facts (caps, capacity, commit policy).
@@ -84,9 +155,33 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         &self.facts
     }
 
-    /// Bytes remaining in the write budget.
-    pub fn budget_remaining(&self) -> u64 {
-        self.budget.remaining()
+    /// The run record so far: set `source`, `window`, `dry_run`, add
+    /// details and warnings through it.
+    pub fn run(&mut self) -> &mut Run {
+        &mut self.run
+    }
+
+    /// The run record, read-only.
+    pub fn run_ref(&self) -> &Run {
+        &self.run
+    }
+
+    /// Whether the store ran out of room; once true, every further write
+    /// is refused without touching the wire.
+    pub fn stopped(&self) -> bool {
+        self.capacity_stop
+    }
+
+    /// Name where the next window starts and build the full command that
+    /// continues from there (every non-default flag kept).
+    pub fn continue_from(&mut self, cursor_flag: &str, next: i64) {
+        self.run.next_offset = Some(next);
+        self.continuation = Some(continuation(
+            &self.manifest,
+            &self.run.args,
+            cursor_flag,
+            next,
+        ));
     }
 
     /// Issue schema DDL (indexes, constraints) before the first write.
@@ -97,55 +192,135 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         Ok(())
     }
 
-    /// Write rows under the budget (§3.3): chunk like the wire kit does,
-    /// but check the estimated cost of each chunk before it ships and stop
-    /// cleanly at a row boundary when the budget runs out. Returns how
-    /// many rows were written so the caller can name `nextOffset`.
-    pub fn write_budgeted(
+    fn headroom(&self) -> u64 {
+        let limit = self.facts.capacity.store_limit_bytes;
+        if limit == u64::MAX {
+            0
+        } else {
+            (limit / HEADROOM_DIVISOR).min(HEADROOM_MAX)
+        }
+    }
+
+    /// Write rows through `statement` (which binds `$rows`), one
+    /// `write_cypher` call per chunk under the per-call caps, and tally
+    /// the host's counters under `phase`. Stops cleanly at a chunk
+    /// boundary when the store is out of room; the report says how many
+    /// rows landed.
+    pub fn write(
+        &mut self,
+        phase: &str,
+        statement: &str,
+        rows: impl Iterator<Item = Value>,
+    ) -> Result<WriteReport, SessionError> {
+        let mut report = WriteReport {
+            rows_sent: 0,
+            counts: Counts::default(),
+            status: WriteStatus::Done,
+        };
+        let outcome = self.write_inner(statement, rows, &mut report);
+        self.run.record(phase, report.rows_sent, &report.counts);
+        outcome.map(|()| report)
+    }
+
+    fn write_inner(
         &mut self,
         statement: &str,
         rows: impl Iterator<Item = Value>,
-    ) -> Result<WriteStatus, SessionError> {
+        report: &mut WriteReport,
+    ) -> Result<(), SessionError> {
         const CHUNK: usize = relate_wire::MAX_ROWS_PER_STATEMENT;
+        const FRAMING: u64 = 2; // the array's brackets
+        if self.capacity_stop {
+            report.status = WriteStatus::CapacityExhausted;
+            return Ok(());
+        }
+        // The statement and the JSON-RPC envelope share the request line
+        // with the rows, so the rows get the cap minus that overhead.
+        let row_cap =
+            relate_wire::MAX_STATEMENT_BYTES.saturating_sub(statement.len() as u64 + 1024);
         let mut buf: Vec<Value> = Vec::with_capacity(CHUNK);
-        let mut buf_bytes: u64 = 2; // the array's brackets
-        let mut shipped = 0usize;
+        let mut buf_bytes: u64 = FRAMING;
         for row in rows {
             let rb = row_bytes(&row);
+            if FRAMING + rb > row_cap {
+                return Err(SessionError::Wire(McpChildError::RowTooLarge {
+                    limit: relate_wire::MAX_STATEMENT_BYTES,
+                }));
+            }
             let comma = u64::from(!buf.is_empty());
-            if buf.len() == CHUNK || buf_bytes + comma + rb > relate_wire::MAX_STATEMENT_BYTES {
-                match self.flush(statement, &mut buf, &mut buf_bytes)? {
-                    Some(n) => shipped += n,
-                    None => return Ok(WriteStatus::BudgetExhausted { written: shipped }),
+            if buf.len() == CHUNK || buf_bytes + comma + rb > row_cap {
+                if !self.flush(statement, &mut buf, report)? {
+                    return Ok(());
                 }
+                buf_bytes = FRAMING;
             }
             buf_bytes += u64::from(!buf.is_empty()) + rb;
             buf.push(row);
         }
-        if !buf.is_empty() && self.flush(statement, &mut buf, &mut buf_bytes)?.is_none() {
-            return Ok(WriteStatus::BudgetExhausted { written: shipped });
+        if !buf.is_empty() {
+            self.flush(statement, &mut buf, report)?;
         }
-        Ok(WriteStatus::Done)
+        Ok(())
     }
 
-    /// Ship one buffered chunk if it fits the budget, returning the rows
-    /// written; `None` when the budget is exhausted (the chunk is left
-    /// unwritten and its rows do not count).
+    /// Ship one chunk. `Ok(false)` means the store is out of room: the
+    /// chunk did not land and the session refuses further writes.
     fn flush(
         &mut self,
         statement: &str,
         buf: &mut Vec<Value>,
-        buf_bytes: &mut u64,
-    ) -> Result<Option<usize>, SessionError> {
-        let cost = call_cost(statement, *buf_bytes, buf.len());
-        if !self.budget.fits(cost) {
-            return Ok(None);
+        report: &mut WriteReport,
+    ) -> Result<bool, SessionError> {
+        if self.remaining < self.headroom() {
+            return Ok(self.stop(report));
         }
-        let n = buf.len();
-        self.child.write_rows(statement, buf.drain(..))?;
-        self.budget.record(cost);
-        *buf_bytes = 2;
-        Ok(Some(n))
+        let n = buf.len() as u64;
+        let rows = std::mem::take(buf);
+        match self.child.call(
+            WRITE_CYPHER,
+            json!({"statement": statement, "parameters": {"rows": rows}}),
+        ) {
+            Ok(result) => {
+                report.rows_sent += n;
+                report.counts.absorb(result.get("counts"));
+                if let Some(r) = result.get("storeRemainingBytes").and_then(Value::as_u64) {
+                    self.remaining = r;
+                }
+                Ok(true)
+            }
+            Err(e) if is_capacity_refusal(&e) => Ok(self.stop(report)),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn stop(&mut self, report: &mut WriteReport) -> bool {
+        self.capacity_stop = true;
+        report.status = WriteStatus::CapacityExhausted;
+        false
+    }
+
+    /// Run one writing statement with its own parameters (a delete, a
+    /// single-row update) and tally its counters under `phase`.
+    pub fn exec(
+        &mut self,
+        phase: &str,
+        statement: &str,
+        parameters: Value,
+    ) -> Result<Counts, SessionError> {
+        let mut counts = Counts::default();
+        if self.capacity_stop {
+            return Ok(counts);
+        }
+        let result = self.child.call(
+            WRITE_CYPHER,
+            json!({"statement": statement, "parameters": parameters}),
+        )?;
+        counts.absorb(result.get("counts"));
+        if let Some(r) = result.get("storeRemainingBytes").and_then(Value::as_u64) {
+            self.remaining = r;
+        }
+        self.run.record(phase, 0, &counts);
+        Ok(counts)
     }
 
     /// One `read_cypher` call.
@@ -154,6 +329,20 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
             READ_CYPHER,
             json!({"statement": statement, "parameters": parameters}),
         )?)
+    }
+
+    /// One `read_cypher` call, returning its rows.
+    pub fn read_rows(
+        &mut self,
+        statement: &str,
+        parameters: Value,
+    ) -> Result<Vec<Value>, SessionError> {
+        let result = self.read(statement, parameters)?;
+        Ok(result
+            .get("rows")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
     }
 
     /// Read exactly one page of a `$after`/`$limit` paged statement,
@@ -185,9 +374,7 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
                     };
                     return Ok((rows, next));
                 }
-                Err(SessionError::Wire(McpChildError::MalformedResponse { ref detail }))
-                    if detail.contains("statement cap") =>
-                {
+                Err(e) if is_response_cap(&e) => {
                     if limit == 1 {
                         return Err(SessionError::Msg(
                             "a single row exceeds the 8 MiB response cap; narrow the RETURN list"
@@ -201,9 +388,9 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         }
     }
 
-    /// Page a read statement keyed on `id(n)` (§5 `read_paged`): the
-    /// statement must bind `$after`/`$limit` and return an `id` column.
-    /// Pages shrink on a response-cap refusal and grow back cautiously.
+    /// Page a read statement keyed on `id(n)`: the statement must bind
+    /// `$after`/`$limit` and return an `id` column. Pages shrink on a
+    /// response-cap refusal and grow back cautiously.
     pub fn read_paged<'s, 'q>(
         &'s mut self,
         statement: &'q str,
@@ -219,17 +406,108 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         })
     }
 
-    /// Write the `GeoImportRun` node (§3.3). This rides the headroom the
-    /// budget reserved, so it always fits.
-    pub fn record_run(&mut self, record: &RunRecord) -> Result<(), SessionError> {
-        self.child
-            .write_rows(statements::record_run(), [record.row()].into_iter())?;
-        Ok(())
+    fn status(&self) -> Status {
+        if self.capacity_stop {
+            Status::Capacity
+        } else if self.run.dry_run {
+            Status::DryRun
+        } else if self.run.next_offset.is_some() {
+            Status::Window
+        } else {
+            Status::Complete
+        }
     }
 
-    /// The run's summary plus starter queries (the last call of a run).
-    pub fn report_output(&mut self, text: &str, starters: &[String]) -> Result<(), SessionError> {
-        Ok(self.child.report_output(text, starters)?)
+    /// End the run: store the `GeoImportRun` node and report the summary.
+    /// `message` is the package's one-line headline; the status, the
+    /// continuation command, skips and warnings are appended from the run
+    /// record, and `--json` replaces the prose with the same record as
+    /// one JSON object. A dry run and a read-only run store nothing.
+    pub fn finish(&mut self, message: &str, starters: &[String]) -> Result<(), SessionError> {
+        let status = self.status();
+        self.conclude(status, message, starters)
+    }
+
+    /// Record a failed run (best effort) so the store explains itself.
+    /// The caller still exits non-zero with the error on stderr.
+    pub fn fail(&mut self, error: &str) {
+        if !self.finished {
+            let _ = self.record(Status::Failed, error);
+            self.finished = true;
+        }
+    }
+
+    /// Whether [`Self::finish`] (or [`Self::fail`]) already ran.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    fn record(
+        &mut self,
+        status: Status,
+        message: &str,
+    ) -> Result<crate::run::Summary, SessionError> {
+        let mut summary = self.run.summary(status, self.continuation.clone(), message);
+        if !summary.recorded {
+            return Ok(summary);
+        }
+        let row = summary.row(&self.run.args, self.run.started_at_ms);
+        let stored = self.child.call(
+            WRITE_CYPHER,
+            json!({"statement": statements::record_run(), "parameters": {"rows": [row]}}),
+        );
+        if let Err(e) = stored {
+            // A full store cannot take the record either; say so rather
+            // than fail a run whose data did land.
+            summary.recorded = false;
+            summary
+                .warnings
+                .push(format!("the run record could not be stored: {e}"));
+        }
+        Ok(summary)
+    }
+
+    fn conclude(
+        &mut self,
+        status: Status,
+        message: &str,
+        starters: &[String],
+    ) -> Result<(), SessionError> {
+        let summary = self.record(status, message)?;
+        self.finished = true;
+        if self.json {
+            // One JSON object and nothing else: the starter lines ride
+            // inside it instead of being printed after it.
+            let mut value =
+                serde_json::to_value(&summary).map_err(|e| SessionError::Msg(e.to_string()))?;
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("starters".into(), json!(starters));
+            }
+            return Ok(self.child.report_output(&value.to_string(), &[])?);
+        }
+        Ok(self.child.report_output(&summary.prose(), starters)?)
+    }
+}
+
+/// Whether the host refused a write because the store is full.
+fn is_capacity_refusal(e: &McpChildError) -> bool {
+    match e {
+        McpChildError::Rpc { message, .. } => message.contains("capacity exceeded"),
+        McpChildError::Tool { text } => text.contains("capacity exceeded"),
+        _ => false,
+    }
+}
+
+/// Whether a read was refused because its result would not fit one
+/// response line.
+fn is_response_cap(e: &SessionError) -> bool {
+    match e {
+        SessionError::Wire(McpChildError::Rpc { message, .. }) => {
+            message.contains("response cap") || message.contains("statement cap")
+        }
+        SessionError::Wire(McpChildError::MalformedResponse { detail }) => detail.contains("cap"),
+        SessionError::Wire(McpChildError::Read { detail }) => detail.contains("cap"),
+        _ => false,
     }
 }
 
@@ -268,14 +546,12 @@ impl<I: BufRead, O: std::io::Write> PagedRows<'_, '_, I, O> {
                         }
                     }
                     if rows.len() == limit {
-                        self.pager.grow(8_192);
+                        self.pager.grow(MAX_PAGE);
                     }
                     self.pending = rows.into_iter();
                     return Ok(());
                 }
-                Err(SessionError::Wire(McpChildError::MalformedResponse { ref detail }))
-                    if detail.contains("statement cap") =>
-                {
+                Err(e) if is_response_cap(&e) => {
                     self.pager.shrink()?;
                 }
                 Err(e) => return Err(e),
@@ -309,20 +585,36 @@ impl<I: BufRead, O: std::io::Write> Iterator for PagedRows<'_, '_, I, O> {
     }
 }
 
-/// A package's whole `main` (the wire kit's `serve`, with the session
-/// layer): bootstrap, run the import, and report failures on stderr with
-/// exit 1 — the one channel the host renders.
-pub fn run<E, F>(name: &str, version: &str, import: F)
+/// A package's whole `main`: bootstrap, run the import, and report
+/// failures on stderr with exit 1 — the one channel the host renders. A
+/// failed run still leaves a `GeoImportRun` node with status `failed`
+/// when the session is alive to take it.
+pub fn run<E, F>(name: &str, version: &str, manifest: &str, import: F)
 where
     E: DeserializeOwned,
-    F: FnOnce(RealSession, E) -> Result<(), String>,
+    F: FnOnce(&mut RealSession, E) -> Result<(), String>,
 {
-    let outcome = Session::start_stdio::<E>(name, version)
-        .map_err(String::from)
-        .and_then(|(session, envelope)| import(session, envelope));
-    if let Err(text) = outcome {
-        eprintln!("{text}");
-        std::process::exit(1);
+    let (mut session, envelope) = match Session::start_stdio::<E>(name, version, manifest) {
+        Ok(started) => started,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    match import(&mut session, envelope) {
+        Ok(()) => {
+            if !session.finished() {
+                if let Err(e) = session.finish("done", &[]) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Err(text) => {
+            session.fail(&text);
+            eprintln!("{text}");
+            std::process::exit(1);
+        }
     }
 }
 
@@ -352,25 +644,28 @@ mod tests {
         }
     }
 
-    /// The handshake facts, with the one cap a test wants to shrink.
-    fn facts_json(max_stream_bytes: u64) -> Value {
+    /// The handshake facts for a store with `limit` bytes of capacity,
+    /// `remaining` of them free, under `policy`.
+    fn facts_json(policy: &str, limit: u64, remaining: u64) -> Value {
         json!({
-            "serverInfo": {"name": "relate", "version": "0.16.1"},
+            "serverInfo": {"name": "relate", "version": "1.2.0"},
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": false}},
             "freshStoreRequired": false,
-            "commitPolicy": "per-batch",
+            "commitPolicy": policy,
             "caps": {
                 "maxStatementBytes": MAX_STATEMENT_BYTES,
                 "maxRowsPerStatement": MAX_ROWS_PER_STATEMENT,
                 "maxStatements": MAX_STATEMENTS,
-                "maxStreamBytes": max_stream_bytes,
+                // Deliberately tiny: a per-batch session must not answer
+                // to the whole-run stream cap at all (ADR-0598).
+                "maxStreamBytes": 4096,
                 "maxRequestBytes": MAX_STATEMENT_BYTES + 1024,
             },
             "capacity": {
-                "storeLimitBytes": 1 << 30,
-                "storeUsedBytes": 1024,
-                "storeRemainingBytes": (1 << 30) - 1024,
+                "storeLimitBytes": limit,
+                "storeUsedBytes": limit - remaining,
+                "storeRemainingBytes": remaining,
             },
         })
     }
@@ -379,22 +674,47 @@ mod tests {
         Response::success(json!(id), result).to_line() + "\n"
     }
 
-    /// A session over a scripted host: the empty envelope, the handshake,
-    /// then one response per subsequent request id. Returns the session
-    /// and the spy holding everything it wrote.
+    fn written(remaining: u64, nodes: u64) -> Value {
+        tool_result(
+            &json!({"counts": {"nodes_created": nodes}, "storeRemainingBytes": remaining})
+                .to_string(),
+        )
+    }
+
+    type FakeSession = Session<Cursor<Vec<u8>>, Spy>;
+
+    /// A session over a scripted host: the envelope, the handshake, then
+    /// one response per subsequent request id.
     fn fake_session(
-        max_stream_bytes: u64,
+        facts: Value,
+        args: Value,
         responses: Vec<Value>,
-    ) -> (Session<Cursor<Vec<u8>>, Spy>, Spy) {
-        let mut input = String::from("{}\n");
-        input.push_str(&response_line(1, facts_json(max_stream_bytes)));
+    ) -> Result<(FakeSession, Spy), SessionError> {
+        let mut input = args.to_string() + "\n";
+        input.push_str(&response_line(1, facts));
         for (i, r) in responses.into_iter().enumerate() {
             input.push_str(&response_line(i as u64 + 2, r));
         }
         let spy = Spy::default();
-        let mut child = McpChild::new(Cursor::new(input.into_bytes()), spy.clone());
-        let (facts, _env) = child.start::<Value>("test", "0.1.0").unwrap();
-        (Session::wrap(child, facts), spy)
+        let (child, facts, env) = McpChild::start::<Value>(
+            Cursor::new(input.into_bytes()),
+            spy.clone(),
+            "test",
+            "0.1.0",
+        )
+        .unwrap();
+        let manifest = json!({"name": "test", "flags": [
+            {"kind": "integer", "name": "offset", "default": 0},
+            {"kind": "string", "name": "label", "default": "Feature"}
+        ]});
+        Ok((
+            Session::wrap(child, facts, "test", "0.1.0", manifest, env)?,
+            spy,
+        ))
+    }
+
+    fn unlimited() -> Value {
+        facts_json("per-batch", u64::MAX, u64::MAX)
     }
 
     /// The `tools/call` requests the session wrote.
@@ -406,18 +726,24 @@ mod tests {
             .collect()
     }
 
+    const STMT: &str = "UNWIND $rows AS row CREATE (n:N {key: row.key})";
+
     #[test]
-    fn write_budgeted_chunks_and_completes() {
+    fn write_chunks_and_counts_from_the_host() {
         let n = MAX_ROWS_PER_STATEMENT + 5;
         let (mut s, spy) = fake_session(
-            u64::MAX,
-            (0..3).map(|_| tool_result("{\"counts\":{}}")).collect(),
-        );
+            unlimited(),
+            json!({}),
+            vec![written(u64::MAX, 1000), written(u64::MAX, 3)],
+        )
+        .unwrap();
         let rows = (0..n as i64).map(|i| json!({"key": i}));
-        let status = s
-            .write_budgeted("UNWIND $rows AS row CREATE (n:N {key: row.key})", rows)
-            .unwrap();
-        assert_eq!(status, WriteStatus::Done);
+        let report = s.write("nodes", STMT, rows).unwrap();
+        assert!(report.complete());
+        assert_eq!(report.rows_sent, n as u64);
+        // The created count is the host's (1000 + 3), not the row count.
+        assert_eq!(report.counts.nodes_created, 1003);
+        assert_eq!(s.run_ref().phase("nodes").rows_sent, n as u64);
         let calls = calls(&spy);
         assert_eq!(calls.len(), 2);
         assert_eq!(
@@ -430,21 +756,112 @@ mod tests {
     }
 
     #[test]
-    fn write_budgeted_stops_cleanly_at_the_cap() {
-        // A stream cap that admits roughly one small chunk.
-        let cap = relate_geo::budget::HEADROOM_BYTES + 25_000;
-        let (mut s, spy) = fake_session(cap, vec![tool_result("{\"counts\":{}}")]);
-        // 1000 rows of ~50 bytes each ≈ 50 KB per chunk; only the first
-        // fits.
+    fn a_per_batch_session_ignores_the_stream_cap() {
+        // maxStreamBytes is 4096 in the fixture; three chunks of ~50 KB
+        // each must all ship.
+        let (mut s, spy) = fake_session(
+            unlimited(),
+            json!({}),
+            (0..3).map(|_| written(u64::MAX, 1000)).collect(),
+        )
+        .unwrap();
         let rows = (0..3_000i64).map(|i| json!({"key": format!("k{i:05}")}));
-        let status = s
-            .write_budgeted("UNWIND $rows AS row CREATE (n:N {key: row.key})", rows)
+        let report = s.write("nodes", STMT, rows).unwrap();
+        assert!(report.complete());
+        assert_eq!(report.rows_sent, 3_000);
+        assert_eq!(calls(&spy).len(), 3);
+    }
+
+    #[test]
+    fn whole_import_framing_is_refused() {
+        let err = fake_session(
+            facts_json("whole-import", u64::MAX, u64::MAX),
+            json!({}),
+            vec![],
+        )
+        .err()
+        .expect("whole-import must refuse");
+        assert!(err.to_string().contains("per-batch"), "{err}");
+    }
+
+    #[test]
+    fn write_stops_cleanly_when_the_store_runs_low() {
+        // A 16 MiB store: headroom is 1 MiB. The first chunk lands and
+        // reports only 512 KiB left, so the second never ships.
+        let limit = 16 * 1024 * 1024;
+        let (mut s, spy) = fake_session(
+            facts_json("per-batch", limit, limit / 2),
+            json!({}),
+            vec![
+                written(512 * 1024, 1000),
+                tool_result("{}"),
+                tool_result("{}"),
+            ],
+        )
+        .unwrap();
+        let rows = (0..2_500i64).map(|i| json!({"key": i}));
+        let report = s.write("nodes", STMT, rows).unwrap();
+        assert_eq!(report.status, WriteStatus::CapacityExhausted);
+        assert_eq!(report.rows_sent, 1_000, "exactly the first chunk landed");
+        assert!(s.stopped());
+        // A later phase is refused without touching the wire.
+        let again = s
+            .write("more", STMT, (0..10i64).map(|i| json!({"key": i})))
             .unwrap();
-        let WriteStatus::BudgetExhausted { written } = status else {
-            panic!("expected BudgetExhausted, got {status:?}");
-        };
-        assert_eq!(written, 1_000, "exactly the first chunk landed");
-        assert_eq!(calls(&spy).len(), 1, "one call shipped");
+        assert_eq!(again.rows_sent, 0);
+        assert_eq!(again.status, WriteStatus::CapacityExhausted);
+        assert_eq!(calls(&spy).len(), 1, "one write call shipped");
+        // The summary says so, with the true count.
+        s.finish("wrote some", &[]).unwrap();
+        let calls = calls(&spy);
+        assert_eq!(calls[1]["params"]["name"], "write_cypher"); // the run record
+        let row = &calls[1]["params"]["arguments"]["parameters"]["rows"][0];
+        assert_eq!(row["status"], "capacity");
+        assert_eq!(row["written"], 1000);
+        let text = calls[2]["params"]["arguments"]["text"].as_str().unwrap();
+        assert!(text.contains("out of capacity"), "{text}");
+    }
+
+    #[test]
+    fn a_capacity_refusal_from_the_host_is_a_clean_stop() {
+        let mut input = String::from("{}\n");
+        input.push_str(&response_line(1, unlimited()));
+        input.push_str(
+            &(Response::error(
+                json!(2),
+                -32602,
+                "engine error: capacity exceeded: used=1519172 limit=2000000",
+            )
+            .to_line()
+                + "\n"),
+        );
+        let spy = Spy::default();
+        let (child, facts, env) = McpChild::start::<Value>(
+            Cursor::new(input.into_bytes()),
+            spy.clone(),
+            "test",
+            "0.1.0",
+        )
+        .unwrap();
+        let mut s = Session::wrap(child, facts, "test", "0.1.0", json!({}), env).unwrap();
+        let report = s
+            .write("nodes", STMT, (0..10i64).map(|i| json!({"key": i})))
+            .unwrap();
+        assert_eq!(report.status, WriteStatus::CapacityExhausted);
+        assert_eq!(report.rows_sent, 0);
+    }
+
+    #[test]
+    fn an_oversized_row_is_a_typed_refusal() {
+        let (mut s, _spy) = fake_session(unlimited(), json!({}), vec![]).unwrap();
+        let big = "x".repeat(MAX_STATEMENT_BYTES as usize);
+        let err = s
+            .write("nodes", STMT, std::iter::once(json!({"key": big})))
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SessionError::Wire(McpChildError::RowTooLarge { .. })
+        ));
     }
 
     #[test]
@@ -463,7 +880,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let (mut s, spy) = fake_session(u64::MAX, vec![page1, page2]);
+        let (mut s, spy) = fake_session(unlimited(), json!({}), vec![page1, page2]).unwrap();
         let stmt = "MATCH (n:N) WHERE id(n) > $after RETURN id(n) AS id, n.key AS key ORDER BY id(n) LIMIT $limit";
         let rows: Vec<Value> = s
             .read_paged(stmt, 2)
@@ -489,27 +906,53 @@ mod tests {
     }
 
     #[test]
-    fn record_run_and_report() {
+    fn finish_stores_the_record_and_reports_from_it() {
         let (mut s, spy) = fake_session(
-            u64::MAX,
-            vec![tool_result("{\"counts\":{}}"), tool_result("{}")],
-        );
-        s.record_run(&RunRecord {
-            tool: "geo-import",
-            source: "b.geojson".into(),
-            window: "offset=0".into(),
-            next_offset: Some(5000),
-            written: 5000,
-        })
-        .unwrap();
-        s.report_output(
-            "imported 5000 features",
-            &["MATCH (n) RETURN count(n)".into()],
+            unlimited(),
+            json!({"label": "Building", "offset": 0, "json": true}),
+            vec![written(u64::MAX, 2), tool_result("{}"), tool_result("{}")],
         )
         .unwrap();
+        let report = s
+            .write("features", STMT, (0..2i64).map(|i| json!({"key": i})))
+            .unwrap();
+        assert!(report.complete());
+        s.run().source = "b.geojson".into();
+        s.continue_from("offset", 2);
+        s.finish("imported 2 features", &["MATCH (n) RETURN count(n)".into()])
+            .unwrap();
         let calls = calls(&spy);
-        assert_eq!(calls.len(), 2);
-        assert_eq!(calls[0]["params"]["name"], "write_cypher");
-        assert_eq!(calls[1]["params"]["name"], "report_output");
+        assert_eq!(calls.len(), 3);
+        let row = &calls[1]["params"]["arguments"]["parameters"]["rows"][0];
+        assert_eq!(row["tool"], "test");
+        assert_eq!(row["status"], "window");
+        assert_eq!(row["nextOffset"], 2);
+        assert_eq!(row["nodesCreated"], 2);
+        assert_eq!(row["hostVersion"], "1.2.0");
+        assert_eq!(
+            row["continuation"],
+            "relate run test --label Building --offset 2 -d <store>"
+        );
+        // --json: the report text is the same record as one JSON object.
+        assert_eq!(calls[2]["params"]["name"], "report_output");
+        let text = calls[2]["params"]["arguments"]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(summary["status"], "window");
+        assert_eq!(summary["rowsSent"], 2);
+        assert_eq!(summary["run"], row["key"]);
+        assert_eq!(summary["phases"][0]["name"], "features");
+        // The starters are inside the object, not printed after it.
+        assert_eq!(summary["starters"][0], "MATCH (n) RETURN count(n)");
+        assert!(calls[2]["params"]["arguments"].get("starters").is_none());
+    }
+
+    #[test]
+    fn a_dry_run_stores_nothing() {
+        let (mut s, spy) = fake_session(unlimited(), json!({}), vec![tool_result("{}")]).unwrap();
+        s.run().dry_run = true;
+        s.finish("dry run: 5 pairs", &[]).unwrap();
+        let calls = calls(&spy);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["params"]["name"], "report_output");
     }
 }

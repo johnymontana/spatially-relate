@@ -1,92 +1,92 @@
-//! The FlatGeobuf reader: `FgbReader` with the packed R-tree index for
-//! bbox windows (`select_bbox`), geometries via the crate's `geo_traits`
-//! integration (zero-copy, converted with `geo_traits::to_geo`), columns
-//! via the `geozero` property API it re-exports.
+//! The FlatGeobuf reader: `FgbReader`, one feature at a time. With a clip
+//! hint and a packed R-tree index in the file, only the features the
+//! index returns are read (`select_bbox`); without an index the whole
+//! file streams and the caller's exact clip does the work. Geometries
+//! convert through the crate's `geo_traits` integration, columns through
+//! the `geozero` property API it re-exports. The CRS comes from the
+//! header. FlatGeobuf has no feature id, so there is no native key.
 
 use flatgeobuf::geozero::{self, ColumnValue, PropertyProcessor};
 use flatgeobuf::{FallibleStreamingIterator, FeatureProperties, FgbReader};
 use geo::Rect;
 use geo_traits::to_geo::ToGeoGeometry;
+use relate_geo::crs::Crs;
 use relate_geo::model::Feature;
 use serde_json::{Map, Value};
 use std::fs::File;
 use std::io::{self, BufReader};
 use std::path::PathBuf;
 
-use crate::{FeatureSource, Schema, Window};
+use crate::{
+    bad_record, fatal, Column, ColumnType, FeatureIter, FeatureSource, ReadOptions, ReadStats,
+    Schema,
+};
 
 pub struct FlatgeobufSource {
     path: PathBuf,
+    opts: ReadOptions,
+    stats: ReadStats,
 }
 
 impl FlatgeobufSource {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+    pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
+        Self {
+            path: path.into(),
+            opts: opts.clone(),
+            stats: ReadStats::default(),
+        }
     }
 
     fn open(&self) -> io::Result<FgbReader<BufReader<File>>> {
         let f = File::open(&self.path)?;
         FgbReader::open(BufReader::new(f)).map_err(fgb_err)
     }
+}
 
-    fn one(feature: &flatgeobuf::FgbFeature) -> io::Result<Option<Feature>> {
-        let geom = match feature.geometry_trait().map_err(fgb_err)? {
-            Some(g) => g,
-            None => return Ok(None), // a feature without geometry is not spatial
-        };
-        let Some(geom) = geom.try_to_geometry() else {
-            return Ok(None); // empty point
-        };
-        let mut collector = PropCollector(Map::new());
-        feature
-            .process_properties(&mut collector)
-            .map_err(|e| bad(e.to_string()))?;
-        let mut props = collector.0;
-        let key = ["id", "key"]
-            .iter()
-            .find_map(|k| props.get(*k).and_then(value_key))
-            .unwrap_or_else(|| Feature::content_key(&geom));
-        props.remove("id");
-        props.remove("key");
-        Ok(Some(Feature {
-            key,
-            geometry: geom,
-            props,
-        }))
-    }
+/// One feature; `Ok(None)` when it has no geometry.
+fn one(feature: &flatgeobuf::FgbFeature, opts: &ReadOptions) -> Result<Option<Feature>, String> {
+    let geom = match feature.geometry_trait().map_err(|e| e.to_string())? {
+        Some(g) => g,
+        None => return Ok(None),
+    };
+    let Some(geometry) = geom.try_to_geometry() else {
+        return Ok(None); // an empty point
+    };
+    let mut collector = PropCollector {
+        props: Map::new(),
+        opts,
+    };
+    feature
+        .process_properties(&mut collector)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(Feature {
+        key: String::new(),
+        geometry,
+        props: collector.props,
+    }))
 }
 
 fn fgb_err(e: flatgeobuf::Error) -> io::Error {
-    match e {
-        flatgeobuf::Error::IO(e) => e,
-        other => bad(other.to_string()),
-    }
-}
-
-fn bad(text: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, text.into())
-}
-
-fn value_key(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
+    fatal(format!("FlatGeobuf: {e}"))
 }
 
 /// Collects a feature's properties into the serde_json prop map.
-struct PropCollector(Map<String, Value>);
+struct PropCollector<'a> {
+    props: Map<String, Value>,
+    opts: &'a ReadOptions,
+}
 
-impl PropertyProcessor for PropCollector {
+impl PropertyProcessor for PropCollector<'_> {
     fn property(
         &mut self,
         _idx: usize,
         name: &str,
         value: &ColumnValue,
     ) -> geozero::error::Result<bool> {
-        if let Some(v) = column_value(value) {
-            self.0.insert(name.to_string(), v);
+        if self.opts.wants(name) {
+            if let Some(v) = column_value(value) {
+                self.props.insert(name.to_string(), v);
+            }
         }
         Ok(false)
     }
@@ -105,95 +105,171 @@ fn column_value(v: &ColumnValue) -> Option<Value> {
         ColumnValue::ULong(i) => Some(Value::from(*i)),
         ColumnValue::Float(f) => serde_json::Number::from_f64(f64::from(*f)).map(Value::Number),
         ColumnValue::Double(f) => serde_json::Number::from_f64(*f).map(Value::Number),
-        ColumnValue::String(s) | ColumnValue::Json(s) | ColumnValue::DateTime(s) => {
-            Some(Value::String((*s).to_string()))
+        ColumnValue::String(s) | ColumnValue::DateTime(s) => Some(Value::String((*s).to_string())),
+        // A JSON column is a nested value: hand it over as one.
+        ColumnValue::Json(s) => {
+            Some(serde_json::from_str(s).unwrap_or_else(|_| Value::String((*s).to_string())))
         }
         ColumnValue::Binary(_) => None,
     }
+}
+
+fn column_type(t: flatgeobuf::ColumnType) -> Option<ColumnType> {
+    use flatgeobuf::ColumnType as T;
+    Some(match t {
+        T::Bool => ColumnType::Bool,
+        T::Byte | T::UByte | T::Short | T::UShort | T::Int | T::UInt | T::Long | T::ULong => {
+            ColumnType::Int
+        }
+        T::Float | T::Double => ColumnType::Float,
+        T::String | T::DateTime => ColumnType::String,
+        T::Json => ColumnType::Nested,
+        _ => return None,
+    })
+}
+
+/// The header's CRS: none declared is `None`; an EPSG code (or a WKT the
+/// kernel can read) is that CRS; anything else is an error.
+fn header_crs(header: &flatgeobuf::Header) -> io::Result<Option<Crs>> {
+    let Some(crs) = header.crs() else {
+        return Ok(None);
+    };
+    let org = crs.org().unwrap_or("");
+    if crs.code() > 0 && (org.is_empty() || org.eq_ignore_ascii_case("EPSG")) {
+        return Ok(Some(Crs::from_epsg(Some(i64::from(crs.code())))));
+    }
+    if org.eq_ignore_ascii_case("OGC") && crs.code_string().is_some_and(|c| c.contains("CRS84")) {
+        return Ok(Some(Crs::Wgs84));
+    }
+    if let Some(wkt) = crs.wkt().filter(|w| !w.trim().is_empty()) {
+        if let Ok(c) = relate_geo::crs::crs_from_prj(wkt) {
+            return Ok(Some(c));
+        }
+    }
+    if crs.code() == 0 && org.is_empty() && crs.wkt().is_none() && crs.name().is_none() {
+        return Ok(None); // an empty CRS table declares nothing
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "the FlatGeobuf header declares a coordinate system this reader does not recognise \
+             ({}); pass --srid <EPSG code>",
+            crs.name()
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{org}:{}", crs.code()))
+        ),
+    ))
 }
 
 impl FeatureSource for FlatgeobufSource {
     fn schema(&mut self) -> io::Result<Schema> {
         let fgb = self.open()?;
         let header = fgb.header();
-        let props = header
+        let columns = header
             .columns()
-            .map(|cols| cols.iter().map(|c| c.name().to_string()).collect())
+            .map(|cols| {
+                cols.iter()
+                    .map(|c| Column {
+                        name: c.name().to_string(),
+                        ty: column_type(c.type_()),
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
-        let srid = header.crs().and_then(|c| match c.code() {
-            0 => None,
-            code => Some(i64::from(code)),
-        });
-        Ok(Schema { props, srid })
-    }
-
-    fn bbox_hint(&self) -> Option<Rect> {
-        let fgb = self.open().ok()?;
-        let e = fgb.header().envelope()?;
-        if e.len() < 4 {
-            return None;
-        }
-        Some(Rect::new(
-            geo::Coord {
-                x: e.get(0),
-                y: e.get(1),
-            },
-            geo::Coord {
-                x: e.get(2),
-                y: e.get(3),
-            },
-        ))
-    }
-
-    fn read(
-        &mut self,
-        window: &Window,
-    ) -> io::Result<Box<dyn Iterator<Item = io::Result<Feature>> + '_>> {
-        let fgb = self.open()?;
-        let mut iter = match &window.bbox {
-            Some(b) => fgb
-                .select_bbox(b.min().x, b.min().y, b.max().x, b.max().y)
-                .map_err(fgb_err)?,
-            None => fgb.select_all().map_err(fgb_err)?,
+        let crs = match &self.opts.assume_crs {
+            Some(c) => Some(c.clone()),
+            None => header_crs(&header)?,
         };
-        let mut seen = 0usize;
-        let mut emitted = 0usize;
-        let mut out: Vec<io::Result<Feature>> = Vec::new();
-        let mut idx = 0usize;
-        loop {
-            let next = iter.next().map_err(fgb_err);
-            match next {
-                Ok(Some(feature)) => {
-                    idx += 1;
-                    match Self::one(feature) {
-                        Ok(Some(f)) => {
-                            seen += 1;
-                            if seen <= window.offset {
-                                continue;
-                            }
-                            if let Some(limit) = window.limit {
-                                if emitted >= limit {
-                                    break;
-                                }
-                            }
-                            emitted += 1;
-                            out.push(Ok(f));
-                        }
-                        Ok(None) => {}
-                        Err(e) => out.push(Err(io::Error::new(
-                            e.kind(),
-                            format!("flatgeobuf feature {}: {e}", idx - 1),
-                        ))),
-                    }
+        let extent = header.envelope().and_then(|e| {
+            (e.len() >= 4 && e.iter().take(4).all(|v| v.is_finite())).then(|| {
+                Rect::new(
+                    geo::Coord {
+                        x: e.get(0),
+                        y: e.get(1),
+                    },
+                    geo::Coord {
+                        x: e.get(2),
+                        y: e.get(3),
+                    },
+                )
+            })
+        });
+        Ok(Schema {
+            format: "FlatGeobuf",
+            columns,
+            crs,
+            feature_count: (header.features_count() > 0).then(|| header.features_count()),
+            extent,
+            ..Schema::default()
+        })
+    }
+
+    fn set_clip(&mut self, clip: Option<Rect<f64>>) {
+        self.opts.clip = clip;
+    }
+
+    fn set_columns(&mut self, columns: Option<Vec<String>>) {
+        self.opts.columns = columns;
+    }
+
+    fn features(&mut self) -> io::Result<FeatureIter<'_>> {
+        let fgb = self.open()?;
+        let header = fgb.header();
+        let (total, indexed) = (
+            header.features_count(),
+            header.index_node_size() > 0 && header.features_count() > 0,
+        );
+        self.stats = ReadStats {
+            files: 1,
+            ..ReadStats::default()
+        };
+        let mut iter = match (&self.opts.clip, indexed) {
+            (Some(b), true) => {
+                let iter = fgb
+                    .select_bbox(b.min().x, b.min().y, b.max().x, b.max().y)
+                    .map_err(fgb_err)?;
+                // The index answered for every feature it did not return.
+                if let Some(selected) = iter.features_count() {
+                    self.stats.rows_clipped = total.saturating_sub(selected as u64);
                 }
-                Ok(None) => break,
+                iter
+            }
+            _ => fgb.select_all().map_err(fgb_err)?,
+        };
+        let opts = &self.opts;
+        let stats = &mut self.stats;
+        let mut done = false;
+        Ok(Box::new(std::iter::from_fn(move || loop {
+            if done {
+                return None;
+            }
+            let feature = match iter.next() {
+                Ok(Some(f)) => f,
+                Ok(None) => {
+                    done = true;
+                    return None;
+                }
                 Err(e) => {
-                    out.push(Err(e));
-                    break;
+                    done = true;
+                    return Some(Err(fgb_err(e)));
+                }
+            };
+            stats.rows_scanned += 1;
+            match one(feature, opts) {
+                Ok(Some(f)) => return Some(Ok(f)),
+                Ok(None) => stats.rows_without_geometry += 1,
+                Err(e) => {
+                    return Some(Err(bad_record(format!(
+                        "FlatGeobuf feature {}: {e}",
+                        stats.rows_scanned
+                    ))))
                 }
             }
-        }
-        Ok(Box::new(out.into_iter()))
+        })))
+    }
+
+    fn stats(&self) -> ReadStats {
+        self.stats.clone()
     }
 }
 
@@ -201,7 +277,7 @@ impl FeatureSource for FlatgeobufSource {
 mod tests {
     use super::*;
     use flatgeobuf::geozero::{FeatureProcessor, GeozeroDatasource};
-    use flatgeobuf::{ColumnType, FgbWriter, GeometryType};
+    use flatgeobuf::{ColumnType as FgbColumn, FgbCrs, FgbWriter, FgbWriterOptions, GeometryType};
     use geo::Geometry;
     use std::io::BufWriter;
 
@@ -210,7 +286,7 @@ mod tests {
     struct OnePoint {
         x: f64,
         y: f64,
-        name: &'static str,
+        name: String,
         pop: i64,
     }
 
@@ -219,7 +295,7 @@ mod tests {
             p.dataset_begin(Some("cities"))?;
             p.feature_begin(0)?;
             p.properties_begin()?;
-            p.property(0, "name", &ColumnValue::String(self.name))?;
+            p.property(0, "name", &ColumnValue::String(&self.name))?;
             p.property(1, "pop", &ColumnValue::Long(self.pop))?;
             p.properties_end()?;
             p.geometry_begin()?;
@@ -232,97 +308,166 @@ mod tests {
         }
     }
 
-    fn write_fixture(dir: &std::path::Path) -> PathBuf {
+    fn write(dir: &std::path::Path, points: &[(f64, f64)], options: FgbWriterOptions) -> PathBuf {
         let path = dir.join("cities.fgb");
-        let mut fgb = FgbWriter::create("cities", GeometryType::Point).unwrap();
-        fgb.add_column("name", ColumnType::String, |_, _| {});
-        fgb.add_column("pop", ColumnType::Long, |_, _| {});
-        fgb.add_feature(OnePoint {
-            x: -122.67,
-            y: 45.52,
-            name: "one",
-            pop: 5000,
-        })
-        .unwrap();
-        fgb.add_feature(OnePoint {
-            x: 9.0,
-            y: 9.0,
-            name: "two",
-            pop: 5001,
-        })
-        .unwrap();
+        let mut fgb =
+            FgbWriter::create_with_options("cities", GeometryType::Point, options).unwrap();
+        fgb.add_column("name", FgbColumn::String, |_, _| {});
+        fgb.add_column("pop", FgbColumn::Long, |_, _| {});
+        for (i, (x, y)) in points.iter().enumerate() {
+            fgb.add_feature(OnePoint {
+                x: *x,
+                y: *y,
+                name: format!("p{i}"),
+                pop: 5000 + i as i64,
+            })
+            .unwrap();
+        }
         let mut out = BufWriter::new(File::create(&path).unwrap());
         fgb.write(&mut out).unwrap();
         path
+    }
+
+    fn write_fixture(dir: &std::path::Path) -> PathBuf {
+        write(
+            dir,
+            &[(-122.67, 45.52), (9.0, 9.0)],
+            FgbWriterOptions::default(),
+        )
     }
 
     #[test]
     fn reads_points_props_and_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = write_fixture(dir.path());
-        let mut src = FlatgeobufSource::new(&path);
+        let mut src = FlatgeobufSource::new(&path, &ReadOptions::default());
         let schema = src.schema().unwrap();
-        assert_eq!(schema.props, vec!["name".to_string(), "pop".to_string()]);
-
-        let bbox = src.bbox_hint().expect("writer computes a header envelope");
+        assert_eq!(schema.column_names(), ["name", "pop"]);
+        assert_eq!(schema.columns[1].ty, Some(ColumnType::Int));
+        assert_eq!(schema.feature_count, Some(2));
+        let bbox = schema
+            .extent
+            .expect("the writer computes a header envelope");
         assert!(bbox.min().x <= -122.67 && bbox.max().x >= 9.0);
 
-        let rows: Vec<_> = src.read(&Window::default()).unwrap().collect();
+        let rows: Vec<_> = src.features().unwrap().collect();
         assert_eq!(rows.len(), 2);
         // Features come back Hilbert-sorted, not in write order.
-        let mut names: Vec<_> = rows
-            .iter()
-            .map(|r| {
-                r.as_ref().unwrap().props["name"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
-            .collect();
-        names.sort();
-        assert_eq!(names, vec!["one".to_string(), "two".to_string()]);
         let a = rows
             .iter()
-            .find(|r| r.as_ref().unwrap().props["name"] == "one")
+            .map(|r| r.as_ref().unwrap())
+            .find(|f| f.props["name"] == "p0")
             .unwrap();
-        let a = a.as_ref().unwrap();
+        assert_eq!(a.key, "", "FlatGeobuf has no feature id");
         assert_eq!(a.props["pop"], Value::from(5000));
         assert!(matches!(a.geometry, Geometry::Point(_)));
     }
 
     #[test]
-    fn bbox_window_uses_the_index() {
+    fn the_header_crs_is_read_or_left_undeclared() {
         let dir = tempfile::tempdir().unwrap();
         let path = write_fixture(dir.path());
-        let mut src = FlatgeobufSource::new(&path);
-        let clip = Window::parse_bbox("-180,-90,0,90").unwrap();
-        let rows: Vec<_> = src
-            .read(&Window {
-                bbox: Some(clip),
-                offset: 0,
-                limit: None,
+        assert_eq!(
+            FlatgeobufSource::new(&path, &ReadOptions::default())
+                .schema()
+                .unwrap()
+                .crs,
+            None,
+            "no CRS in the header: undeclared"
+        );
+        let with = |crs: FgbCrs<'static>| {
+            let d = tempfile::tempdir().unwrap();
+            let p = write(
+                d.path(),
+                &[(1.0, 2.0)],
+                FgbWriterOptions {
+                    crs,
+                    ..Default::default()
+                },
+            );
+            FlatgeobufSource::new(&p, &ReadOptions::default()).schema()
+        };
+        assert_eq!(
+            with(FgbCrs {
+                code: 32610,
+                ..Default::default()
             })
             .unwrap()
-            .collect();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].as_ref().unwrap().props["name"], "one");
+            .crs,
+            Some(Crs::Epsg(32610))
+        );
+        assert_eq!(
+            with(FgbCrs {
+                org: Some("EPSG"),
+                code: 4326,
+                ..Default::default()
+            })
+            .unwrap()
+            .crs,
+            Some(Crs::Wgs84)
+        );
+        let err = with(FgbCrs {
+            org: Some("ACME"),
+            code: 7,
+            name: Some("Site grid"),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("--srid"), "{err}");
     }
 
     #[test]
-    fn offset_and_limit_page() {
+    fn the_clip_hint_uses_the_index_and_the_stream_is_lazy() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write_fixture(dir.path());
-        let mut src = FlatgeobufSource::new(&path);
-        let rows: Vec<_> = src
-            .read(&Window {
-                bbox: None,
-                offset: 1,
-                limit: Some(1),
-            })
-            .unwrap()
-            .collect();
-        assert_eq!(rows.len(), 1);
-        let name = rows[0].as_ref().unwrap().props["name"].as_str().unwrap();
-        assert!(name == "one" || name == "two", "unexpected feature {name}");
+        let points: Vec<(f64, f64)> = (0..3000).map(|i| (f64::from(i) * 0.01, 1.0)).collect();
+        let path = write(dir.path(), &points, FgbWriterOptions::default());
+        let mut src = FlatgeobufSource::new(&path, &ReadOptions::default());
+        {
+            let mut it = src.features().unwrap();
+            assert!(it.next().unwrap().is_ok());
+        }
+        assert_eq!(src.stats().rows_scanned, 1, "nothing was read ahead");
+        assert_eq!(src.features().unwrap().count(), 3000);
+
+        src.set_clip(Some(Rect::new(
+            geo::Coord { x: -1.0, y: 0.0 },
+            geo::Coord { x: 0.995, y: 2.0 },
+        )));
+        let hits = src.features().unwrap().count();
+        assert_eq!(hits, 100);
+        let stats = src.stats();
+        assert_eq!(stats.rows_scanned, 100, "only the indexed hits were read");
+        assert_eq!(stats.rows_clipped, 2900);
+    }
+
+    #[test]
+    fn without_an_index_the_clip_hint_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            &[(-122.67, 45.52), (9.0, 9.0)],
+            FgbWriterOptions {
+                write_index: false,
+                ..Default::default()
+            },
+        );
+        let opts = ReadOptions {
+            clip: Some(Rect::new(
+                geo::Coord {
+                    x: -180.0,
+                    y: -90.0,
+                },
+                geo::Coord { x: 0.0, y: 90.0 },
+            )),
+            columns: Some(vec!["pop".into()]),
+            ..Default::default()
+        };
+        let mut src = FlatgeobufSource::new(&path, &opts);
+        let rows: Vec<_> = src.features().unwrap().collect();
+        // A hint may be ignored: both rows arrive, the caller clips.
+        assert_eq!(rows.len(), 2);
+        let f = rows[0].as_ref().unwrap();
+        assert!(!f.props.contains_key("name"), "the projection hint applies");
+        assert!(f.props.contains_key("pop"));
     }
 }

@@ -1,0 +1,17 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "ccw-square-cw-hole",
+      "properties": {"name": "counter-clockwise square, clockwise hole", "winding": "ccw"},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [[-122.68, 45.52], [-122.676, 45.52], [-122.676, 45.524], [-122.68, 45.524], [-122.68, 45.52]],
+          [[-122.679, 45.521], [-122.679, 45.523], [-122.677, 45.523], [-122.677, 45.521], [-122.679, 45.521]]
+        ]
+      }
+    }
+  ]
+}

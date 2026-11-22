@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use crate::error::{Error, Result};
 use crate::measure;
+use crate::simplify::LocalFrame;
 
 /// The predicates `geo-enrich --predicate` accepts (§6.2); `DWithin`,
 /// `Knn`, `Delaunay`, `Voronoi` and `H3` are distance/lattice modes, not
@@ -121,6 +122,54 @@ fn rect_contains(outer: &Rect<f64>, inner: &Rect<f64>) -> bool {
         && outer.max().y >= inner.max().y
 }
 
+/// The default tolerance, in metres, within which two boundaries count
+/// as the same line for `sharedBoundaryM` (and for tolerant `touches`).
+/// Stored coordinates are rounded to 7 decimals (about a centimetre), so
+/// two datasets digitised from one boundary differ by up to that; five
+/// centimetres absorbs it without joining walls that are merely close.
+pub const DEFAULT_TOLERANCE_M: f64 = 0.05;
+
+/// Whether the predicate is symmetric: `a P b` exactly when `b P a`. A
+/// self-join evaluates a symmetric predicate once per unordered pair; an
+/// asymmetric one (`within`, `contains`, `covers`) must be evaluated in
+/// both orders and written in the direction that holds.
+pub fn is_symmetric(pred: Predicate) -> bool {
+    !matches!(
+        pred,
+        Predicate::Within | Predicate::Contains | Predicate::Covers
+    )
+}
+
+/// `touches` with a tolerance: exact DE-9IM first; failing that, two
+/// polygons touch when their boundaries run within `tol_m` of each other
+/// and whatever overlap they have is a sliver no wider than `tol_m`.
+/// This is what makes adjacency robust between independently rounded or
+/// independently digitised layers. Non-polygonal pairs are exact.
+pub fn touches_within(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64) -> bool {
+    if eval(Predicate::Touches, a, b) {
+        return true;
+    }
+    if tol_m <= 0.0 {
+        return false;
+    }
+    let (Some(pa), Some(pb)) = (as_multi_polygon(a), as_multi_polygon(b)) else {
+        return false;
+    };
+    let Some(frame) = pair_frame(a, b) else {
+        return false;
+    };
+    let (ma, mb) = (to_metric(&pa, &frame), to_metric(&pb, &frame));
+    use geo::{Area, BooleanOps, Distance, Euclidean};
+    let near =
+        shared_boundary_metric(&ma, &mb, tol_m) > 0.0 || Euclidean.distance(&ma, &mb) <= tol_m;
+    if !near {
+        return false;
+    }
+    let overlap = ma.intersection(&mb).unsigned_area();
+    let reach = perimeter_metric(&ma).min(perimeter_metric(&mb));
+    overlap <= tol_m * reach
+}
+
 /// The overlap measures of §3.2, computable for polygonal pairs.
 pub struct Overlap {
     pub area_m2: Option<f64>,
@@ -129,9 +178,15 @@ pub struct Overlap {
     pub shared_boundary_m: Option<f64>,
 }
 
-/// Compute the overlap measures between two geometries. Non-polygonal
-/// pairs yield `None`s; the caller simply omits the properties.
+/// Compute the overlap measures between two geometries with the default
+/// boundary tolerance. Non-polygonal pairs yield `None`s; the caller
+/// simply omits the properties.
 pub fn overlap(a: &Geometry<f64>, b: &Geometry<f64>) -> Overlap {
+    overlap_with(a, b, DEFAULT_TOLERANCE_M)
+}
+
+/// [`overlap`] with an explicit boundary tolerance in metres.
+pub fn overlap_with(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64) -> Overlap {
     let (pa, pb) = (as_multi_polygon(a), as_multi_polygon(b));
     let (Some(pa), Some(pb)) = (pa, pb) else {
         return Overlap {
@@ -144,10 +199,12 @@ pub fn overlap(a: &Geometry<f64>, b: &Geometry<f64>) -> Overlap {
     let inter = pa.intersection(&pb);
     let area: f64 = inter.0.iter().map(measure::geodesic_area_m2).sum();
     let area_a: f64 = pa.0.iter().map(measure::geodesic_area_m2).sum();
+    let shared = pair_frame(a, b)
+        .map(|f| shared_boundary_metric(&to_metric(&pa, &f), &to_metric(&pb, &f), tol_m.max(0.0)));
     Overlap {
         area_m2: Some(area),
         fraction: (area_a > 0.0).then_some(area / area_a),
-        shared_boundary_m: Some(shared_boundary_m(&pa, &pb)),
+        shared_boundary_m: shared,
     }
 }
 
@@ -161,75 +218,105 @@ fn as_multi_polygon(g: &Geometry<f64>) -> Option<MultiPolygon<f64>> {
     }
 }
 
-/// The length of boundary two polygons share: collinear overlapping
-/// segments of their rings. Exact for boundaries that share vertices (the
-/// administrative-boundary case this measure exists for); other partial
-/// overlaps are approximated by segment intersection length.
-fn shared_boundary_m(a: &MultiPolygon<f64>, b: &MultiPolygon<f64>) -> f64 {
-    fn rings(mp: &MultiPolygon<f64>) -> Vec<&geo::LineString<f64>> {
+/// One local metric frame for a pair, centred between them.
+fn pair_frame(a: &Geometry<f64>, b: &Geometry<f64>) -> Option<LocalFrame> {
+    let (ra, rb) = (bbox(a)?, bbox(b)?);
+    let lon = (ra.min().x.min(rb.min().x) + ra.max().x.max(rb.max().x)) / 2.0;
+    let lat = (ra.min().y.min(rb.min().y) + ra.max().y.max(rb.max().y)) / 2.0;
+    Some(LocalFrame::at(lon, lat))
+}
+
+fn to_metric(mp: &MultiPolygon<f64>, frame: &LocalFrame) -> MultiPolygon<f64> {
+    let ring =
+        |r: &geo::LineString<f64>| geo::LineString(r.0.iter().map(|c| frame.forward(*c)).collect());
+    MultiPolygon(
         mp.0.iter()
-            .flat_map(|p: &Polygon<f64>| std::iter::once(p.exterior()).chain(p.interiors().iter()))
-            .collect()
-    }
+            .map(|p| Polygon::new(ring(p.exterior()), p.interiors().iter().map(ring).collect()))
+            .collect(),
+    )
+}
+
+fn rings(mp: &MultiPolygon<f64>) -> impl Iterator<Item = &geo::LineString<f64>> {
+    mp.0.iter()
+        .flat_map(|p: &Polygon<f64>| std::iter::once(p.exterior()).chain(p.interiors().iter()))
+}
+
+fn perimeter_metric(mp: &MultiPolygon<f64>) -> f64 {
+    rings(mp)
+        .flat_map(|r| r.lines())
+        .map(|l| ((l.end.x - l.start.x).powi(2) + (l.end.y - l.start.y).powi(2)).sqrt())
+        .sum()
+}
+
+/// The length of boundary two polygons share, in a metric frame: for
+/// every pair of ring segments that run within `tol` of each other, the
+/// length of the stretch where they do. Vertices need not match — a long
+/// edge on one side against several short ones on the other sums to the
+/// same length — and parallel edges farther apart than `tol` share
+/// nothing.
+fn shared_boundary_metric(a: &MultiPolygon<f64>, b: &MultiPolygon<f64>, tol: f64) -> f64 {
+    let segs_b: Vec<(Line<f64>, Rect<f64>)> = rings(b)
+        .flat_map(|r| r.lines())
+        .map(|l| (l, segment_bbox(&l, tol)))
+        .collect();
     let mut total = 0.0;
-    for ra in rings(a) {
-        for rb in rings(b) {
-            for sa in ra.lines() {
-                let ba = segment_bbox(&sa);
-                for sb in rb.lines() {
-                    if !rects_intersect(&ba, &segment_bbox(&sb)) {
-                        continue;
-                    }
-                    total += segment_overlap_m(&sa, &sb);
-                }
+    for sa in rings(a).flat_map(|r| r.lines()) {
+        let ba = segment_bbox(&sa, tol);
+        for (sb, bb) in &segs_b {
+            if rects_intersect(&ba, bb) {
+                total += segment_overlap(&sa, sb, tol);
             }
         }
     }
     total
 }
 
-fn segment_bbox(l: &Line<f64>) -> Rect<f64> {
+fn segment_bbox(l: &Line<f64>, pad: f64) -> Rect<f64> {
     Rect::new(
         Coord {
-            x: l.start.x.min(l.end.x),
-            y: l.start.y.min(l.end.y),
+            x: l.start.x.min(l.end.x) - pad,
+            y: l.start.y.min(l.end.y) - pad,
         },
         Coord {
-            x: l.start.x.max(l.end.x),
-            y: l.start.y.max(l.end.y),
+            x: l.start.x.max(l.end.x) + pad,
+            y: l.start.y.max(l.end.y) + pad,
         },
     )
 }
 
-/// Length in metres of the overlap of two segments: non-zero only when
-/// collinear, in which case it is the shared interval's geodesic length.
-fn segment_overlap_m(a: &Line<f64>, b: &Line<f64>) -> f64 {
+/// The length along `a` over which `b` runs within `tol` of it (metric
+/// coordinates). `b`'s endpoints are projected onto `a`'s line; the part
+/// of `b` inside `a`'s extent must stay within `tol` of the line at both
+/// ends of the shared interval.
+fn segment_overlap(a: &Line<f64>, b: &Line<f64>, tol: f64) -> f64 {
     let da = (a.end.x - a.start.x, a.end.y - a.start.y);
-    let db = (b.end.x - b.start.x, b.end.y - b.start.y);
-    let cross = da.0 * db.1 - da.1 * db.0;
     let len_a = (da.0 * da.0 + da.1 * da.1).sqrt();
     if len_a == 0.0 {
         return 0.0;
     }
-    // Collinearity: parallel, and b's start lies on a's line.
-    let rel = (b.start.x - a.start.x, b.start.y - a.start.y);
-    let off = da.0 * rel.1 - da.1 * rel.0;
-    let scale = len_a * (db.0 * db.0 + db.1 * db.1).sqrt().max(len_a);
-    if cross.abs() > 1e-12 * scale.max(1.0) || off.abs() > 1e-9 * len_a.max(1.0) {
-        return 0.0;
-    }
-    // Project b's endpoints onto a's parameter interval [0, 1]; the shared
-    // interval of [0,1] and [t1,t2] is the overlap.
-    let t = |p: Coord<f64>| ((p.x - a.start.x) * da.0 + (p.y - a.start.y) * da.1) / (len_a * len_a);
-    let (t1, t2) = (t(b.start), t(b.end));
+    let ua = (da.0 / len_a, da.1 / len_a);
+    // Along-line position (metres from a.start) and signed offset.
+    let along = |p: Coord<f64>| (p.x - a.start.x) * ua.0 + (p.y - a.start.y) * ua.1;
+    let offset = |p: Coord<f64>| (p.x - a.start.x) * ua.1 - (p.y - a.start.y) * ua.0;
+    let (t1, t2) = (along(b.start), along(b.end));
+    let (o1, o2) = (offset(b.start), offset(b.end));
     let lo = t1.min(t2).max(0.0);
-    let hi = t1.max(t2).min(1.0);
-    if hi <= lo {
+    let hi = t1.max(t2).min(len_a);
+    if hi - lo <= 1e-9 {
         return 0.0;
     }
-    let p1 = a.start + (a.end - a.start) * lo;
-    let p2 = a.start + (a.end - a.start) * hi;
-    measure::geodesic_distance_m(p1, p2)
+    // b's offset from a's line at the two ends of the shared interval.
+    let at = |t: f64| {
+        if (t2 - t1).abs() < 1e-12 {
+            o1
+        } else {
+            o1 + (o2 - o1) * ((t - t1) / (t2 - t1))
+        }
+    };
+    if at(lo).abs() > tol.max(1e-9) || at(hi).abs() > tol.max(1e-9) {
+        return 0.0;
+    }
+    hi - lo
 }
 
 #[cfg(test)]
@@ -254,6 +341,102 @@ mod tests {
         // One degree of shared edge at the equator ≈ 111 km.
         let shared = o.shared_boundary_m.unwrap();
         assert!((shared - 110_574.0).abs() / shared < 0.01, "{shared}");
+    }
+
+    /// Build a polygon from local metres around Portland.
+    fn metric_poly(pts: &[(f64, f64)]) -> Geometry<f64> {
+        let f = LocalFrame::at(-122.6765, 45.5231);
+        Geometry::Polygon(Polygon::new(
+            geo::LineString(
+                pts.iter()
+                    .map(|(x, y)| f.inverse(Coord { x: *x, y: *y }))
+                    .collect(),
+            ),
+            vec![],
+        ))
+    }
+
+    /// The review's F-23, first half: walls 0.4 m apart share nothing.
+    #[test]
+    fn parallel_walls_share_no_boundary() {
+        let a = metric_poly(&[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ]);
+        let b = metric_poly(&[
+            (10.4, 0.0),
+            (20.0, 0.0),
+            (20.0, 10.0),
+            (10.4, 10.0),
+            (10.4, 0.0),
+        ]);
+        assert_eq!(overlap(&a, &b).shared_boundary_m.unwrap(), 0.0);
+        assert!(!touches_within(&a, &b, DEFAULT_TOLERANCE_M));
+        // Ask for half a metre of tolerance and they are neighbours.
+        assert!(touches_within(&a, &b, 0.5));
+        let wide = overlap_with(&a, &b, 0.5).shared_boundary_m.unwrap();
+        assert!((wide - 10.0).abs() < 0.05, "{wide}");
+    }
+
+    /// The review's F-23, second half: a long shared edge whose vertices
+    /// do not line up still measures its full length.
+    #[test]
+    fn a_shared_edge_with_unmatched_vertices_measures_whole() {
+        let a = metric_poly(&[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 30.0),
+            (0.0, 30.0),
+            (0.0, 0.0),
+        ]);
+        // b's west wall has extra vertices at 7 and 19 m, and runs 2 cm
+        // off a's east wall (independent digitising).
+        let b = metric_poly(&[
+            (10.02, 0.0),
+            (20.0, 0.0),
+            (20.0, 30.0),
+            (10.02, 30.0),
+            (10.02, 19.0),
+            (10.02, 7.0),
+            (10.02, 0.0),
+        ]);
+        let shared = overlap(&a, &b).shared_boundary_m.unwrap();
+        assert!((shared - 30.0).abs() < 0.1, "{shared}");
+        assert!(touches_within(&a, &b, DEFAULT_TOLERANCE_M));
+        // Exact DE-9IM says they do not touch at all.
+        assert!(!eval(Predicate::Touches, &a, &b));
+    }
+
+    #[test]
+    fn overlapping_polygons_do_not_touch() {
+        let a = metric_poly(&[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ]);
+        let b = metric_poly(&[
+            (5.0, 0.0),
+            (15.0, 0.0),
+            (15.0, 10.0),
+            (5.0, 10.0),
+            (5.0, 0.0),
+        ]);
+        assert!(!touches_within(&a, &b, 0.5));
+    }
+
+    #[test]
+    fn symmetry_table() {
+        assert!(is_symmetric(Predicate::Touches));
+        assert!(is_symmetric(Predicate::Intersects));
+        assert!(is_symmetric(Predicate::Equals));
+        assert!(!is_symmetric(Predicate::Within));
+        assert!(!is_symmetric(Predicate::Contains));
+        assert!(!is_symmetric(Predicate::Covers));
     }
 
     #[test]

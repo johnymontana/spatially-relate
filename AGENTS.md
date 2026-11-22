@@ -1,48 +1,95 @@
 # AGENTS.md
 
-Spatial extensions for Relate on the shipped T3 command-extension mechanism. Read
-`relate-spatial-t3-implementation-plan.md` before changing anything structural — it is the
-binding design document (§3 decisions are constraints, not suggestions).
+Spatial extensions for Relate on the shipped T3 command-extension mechanism.
+
+Three documents bind the work, in this order when they disagree:
+
+1. `docs/conventions.md` — the contract users write Cypher against (the 0.2 convention).
+2. `relate-spatial-remediation-plan.md` — the plan that followed the adversarial review
+   (`relate-spatial-adversarial-review.md`); its §3 decisions are settled.
+3. `relate-spatial-t3-implementation-plan.md` — the original design. Its §3.3 (the session
+   byte budget) is superseded: see the amendment note at its top.
 
 ## Build and test
 
-- `cargo test --workspace` — unit and contract tests (hermetic; no relate binary needed).
-- `cargo build -p geo-import -p geo-enrich` — the extension executables.
-- `cargo test -p e2e` — end-to-end against the real `relate` binary. Needs `RELATE_BIN`
-  (path to a relate binary) or a release build at
-  `/Users/lyonwj/github/relatedb/relate/target/release/relate`. Without it the e2e tests
-  skip cleanly.
-- `relate extension check ./dist/<name>` must pass before any release (§7.2 mount layer).
-- `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI bar.
+- `cargo test --workspace --exclude e2e` — unit and contract tests (hermetic; no relate
+  binary needed).
+- `cargo build --workspace` — the extension executables.
+- `cargo test -p e2e` — end-to-end against a real `relate` binary: `RELATE_BIN` when set,
+  else `relate` on `PATH`. It must be relate >= 1.2.0; otherwise the e2e tests skip with a
+  note. The harness runs the built executables, so build the packages first.
+- `relate extension check ./dist/<name>` must pass before any release.
+- `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI
+  bar.
 
 ## Hard rules
 
 - **The convention is the contract** (`docs/conventions.md`): `loc`/`geom`/`geomType`/`bbox`/
-  measures, WGS 84 only, WKT only, 7-decimal coordinates. Every package writes and reads it.
-  Changing it is a major version (plan §7.5).
-- All writes `MERGE` on a stable `key`; all packages accept `--bbox`/`--limit`/`--offset`
-  windows and stop cleanly at the stream budget with a `GeoImportRun` record (§3.3).
-- Commit policy is `per-batch` everywhere; never `whole-import` (§1, §9).
-- Cypher lives only in `crates/relate-geo-child/src/statements.rs`; user identifiers go
-  through `ident()` (backtick-quoted), values always travel as `$rows` parameters.
+  measures, WGS 84 only, WKT only, 7-decimal coordinates, RFC 7946 ring orientation, the
+  network and transit shapes, the run record. Every package writes and reads it. Changing it
+  is a major version.
+- **Summaries are the host's counts.** Every write goes through `Session::write`, whose
+  `WriteReport` is `#[must_use]`; every package crate is `#![deny(unused_must_use)]`. A
+  number in a summary comes from a `WriteReport` or the run's phase tally, never from what
+  the package meant to write. A run ends through `Session::finish` and nowhere else, so the
+  prose, the `--json` summary and the stored `GeoImportRun` are one record.
+- **Commit policy is `per-batch` everywhere; never `whole-import`.** A per-batch session has
+  no whole-run byte cap (relate >= 1.2.0), so there is no byte budget. The session stops
+  cleanly when the store runs out of capacity and reports status `capacity`.
+- All writes `MERGE` on a stable `key`. A package that windows its input (`--limit`,
+  `--offset`, `--max-*`, `--from-cursor`) uses one cursor unit, ends a partial run with
+  `Session::continue_from`, and a windowed sequence must equal one full run. Exceptions to
+  "every package accepts `--bbox`/`--limit`/`--offset`": `geo-enrich` windows its from-side
+  with `--from-cursor`/`--from-limit` (and not at all for lattice and mesh modes, which are
+  properties of the whole set); `gtfs-to-graph` windows only its time-expanded timetable
+  (`--max-trips`/`--offset`, in trips), because the rest is aggregated over the service
+  day; `osm-to-graph` windows ways (`--max-ways`/`--offset`) against junctions computed
+  over the whole file; `geo-route`, `geo-export`, `geo-inspect` and `geo-describe` read the
+  store or a file and have no source window.
+- **Cypher lives only in `crates/relate-geo-child/src/statements.rs` and its submodules**
+  (`statements/network.rs` shared by the network importers; one submodule per package for
+  the rest). User identifiers go through `ident()` (backtick-quoted); values always travel
+  as parameters. The one exception is a raw `--where`-style predicate, which cannot be
+  parameterised: it must pass `check_fragment()` (no separators, comments, unbalanced
+  brackets or writing keywords) before it is spliced into a read statement.
+- Every manifest flag does something, and every envelope field is a manifest flag
+  (`testing::assert_manifest_matches_envelope` in each package's tests). Booleans are bare
+  flags: a boolean that should default to on is declared as its negative (`--no-write`).
+- A source record that cannot be read or encoded is skipped, counted and named in the run's
+  warnings; `--strict` makes it fatal where a package offers it.
 - The child never sees a store path; file paths come from flags/positional relative to the
   inherited CWD.
-- No new dependency without checking it is pure Rust (native children tolerate a bundled C
-  SQLite for GeoPackage in M2; nothing else).
+- No new dependency without checking it is pure Rust. Two named exceptions: a bundled C
+  SQLite for GeoPackage, and (behind the `remote` cargo feature of `relate-geo-io`) the TLS
+  stack remote reads need, which builds on `ring`.
 
 ## Dependency pins
 
-- `relate-wire` by git rev `43a395c` (relate v0.16.1; upstream has no tags yet — switch to
-  `tag = "v0.16.1"` when published). Manifest `protocol` stays `2025-06-18`.
-- The relate checkout at `/Users/lyonwj/github/relatedb/relate` is the reference host for e2e.
+- `relate-wire` by git tag `v1.2.0`. Manifest `protocol` stays `2025-06-18`. The same
+  version is `RELATE_VERSION` in `.github/workflows/ci.yml`; bump the two together. A
+  nightly job runs the e2e suite against the newest relate release to show drift early.
+- The reference host is the released relate binary of that version.
 
-## Milestones
+## Layout
 
-M0 spike: done (`docs/spike.md`). M1 (geo-import + geo-enrich) and M2/M3 (network importers,
-routing, export) are shipped; per-package READMEs carry the flag tables. Deliberately
-deferred, with the deferral noted in the relevant package docs: Overture remote reads
-(`object_store` tree), contraction hierarchies (`fast_paths`; switch on for many-query runs),
-OSM boundary relations (ring assembly), cross-way chain merging, `geo-enrich-py`
-(docs/geo-enrich-py.md is the design), GeoParquet/FlatGeobuf *writers* (arrow chunk),
-segment-geometry path stitching in `geo-route` (junction chains are exact at junction
-resolution). M4 release automation exists but is untested until the first tag.
+```
+crates/relate-geo         the geometry kernel: convention encoder, measures, predicates,
+                          indexes, CRS, simplification, H3, travel profiles, arc builder,
+                          routing graph
+crates/relate-geo-io      format readers and writers behind one FeatureSource trait
+crates/relate-geo-child   the session layer over relate-wire: counted writes, the capacity
+                          guard, paged reads, the run record, the statements
+extensions/<package>      one executable + package/extension.json each
+tests/e2e                 drives the real relate binary
+fixtures/                 small, original or synthetic test data
+```
+
+## Status
+
+Shipped: `geo-import`, `geo-enrich`, `geo-inspect`, `geo-describe`, `osm-to-graph`,
+`gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`. Deliberately deferred, with
+the deferral noted in the relevant package docs: contraction hierarchies (`fast_paths`),
+OSM boundary relations (ring assembly) and multipolygon relations, turn restrictions in
+routing (stored, not honoured), `geo-enrich-py` (docs/geo-enrich-py.md is the design),
+GeoParquet/FlatGeobuf *writers*. Release automation exists but is untested until the first
+tag.

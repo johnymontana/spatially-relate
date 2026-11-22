@@ -1,5 +1,11 @@
 # M0 spike findings
 
+> **Historical.** This records the M0 spike against relate v0.16.1. The session byte budget
+> it measures no longer exists: since relate v1.2.0 a `per-batch` session has no whole-run
+> stream cap, and the packages stop on store capacity instead (see
+> `docs/conventions.md`, "Runs, windows and capacity"). Kept for the record of what was
+> verified then.
+
 *2026-11-08, against the relate v0.16.1 release binary built from the checkout at
 `/Users/lyonwj/github/relatedb/relate` (the plan's verified commit `b59d2114`; the local
 checkout is one merge newer at `bc41bdc` with an identical `extensions/relate-wire` tree).*

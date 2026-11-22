@@ -9,5 +9,10 @@ use relate_geo_child::run;
 const NAME: &str = "geo-enrich";
 
 fn main() {
-    run::<Envelope, _>(NAME, env!("CARGO_PKG_VERSION"), enrich)
+    run::<Envelope, _>(
+        NAME,
+        env!("CARGO_PKG_VERSION"),
+        include_str!("../package/extension.json"),
+        enrich,
+    )
 }

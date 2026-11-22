@@ -1,0 +1,15 @@
+{
+  "kind": "command",
+  "name": "geo-describe",
+  "version": "0.2.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "label", "default": ""},
+    {"kind": "integer", "name": "runs", "default": 10},
+    {"kind": "boolean", "name": "json", "default": false}
+  ],
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "geo-describe",
+  "hidden": false
+}

@@ -1,0 +1,370 @@
+//! `--mode pairs`: one shortest path per row of a CSV, written as
+//! `(:RoutePath)` nodes (and `ROUTE_STEP` relationships with `--steps`).
+
+use relate_geo::model::{Feature, StoredGeometry};
+use relate_geo::network::{Network, Path as NetPath, Snapper};
+use relate_geo_child::{statements, RealSession};
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
+use std::path::Path;
+
+use crate::{exec_keyed, fmt_num, parse_endpoint, write_out, Endpoint, Opts, Outcome, Street};
+
+/// Paths computed between flushes to the store.
+const BATCH: usize = 500;
+
+/// Read a `--pairs` CSV: `fromKey,toKey` or
+/// `fromLon,fromLat,toLon,toLat` columns (header names case-insensitive).
+pub fn read_pairs(path: &Path) -> Result<Vec<(Endpoint, Endpoint)>, String> {
+    let mut rdr =
+        csv::Reader::from_path(path).map_err(|e| format!("--pairs {}: {e}", path.display()))?;
+    let headers: Vec<String> = rdr
+        .headers()
+        .map_err(|e| format!("--pairs {}: {e}", path.display()))?
+        .iter()
+        .map(|s| s.trim().to_string())
+        .collect();
+    let col = |n: &str| headers.iter().position(|h| h.eq_ignore_ascii_case(n));
+    let coords = (col("fromLon"), col("fromLat"), col("toLon"), col("toLat"));
+    let keys = (col("fromKey"), col("toKey"));
+    let mut out = Vec::new();
+    for (i, rec) in rdr.records().enumerate() {
+        let rec = rec.map_err(|e| format!("--pairs {} row {}: {e}", path.display(), i + 1))?;
+        let get = |c: usize| rec.get(c).unwrap_or("").trim().to_string();
+        match (coords, keys) {
+            ((Some(a), Some(b), Some(c), Some(d)), _) => out.push((
+                parse_endpoint(&format!("{},{}", get(a), get(b))),
+                parse_endpoint(&format!("{},{}", get(c), get(d))),
+            )),
+            (_, (Some(a), Some(b))) => out.push((Endpoint::Key(get(a)), Endpoint::Key(get(b)))),
+            _ => {
+                return Err(format!(
+                    "--pairs {} needs fromKey,toKey or fromLon,fromLat,toLon,toLat columns, \
+                     got {headers:?}",
+                    path.display()
+                ))
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One end of a pair on the network: the junction and, when it was
+/// snapped from a coordinate, how far away that was.
+struct Resolved {
+    node: usize,
+    snap_m: Option<f64>,
+}
+
+fn resolve(
+    net: &Network,
+    snapper: &Snapper<'_>,
+    end: &Endpoint,
+    opts: &Opts,
+) -> Result<Resolved, String> {
+    match end {
+        Endpoint::Key(k) => net
+            .node(k)
+            .map(|node| Resolved { node, snap_m: None })
+            .ok_or_else(|| format!("no :{} node with key '{k}'", opts.node_label)),
+        Endpoint::At(c) => snapper
+            .snap(*c)
+            .map(|s| Resolved {
+                node: s.node,
+                snap_m: Some(s.offset_m + s.along_m),
+            })
+            .ok_or_else(|| {
+                format!(
+                    "{},{} is farther than {} m from the network",
+                    c.x,
+                    c.y,
+                    fmt_num(opts.max_snap_m)
+                )
+            }),
+    }
+}
+
+/// The key of the path between two junctions under this run's costing.
+pub fn path_key(origin: &str, dest: &str, opts: &Opts) -> String {
+    format!("route/{origin}/{dest}/{}", opts.costing.key_part())
+}
+
+/// A path's geometry: its arcs' lines stitched, or the junction's point
+/// when the path does not move.
+pub fn path_geometry(net: &Network, path: &NetPath) -> geo::Geometry<f64> {
+    let line = net.path_line(path);
+    if line.len() >= 2 {
+        geo::Geometry::LineString(geo::LineString(line))
+    } else {
+        geo::Geometry::Point(geo::Point(net.coord(path.nodes[0])))
+    }
+}
+
+/// One computed path, ready to write.
+struct Computed {
+    key: String,
+    row: Value,
+    steps: Vec<Value>,
+    feature: Feature,
+}
+
+#[derive(Default)]
+struct Batch {
+    /// Keys whose earlier steps must go before the new ones land.
+    rewritten: Vec<String>,
+    /// Keys of pairs that have no path any more: the earlier path goes.
+    gone: Vec<String>,
+    rows: Vec<Value>,
+    steps: Vec<Value>,
+}
+
+/// Ship one batch; `Ok(false)` when the store ran out of room.
+fn flush(
+    session: &mut RealSession,
+    opts: &Opts,
+    batch: &mut Batch,
+    write_steps: bool,
+) -> Result<bool, String> {
+    let b = std::mem::take(batch);
+    exec_keyed(
+        session,
+        statements::route::delete_route_steps(),
+        &b.rewritten,
+        &Map::new(),
+    )?;
+    exec_keyed(
+        session,
+        statements::route::delete_route_paths(),
+        &b.gone,
+        &Map::new(),
+    )?;
+    let stmt = statements::merge_feature(statements::route::ROUTE_PATH, false)
+        .map_err(|e| e.to_string())?;
+    let report = session
+        .write("paths", &stmt, b.rows.into_iter())
+        .map_err(String::from)?;
+    if !report.complete() {
+        return Ok(false);
+    }
+    if write_steps && !b.steps.is_empty() {
+        let stmt =
+            statements::route::merge_route_step(&opts.node_label).map_err(|e| e.to_string())?;
+        let report = session
+            .write("steps", &stmt, b.steps.into_iter())
+            .map_err(String::from)?;
+        if !report.complete() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub fn run(
+    session: &mut RealSession,
+    opts: &Opts,
+    street: &Street,
+    csv: &Path,
+    steps: bool,
+) -> Result<Outcome, String> {
+    let pairs = read_pairs(csv)?;
+    let net = &street.net;
+    let snapper = street.snapper(opts);
+    let heuristic = opts.costing.metres_per_unit().map(|m| net.heuristic(m));
+    session.run().detail(
+        "search",
+        if heuristic.is_some() {
+            "astar"
+        } else {
+            "dijkstra"
+        },
+    );
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut batch = Batch::default();
+    let mut features = Vec::new();
+    let mut computed = 0u64;
+    let mut unreachable = 0u64;
+    for (i, (from, to)) in pairs.iter().enumerate() {
+        let n = i + 1;
+        let (a, b) = match (
+            resolve(net, &snapper, from, opts),
+            resolve(net, &snapper, to, opts),
+        ) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(why), _) | (_, Err(why)) => {
+                session.run().skip(format!("pair {n}: {why}"));
+                continue;
+            }
+        };
+        let (origin, dest) = (net.key(a.node), net.key(b.node));
+        let key = path_key(origin, dest, opts);
+        if !seen.insert(key.clone()) {
+            session.run().skip(format!(
+                "pair {n}: the same junctions as an earlier pair ({origin} to {dest})"
+            ));
+            continue;
+        }
+        let Some(path) = net.shortest_path(a.node, b.node, heuristic.as_ref()) else {
+            unreachable += 1;
+            batch.gone.push(key);
+            session.run().skip(format!(
+                "pair {n}: no {} path from {origin} to {dest}",
+                opts.costing.profile.as_str()
+            ));
+            continue;
+        };
+        let c = match compute(net, &path, &key, &a, &b, opts) {
+            Ok(c) => c,
+            Err(why) => {
+                session.run().skip(format!("pair {n}: {why}"));
+                continue;
+            }
+        };
+        computed += 1;
+        if opts.out.is_some() {
+            features.push(c.feature);
+        }
+        if opts.write {
+            batch.rewritten.push(c.key);
+            batch.rows.push(c.row);
+            batch.steps.extend(c.steps);
+            if batch.rows.len() >= BATCH && !flush(session, opts, &mut batch, steps)? {
+                break;
+            }
+        }
+    }
+    if opts.write && !session.stopped() {
+        // Whether the store has room left shows in the run's status.
+        let _room = flush(session, opts, &mut batch, steps)?;
+    }
+    if let Some(out) = &opts.out {
+        write_out(out, features)?;
+    }
+    session.run().detail("pairs", pairs.len() as u64);
+    session.run().detail("paths", computed);
+    session.run().detail("unreachable", unreachable);
+
+    let how = format!(
+        "{} by {}",
+        opts.costing.profile.as_str(),
+        opts.costing.weight_name()
+    );
+    if !opts.write {
+        let out = opts.out.as_ref().expect("--no-write requires --out");
+        return Ok((
+            format!(
+                "computed {computed} route paths of {} pairs ({how}) to {}; nothing written to \
+                 the store",
+                pairs.len(),
+                out.display()
+            ),
+            vec![],
+        ));
+    }
+    let paths = session.run_ref().phase("paths");
+    let step_phase = session.run_ref().phase("steps");
+    let mut message = format!(
+        "merged {} route paths ({} created) of {} pairs ({how})",
+        paths.rows_sent,
+        paths.counts.nodes_created,
+        pairs.len()
+    );
+    if steps {
+        message.push_str(&format!(
+            ", {} ROUTE_STEP relationships ({} created)",
+            step_phase.rows_sent, step_phase.counts.relationships_created
+        ));
+    }
+    if unreachable > 0 {
+        message.push_str(&format!(", {unreachable} unreachable"));
+    }
+    let n = &opts.node_label;
+    Ok((
+        message,
+        vec![
+            "MATCH (p:RoutePath) RETURN p.key, p.profile, p.weight, round(p.cost) AS cost, p.unit, round(p.lengthM) AS m ORDER BY p.key LIMIT 25".into(),
+            format!("MATCH (p:RoutePath)-[s:ROUTE_STEP]->(j:`{n}`) RETURN p.key, s.seq, j.key ORDER BY p.key, s.seq LIMIT 25"),
+        ],
+    ))
+}
+
+fn compute(
+    net: &Network,
+    path: &NetPath,
+    key: &str,
+    a: &Resolved,
+    b: &Resolved,
+    opts: &Opts,
+) -> Result<Computed, String> {
+    let geometry = path_geometry(net, path);
+    let stored = StoredGeometry::encode(&geometry).map_err(|e| e.to_string())?;
+    let (origin, dest) = (net.key(a.node), net.key(b.node));
+    let mut props = opts.costing.props(path.cost);
+    props.insert("originKey".into(), json!(origin));
+    props.insert("destKey".into(), json!(dest));
+    props.insert("nodes".into(), json!(path.nodes.len() as i64));
+    if let Some(m) = a.snap_m {
+        props.insert("originSnapM".into(), json!(m));
+    }
+    if let Some(m) = b.snap_m {
+        props.insert("destSnapM".into(), json!(m));
+    }
+    let steps = path
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(seq, node)| json!({"path": key, "seq": seq as i64, "node": net.key(*node)}))
+        .collect();
+    let mut out_props = props.clone();
+    if let Some(m) = stored.length_m {
+        out_props.insert("lengthM".into(), json!(m));
+    }
+    Ok(Computed {
+        key: key.to_string(),
+        row: stored.row(key, None, props, Map::new()),
+        steps,
+        feature: Feature {
+            key: key.to_string(),
+            geometry,
+            props: out_props,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn pairs_read_keys_or_coordinates() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("k.csv");
+        std::fs::File::create(&p)
+            .unwrap()
+            .write_all(b"fromKey,toKey\nj00, j22\nj01,j02\n")
+            .unwrap();
+        let pairs = read_pairs(&p).unwrap();
+        assert_eq!(
+            pairs,
+            vec![
+                (Endpoint::Key("j00".into()), Endpoint::Key("j22".into())),
+                (Endpoint::Key("j01".into()), Endpoint::Key("j02".into()))
+            ]
+        );
+        let p = dir.path().join("c.csv");
+        std::fs::File::create(&p)
+            .unwrap()
+            .write_all(b"FROMLON,fromLat,toLon,toLat\n-122.678,45.518,-122.676,45.52\n")
+            .unwrap();
+        let pairs = read_pairs(&p).unwrap();
+        assert!(matches!(pairs[0], (Endpoint::At(_), Endpoint::At(_))));
+        let p = dir.path().join("bad.csv");
+        std::fs::File::create(&p)
+            .unwrap()
+            .write_all(b"a,b\n1,2\n")
+            .unwrap();
+        assert!(read_pairs(&p).unwrap_err().contains("fromKey,toKey"));
+        assert!(read_pairs(&dir.path().join("missing.csv")).is_err());
+    }
+}

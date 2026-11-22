@@ -1,7 +1,7 @@
 {
   "kind": "command",
   "name": "geo-enrich",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "from", "default": ""},
@@ -15,7 +15,13 @@
     {"kind": "boolean", "name": "directed", "default": false},
     {"kind": "string", "name": "from-where", "default": ""},
     {"kind": "string", "name": "to-where", "default": ""},
-    {"kind": "boolean", "name": "dry-run", "default": false}
+    {"kind": "string", "name": "bbox", "default": ""},
+    {"kind": "integer", "name": "from-cursor", "default": 0},
+    {"kind": "integer", "name": "from-limit", "default": 0},
+    {"kind": "string", "name": "tolerance-m", "default": ""},
+    {"kind": "boolean", "name": "geometry", "default": false},
+    {"kind": "boolean", "name": "dry-run", "default": false},
+    {"kind": "boolean", "name": "json", "default": false}
   ],
   "requires-fresh-store": false,
   "commit": "per-batch",

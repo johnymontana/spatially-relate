@@ -1,0 +1,14 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "cw-square",
+      "properties": {"name": "clockwise square", "winding": "cw"},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-122.68, 45.52], [-122.68, 45.521], [-122.679, 45.521], [-122.679, 45.52], [-122.68, 45.52]]]
+      }
+    }
+  ]
+}

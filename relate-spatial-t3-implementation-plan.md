@@ -1,5 +1,19 @@
 # Implementation plan: a Relate spatial extension on the shipped extension mechanism
 
+> **Amendment, 2026-11-21.** This plan was written against relate v0.16.1. The repository now
+> targets relate v1.2.0 and the 0.2 convention; `relate-spatial-remediation-plan.md` and
+> `docs/conventions.md` supersede this document where they differ. In particular:
+>
+> - **§3.3 (the session byte budget) no longer applies.** Since relate v1.2.0 a `per-batch`
+>   session has no whole-run stream cap (ADR-0598). Packages keep no byte budget; the session
+>   stops cleanly when the store runs out of capacity, and windows are a user's choice, not a
+>   necessity.
+> - **Run records and summaries** are one record with the host's own counters (see
+>   "Runs, windows and capacity" in the convention).
+> - **The network packages** follow the network contract in the convention (one `SEGMENT`
+>   per direction of travel with per-mode access), not §6.3–§6.6 as written here.
+
+
 *Companion to [relate-spatial-extension-research.md](relate-spatial-extension-research.md).
 That document asks what is possible; this one plans what to build using only what Relate
 v0.16.1 ships today: the `command` stratum, `relate run <name>`, MCP over stdio, five tools.

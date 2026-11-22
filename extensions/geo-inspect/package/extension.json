@@ -1,0 +1,23 @@
+{
+  "kind": "command",
+  "name": "geo-inspect",
+  "version": "0.2.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "layer", "default": ""},
+    {"kind": "integer", "name": "srid", "default": 0},
+    {"kind": "integer", "name": "sample", "default": 10000},
+    {"kind": "boolean", "name": "full", "default": false},
+    {"kind": "string", "name": "bbox", "default": ""},
+    {"kind": "string", "name": "wkt-column", "default": ""},
+    {"kind": "string", "name": "lon-column", "default": ""},
+    {"kind": "string", "name": "lat-column", "default": ""},
+    {"kind": "string", "name": "types", "default": ""},
+    {"kind": "boolean", "name": "json", "default": false}
+  ],
+  "positional": {"name": "FILE"},
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "geo-inspect",
+  "hidden": false
+}

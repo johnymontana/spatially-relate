@@ -1,36 +1,222 @@
 # geo-route
 
-Weighted routing the engine doesn't have, run out of process and written back as graph
-structure (plan §6.6). Dijkstra/A* over the imported `SEGMENT` graph; contraction hierarchies
-are a documented deferral (they switch on when a run needs many queries at once).
+Routing over a street network stored in the graph: shortest paths, isochrones, snapping,
+cost matrices and nearest facilities, computed out of process and written back as graph
+structure. `--mode transit` answers earliest-arrival questions from a stored timetable.
+
+It reads the network contract of [`docs/conventions.md`](../../docs/conventions.md)
+("Network": `(:Junction)-[:SEGMENT]->(:Junction)`, one relationship per direction of travel,
+as `osm-to-graph` and `overture-to-graph` write it) and writes the shapes of "Routing
+results".
 
 ```
-relate run geo-route --mode <pairs|isochrone|snap|matrix|nearest-facility> [flags]
+relate run geo-route --mode <mode> [flags] -d <store>
 ```
+
+## Modes
+
+| Mode | Needs | Writes |
+| --- | --- | --- |
+| `pairs` | `--pairs <csv>` | One `(:RoutePath)` per row; with `--steps`, `(:RoutePath)-[:ROUTE_STEP {seq}]->(:Junction)` |
+| `isochrone` | `--origin <key \| lon,lat>` or `--origins-from <Label>`, and `--bands` | One `(:Isochrone)` polygon per origin and band, `(:Isochrone)-[:ISOCHRONE_OF]->(origin)`; with `--reachable`, `(:Junction)-[:REACHABLE]->(:Isochrone)` |
+| `snap` | `--snap-label <Label>` | `(feature)-[:NEAREST_NODE]->(:Junction)` |
+| `matrix` | `--snap-label <Label>` | `(a)-[:NETWORK_DISTANCE]->(b)` from each feature to its `--k` nearest others (never all pairs) |
+| `nearest-facility` | `--snap-label <Places>`, `--facility-label <Facilities>` | `(place)-[:NEAREST_FACILITY {rank}]->(facility)` for the `--k` cheapest facilities to travel to |
+| `transit` | `--from-stop`, `--to-stop`, `--depart` | One `(:RoutePath {mode: 'transit'})` with `ROUTE_STEP` to the `Stop` nodes along the way |
+
+## Flags
+
+Booleans are bare flags (`--steps`, never `--steps true`). Values follow a space: write
+`--flag value`, never `--flag=value`. A value that starts with `-` is fine after the space:
+`--origin -122.68,45.52`.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--edge-type` | `SEGMENT` | Relationship type carrying the network |
-| `--node-label` | `Junction` | Junction node label |
-| `--weight` | `lengthM` | Edge weight property; `time` derives seconds from `maxspeedKph`/`--speed-kph` |
-| `--speed-kph` | `30` | Fallback speed for time costs |
-| `--pairs` | — | CSV of `fromKey,toKey` or `fromLon,fromLat,toLon,toLat` (mode `pairs`) |
-| `--origin` | — | Junction key or `lon,lat` (mode `isochrone`) |
-| `--bands` | — | Repeatable band limits in weight units (mode `isochrone`) |
-| `--snap-label` | — | Label of points to snap (modes `snap`, `matrix`, `nearest-facility`) |
-| `--facility-label` | — | Facility label (mode `nearest-facility`) |
-| `--k` | `5` | Bounded pairs for `matrix` (never all pairs) |
-| `--steps` | `false` | Also write `ROUTE_STEP` edges (mode `pairs`) |
-| `--reachable` | `false` | Also write `REACHABLE` edges (mode `isochrone`) |
-| `--write` | `true` | `false` writes routes to `--out` as GeoJSON instead of the store |
-| `--out` | — | Output path for `--write false` |
+| `--mode` | (required) | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility`, `transit` |
+| `--node-label` | `Junction` | The network's node label. Used by every read and every write |
+| `--edge-type` | `SEGMENT` | The network's relationship type |
+| `--profile` | `walk` | `walk`, `bike` or `drive`: which arcs may be used, and how fast |
+| `--weight` | `distance` | `distance` (metres), `time` (seconds), or the name of a numeric relationship property |
+| `--pairs` | | CSV with `fromKey,toKey` (node keys) or `fromLon,fromLat,toLon,toLat` columns (mode `pairs`) |
+| `--steps` | off | Also write `ROUTE_STEP` relationships (mode `pairs`) |
+| `--origin` | | A node key, or `lon,lat` to snap (mode `isochrone`) |
+| `--origins-from` | | A label: one band set per feature of it, each snapped to the network (mode `isochrone`) |
+| `--origins-where` | | A Cypher predicate over `n` that narrows `--origins-from`, e.g. `n.kind = 'school'` |
+| `--origins-limit` | `0` (all) | Consider at most this many origin features in this run |
+| `--origins-cursor` | `0` | Start at the origin feature with this node id (a previous run's `nextOffset`) |
+| `--bands` | | Repeatable band limit, in the weight's unit: metres for `distance`, seconds for `time` (mode `isochrone`) |
+| `--reachable` | off | Also write `REACHABLE` relationships (mode `isochrone`) |
+| `--snap-label` | | The features to snap (modes `snap`, `matrix`, `nearest-facility`) |
+| `--facility-label` | | The facilities (mode `nearest-facility`) |
+| `--k` | `0` | How many neighbours: `0` is the mode's default (`matrix` 5, `nearest-facility` 1) |
+| `--max-snap-m` | `250` | Features farther than this from the network are not snapped |
+| `--any-component` | off | Snap to any part of the network, not only its largest connected component |
+| `--from-stop`, `--to-stop` | | `Stop` keys (mode `transit`) |
+| `--depart` | | `HH:MM` or `HH:MM:SS` on the stored service day; hours may pass 24 (mode `transit`) |
+| `--out` | | Also write the results as a GeoJSON FeatureCollection to this file (modes `pairs`, `isochrone`, `transit`) |
+| `--no-write` | off | Write nothing to the store; needs `--out` |
+| `--json` | off | Print the run summary as one JSON object |
 
-Written graph (§6.6):
+A flag given to a mode that does not read it is an error, not a no-op.
+
+Removed since 0.1: `--speed-kph` (speeds now come from the profile table) and `--write`
+(a boolean that defaulted to true could not be turned off; use `--no-write`).
+
+## Profiles and weights
+
+The profile decides which arcs are loaded: `walk` needs `foot = true`, `bike` needs
+`bike = true`, `drive` needs `car = true`. An arc that carries **none** of `foot`, `bike`
+and `car` (your own graph, or a store written before the network contract) is usable by
+every profile.
+
+The weight decides what an arc costs and the unit of every result:
+
+| `--weight` | Cost of an arc | `unit` | Alias written |
+| --- | --- | --- | --- |
+| `distance` (also `lengthM`) | its `lengthM` | `m` | `distanceM` |
+| `time` | `lengthM` at the profile's speed for the arc's `class` and `maxspeedKph` | `s` | `costS` |
+| any other name | that relationship property | `custom` | none |
+
+Speeds come from the one table in `relate_geo::profile`: 5 km/h on foot (2.5 on steps),
+about 16 km/h by bike, and for driving the posted limit or a default by class.
+
+The run fails, rather than routing on an empty network, when no arc is usable by the
+profile, when no arc has a `lengthM`, or when no arc has the named weight property. Arcs
+that lack what the weight needs are left out and counted in a warning.
+
+Paths are found with A* for `distance` and `time` and with Dijkstra for a custom weight.
+The A* bound is `0.995 x haversine` (divided by the profile's top speed for `time`), less
+the total by which any arc of the loaded network undercuts that bound, so it never
+overestimates whatever the data says.
+
+## Results
+
+Every result carries `cost`, `unit`, `profile` and `weight`, plus `distanceM` or `costS`
+when the unit is metres or seconds.
 
 ```cypher
-(:Route {key, fromKey, toKey, distanceM, costS, geom, bbox})-[:ROUTE_STEP {seq}]->(:Junction)
-(:Isochrone {key, originKey, band, geom, bbox, nodes})
-(:Place)-[:NEAREST_NODE {distanceM}]->(:Junction)
-(:Place)-[:NETWORK_DISTANCE {distanceM, costS}]->(:Place)
-(:Place)-[:NEAREST_FACILITY {distanceM, costS}]->(:Facility)
+(:RoutePath {key, originKey, destKey, cost, unit, profile, weight, lengthM, nodes, geom, …})
+(:RoutePath)-[:ROUTE_STEP {seq}]->(:Junction)
+(:Isochrone {key, originKey, junctionKey, band, cost, unit, profile, weight, nodes, areaM2, geom, …})
+(:Junction)-[:REACHABLE {cost, unit, profile, weight}]->(:Isochrone)   // the smallest band that contains it
+(:Isochrone)-[:ISOCHRONE_OF]->(origin)                                 // the feature, else the junction
+(feature)-[:NEAREST_NODE {profile, distanceM, alongM, segmentKey}]->(:Junction)
+(a)-[:NETWORK_DISTANCE {cost, unit, profile, weight, rank}]->(b)
+(place)-[:NEAREST_FACILITY {cost, unit, profile, weight, rank}]->(facility)
 ```
+
+`nodes` counts the junctions on a path or inside a band. `originSnapM` and `destSnapM`
+appear when an end was given as `lon,lat` or came from `--origins-from`: the distance from
+that point to the junction it was attached to (offset plus the stretch along the arc).
+
+`RoutePath` and `Isochrone` nodes carry the full geometry convention (`loc`, `geom`,
+`geomType`, `bbox`, `srid`, `lengthM` or `areaM2`/`perimeterM`). A path's line is its arcs'
+own geometries stitched in order; an arc without a `geom` contributes the straight line
+between its junctions.
+
+Keys identify the question, so a re-run replaces its earlier answer:
+
+- `route/<origin>/<dest>/<profile>/<weight>`, origin and destination being junction keys.
+  Earlier `ROUTE_STEP`s of a rewritten path are removed first; a pair that has no path any
+  more loses its earlier `RoutePath`.
+- `iso/<origin>/<profile>/<weight>/<band>`. `<origin>` is the feature's key with
+  `--origins-from`, otherwise the junction's. Before writing, the origin's earlier bands
+  for the same profile and weight that are not in the new band list are deleted, and its
+  `REACHABLE` relationships are rewritten.
+- `NEAREST_NODE` (per profile), `NETWORK_DISTANCE` and `NEAREST_FACILITY` (per profile and
+  weight) are deleted for every from-feature the run considers before the new ones are
+  written, so a feature that now snaps elsewhere, or not at all, keeps no stale answer.
+
+Results for a different profile or weight are different results and stay.
+
+Costs run in the direction of the relationship: `NEAREST_FACILITY.cost` is the cost of
+travelling from the place to the facility (searched on the reversed graph from the
+facilities), so one-way streets count the right way round. `cost` is junction to junction
+on the network; the snap offsets at either end are not added.
+
+## Snapping
+
+Features and `lon,lat` endpoints are snapped to the **nearest point on an arc's geometry**
+(the straight line between its junctions when it has none), found through an R-tree, and
+attached to the nearer end of that arc. On `NEAREST_NODE`:
+
+- `distanceM` is the offset from the feature to that point on the network;
+- `alongM` is the distance from there along the arc to the junction;
+- `segmentKey` is the arc's `key`, when it has one.
+
+A feature farther than `--max-snap-m` from the network is not snapped. The run counts such
+features, names the first few in a warning and reports the count as `details.unsnapped`.
+
+By default only the largest (weakly) connected component of the loaded, profile-filtered
+network is a snap target, so nothing attaches to an island it cannot leave.
+`--any-component` turns that off. Node keys given explicitly (`--origin j42`, `fromKey`)
+are used as given.
+
+## Isochrones for many origins
+
+```
+relate run geo-route --mode isochrone --origins-from School \
+  --origins-where "n.kind = 'primary'" --bands 400 --bands 800 --reachable -d city
+```
+
+writes one band set per school, `originKey` being the school's key and `ISOCHRONE_OF`
+pointing at the school. `--origins-limit N` stops after `N` features and prints the command
+that continues (`--origins-cursor <id>`); the windows together equal one full run.
+
+Bands are concave hulls of the junctions reached within each limit; junctions that all
+lie on one straight street become a 20 m corridor along it, so every band is a polygon
+with area.
+
+## Transit
+
+```
+relate run geo-route --mode transit --from-stop A --to-stop D --depart 07:55 -d city
+```
+
+reads the timetable that `gtfs-to-graph --time-expanded` writes, `(:StopTime {tripKey,
+stopKey, seq, arrivesS, departsS})`, `(:Stop)-[:TRANSFER {minTransferS, distanceM}]->(:Stop)`
+and `(:Stop {key, loc})`, and finds the earliest arrival for a rider ready at `--depart`
+with the connection scan algorithm. Consecutive calls of a trip are connections. A
+`TRANSFER` is a footpath lasting `minTransferS` when set, else `distanceM` at 5 km/h.
+Staying on a vehicle costs nothing; changing vehicles at a stop costs the `minTransferS`
+of a `TRANSFER` from that stop to itself, when there is one, else nothing.
+
+The answer is one `RoutePath` keyed `route/<from>/<to>/transit/<departS>` with `mode:
+'transit'`, `departS`, `arriveS`, `cost` and `costS` (seconds from `--depart` to arrival),
+`unit: 's'`, `transfers`, and `legs`, a JSON string with one object per leg (`tripKey` or
+`"walk"`, `from`, `to`, `departS`, `arriveS`). Its line runs through the stops called at,
+and `ROUTE_STEP {seq}` relationships point at those `Stop` nodes in order. When the day's
+timetable has no path the run says so, writes nothing and still completes.
+
+## `--out` and `--no-write`
+
+`--out routes.geojson` writes the run's paths or bands as a GeoJSON FeatureCollection
+(feature `id` is the result key; properties are the result's). With `--no-write` nothing
+reaches the store, not even the run record, and the summary's status is `dry-run`.
+
+## What the summary reports
+
+Besides the counters every package prints, `details` (in `--json`) carries `junctions`,
+`arcs`, `components` and `largestComponentJunctions` for the loaded network, `loadMs`,
+`unsnapped`, `search` (`astar` or `dijkstra`, mode `pairs`), and per mode `pairs`/`paths`/
+`unreachable`, `origins`/`originsConsidered`/`bands`, or `stopTimes`/`trips`/`connections`/
+`footpaths`/`found`. Pairs that cannot be routed (unknown key, too far to snap, no path)
+are skipped, counted in `skipped` and named in the warnings.
+
+## Limits
+
+- Turn restrictions (`NO_TURN`/`ONLY_TURN`) are not honoured yet.
+- The whole profile-filtered network is loaded into the child's memory; there is no
+  `--bbox` window. Loading is the slow part (about 4 s for 125,000 arcs; snapping 20,000
+  features onto them then takes under 0.1 s). Contraction hierarchies are not used: one A* per pair, one bounded
+  Dijkstra per isochrone origin, one multi-target search for a matrix or nearest facility.
+- A snapped feature attaches to the nearer end of its nearest arc regardless of that arc's
+  direction of travel, and routes start and end at junctions.
+- Largest-component filtering is by weak connectivity: a junction reachable only against a
+  one-way street still counts as connected.
+- Isochrone polygons are hulls of the reached junctions, not buffers of the reached arcs.
+- Result keys do not include `--node-label`: two networks whose nodes share keys would
+  share result keys.
+- Transit: one service day as stored; footpaths are taken one at a time (no walk after a
+  walk); the answer is earliest arrival, not fewest transfers; street walking to and from
+  stops (`WALK` relationships) is not part of the search.

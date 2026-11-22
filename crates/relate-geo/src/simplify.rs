@@ -1,52 +1,157 @@
-//! Simplification with metre tolerances and vertex caps (plan §5
-//! `simplify`): lines get Visvalingam, polygons get topology-preserving
-//! Visvalingam; the `--max-vertices` cap escalates tolerance and refuses
-//! the feature, never silently truncates (§3.1).
+//! Simplification with metre tolerances and vertex caps: Douglas-Peucker
+//! on coordinates projected to a local metric frame, so `--simplify-m 1`
+//! means "no vertex moves the outline by more than about a metre".
+//!
+//! The earlier implementation passed the metre tolerance to Visvalingam,
+//! whose threshold is an *area* (in square degrees after conversion), and
+//! halved the total area of a building layer at one metre. The guards
+//! below make that class of error impossible to ship silently: a polygon
+//! whose simplified form is degenerate, invalid, or more than 5 % off in
+//! area is kept as it was.
 
-use geo::{Geometry, SimplifyVw, SimplifyVwPreserve};
+use geo::algorithm::validation::Validation;
+use geo::{Area, BoundingRect, Coord, Geometry, LineString, Polygon, Simplify};
 
 use crate::error::{Error, Result};
 use crate::wkt_io::vertex_count;
 
-/// Metres → degrees, conservative at any latitude (one degree of latitude
-/// is ~110.6 km; longitude degrees shrink with latitude, so this
-/// underestimates the lon tolerance and keeps more vertices — safe).
-pub fn metres_to_degrees(m: f64) -> f64 {
-    m / 110_574.0
+/// The largest relative area change a polygon may suffer from
+/// simplification before the original is kept instead.
+pub const MAX_AREA_CHANGE: f64 = 0.05;
+
+/// A local equirectangular frame: metres east and north of an origin.
+/// Accurate to well under a percent across a single feature, which is
+/// all a simplification tolerance needs.
+#[derive(Debug, Clone, Copy)]
+pub struct LocalFrame {
+    lon0: f64,
+    lat0: f64,
+    m_per_deg_lon: f64,
 }
 
-/// Simplify a geometry with a metre tolerance. `0.0` is a no-op.
+const M_PER_DEG_LAT: f64 = 110_574.0;
+
+impl LocalFrame {
+    /// A frame centred on `(lon0, lat0)`.
+    pub fn at(lon0: f64, lat0: f64) -> Self {
+        Self {
+            lon0,
+            lat0,
+            m_per_deg_lon: 111_320.0 * lat0.to_radians().cos().abs().max(1e-6),
+        }
+    }
+
+    /// A frame centred on a geometry's bounding box (`None` when empty).
+    pub fn of(geom: &Geometry<f64>) -> Option<Self> {
+        let r = geom.bounding_rect()?;
+        let c = r.center();
+        Some(Self::at(c.x, c.y))
+    }
+
+    /// Degrees to local metres.
+    pub fn forward(&self, c: Coord<f64>) -> Coord<f64> {
+        Coord {
+            x: (c.x - self.lon0) * self.m_per_deg_lon,
+            y: (c.y - self.lat0) * M_PER_DEG_LAT,
+        }
+    }
+
+    /// Local metres back to degrees.
+    pub fn inverse(&self, c: Coord<f64>) -> Coord<f64> {
+        Coord {
+            x: c.x / self.m_per_deg_lon + self.lon0,
+            y: c.y / M_PER_DEG_LAT + self.lat0,
+        }
+    }
+
+    fn line(&self, ls: &LineString<f64>) -> LineString<f64> {
+        LineString(ls.0.iter().map(|c| self.forward(*c)).collect())
+    }
+
+    fn line_back(&self, ls: &LineString<f64>) -> LineString<f64> {
+        LineString(ls.0.iter().map(|c| self.inverse(*c)).collect())
+    }
+}
+
+fn simplify_line(ls: &LineString<f64>, frame: &LocalFrame, tol_m: f64) -> LineString<f64> {
+    let s = frame.line(ls).simplify(tol_m);
+    if s.0.len() < 2 {
+        return ls.clone();
+    }
+    frame.line_back(&s)
+}
+
+/// Simplify one polygon under the guards; the original comes back when
+/// any guard trips.
+fn simplify_polygon(p: &Polygon<f64>, frame: &LocalFrame, tol_m: f64) -> Polygon<f64> {
+    let metric = Polygon::new(
+        frame.line(p.exterior()),
+        p.interiors().iter().map(|r| frame.line(r)).collect(),
+    );
+    let simple = metric.simplify(tol_m);
+    let rings_ok =
+        simple.exterior().0.len() >= 4 && simple.interiors().iter().all(|r| r.0.len() >= 4);
+    if !rings_ok || !simple.is_valid() {
+        return p.clone();
+    }
+    let before = metric.unsigned_area();
+    let after = simple.unsigned_area();
+    if before <= 0.0 || ((after - before).abs() / before) > MAX_AREA_CHANGE {
+        return p.clone();
+    }
+    Polygon::new(
+        frame.line_back(simple.exterior()),
+        simple
+            .interiors()
+            .iter()
+            .map(|r| frame.line_back(r))
+            .collect(),
+    )
+}
+
+/// Simplify a geometry with a metre tolerance. `0.0` is a no-op. Points
+/// and collections pass through unchanged.
 pub fn simplify_m(geom: &Geometry<f64>, tol_m: f64) -> Geometry<f64> {
     if tol_m <= 0.0 {
         return geom.clone();
     }
-    let eps = metres_to_degrees(tol_m);
+    let Some(frame) = LocalFrame::of(geom) else {
+        return geom.clone();
+    };
     match geom {
-        Geometry::LineString(g) => Geometry::LineString(g.simplify_vw(eps)),
+        Geometry::LineString(g) => Geometry::LineString(simplify_line(g, &frame, tol_m)),
         Geometry::MultiLineString(g) => Geometry::MultiLineString(geo::MultiLineString(
-            g.0.iter().map(|l| l.simplify_vw(eps)).collect(),
+            g.0.iter()
+                .map(|l| simplify_line(l, &frame, tol_m))
+                .collect(),
         )),
-        Geometry::Polygon(g) => Geometry::Polygon(g.simplify_vw_preserve(eps)),
+        Geometry::Polygon(g) => Geometry::Polygon(simplify_polygon(g, &frame, tol_m)),
         Geometry::MultiPolygon(g) => Geometry::MultiPolygon(geo::MultiPolygon(
-            g.0.iter().map(|p| p.simplify_vw_preserve(eps)).collect(),
+            g.0.iter()
+                .map(|p| simplify_polygon(p, &frame, tol_m))
+                .collect(),
         )),
         other => other.clone(),
     }
 }
 
-/// Enforce the vertex cap: if over, escalate the tolerance (1 m, 10 m,
-/// 100 m, 1 km, 10 km) until under; refuse the feature by name if even
-/// that fails (plan §3.1: "refused with a message naming the feature,
-/// never silently truncated").
+/// Enforce the vertex cap: if over, escalate the tolerance from one
+/// metre, doubling up to about 65 km, until the geometry fits; refuse the
+/// feature by name if nothing does. Never silently truncates. The same
+/// guards as [`simplify_m`] apply at every step, so a polygon that
+/// cannot be reduced without changing its area by more than 5 % refuses
+/// rather than being stored distorted.
 pub fn enforce_vertex_cap(geom: &Geometry<f64>, key: &str, cap: usize) -> Result<Geometry<f64>> {
     if cap == 0 || vertex_count(geom) <= cap {
         return Ok(geom.clone());
     }
-    for tol_m in [1.0, 10.0, 100.0, 1_000.0, 10_000.0] {
+    let mut tol_m = 1.0;
+    for _ in 0..17 {
         let s = simplify_m(geom, tol_m);
         if vertex_count(&s) <= cap {
             return Ok(s);
         }
+        tol_m *= 2.0;
     }
     Err(Error::VertexCap {
         key: key.to_string(),
@@ -58,6 +163,7 @@ pub fn enforce_vertex_cap(geom: &Geometry<f64>, key: &str, cap: usize) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::measure;
     use crate::wkt_io::parse;
 
     #[test]
@@ -68,15 +174,81 @@ mod tests {
 
     #[test]
     fn collinear_middle_points_drop() {
+        // The middle point is ~1.1 m off the chord: a 10 m tolerance
+        // drops it, a 0.5 m tolerance keeps it.
         let g = parse("LINESTRING(0 0,0.5 0.00001,1 0)").unwrap();
-        let s = simplify_m(&g, 10.0);
-        assert_eq!(vertex_count(&s), 2);
+        assert_eq!(vertex_count(&simplify_m(&g, 10.0)), 2);
+        assert_eq!(vertex_count(&simplify_m(&g, 0.5)), 3);
+    }
+
+    /// The review's F-05: a one-metre tolerance must not eat buildings.
+    #[test]
+    fn a_metre_does_not_change_a_buildings_area() {
+        // A 20 m x 12 m L-shaped footprint in Portland with a redundant
+        // vertex on one wall.
+        let f = LocalFrame::at(-122.6765, 45.5231);
+        let ring_m = [
+            (0.0, 0.0),
+            (10.0, 0.02), // 2 cm off the wall: redundant
+            (20.0, 0.0),
+            (20.0, 6.0),
+            (8.0, 6.0),
+            (8.0, 12.0),
+            (0.0, 12.0),
+            (0.0, 0.0),
+        ];
+        let ring: Vec<Coord<f64>> = ring_m
+            .iter()
+            .map(|(x, y)| f.inverse(Coord { x: *x, y: *y }))
+            .collect();
+        let g = Geometry::Polygon(Polygon::new(LineString(ring), vec![]));
+        let before = measure::measures(&g).area_m2.unwrap();
+        let s = simplify_m(&g, 1.0);
+        let after = measure::measures(&s).area_m2.unwrap();
+        assert!((before - 168.0).abs() < 2.0, "{before}");
+        assert!(
+            (after - before).abs() / before < 0.01,
+            "{before} -> {after}"
+        );
+        assert_eq!(vertex_count(&s), 7, "only the redundant vertex goes");
+    }
+
+    #[test]
+    fn a_polygon_that_would_collapse_is_kept() {
+        // A 2 m square under a 50 m tolerance: anything simpler is
+        // degenerate, so the original stays.
+        let f = LocalFrame::at(10.0, 50.0);
+        let ring: Vec<Coord<f64>> = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0), (0.0, 0.0)]
+            .iter()
+            .map(|(x, y)| f.inverse(Coord { x: *x, y: *y }))
+            .collect();
+        let g = Geometry::Polygon(Polygon::new(LineString(ring), vec![]));
+        assert_eq!(simplify_m(&g, 50.0), g);
+    }
+
+    #[test]
+    fn the_frame_round_trips() {
+        let f = LocalFrame::at(-122.6765, 60.0);
+        let c = Coord {
+            x: -122.66,
+            y: 60.01,
+        };
+        let back = f.inverse(f.forward(c));
+        assert!((back.x - c.x).abs() < 1e-12 && (back.y - c.y).abs() < 1e-12);
+        // At 60°N a degree of longitude is about half a degree of latitude.
+        let east = f
+            .forward(Coord {
+                x: -121.6765,
+                y: 60.0,
+            })
+            .x;
+        assert!((east - 55_660.0).abs() < 100.0, "{east}");
     }
 
     #[test]
     fn vertex_cap_escalates_or_refuses() {
-        // A zigzag with 1002 vertices, 1 m amplitude: a 10 m tolerance
-        // clears it.
+        // A zigzag with 1002 vertices, 1 m amplitude: a few metres of
+        // tolerance clears it.
         let mut w = String::from("LINESTRING(0 0");
         for i in 1..=1001 {
             let x = i as f64 * 0.001;

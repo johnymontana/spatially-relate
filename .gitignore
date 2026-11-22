@@ -24,3 +24,6 @@
 # Local experiment output
 *.geojson.local
 out/
+
+# Committed test fixtures are exempt from the geodata rules above
+!/fixtures/**/*.pbf

@@ -3,16 +3,17 @@ resolver = "2"
 members = ["crates/*", "extensions/*", "tests/e2e"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/johnymontana/spatially-relate"
 
 [workspace.dependencies]
-# The extension wire kit. Upstream publishes no tags yet, so this pins the
-# verified commit (relate v0.16.1, MCP revision 2025-06-18). Switch to
-# `tag = "v0.16.1"` once upstream publishes release tags (plan §3.4).
-relate-wire = { git = "https://github.com/relatedb/relate.git", rev = "43a395c" }
+# The extension wire kit, pinned to the relate release the e2e suite and
+# CI run against (MCP revision 2025-06-18). Bump this tag together with
+# RELATE_VERSION in .github/workflows/ci.yml.
+relate-wire = { git = "https://github.com/relatedb/relate.git", tag = "v1.2.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -27,19 +28,27 @@ h3o = "0.11"
 geographiclib-rs = "0.2"
 proj4rs = "0.1"
 crs-definitions = "0.6"
+proj4wkt = "0.2"
 spade = "2.15"
-petgraph = "0.8"
 
 csv = "1.4"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 shapefile = "0.9"
-flatgeobuf = "6"
+# Without the default `http` feature, which pulls in reqwest, tokio and
+# native-tls (openssl on Linux) for a remote reader this project does not use.
+flatgeobuf = { version = "6", default-features = false }
 parquet = { version = "60", features = ["arrow"] }
 arrow-array = "60"
 arrow-schema = "60"
 rusqlite = { version = "0.32", features = ["bundled"] }
 gpx = "0.10"
 osmpbf = "0.3"
+# Remote GeoParquet reads (relate-geo-io's `remote` feature): a synchronous
+# HTTP client with rustls + ring. `ring` is the one approved non-pure-Rust
+# exception besides the bundled SQLite (remediation plan D6).
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+proptest = "1"
 
 [profile.release]
 opt-level = 3

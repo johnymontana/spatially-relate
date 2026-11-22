@@ -4,10 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The `osm-to-graph` extension (plan §6.3): OSM PBF to a routable,
-# OSMnx-style simplified street graph plus optional POIs and turn
-# restrictions. The PBF parse and graph construction are session-free and
-# unit-tested; the MCP half only writes rows.
+# The `osm-to-graph` extension: an OpenStreetMap PBF extract to the street
+# network of docs/conventions.md (junctions, one SEGMENT per direction of
+# travel), plus optional places and turn restrictions. The file passes and
+# the graph construction are session-free and unit-tested; the session
+# half only writes rows.
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }
@@ -15,12 +16,16 @@ relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 geo = { workspace = true }
-relate-geo-io = { path = "../../crates/relate-geo-io" }
 osmpbf = { workspace = true }
 
 [[bin]]
 name = "osm-to-graph"
 path = "src/main.rs"
+
+# Writes the synthetic PBF fixtures (fixtures/osm/README.md).
+[[example]]
+name = "osm-fixture"
+path = "examples/osm-fixture.rs"
 
 [dev-dependencies]
 tempfile = "3"

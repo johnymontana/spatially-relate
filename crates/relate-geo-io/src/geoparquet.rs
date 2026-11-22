@@ -1,171 +1,326 @@
-//! The GeoParquet reader: local files only, via the parquet arrow
-//! reader. The geometry column comes from the file's `geo` key-value
-//! metadata (encoding `WKB`, decoded with the crate's `wkb` module), with
-//! a `geometry`/`geom` column fallback. A declared `covering.bbox` struct
-//! answers window clips without decoding the geometry. Primitive columns
-//! become props; an `id`/`key` column becomes the merge key.
+//! The GeoParquet reader, built on the `parquet` crate's arrow reader.
+//!
+//! * **Streaming.** One record batch is decoded at a time; nothing is
+//!   collected.
+//! * **Row-group pruning.** With a clip hint and a covering bbox column (a
+//!   struct with `xmin`/`ymin`/`xmax`/`ymax` leaves — declared as the
+//!   GeoParquet 1.1 `covering.bbox`, or simply a top-level `bbox` struct as
+//!   in Overture extracts), the row-group statistics of those four leaves
+//!   decide which row groups are read at all. Inside the surviving groups
+//!   a row filter tests each row's bbox before any other column is
+//!   decoded. `float` and `double` leaves both work. The clip is a hint:
+//!   rows whose bbox is null are kept, and the caller does the exact test.
+//! * **Projection.** Only the geometry column, the id column and the
+//!   requested property columns ([`ReadOptions::columns`]) are decoded; the
+//!   covering column only feeds the filter. The covering column is
+//!   geometry metadata, not a property, and is not yielded unless asked
+//!   for by name.
+//! * **Nested columns arrive intact**: struct → JSON object (null fields
+//!   omitted), list → array, map → object with string keys, dictionary →
+//!   its value, decimal → number (or string when it would lose digits),
+//!   timestamp/date/time → ISO-8601 string. Binary values other than the
+//!   geometry are omitted.
+//! * **CRS** from the `geo` metadata: no `crs` key is OGC:CRS84 (WGS 84)
+//!   per the specification; a PROJJSON object with an `id` gives its EPSG
+//!   code; an explicit `null` is "undeclared"; anything else is an error
+//!   naming `--srid`. A file with no `geo` metadata at all is read through
+//!   its `geometry`/`geom` binary column with the CRS undeclared.
+//! * **Native id**: an `id` column (else `fid`) of string or integer type.
+//!
+//! File access goes through a [`ChunkReader`] factory
+//! ([`GeoparquetSource::from_opener`]); [`GeoparquetSource::new`] supplies
+//! `std::fs::File`. A remote reader (HTTP range requests) plugs in there:
+//! the footer is fetched once and cached, pruning and projection then
+//! decide which byte ranges the decoder asks the `ChunkReader` for.
 
 use arrow_array::cast::AsArray;
-use arrow_array::{Array, RecordBatch, StructArray};
-use arrow_schema::DataType;
+use arrow_array::types::*;
+use arrow_array::{Array, BooleanArray, RecordBatch, RecordBatchReader};
+use arrow_schema::{ArrowError, DataType, SchemaRef, TimeUnit};
 use geo::Rect;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_reader::{
+    ArrowPredicateFn, ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
+    ParquetRecordBatchReaderBuilder, RowFilter,
+};
+use parquet::arrow::ProjectionMask;
+use parquet::file::metadata::{ParquetMetaData, RowGroupMetaData};
+use parquet::file::reader::ChunkReader;
+use parquet::file::statistics::Statistics;
+use relate_geo::crs::Crs;
 use relate_geo::model::Feature;
 use serde_json::{Map, Value};
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::wkb::parse_wkb;
-use crate::{in_clip, FeatureSource, Schema, Window};
+use crate::{
+    bad_record, fatal, rects_intersect, Column, ColumnType, FeatureIter, FeatureSource,
+    ReadOptions, ReadStats, Schema,
+};
 
-pub struct GeoparquetSource {
-    path: PathBuf,
+/// A GeoParquet file read through `R`.
+pub struct GeoparquetSource<R: ChunkReader + 'static = File> {
+    label: String,
+    opener: Box<dyn Fn() -> io::Result<R>>,
+    opts: ReadOptions,
+    /// The footer, loaded once.
+    meta: Option<ArrowReaderMetadata>,
+    counters: Arc<Counters>,
+    row_groups: Option<(u64, u64)>,
+    files: u64,
 }
 
-/// The `geo` metadata, reduced to what the reader needs.
-struct GeoMeta {
-    geom_column: String,
-    srid: Option<i64>,
-    /// `(struct column, xmin field, ymin field, xmax field, ymax field)`
-    covering: Option<(String, String, String, String, String)>,
+/// Counters shared with the row filter (which must be `Send + 'static`).
+#[derive(Default)]
+pub(crate) struct Counters {
+    pub(crate) scanned: AtomicU64,
+    pub(crate) clipped: AtomicU64,
+    pub(crate) without_geometry: AtomicU64,
 }
 
-impl GeoparquetSource {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
-    }
+/// A covering bbox column: the struct column and its four leaves.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Covering {
+    column: String,
+    xmin: String,
+    ymin: String,
+    xmax: String,
+    ymax: String,
+}
 
-    fn check_local(&self) -> io::Result<()> {
-        let s = self.path.to_string_lossy();
-        for scheme in ["http://", "https://", "s3://", "gs://"] {
-            if s.starts_with(scheme) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    format!("remote GeoParquet sources are not supported yet: {s}"),
-                ));
-            }
+/// What the footer says about the layout of the file.
+pub(crate) struct Layout {
+    pub(crate) geom_column: String,
+    /// The declared CRS, or why it could not be understood.
+    pub(crate) crs: Result<Option<Crs>, String>,
+    pub(crate) covering: Option<Covering>,
+    pub(crate) id_column: Option<String>,
+    pub(crate) extent: Option<Rect<f64>>,
+}
+
+impl GeoparquetSource<File> {
+    /// A local file.
+    pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
+        let path: PathBuf = path.into();
+        Self::from_opener(path.display().to_string(), move || File::open(&path), opts)
+    }
+}
+
+impl<R: ChunkReader + 'static> GeoparquetSource<R> {
+    /// A source over any [`ChunkReader`]. `opener` is called once per
+    /// pass over the data (the footer is read once and cached); `label`
+    /// names the source in messages. This is the seam for remote reads:
+    /// supply a reader that answers `get_bytes`/`get_read` with range
+    /// requests.
+    pub fn from_opener(
+        label: impl Into<String>,
+        opener: impl Fn() -> io::Result<R> + 'static,
+        opts: &ReadOptions,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            opener: Box::new(opener),
+            opts: opts.clone(),
+            meta: None,
+            counters: Arc::new(Counters::default()),
+            row_groups: None,
+            files: 0,
         }
-        Ok(())
     }
 
-    fn builder(&self) -> io::Result<ParquetRecordBatchReaderBuilder<File>> {
-        self.check_local()?;
-        let f = File::open(&self.path)?;
-        ParquetRecordBatchReaderBuilder::try_new(f).map_err(parquet_err)
-    }
-
-    fn geo_meta(&self, builder: &ParquetRecordBatchReaderBuilder<File>) -> io::Result<GeoMeta> {
-        let kv = builder.metadata().file_metadata().key_value_metadata();
-        let geo_json = kv.and_then(|kvs| {
-            kvs.iter()
-                .find(|kv| kv.key == "geo")
-                .and_then(|kv| kv.value.clone())
-        });
-        let schema = builder.schema().clone();
-        if let Some(text) = geo_json {
-            let parsed: Value = serde_json::from_str(&text)
-                .map_err(|e| bad(format!("geoparquet 'geo' metadata: {e}")))?;
-            let primary = parsed["primary_column"].as_str().map(|s| s.to_string());
-            let columns = &parsed["columns"];
-            let geom_column = primary
-                .filter(|p| schema.column_with_name(p).is_some())
-                .or_else(|| {
-                    columns.as_object().and_then(|c| {
-                        c.iter()
-                            .find(|(_, v)| v["encoding"].as_str() == Some("WKB"))
-                            .map(|(k, _)| k.clone())
-                    })
-                })
-                .ok_or_else(|| bad("geoparquet 'geo' metadata names no WKB column"))?;
-            let col_meta = &columns[&geom_column];
-            let srid = crs_code(&col_meta["crs"]);
-            let covering = parse_covering(&col_meta["covering"]["bbox"]);
-            return Ok(GeoMeta {
-                geom_column,
-                srid,
-                covering,
-            });
+    fn metadata(&mut self) -> io::Result<ArrowReaderMetadata> {
+        if let Some(m) = &self.meta {
+            return Ok(m.clone());
         }
-        // No `geo` key: fall back to a `geometry`/`geom` Binary column.
-        let geom_column = ["geometry", "geom"]
-            .iter()
-            .find(|name| {
-                schema.column_with_name(name).is_some_and(|(_, f)| {
-                    matches!(f.data_type(), DataType::Binary | DataType::LargeBinary)
-                })
-            })
-            .map(|s| s.to_string())
-            .ok_or_else(|| {
-                bad("geoparquet: no 'geo' metadata and no geometry/geom binary column")
-            })?;
-        Ok(GeoMeta {
-            geom_column,
-            srid: Some(4326),
-            covering: None,
+        let reader = (self.opener)()?;
+        let meta = ArrowReaderMetadata::load(&reader, ArrowReaderOptions::new())
+            .map_err(|e| fatal(format!("{}: not a Parquet file: {e}", self.label)))?;
+        self.meta = Some(meta.clone());
+        Ok(meta)
+    }
+
+    fn layout(&self, meta: &ArrowReaderMetadata) -> io::Result<Layout> {
+        layout_of(meta)
+    }
+}
+
+/// The layout a footer describes: geometry column, CRS, covering, id.
+pub(crate) fn layout_of(meta: &ArrowReaderMetadata) -> io::Result<Layout> {
+    let schema = meta.schema();
+    let geo_text = meta
+        .metadata()
+        .file_metadata()
+        .key_value_metadata()
+        .and_then(|kvs| kvs.iter().find(|kv| kv.key == "geo"))
+        .and_then(|kv| kv.value.clone());
+    let binary = |name: &str| {
+        schema.column_with_name(name).is_some_and(|(_, f)| {
+            matches!(
+                f.data_type(),
+                DataType::Binary | DataType::LargeBinary | DataType::BinaryView
+            )
         })
-    }
-
-    fn one(&self, batch: &RecordBatch, row: usize, geom_idx: usize) -> io::Result<Option<Feature>> {
-        let geom_col = batch.column(geom_idx);
-        if geom_col.is_null(row) {
-            return Ok(None);
-        }
-        let bytes = binary_at(geom_col.as_ref(), row)
-            .ok_or_else(|| bad("geoparquet geometry column is not binary"))?;
-        let geom = parse_wkb(bytes).map_err(|e| bad(format!("geoparquet WKB: {e}")))?;
-        let mut props = Map::new();
-        for (i, field) in batch.schema().fields().iter().enumerate() {
-            if i == geom_idx {
-                continue;
+    };
+    let (geom_column, crs, declared_covering, extent) = match geo_text {
+        Some(text) => {
+            let geo: Value = serde_json::from_str(&text)
+                .map_err(|e| fatal(format!("the GeoParquet 'geo' metadata is not JSON: {e}")))?;
+            let columns = geo["columns"].as_object();
+            let geom_column = geo["primary_column"]
+                .as_str()
+                .filter(|p| schema.column_with_name(p).is_some())
+                .map(str::to_string)
+                .or_else(|| {
+                    columns?
+                        .keys()
+                        .find(|k| schema.column_with_name(k).is_some())
+                        .cloned()
+                })
+                .ok_or_else(|| {
+                    fatal("the GeoParquet 'geo' metadata names no geometry column of the file")
+                })?;
+            let col = &geo["columns"][&geom_column];
+            if let Some(enc) = col["encoding"].as_str() {
+                if !enc.eq_ignore_ascii_case("WKB") {
+                    return Err(fatal(format!(
+                        "GeoParquet geometry encoding '{enc}' is not supported (WKB only)"
+                    )));
+                }
             }
-            if let Some(v) = cell(batch.column(i).as_ref(), field.data_type(), row) {
-                props.insert(field.name().clone(), v);
+            if !binary(&geom_column) {
+                return Err(fatal(format!(
+                    "the GeoParquet geometry column '{geom_column}' is not a binary column"
+                )));
             }
+            (
+                geom_column,
+                crs_from_geo(col),
+                parse_covering(&col["covering"]["bbox"]),
+                extent_from_geo(&col["bbox"]),
+            )
         }
-        let key = ["id", "key"]
-            .iter()
-            .find_map(|k| props.get(*k).and_then(value_key))
-            .unwrap_or_else(|| Feature::content_key(&geom));
-        props.remove("id");
-        props.remove("key");
-        Ok(Some(Feature {
-            key,
-            geometry: geom,
-            props,
-        }))
-    }
+        // No `geo` key: a `geometry`/`geom` binary column, CRS unknown.
+        None => {
+            let geom_column = ["geometry", "geom", "wkb_geometry"]
+                .into_iter()
+                .find(|n| binary(n))
+                .ok_or_else(|| {
+                    fatal("not GeoParquet: no 'geo' metadata and no binary geometry/geom column")
+                })?;
+            (geom_column.to_string(), Ok(None), None, None)
+        }
+    };
+    // A declared covering wins; otherwise a conventional top-level
+    // `bbox` struct with the four leaves is one (Overture extracts
+    // written by DuckDB keep the column but drop the declaration).
+    let conventional = Covering {
+        column: "bbox".into(),
+        xmin: "xmin".into(),
+        ymin: "ymin".into(),
+        xmax: "xmax".into(),
+        ymax: "ymax".into(),
+    };
+    let covering = declared_covering
+        .into_iter()
+        .chain([conventional])
+        .find(|c| covering_leaves(meta.metadata(), c).is_some());
+    let id_column = ["id", "fid"]
+        .into_iter()
+        .find(|n| {
+            schema.column_with_name(n).is_some_and(|(_, f)| {
+                matches!(
+                    f.data_type(),
+                    DataType::Utf8
+                        | DataType::LargeUtf8
+                        | DataType::Utf8View
+                        | DataType::Int32
+                        | DataType::Int64
+                        | DataType::UInt32
+                        | DataType::UInt64
+                )
+            })
+        })
+        .map(str::to_string);
+    Ok(Layout {
+        geom_column,
+        crs,
+        covering,
+        id_column,
+        extent,
+    })
 }
 
-fn parquet_err(e: parquet::errors::ParquetError) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, e.to_string())
-}
-
-fn bad(text: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, text.into())
-}
-
-fn value_key(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
-/// An EPSG code from the PROJJSON `crs` member; absent/null means the
-/// GeoParquet default (WGS 84 lon/lat).
-fn crs_code(crs: &Value) -> Option<i64> {
+/// The CRS a `geo` column entry declares.
+fn crs_from_geo(col: &Value) -> Result<Option<Crs>, String> {
+    let Some(crs) = col.get("crs") else {
+        return Ok(Some(Crs::Wgs84)); // absent: OGC:CRS84 per the spec
+    };
+    let by_id = |authority: &str, code: &str| -> Option<Crs> {
+        let (authority, code) = (authority.to_ascii_uppercase(), code.to_ascii_uppercase());
+        match authority.as_str() {
+            "EPSG" => code.parse::<i64>().ok().map(|c| Crs::from_epsg(Some(c))),
+            "OGC" => match code.as_str() {
+                "CRS84" => Some(Crs::Wgs84),
+                "CRS83" => Some(Crs::Epsg(4269)),
+                "CRS27" => Some(Crs::Epsg(4267)),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
     match crs {
-        Value::Null => Some(4326),
-        Value::Object(_) => crs["id"]["code"].as_i64(),
-        _ => None,
+        Value::Null => Ok(None), // explicitly unknown
+        Value::Object(obj) => {
+            let id = &obj.get("id").cloned().unwrap_or(Value::Null);
+            let code = match &id["code"] {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            };
+            if let (Some(a), Some(c)) = (id["authority"].as_str(), code) {
+                if let Some(crs) = by_id(a, &c) {
+                    return Ok(Some(crs));
+                }
+            }
+            let name = obj.get("name").and_then(Value::as_str).unwrap_or("");
+            if id.is_null() && matches!(name, "WGS 84" | "WGS 84 (CRS84)" | "WGS84") {
+                return Ok(Some(Crs::Wgs84));
+            }
+            Err(if name.is_empty() {
+                "an unnamed PROJJSON object".to_string()
+            } else {
+                name.to_string()
+            })
+        }
+        Value::String(s) => {
+            if let Some((a, c)) = s.split_once(':') {
+                if let Some(crs) = by_id(a, c) {
+                    return Ok(Some(crs));
+                }
+            }
+            relate_geo::crs::crs_from_prj(s)
+                .map(Some)
+                .map_err(|_| s.chars().take(60).collect())
+        }
+        other => Err(other.to_string()),
     }
 }
 
-/// `covering.bbox` is a map of `xmin`/`ymin`/`xmax`/`ymax` to
-/// `[column, field]` paths.
-fn parse_covering(bbox: &Value) -> Option<(String, String, String, String, String)> {
+fn unknown_crs(label: &str, what: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{label}: the GeoParquet metadata declares a coordinate system this reader does not \
+             recognise ({what}); pass --srid <EPSG code>"
+        ),
+    )
+}
+
+/// `covering.bbox` maps `xmin`/`ymin`/`xmax`/`ymax` to `[column, field]`.
+fn parse_covering(bbox: &Value) -> Option<Covering> {
     let path = |key: &str| -> Option<(String, String)> {
         let arr = bbox[key].as_array()?;
         Some((
@@ -173,384 +328,1003 @@ fn parse_covering(bbox: &Value) -> Option<(String, String, String, String, Strin
             arr.get(1)?.as_str()?.to_string(),
         ))
     };
-    let (col, xmin) = path("xmin")?;
-    let (_, ymin) = path("ymin")?;
-    let (_, xmax) = path("xmax")?;
-    let (_, ymax) = path("ymax")?;
-    Some((col, xmin, ymin, xmax, ymax))
+    let (column, xmin) = path("xmin")?;
+    let (c2, ymin) = path("ymin")?;
+    let (c3, xmax) = path("xmax")?;
+    let (c4, ymax) = path("ymax")?;
+    (c2 == column && c3 == column && c4 == column).then_some(Covering {
+        column,
+        xmin,
+        ymin,
+        xmax,
+        ymax,
+    })
+}
+
+/// The `bbox` of a `geo` column entry: `[xmin, ymin, xmax, ymax]`, or
+/// the six-number form with z in the middle.
+fn extent_from_geo(bbox: &Value) -> Option<Rect<f64>> {
+    let v: Vec<f64> = bbox.as_array()?.iter().filter_map(Value::as_f64).collect();
+    let (x0, y0, x1, y1) = match v.len() {
+        4 => (v[0], v[1], v[2], v[3]),
+        6 => (v[0], v[1], v[3], v[4]),
+        _ => return None,
+    };
+    (x0 <= x1 && y0 <= y1)
+        .then(|| Rect::new(geo::Coord { x: x0, y: y0 }, geo::Coord { x: x1, y: y1 }))
+}
+
+/// The parquet leaf-column indexes of a covering's `[xmin, ymin, xmax,
+/// ymax]`, when all four exist as float or double leaves.
+pub(crate) fn covering_leaves(meta: &ParquetMetaData, c: &Covering) -> Option<[usize; 4]> {
+    let schema = meta.file_metadata().schema_descr();
+    let find = |leaf: &str| {
+        schema.columns().iter().position(|col| {
+            let parts = col.path().parts();
+            parts.len() == 2
+                && parts[0] == c.column
+                && parts[1] == leaf
+                && matches!(
+                    col.physical_type(),
+                    parquet::basic::Type::FLOAT | parquet::basic::Type::DOUBLE
+                )
+        })
+    };
+    Some([
+        find(&c.xmin)?,
+        find(&c.ymin)?,
+        find(&c.xmax)?,
+        find(&c.ymax)?,
+    ])
+}
+
+/// The box that bounds every row of a row group, from the statistics of
+/// the covering leaves; `None` when the statistics cannot vouch for
+/// every row (missing, or some bboxes are null).
+pub(crate) fn row_group_box(rg: &RowGroupMetaData, leaves: [usize; 4]) -> Option<Rect<f64>> {
+    let stat = |leaf: usize, want_min: bool| -> Option<f64> {
+        let stats = rg.column(leaf).statistics()?;
+        if stats.null_count_opt() != Some(0) {
+            return None;
+        }
+        let v = match stats {
+            Statistics::Float(s) => f64::from(*if want_min { s.min_opt()? } else { s.max_opt()? }),
+            Statistics::Double(s) => *if want_min { s.min_opt()? } else { s.max_opt()? },
+            _ => return None,
+        };
+        v.is_finite().then_some(v)
+    };
+    let (xmin, ymin) = (stat(leaves[0], true)?, stat(leaves[1], true)?);
+    let (xmax, ymax) = (stat(leaves[2], false)?, stat(leaves[3], false)?);
+    (xmin <= xmax && ymin <= ymax).then(|| {
+        Rect::new(
+            geo::Coord { x: xmin, y: ymin },
+            geo::Coord { x: xmax, y: ymax },
+        )
+    })
+}
+
+/// The row filter: which rows of a batch of covering bboxes intersect
+/// the clip. Rows without a complete bbox are kept.
+pub(crate) fn clip_mask(batch: &RecordBatch, c: &Covering, clip: &Rect<f64>) -> BooleanArray {
+    let n = batch.num_rows();
+    let keep_all = || BooleanArray::from(vec![true; n]);
+    let Some(col) = batch.column_by_name(&c.column) else {
+        return keep_all();
+    };
+    let Some(s) = col.as_struct_opt() else {
+        return keep_all();
+    };
+    let leaf = |name: &str| -> Option<Vec<Option<f64>>> {
+        let child = s.column_by_name(name)?;
+        match child.data_type() {
+            DataType::Float32 => Some(
+                child
+                    .as_primitive::<Float32Type>()
+                    .iter()
+                    .map(|v| v.map(f64::from))
+                    .collect(),
+            ),
+            DataType::Float64 => Some(child.as_primitive::<Float64Type>().iter().collect()),
+            _ => None,
+        }
+    };
+    let (Some(xmin), Some(ymin), Some(xmax), Some(ymax)) =
+        (leaf(&c.xmin), leaf(&c.ymin), leaf(&c.xmax), leaf(&c.ymax))
+    else {
+        return keep_all();
+    };
+    (0..n)
+        .map(|i| {
+            if s.is_null(i) {
+                return Some(true);
+            }
+            match (xmin[i], ymin[i], xmax[i], ymax[i]) {
+                (Some(x0), Some(y0), Some(x1), Some(y1)) => Some(
+                    !(x1 < clip.min().x
+                        || x0 > clip.max().x
+                        || y1 < clip.min().y
+                        || y0 > clip.max().y),
+                ),
+                _ => Some(true),
+            }
+        })
+        .collect()
+}
+
+fn column_type(ty: &DataType) -> Option<ColumnType> {
+    use DataType::*;
+    Some(match ty {
+        Boolean => ColumnType::Bool,
+        Int8 | Int16 | Int32 | Int64 | UInt8 | UInt16 | UInt32 | UInt64 => ColumnType::Int,
+        Float16 | Float32 | Float64 | Decimal128(_, _) | Decimal256(_, _) => ColumnType::Float,
+        Utf8 | LargeUtf8 | Utf8View | Timestamp(_, _) | Date32 | Date64 | Time32(_) | Time64(_) => {
+            ColumnType::String
+        }
+        Struct(_) | List(_) | LargeList(_) | FixedSizeList(_, _) | Map(_, _) => ColumnType::Nested,
+        Dictionary(_, value) => return column_type(value),
+        _ => return None,
+    })
+}
+
+fn number(f: f64) -> Value {
+    serde_json::Number::from_f64(f)
+        .map(Value::Number)
+        .unwrap_or(Value::Null)
+}
+
+/// One arrow cell as a JSON value; `None` for a null (or a type with no
+/// JSON form, such as binary).
+pub fn value_at(array: &dyn Array, row: usize) -> Option<Value> {
+    if array.is_null(row) {
+        return None;
+    }
+    macro_rules! prim {
+        ($t:ty) => {
+            Value::from(array.as_primitive::<$t>().value(row))
+        };
+    }
+    let list = |items: Arc<dyn Array>| {
+        Value::Array(
+            (0..items.len())
+                .map(|i| value_at(items.as_ref(), i).unwrap_or(Value::Null))
+                .collect(),
+        )
+    };
+    let stamp = |dt: Option<String>, tz: bool| {
+        dt.map(|s| Value::String(if tz { format!("{s}Z") } else { s }))
+    };
+    const ISO: &str = "%Y-%m-%dT%H:%M:%S%.f";
+    Some(match array.data_type() {
+        DataType::Null => return None,
+        DataType::Boolean => Value::Bool(array.as_boolean().value(row)),
+        DataType::Int8 => prim!(Int8Type),
+        DataType::Int16 => prim!(Int16Type),
+        DataType::Int32 => prim!(Int32Type),
+        DataType::Int64 => prim!(Int64Type),
+        DataType::UInt8 => prim!(UInt8Type),
+        DataType::UInt16 => prim!(UInt16Type),
+        DataType::UInt32 => prim!(UInt32Type),
+        DataType::UInt64 => prim!(UInt64Type),
+        DataType::Float16 => number(f64::from(array.as_primitive::<Float16Type>().value(row))),
+        DataType::Float32 => {
+            // The shortest decimal that names this f32, not its f64 tail.
+            let v = array.as_primitive::<Float32Type>().value(row);
+            number(v.to_string().parse::<f64>().unwrap_or(f64::from(v)))
+        }
+        DataType::Float64 => number(array.as_primitive::<Float64Type>().value(row)),
+        DataType::Utf8 => Value::from(array.as_string::<i32>().value(row)),
+        DataType::LargeUtf8 => Value::from(array.as_string::<i64>().value(row)),
+        DataType::Utf8View => Value::from(array.as_string_view().value(row)),
+        DataType::Struct(_) => {
+            let s = array.as_struct();
+            let mut obj = Map::new();
+            for (field, col) in s.fields().iter().zip(s.columns()) {
+                if let Some(v) = value_at(col.as_ref(), row) {
+                    obj.insert(field.name().clone(), v);
+                }
+            }
+            Value::Object(obj)
+        }
+        DataType::List(_) => list(array.as_list::<i32>().value(row)),
+        DataType::LargeList(_) => list(array.as_list::<i64>().value(row)),
+        DataType::FixedSizeList(_, _) => list(array.as_fixed_size_list().value(row)),
+        DataType::Map(_, _) => {
+            let entries = array.as_map().value(row);
+            let (keys, values) = (entries.column(0), entries.column(1));
+            let mut obj = Map::new();
+            for i in 0..entries.len() {
+                let key = match value_at(keys.as_ref(), i) {
+                    Some(Value::String(s)) => s,
+                    Some(other) => other.to_string(),
+                    None => continue,
+                };
+                obj.insert(key, value_at(values.as_ref(), i).unwrap_or(Value::Null));
+            }
+            Value::Object(obj)
+        }
+        DataType::Dictionary(_, _) => {
+            let dict = array.as_any_dictionary();
+            let key = value_at(dict.keys(), row)?.as_u64()? as usize;
+            let values = dict.values();
+            if key >= values.len() {
+                return None;
+            }
+            return value_at(values.as_ref(), key);
+        }
+        DataType::Decimal128(precision, scale) => {
+            let v = array.as_primitive::<Decimal128Type>().value(row);
+            let text = Decimal128Type::format_decimal(v, *precision, *scale);
+            if *scale <= 0 {
+                match text.parse::<i64>() {
+                    Ok(i) => Value::from(i),
+                    Err(_) => Value::String(text),
+                }
+            } else if *precision <= 15 {
+                text.parse::<f64>()
+                    .map(number)
+                    .unwrap_or(Value::String(text))
+            } else {
+                Value::String(text)
+            }
+        }
+        DataType::Decimal256(precision, scale) => {
+            let v = array.as_primitive::<Decimal256Type>().value(row);
+            Value::String(Decimal256Type::format_decimal(v, *precision, *scale))
+        }
+        DataType::Timestamp(unit, tz) => {
+            let dt = match unit {
+                TimeUnit::Second => array
+                    .as_primitive::<TimestampSecondType>()
+                    .value_as_datetime(row),
+                TimeUnit::Millisecond => array
+                    .as_primitive::<TimestampMillisecondType>()
+                    .value_as_datetime(row),
+                TimeUnit::Microsecond => array
+                    .as_primitive::<TimestampMicrosecondType>()
+                    .value_as_datetime(row),
+                TimeUnit::Nanosecond => array
+                    .as_primitive::<TimestampNanosecondType>()
+                    .value_as_datetime(row),
+            };
+            return stamp(dt.map(|d| d.format(ISO).to_string()), tz.is_some());
+        }
+        DataType::Date32 => {
+            return array
+                .as_primitive::<Date32Type>()
+                .value_as_date(row)
+                .map(|d| Value::String(d.to_string()))
+        }
+        DataType::Date64 => {
+            return array
+                .as_primitive::<Date64Type>()
+                .value_as_date(row)
+                .map(|d| Value::String(d.to_string()))
+        }
+        DataType::Time32(unit) => {
+            let t = match unit {
+                TimeUnit::Second => array.as_primitive::<Time32SecondType>().value_as_time(row),
+                _ => array
+                    .as_primitive::<Time32MillisecondType>()
+                    .value_as_time(row),
+            };
+            return t.map(|t| Value::String(t.to_string()));
+        }
+        DataType::Time64(unit) => {
+            let t = match unit {
+                TimeUnit::Microsecond => array
+                    .as_primitive::<Time64MicrosecondType>()
+                    .value_as_time(row),
+                _ => array
+                    .as_primitive::<Time64NanosecondType>()
+                    .value_as_time(row),
+            };
+            return t.map(|t| Value::String(t.to_string()));
+        }
+        // Binary, intervals, durations, unions, run-end encodings: no
+        // faithful JSON form, so no property.
+        _ => return None,
+    })
 }
 
 fn binary_at(col: &dyn Array, row: usize) -> Option<&[u8]> {
-    if let Some(a) = col.as_binary_opt::<i32>() {
-        return Some(a.value(row));
-    }
-    if let Some(a) = col.as_binary_opt::<i64>() {
-        return Some(a.value(row));
-    }
-    None
-}
-
-/// A primitive column cell as a prop value; complex/nested/null → None.
-fn cell(col: &dyn Array, ty: &DataType, row: usize) -> Option<Value> {
-    if col.is_null(row) {
-        return None;
-    }
-    match ty {
-        DataType::Utf8 => Some(Value::from(col.as_string::<i32>().value(row))),
-        DataType::LargeUtf8 => Some(Value::from(col.as_string::<i64>().value(row))),
-        DataType::Int32 => Some(Value::from(
-            col.as_primitive::<arrow_array::types::Int32Type>()
-                .value(row),
-        )),
-        DataType::Int64 => Some(Value::from(
-            col.as_primitive::<arrow_array::types::Int64Type>()
-                .value(row),
-        )),
-        DataType::UInt32 => Some(Value::from(
-            col.as_primitive::<arrow_array::types::UInt32Type>()
-                .value(row),
-        )),
-        DataType::UInt64 => Some(Value::from(
-            col.as_primitive::<arrow_array::types::UInt64Type>()
-                .value(row),
-        )),
-        DataType::Float32 => serde_json::Number::from_f64(f64::from(
-            col.as_primitive::<arrow_array::types::Float32Type>()
-                .value(row),
-        ))
-        .map(Value::Number),
-        DataType::Float64 => serde_json::Number::from_f64(
-            col.as_primitive::<arrow_array::types::Float64Type>()
-                .value(row),
-        )
-        .map(Value::Number),
-        DataType::Boolean => Some(Value::Bool(col.as_boolean().value(row))),
+    match col.data_type() {
+        DataType::Binary => Some(col.as_binary::<i32>().value(row)),
+        DataType::LargeBinary => Some(col.as_binary::<i64>().value(row)),
+        DataType::BinaryView => Some(col.as_binary_view().value(row)),
         _ => None,
     }
 }
 
-/// A covering-bbox row as a rect, when the struct column is present.
-fn covering_rect(
-    batch: &RecordBatch,
-    covering: &(String, String, String, String, String),
-    row: usize,
-) -> Option<Rect<f64>> {
-    let (col_name, xmin, ymin, xmax, ymax) = covering;
-    let (col_idx, _) = batch.schema().column_with_name(col_name)?;
-    let s = batch
-        .column(col_idx)
-        .as_any()
-        .downcast_ref::<StructArray>()?;
-    if s.is_null(row) {
-        return None;
+/// Whether a top-level field is a property column (not the geometry, not
+/// binary, and not the covering unless it was asked for by name).
+fn is_property(name: &str, ty: &DataType, layout: &Layout, opts: &ReadOptions) -> bool {
+    if name == layout.geom_column || column_type(ty).is_none() {
+        return false;
     }
-    let f = |name: &str| -> Option<f64> {
-        let child = s.column_by_name(name)?;
-        let v = child.as_primitive::<arrow_array::types::Float64Type>();
-        if v.is_null(row) {
-            None
-        } else {
-            Some(v.value(row))
-        }
-    };
-    Some(Rect::new(
-        geo::Coord {
-            x: f(xmin)?,
-            y: f(ymin)?,
-        },
-        geo::Coord {
-            x: f(xmax)?,
-            y: f(ymax)?,
-        },
-    ))
+    if layout.covering.as_ref().is_some_and(|c| c.column == name) {
+        return opts
+            .columns
+            .as_ref()
+            .is_some_and(|c| c.iter().any(|x| x == name));
+    }
+    true
 }
 
-impl FeatureSource for GeoparquetSource {
-    fn schema(&mut self) -> io::Result<Schema> {
-        let builder = self.builder()?;
-        let meta = self.geo_meta(&builder)?;
-        let props = builder
-            .schema()
+/// The top-level columns to decode: the geometry, the id and the wanted
+/// property columns.
+pub(crate) fn projection_roots(
+    schema: &SchemaRef,
+    layout: &Layout,
+    opts: &ReadOptions,
+) -> Vec<usize> {
+    schema
+        .fields()
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            let name = f.name();
+            name == &layout.geom_column
+                || layout.id_column.as_deref() == Some(name.as_str())
+                || (opts.wants(name) && is_property(name, f.data_type(), layout, opts))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// What a footer says about the source, as the reader contract's schema.
+pub(crate) fn schema_of(
+    meta: &ArrowReaderMetadata,
+    layout: &Layout,
+    opts: &ReadOptions,
+    label: &str,
+) -> io::Result<Schema> {
+    let crs = match &opts.assume_crs {
+        Some(c) => Some(c.clone()),
+        None => layout
+            .crs
+            .clone()
+            .map_err(|what| unknown_crs(label, &what))?,
+    };
+    let no_hint = ReadOptions::default();
+    let columns = meta
+        .schema()
+        .fields()
+        .iter()
+        .filter(|f| is_property(f.name(), f.data_type(), layout, &no_hint))
+        .map(|f| Column {
+            name: f.name().clone(),
+            ty: column_type(f.data_type()),
+        })
+        .collect();
+    Ok(Schema {
+        format: "GeoParquet",
+        columns,
+        crs,
+        feature_count: u64::try_from(meta.metadata().file_metadata().num_rows()).ok(),
+        extent: layout.extent,
+        ..Schema::default()
+    })
+}
+
+/// The batch-by-batch feature stream.
+pub(crate) struct Rows {
+    reader: ParquetRecordBatchReader,
+    batch: Option<RecordBatch>,
+    row: usize,
+    geom_idx: usize,
+    id_idx: Option<usize>,
+    /// `(batch column index, property name)`.
+    props: Vec<(usize, String)>,
+    counters: Arc<Counters>,
+    /// Whether the row filter already counts scanned rows.
+    filtered: bool,
+    /// Rows handed to the decoder so far (for error labels).
+    seen: u64,
+    done: bool,
+}
+
+impl Rows {
+    /// The feature stream over a built reader. `filtered` says the rows
+    /// were already counted as scanned by a row filter (or a selection).
+    pub(crate) fn new(
+        reader: ParquetRecordBatchReader,
+        layout: &Layout,
+        opts: &ReadOptions,
+        counters: Arc<Counters>,
+        filtered: bool,
+    ) -> io::Result<Self> {
+        let out = reader.schema();
+        let index = |name: &str| out.column_with_name(name).map(|(i, _)| i);
+        let geom_idx = index(&layout.geom_column)
+            .ok_or_else(|| fatal("GeoParquet: the geometry column was not decoded"))?;
+        let props = out
             .fields()
             .iter()
-            .filter(|f| f.name() != &meta.geom_column)
-            .map(|f| f.name().clone())
+            .enumerate()
+            .filter(|(_, f)| {
+                opts.wants(f.name()) && is_property(f.name(), f.data_type(), layout, opts)
+            })
+            .map(|(i, f)| (i, f.name().clone()))
             .collect();
-        Ok(Schema {
+        Ok(Self {
+            reader,
+            batch: None,
+            row: 0,
+            geom_idx,
+            id_idx: layout.id_column.as_deref().and_then(index),
             props,
-            srid: meta.srid,
+            counters,
+            filtered,
+            seen: 0,
+            done: false,
         })
     }
+}
 
-    fn bbox_hint(&self) -> Option<Rect> {
-        None
-    }
+impl Iterator for Rows {
+    type Item = io::Result<Feature>;
 
-    fn read(
-        &mut self,
-        window: &Window,
-    ) -> io::Result<Box<dyn Iterator<Item = io::Result<Feature>> + '_>> {
-        let builder = self.builder()?;
-        let meta = self.geo_meta(&builder)?;
-        let (geom_idx, _) = builder
-            .schema()
-            .column_with_name(&meta.geom_column)
-            .ok_or_else(|| bad(format!("geoparquet: no '{}' column", meta.geom_column)))?;
-        let reader = builder.build().map_err(parquet_err)?;
-        let mut seen = 0usize;
-        let mut emitted = 0usize;
-        let mut out: Vec<io::Result<Feature>> = Vec::new();
-        'batches: for batch in reader {
-            let batch = match batch {
-                Ok(b) => b,
-                Err(e) => {
-                    out.push(Err(parquet_err(e.into())));
-                    break;
-                }
-            };
-            for row in 0..batch.num_rows() {
-                // A covering bbox can reject the row without decoding WKB.
-                let mut covering_decided = false;
-                if let (Some(clip), Some(cov)) = (&window.bbox, &meta.covering) {
-                    if let Some(r) = covering_rect(&batch, cov, row) {
-                        covering_decided = true;
-                        if r.max().x < clip.min().x
-                            || r.min().x > clip.max().x
-                            || r.max().y < clip.min().y
-                            || r.min().y > clip.max().y
-                        {
-                            continue;
-                        }
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.done {
+                return None;
+            }
+            let exhausted = self.batch.as_ref().is_none_or(|b| self.row >= b.num_rows());
+            if exhausted {
+                match self.reader.next() {
+                    None => {
+                        self.done = true;
+                        return None;
                     }
-                }
-                let feat = match self.one(&batch, row, geom_idx) {
-                    Ok(Some(f)) => f,
-                    Ok(None) => continue,
-                    Err(e) => {
-                        out.push(Err(io::Error::new(
-                            e.kind(),
-                            format!("geoparquet row {row}: {e}"),
-                        )));
+                    Some(Err(e)) => {
+                        self.done = true;
+                        return Some(Err(fatal(format!("GeoParquet: {e}"))));
+                    }
+                    Some(Ok(batch)) => {
+                        if !self.filtered {
+                            self.counters
+                                .scanned
+                                .fetch_add(batch.num_rows() as u64, Ordering::Relaxed);
+                        }
+                        self.batch = Some(batch);
+                        self.row = 0;
                         continue;
                     }
-                };
-                if !covering_decided && !in_clip(&feat, window) {
-                    continue;
                 }
-                seen += 1;
-                if seen <= window.offset {
-                    continue;
-                }
-                if let Some(limit) = window.limit {
-                    if emitted >= limit {
-                        break 'batches;
-                    }
-                }
-                emitted += 1;
-                out.push(Ok(feat));
             }
+            let batch = self.batch.as_ref()?;
+            let row = self.row;
+            self.row += 1;
+            self.seen += 1;
+            let key = self
+                .id_idx
+                .and_then(|i| value_at(batch.column(i).as_ref(), row))
+                .map(|v| match v {
+                    Value::String(s) => s,
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            let label = || {
+                if key.is_empty() {
+                    format!("GeoParquet row #{}", self.seen)
+                } else {
+                    format!("GeoParquet row '{key}'")
+                }
+            };
+            let geom_col = batch.column(self.geom_idx);
+            if geom_col.is_null(row) {
+                self.counters
+                    .without_geometry
+                    .fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            let Some(bytes) = binary_at(geom_col.as_ref(), row) else {
+                self.done = true;
+                return Some(Err(fatal("GeoParquet: the geometry column is not binary")));
+            };
+            let geometry = match parse_wkb(bytes) {
+                Ok(g) => g,
+                Err(e) => return Some(Err(bad_record(format!("{}: {e}", label())))),
+            };
+            let mut props = Map::new();
+            for (i, name) in &self.props {
+                if let Some(v) = value_at(batch.column(*i).as_ref(), row) {
+                    props.insert(name.clone(), v);
+                }
+            }
+            return Some(Ok(Feature {
+                key,
+                geometry,
+                props,
+            }));
         }
-        Ok(Box::new(out.into_iter()))
+    }
+}
+
+impl<R: ChunkReader + 'static> FeatureSource for GeoparquetSource<R> {
+    fn schema(&mut self) -> io::Result<Schema> {
+        let meta = self.metadata()?;
+        let layout = self.layout(&meta)?;
+        schema_of(&meta, &layout, &self.opts, &self.label)
+    }
+
+    fn set_clip(&mut self, clip: Option<Rect<f64>>) {
+        self.opts.clip = clip;
+    }
+
+    fn set_columns(&mut self, columns: Option<Vec<String>>) {
+        self.opts.columns = columns;
+    }
+
+    fn features(&mut self) -> io::Result<FeatureIter<'_>> {
+        let meta = self.metadata()?;
+        let layout = self.layout(&meta)?;
+        let parquet_meta = meta.metadata().clone();
+        let schema: SchemaRef = meta.schema().clone();
+        let descr = parquet_meta.file_metadata().schema_descr_ptr();
+
+        // Projection: geometry, id, and the wanted property columns.
+        let roots = projection_roots(&schema, &layout, &self.opts);
+        let mut builder =
+            ParquetRecordBatchReaderBuilder::new_with_metadata((self.opener)()?, meta.clone())
+                .with_projection(ProjectionMask::roots(&descr, roots));
+
+        // Pruning and the row filter, when there is a clip and a covering.
+        self.counters = Arc::new(Counters::default());
+        let total = parquet_meta.num_row_groups() as u64;
+        let mut read = total;
+        let mut filtered = false;
+        let clip_plan = self.opts.clip.and_then(|clip| {
+            let covering = layout.covering.clone()?;
+            let leaves = covering_leaves(&parquet_meta, &covering)?;
+            Some((clip, covering, leaves))
+        });
+        if let Some((clip, covering, leaves)) = clip_plan {
+            let keep: Vec<usize> = parquet_meta
+                .row_groups()
+                .iter()
+                .enumerate()
+                .filter(|(_, rg)| {
+                    row_group_box(rg, leaves).is_none_or(|b| rects_intersect(&b, &clip))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            read = keep.len() as u64;
+            let counters = self.counters.clone();
+            let predicate = ArrowPredicateFn::new(
+                ProjectionMask::leaves(&descr, leaves),
+                move |batch: RecordBatch| -> Result<BooleanArray, ArrowError> {
+                    let mask = clip_mask(&batch, &covering, &clip);
+                    counters
+                        .scanned
+                        .fetch_add(batch.num_rows() as u64, Ordering::Relaxed);
+                    counters
+                        .clipped
+                        .fetch_add(mask.false_count() as u64, Ordering::Relaxed);
+                    Ok(mask)
+                },
+            );
+            builder = builder
+                .with_row_groups(keep)
+                .with_row_filter(RowFilter::new(vec![Box::new(predicate)]));
+            filtered = true;
+        }
+        self.row_groups = Some((total, read));
+        self.files = 1;
+
+        let reader = builder
+            .build()
+            .map_err(|e| fatal(format!("{}: {e}", self.label)))?;
+        Ok(Box::new(Rows::new(
+            reader,
+            &layout,
+            &self.opts,
+            self.counters.clone(),
+            filtered,
+        )?))
+    }
+
+    fn stats(&self) -> ReadStats {
+        ReadStats {
+            files: self.files,
+            rows_scanned: self.counters.scanned.load(Ordering::Relaxed),
+            rows_without_geometry: self.counters.without_geometry.load(Ordering::Relaxed),
+            rows_clipped: self.counters.clipped.load(Ordering::Relaxed),
+            row_groups_total: self.row_groups.map(|(t, _)| t),
+            row_groups_read: self.row_groups.map(|(_, r)| r),
+            ..ReadStats::default()
+        }
     }
 }
 
 #[cfg(test)]
+#[path = "../tests/support/places.rs"]
+mod support;
+
+#[cfg(test)]
 mod tests {
+    use super::support::{write_places, PlacesFile};
     use super::*;
-    use arrow_array::{BinaryArray, Float64Array, Int64Array, StringArray};
-    use arrow_schema::{Field, Schema as ArrowSchema};
     use geo::Geometry;
-    use parquet::arrow::ArrowWriter;
-    use parquet::file::metadata::KeyValue;
-    use std::sync::Arc;
+    use serde_json::json;
 
-    fn wkb_point(x: f64, y: f64) -> Vec<u8> {
-        let mut b = vec![1u8];
-        b.extend(1u32.to_le_bytes());
-        b.extend(x.to_le_bytes());
-        b.extend(y.to_le_bytes());
-        b
-    }
-
-    fn write_fixture(dir: &std::path::Path, geo_meta: Option<String>) -> PathBuf {
-        let path = dir.join("cities.parquet");
-        let schema = Arc::new(ArrowSchema::new(vec![
-            Field::new("id", DataType::Utf8, false),
-            Field::new("name", DataType::Utf8, false),
-            Field::new("pop", DataType::Int64, true),
-            Field::new("geometry", DataType::Binary, false),
-        ]));
-        let batch = RecordBatch::try_new(
-            schema.clone(),
-            vec![
-                Arc::new(StringArray::from(vec!["a", "b"])),
-                Arc::new(StringArray::from(vec!["one", "two"])),
-                Arc::new(Int64Array::from(vec![Some(5000), None])),
-                Arc::new(BinaryArray::from_vec(vec![
-                    &wkb_point(-122.67, 45.52),
-                    &wkb_point(9.0, 9.0),
-                ])),
-            ],
-        )
-        .unwrap();
-        let file = File::create(&path).unwrap();
-        let mut writer = ArrowWriter::try_new(file, schema, None).unwrap();
-        if let Some(meta) = geo_meta {
-            writer.append_key_value_metadata(KeyValue {
-                key: "geo".into(),
-                value: Some(meta),
-            });
-        }
-        writer.write(&batch).unwrap();
-        writer.close().unwrap();
+    fn file(dir: &std::path::Path, f: PlacesFile) -> PathBuf {
+        let path = dir.join("places.parquet");
+        write_places(&path, &f);
         path
     }
 
-    const GEO_JSON: &str = r#"{
-        "version": "1.0.0",
-        "primary_column": "geometry",
-        "columns": {"geometry": {"encoding": "WKB", "geometry_types": ["Point"], "crs": null}}
-    }"#;
+    fn rows(src: &mut dyn FeatureSource) -> Vec<Feature> {
+        src.features().unwrap().map(|f| f.unwrap()).collect()
+    }
 
     #[test]
-    fn reads_rows_via_geo_metadata() {
+    fn reads_rows_with_the_id_as_the_native_key() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write_fixture(dir.path(), Some(GEO_JSON.into()));
-        let mut src = GeoparquetSource::new(&path);
+        let path = file(dir.path(), PlacesFile::default());
+        let mut src = GeoparquetSource::new(&path, &ReadOptions::default());
         let schema = src.schema().unwrap();
-        assert_eq!(schema.srid, Some(4326));
-        assert!(!schema.props.contains(&"geometry".to_string()));
+        assert_eq!(schema.format, "GeoParquet");
+        assert_eq!(schema.crs, Some(Crs::Wgs84), "no crs key is OGC:CRS84");
+        assert_eq!(schema.feature_count, Some(1000));
+        let names = schema.column_names();
+        assert!(names.contains(&"names".to_string()));
+        assert!(!names.contains(&"geometry".to_string()));
+        assert!(
+            !names.contains(&"bbox".to_string()),
+            "the covering is not a property"
+        );
+        assert!(
+            !names.contains(&"blob".to_string()),
+            "binary has no property form"
+        );
 
-        let rows: Vec<_> = src.read(&Window::default()).unwrap().collect();
-        assert_eq!(rows.len(), 2);
-        let a = rows[0].as_ref().unwrap();
-        assert_eq!(a.key, "a");
-        assert_eq!(a.props["name"], "one");
-        assert_eq!(a.props["pop"], Value::from(5000));
-        assert!(!a.props.contains_key("id"), "key column is consumed");
+        let all = rows(&mut src);
+        assert_eq!(all.len(), 1000);
+        let a = &all[0];
+        assert_eq!(a.key, "place-0000");
+        assert_eq!(
+            a.props["id"], "place-0000",
+            "all properties, the id included"
+        );
+        assert_eq!(a.props["confidence"], json!(0.5));
+        assert_eq!(a.props["version"], json!(0));
         let Geometry::Point(p) = &a.geometry else {
             panic!("point expected");
         };
-        assert_eq!((p.x(), p.y()), (-122.67, 45.52));
-        let b = rows[1].as_ref().unwrap();
-        assert!(!b.props.contains_key("pop"), "arrow null skipped");
+        assert_eq!((p.x(), p.y()), (-123.0, 45.0));
+        assert!(!a.props.contains_key("bbox"));
+        assert!(!a.props.contains_key("blob"));
+        // Row 3 has a null confidence: no property at all.
+        assert!(!all[3].props.contains_key("confidence"));
+        let stats = src.stats();
+        assert_eq!(stats.rows_scanned, 1000);
+        assert_eq!(stats.row_groups_total, Some(10));
+        assert_eq!(stats.row_groups_read, Some(10));
     }
 
+    /// Review F-11: nested columns reach the caller as JSON values.
     #[test]
-    fn falls_back_to_a_geometry_column_without_metadata() {
+    fn nested_columns_arrive_as_json_values() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write_fixture(dir.path(), None);
-        let mut src = GeoparquetSource::new(&path);
-        let rows: Vec<_> = src.read(&Window::default()).unwrap().collect();
-        assert_eq!(rows.len(), 2);
-    }
-
-    #[test]
-    fn window_pages() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write_fixture(dir.path(), Some(GEO_JSON.into()));
-        let mut src = GeoparquetSource::new(&path);
-        let clip = Window::parse_bbox("-180,-90,0,90").unwrap();
-        let rows: Vec<_> = src
-            .read(&Window {
-                bbox: Some(clip),
-                offset: 0,
-                limit: None,
-            })
-            .unwrap()
-            .collect();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].as_ref().unwrap().key, "a");
-    }
-
-    #[test]
-    fn covering_bbox_clips_without_decoding() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("covered.parquet");
-        let bbox_struct = DataType::Struct(
-            vec![
-                Field::new("xmin", DataType::Float64, true),
-                Field::new("ymin", DataType::Float64, true),
-                Field::new("xmax", DataType::Float64, true),
-                Field::new("ymax", DataType::Float64, true),
-            ]
-            .into(),
+        let path = file(dir.path(), PlacesFile::default());
+        let mut src = GeoparquetSource::new(&path, &ReadOptions::default());
+        let all = rows(&mut src);
+        let a = &all[1];
+        assert_eq!(
+            a.props["names"],
+            json!({"primary": "Place 1", "common": {"en": "Place 1", "es": "Lugar 1"}}),
+            "a struct is an object, a map inside it an object with string keys"
         );
-        let schema = Arc::new(ArrowSchema::new(vec![
-            Field::new("geometry", DataType::Binary, false),
-            Field::new("bbox", bbox_struct.clone(), true),
-        ]));
-        let bbox_values = StructArray::from(vec![
-            (
-                Arc::new(Field::new("xmin", DataType::Float64, true)),
-                Arc::new(Float64Array::from(vec![-122.67, 9.0])) as Arc<dyn Array>,
-            ),
-            (
-                Arc::new(Field::new("ymin", DataType::Float64, true)),
-                Arc::new(Float64Array::from(vec![45.52, 9.0])) as Arc<dyn Array>,
-            ),
-            (
-                Arc::new(Field::new("xmax", DataType::Float64, true)),
-                Arc::new(Float64Array::from(vec![-122.67, 9.0])) as Arc<dyn Array>,
-            ),
-            (
-                Arc::new(Field::new("ymax", DataType::Float64, true)),
-                Arc::new(Float64Array::from(vec![45.52, 9.0])) as Arc<dyn Array>,
-            ),
-        ]);
-        let batch = RecordBatch::try_new(
-            schema.clone(),
-            vec![
-                Arc::new(BinaryArray::from_vec(vec![
-                    &wkb_point(-122.67, 45.52),
-                    &wkb_point(9.0, 9.0),
-                ])),
-                Arc::new(bbox_values),
-            ],
-        )
-        .unwrap();
-        let geo = r#"{
-            "version": "1.1.0",
-            "primary_column": "geometry",
-            "columns": {"geometry": {
-                "encoding": "WKB", "crs": null,
-                "covering": {"bbox": {
-                    "xmin": ["bbox", "xmin"], "ymin": ["bbox", "ymin"],
-                    "xmax": ["bbox", "xmax"], "ymax": ["bbox", "ymax"]
-                }}
-            }}
-        }"#;
-        let file = File::create(&path).unwrap();
-        let mut writer = ArrowWriter::try_new(file, schema, None).unwrap();
-        writer.append_key_value_metadata(KeyValue {
-            key: "geo".into(),
-            value: Some(geo.into()),
-        });
-        writer.write(&batch).unwrap();
-        writer.close().unwrap();
+        assert_eq!(a.props["categories"], json!(["cafe", "coffee_shop"]));
+        assert_eq!(
+            a.props["addresses"],
+            json!([{"freeform": "1 Main St", "locality": "Portland"}]),
+            "a list of structs is an array of objects"
+        );
+        assert_eq!(a.props["kind"], "cafe", "a dictionary is its value");
+        assert_eq!(a.props["price"], json!(1.25), "a decimal is a number");
+        assert_eq!(a.props["updated"], "2026-11-18T00:00:01Z");
+        // Row 0: a null struct field is omitted; an empty list is empty.
+        assert_eq!(
+            all[0].props["names"],
+            json!({"primary": "Place 0", "common": {}})
+        );
+        assert_eq!(all[0].props["categories"], json!([]));
+        // Row 2 has a null `names` struct: no property.
+        assert!(!all[2].props.contains_key("names"));
+    }
 
-        let mut src = GeoparquetSource::new(&path);
-        let clip = Window::parse_bbox("-180,-90,0,90").unwrap();
-        let rows: Vec<_> = src
-            .read(&Window {
-                bbox: Some(clip),
-                offset: 0,
-                limit: None,
-            })
-            .unwrap()
-            .collect();
-        assert_eq!(rows.len(), 1);
-        let Geometry::Point(p) = &rows[0].as_ref().unwrap().geometry else {
-            panic!("point expected");
-        };
-        assert_eq!((p.x(), p.y()), (-122.67, 45.52));
+    /// W3.2: row groups whose bbox statistics miss the clip are not read.
+    #[test]
+    fn row_groups_are_pruned_on_the_covering_statistics() {
+        for (float32, declared) in [(false, true), (true, true), (false, false), (true, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = file(
+                dir.path(),
+                PlacesFile {
+                    float32_bbox: float32,
+                    declare_covering: declared,
+                    ..PlacesFile::default()
+                },
+            );
+            let mut src = GeoparquetSource::new(&path, &ReadOptions::default());
+            // Rows sit at x = -123 + i * 0.001, 100 per row group. The
+            // clip covers rows 250..=349: groups 2 and 3.
+            src.set_clip(Some(Rect::new(
+                geo::Coord {
+                    x: -122.7501,
+                    y: 44.0,
+                },
+                geo::Coord {
+                    x: -122.6509,
+                    y: 46.0,
+                },
+            )));
+            let hits = rows(&mut src);
+            let ctx = format!("float32={float32} declared={declared}");
+            assert_eq!(hits.len(), 100, "{ctx}");
+            assert_eq!(hits[0].key, "place-0250", "{ctx}");
+            assert_eq!(hits[99].key, "place-0349", "{ctx}");
+            let stats = src.stats();
+            assert_eq!(stats.row_groups_total, Some(10), "{ctx}");
+            assert_eq!(
+                stats.row_groups_read,
+                Some(2),
+                "{ctx}: 8 of 10 groups pruned"
+            );
+            assert_eq!(stats.rows_scanned, 200, "{ctx}");
+            assert_eq!(stats.rows_clipped, 100, "{ctx}");
+
+            // A clip that misses the file reads no row group at all.
+            src.set_clip(Some(Rect::new(
+                geo::Coord { x: 10.0, y: 10.0 },
+                geo::Coord { x: 11.0, y: 11.0 },
+            )));
+            assert!(rows(&mut src).is_empty());
+            assert_eq!(src.stats().row_groups_read, Some(0), "{ctx}");
+            assert_eq!(src.stats().rows_scanned, 0, "{ctx}");
+
+            // Without a clip everything is read.
+            src.set_clip(None);
+            assert_eq!(rows(&mut src).len(), 1000);
+            assert_eq!(src.stats().row_groups_read, Some(10), "{ctx}");
+        }
     }
 
     #[test]
-    fn remote_paths_are_a_clear_error() {
-        let mut src = GeoparquetSource::new("https://example.com/cities.parquet");
-        let err = src.schema().unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
-        assert!(err.to_string().contains("not supported yet"));
+    fn null_bboxes_are_kept_and_block_pruning() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(
+            dir.path(),
+            PlacesFile {
+                null_bbox_every: Some(50),
+                ..PlacesFile::default()
+            },
+        );
+        let mut src = GeoparquetSource::new(&path, &ReadOptions::default());
+        src.set_clip(Some(Rect::new(
+            geo::Coord {
+                x: -122.7501,
+                y: 44.0,
+            },
+            geo::Coord {
+                x: -122.6509,
+                y: 46.0,
+            },
+        )));
+        let hits = rows(&mut src);
+        // 100 in the box (two of them with a null bbox) plus the other 18
+        // rows whose bbox is null: the reader cannot rule them out, so the
+        // caller's exact test gets to.
+        assert_eq!(hits.len(), 118);
+        assert_eq!(
+            src.stats().row_groups_read,
+            Some(10),
+            "statistics that skip nulls cannot vouch for a row group"
+        );
+    }
+
+    #[test]
+    fn the_projection_hint_limits_what_is_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(dir.path(), PlacesFile::default());
+        let opts = ReadOptions {
+            columns: Some(vec!["confidence".into(), "no_such_column".into()]),
+            ..Default::default()
+        };
+        let mut src = GeoparquetSource::new(&path, &opts);
+        let all = rows(&mut src);
+        let a = &all[0];
+        assert_eq!(a.key, "place-0000", "the id still keys the feature");
+        assert_eq!(
+            a.props.keys().collect::<Vec<_>>(),
+            ["confidence"],
+            "only the requested column is a property"
+        );
+        // The covering column is yielded when asked for by name.
+        let opts = ReadOptions {
+            columns: Some(vec!["bbox".into()]),
+            ..Default::default()
+        };
+        let all = rows(&mut GeoparquetSource::new(&path, &opts));
+        assert!(all[0].props["bbox"].is_object());
+    }
+
+    #[test]
+    fn batches_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(
+            dir.path(),
+            PlacesFile {
+                rows: 6000,
+                ..PlacesFile::default()
+            },
+        );
+        let mut src = GeoparquetSource::new(&path, &ReadOptions::default());
+        {
+            let mut it = src.features().unwrap();
+            assert_eq!(it.next().unwrap().unwrap().key, "place-0000");
+        }
+        let scanned = src.stats().rows_scanned;
+        assert!(
+            (1..=1024).contains(&scanned),
+            "one batch was decoded, not the 6000-row file ({scanned} rows)"
+        );
+    }
+
+    #[test]
+    fn the_crs_comes_from_the_geo_metadata() {
+        let crs_of = |crs: Option<&str>| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = file(
+                dir.path(),
+                PlacesFile {
+                    rows: 2,
+                    crs: crs.map(str::to_string),
+                    ..PlacesFile::default()
+                },
+            );
+            let declared = GeoparquetSource::new(&path, &ReadOptions::default()).schema();
+            let assumed = GeoparquetSource::new(
+                &path,
+                &ReadOptions {
+                    assume_crs: Some(Crs::Epsg(2269)),
+                    ..Default::default()
+                },
+            )
+            .schema()
+            .unwrap()
+            .crs;
+            assert_eq!(
+                assumed,
+                Some(Crs::Epsg(2269)),
+                "the caller's CRS always wins"
+            );
+            declared.map(|s| s.crs)
+        };
+        assert_eq!(crs_of(None).unwrap(), Some(Crs::Wgs84));
+        assert_eq!(
+            crs_of(Some("null")).unwrap(),
+            None,
+            "explicit null: undeclared"
+        );
+        assert_eq!(
+            crs_of(Some(
+                r#"{"type":"ProjectedCRS","name":"WGS 84 / UTM zone 10N","id":{"authority":"EPSG","code":32610}}"#
+            ))
+            .unwrap(),
+            Some(Crs::Epsg(32610))
+        );
+        assert_eq!(
+            crs_of(Some(
+                r#"{"type":"GeographicCRS","name":"WGS 84 (CRS84)","id":{"authority":"OGC","code":"CRS84"}}"#
+            ))
+            .unwrap(),
+            Some(Crs::Wgs84)
+        );
+        assert_eq!(
+            crs_of(Some(r#"{"type":"GeographicCRS","name":"WGS 84"}"#)).unwrap(),
+            Some(Crs::Wgs84)
+        );
+        assert_eq!(
+            crs_of(Some(r#""EPSG:3857""#)).unwrap(),
+            Some(Crs::Epsg(3857))
+        );
+        let err = crs_of(Some(r#"{"type":"EngineeringCRS","name":"Site grid"}"#)).unwrap_err();
+        assert!(err.to_string().contains("--srid"), "{err}");
+        assert!(err.to_string().contains("Site grid"), "{err}");
+    }
+
+    #[test]
+    fn a_file_without_geo_metadata_is_read_with_the_crs_undeclared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(
+            dir.path(),
+            PlacesFile {
+                rows: 5,
+                geo_metadata: false,
+                ..PlacesFile::default()
+            },
+        );
+        let mut src = GeoparquetSource::new(&path, &ReadOptions::default());
+        assert_eq!(src.schema().unwrap().crs, None);
+        assert_eq!(rows(&mut src).len(), 5);
+    }
+
+    #[test]
+    fn a_bad_geometry_is_one_error_and_the_stream_carries_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(
+            dir.path(),
+            PlacesFile {
+                rows: 10,
+                bad_wkb_at: Some(4),
+                null_geometry_at: Some(6),
+                ..PlacesFile::default()
+            },
+        );
+        let mut src = GeoparquetSource::new(&path, &ReadOptions::default());
+        let items: Vec<_> = src.features().unwrap().collect();
+        assert_eq!(items.len(), 9, "the null geometry is not a feature");
+        let errors: Vec<_> = items.iter().filter_map(|r| r.as_ref().err()).collect();
+        assert_eq!(errors.len(), 1);
+        assert!(crate::is_record_error(errors[0]));
+        assert!(
+            errors[0].to_string().contains("place-0004"),
+            "{}",
+            errors[0]
+        );
+        assert_eq!(items[8].as_ref().unwrap().key, "place-0009");
+        assert_eq!(src.stats().rows_without_geometry, 1);
+    }
+
+    /// The remote-read seam: any `ChunkReader` will do.
+    #[test]
+    fn any_chunk_reader_can_back_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(dir.path(), PlacesFile::default());
+        let bytes = bytes::Bytes::from(std::fs::read(&path).unwrap());
+        let opens = Arc::new(AtomicU64::new(0));
+        let counter = opens.clone();
+        let mut src = GeoparquetSource::from_opener(
+            "memory://places",
+            move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                Ok(bytes.clone())
+            },
+            &ReadOptions::default(),
+        );
+        assert_eq!(src.schema().unwrap().feature_count, Some(1000));
+        assert_eq!(rows(&mut src).len(), 1000);
+        assert_eq!(
+            opens.load(Ordering::Relaxed),
+            2,
+            "one open for the footer (cached), one for the pass"
+        );
+    }
+
+    #[test]
+    fn not_parquet_and_wrong_encodings_say_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let junk = dir.path().join("junk.parquet");
+        std::fs::write(&junk, b"this is not a parquet file at all").unwrap();
+        let err = GeoparquetSource::new(&junk, &ReadOptions::default())
+            .schema()
+            .unwrap_err();
+        assert!(err.to_string().contains("not a Parquet file"), "{err}");
+        let path = file(
+            dir.path(),
+            PlacesFile {
+                rows: 2,
+                encoding: "point".into(),
+                ..PlacesFile::default()
+            },
+        );
+        let err = GeoparquetSource::new(&path, &ReadOptions::default())
+            .schema()
+            .unwrap_err();
+        assert!(err.to_string().contains("WKB only"), "{err}");
     }
 }

@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"key": "front-door", "geom": "not a geometry", "name": "Entrance"},
+      "geometry": {"type": "Point", "coordinates": [-122.6775, 45.5189]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"key": "back-door", "srid": 9999, "name": "Loading dock"},
+      "geometry": {"type": "Point", "coordinates": [-122.6779, 45.5184]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"key": "front-door", "name": "Same 'key' as the first, a different feature"},
+      "geometry": {"type": "Point", "coordinates": [-122.6815, 45.5231]}
+    }
+  ]
+}

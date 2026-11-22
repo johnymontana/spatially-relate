@@ -1,15 +1,22 @@
 {
   "kind": "command",
   "name": "overture-to-graph",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "theme", "default": ""},
     {"kind": "string", "name": "bbox", "default": ""},
-    {"kind": "string", "name": "release", "default": ""},
-    {"kind": "boolean", "name": "connect-places", "default": false},
     {"kind": "integer", "name": "max-rows", "default": 0},
-    {"kind": "integer", "name": "offset", "default": 0}
+    {"kind": "integer", "name": "offset", "default": 0},
+    {"kind": "boolean", "name": "raw-props", "default": false},
+    {"kind": "string", "name": "subtypes", "default": "road"},
+    {"kind": "string", "name": "segments", "default": ""},
+    {"kind": "string", "name": "connectors", "default": ""},
+    {"kind": "boolean", "name": "segment-nodes", "default": false},
+    {"kind": "integer", "name": "simplify-m", "default": 0},
+    {"kind": "integer", "name": "max-vertices", "default": 0},
+    {"kind": "string", "name": "release", "default": ""},
+    {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "PATH_OR_URL"},
   "requires-fresh-store": false,

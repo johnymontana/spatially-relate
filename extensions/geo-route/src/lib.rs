@@ -1,55 +1,100 @@
-//! `geo-route` (plan §6.6): reads the junction/segment graph through
-//! paged reads, routes in child memory with `relate_geo::network`, and
-//! writes answers back as graph structure (or GeoJSON with `--write
-//! false`). All Cypher lives in [`cypher`] — same hoisting note as
-//! osm-to-graph's.
+//! `geo-route`: read a street network from the store, route in the
+//! child's memory with `relate_geo::network`, and write the answers back
+//! as graph structure (`docs/conventions.md`, "Network" and "Routing
+//! results"). `--mode transit` answers earliest-arrival questions from a
+//! stored timetable instead.
+//!
+//! Rules this package exists to keep (each was a silent wrong answer
+//! once):
+//!
+//! - **The profile and the weight decide the network.** Only arcs the
+//!   profile may use are loaded; `--weight time` is seconds from the
+//!   shared speed table; a weight property no arc carries is an error,
+//!   never an empty network.
+//! - **Labels are flags.** Every statement takes `--node-label` and
+//!   `--edge-type`; nothing assumes `Junction`.
+//! - **Results say how they were computed and replace their
+//!   predecessors.** Every result carries `cost`, `unit`, `profile` and
+//!   `weight`; keys are built from what identifies the question, and a
+//!   re-run deletes what it supersedes.
+//! - **Costs run in the direction of the relationship written.**
+//! - **Counts are the host's.**
 
-pub mod cypher;
+#![deny(unused_must_use)]
+
+pub mod isochrone;
+pub mod load;
+pub mod pairs;
+pub mod places;
+pub mod transit;
 
 use geo::Coord;
-use relate_geo::hull;
-use relate_geo::model::StoredGeometry;
-use relate_geo::network::{Network, SegmentRow};
-use relate_geo::wire;
-use relate_geo_child::{session::RealSession, statements, RunRecord, SessionError};
-use relate_geo_io::geojson_writer;
-use serde::Deserialize;
+use relate_geo::model::Feature;
+use relate_geo::network::{Components, Network, Snapper};
+use relate_geo::profile::Profile;
+use relate_geo_child::{check_fragment, ident, statements, RealSession};
+use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// The request envelope (flag names verbatim, kebab-case).
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Envelope {
+    #[serde(default)]
+    pub mode: String,
     #[serde(default = "d_edge")]
     pub edge_type: String,
     #[serde(default = "d_node")]
     pub node_label: String,
+    #[serde(default = "d_profile")]
+    pub profile: String,
     #[serde(default = "d_weight")]
     pub weight: String,
-    #[serde(default = "d_speed")]
-    pub speed_kph: i64,
-    #[serde(default)]
-    pub mode: String,
     #[serde(default)]
     pub pairs: String,
     #[serde(default)]
+    pub steps: bool,
+    #[serde(default)]
     pub origin: String,
     #[serde(default)]
+    pub origins_from: String,
+    #[serde(default)]
+    pub origins_where: String,
+    #[serde(default)]
+    pub origins_limit: i64,
+    /// Start at the origin feature with this node id (a previous run's
+    /// `nextOffset`).
+    #[serde(default)]
+    pub origins_cursor: i64,
+    #[serde(default)]
     pub bands: Vec<String>,
+    #[serde(default)]
+    pub reachable: bool,
     #[serde(default)]
     pub snap_label: String,
     #[serde(default)]
     pub facility_label: String,
-    #[serde(default = "d_k")]
+    /// 0 = the mode's default (matrix 5, nearest-facility 1).
+    #[serde(default)]
     pub k: i64,
+    #[serde(default = "d_max_snap")]
+    pub max_snap_m: i64,
     #[serde(default)]
-    pub steps: bool,
+    pub any_component: bool,
     #[serde(default)]
-    pub reachable: bool,
-    #[serde(default = "d_true")]
-    pub write: bool,
+    pub from_stop: String,
+    #[serde(default)]
+    pub to_stop: String,
+    #[serde(default)]
+    pub depart: String,
+    #[serde(default)]
+    pub no_write: bool,
     #[serde(default)]
     pub out: String,
+    #[serde(default)]
+    pub json: bool,
 }
 
 fn d_edge() -> String {
@@ -58,666 +103,944 @@ fn d_edge() -> String {
 fn d_node() -> String {
     "Junction".into()
 }
+fn d_profile() -> String {
+    "walk".into()
+}
 fn d_weight() -> String {
-    "lengthM".into()
+    "distance".into()
 }
-fn d_speed() -> i64 {
-    30
-}
-fn d_k() -> i64 {
-    5
-}
-fn d_true() -> bool {
-    true
+fn d_max_snap() -> i64 {
+    250
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What an arc costs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Weight {
+    /// Metres: the arc's `lengthM`.
+    Distance,
+    /// Seconds: `lengthM` at the profile's speed for the arc's class and
+    /// posted limit.
+    Time,
+    /// A relationship property, in whatever unit it is in.
+    Custom(String),
+}
+
+/// How a run costs the network: the profile filters the arcs and sets
+/// the speeds, the weight picks the unit. Every result carries both.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Costing {
+    pub profile: Profile,
+    pub weight: Weight,
+}
+
+impl Costing {
+    pub fn parse(profile: &str, weight: &str) -> Result<Self, String> {
+        let profile = profile
+            .parse::<Profile>()
+            .map_err(|e| format!("--profile: {e}"))?;
+        let weight = match weight {
+            // `lengthM` was the 0.1 default and means the same thing.
+            "" | "distance" | "lengthM" => Weight::Distance,
+            "time" => Weight::Time,
+            other => {
+                ident(other).map_err(|_| {
+                    format!(
+                        "--weight must be distance, time or the name of a numeric relationship \
+                         property, got '{other}'"
+                    )
+                })?;
+                Weight::Custom(other.to_string())
+            }
+        };
+        Ok(Self { profile, weight })
+    }
+
+    /// The `weight` value results carry.
+    pub fn weight_name(&self) -> &str {
+        match &self.weight {
+            Weight::Distance => "distance",
+            Weight::Time => "time",
+            Weight::Custom(p) => p,
+        }
+    }
+
+    /// The `unit` value results carry.
+    pub fn unit(&self) -> &'static str {
+        match self.weight {
+            Weight::Distance => "m",
+            Weight::Time => "s",
+            Weight::Custom(_) => "custom",
+        }
+    }
+
+    /// The cost of one arc, or `None` when the arc lacks what the weight
+    /// needs (or it is not a positive number).
+    pub fn arc_cost(
+        &self,
+        length_m: Option<f64>,
+        class: &str,
+        maxspeed_kph: Option<f64>,
+        custom: Option<f64>,
+    ) -> Option<f64> {
+        let cost = match self.weight {
+            Weight::Distance => length_m?,
+            Weight::Time => self.profile.seconds(
+                length_m?,
+                relate_geo::profile::normalize_class(class),
+                maxspeed_kph,
+            ),
+            Weight::Custom(_) => custom?,
+        };
+        (cost.is_finite() && cost > 0.0).then_some(cost)
+    }
+
+    /// The fewest metres one unit of cost can cover, for the A*
+    /// heuristic: 1 for metres, the profile's top speed in m/s for
+    /// seconds. `None` for a custom weight, which is searched with plain
+    /// Dijkstra (nothing relates it to distance).
+    pub fn metres_per_unit(&self) -> Option<f64> {
+        match self.weight {
+            Weight::Distance => Some(1.0),
+            Weight::Time => Some(self.profile.top_speed_kph() / 3.6),
+            Weight::Custom(_) => None,
+        }
+    }
+
+    /// The properties every result carries: `cost`, `unit`, `profile`,
+    /// `weight`, and the cost again under the name that matches its unit
+    /// (`distanceM` or `costS`).
+    pub fn props(&self, cost: f64) -> Map<String, Value> {
+        let mut p = Map::new();
+        p.insert("cost".into(), json!(cost));
+        p.insert("unit".into(), json!(self.unit()));
+        p.insert("profile".into(), json!(self.profile.as_str()));
+        p.insert("weight".into(), json!(self.weight_name()));
+        match self.weight {
+            Weight::Distance => {
+                p.insert("distanceM".into(), json!(cost));
+            }
+            Weight::Time => {
+                p.insert("costS".into(), json!(cost));
+            }
+            Weight::Custom(_) => {}
+        }
+        p
+    }
+
+    /// `"<profile>/<weight>"`, the tail of every result key.
+    pub fn key_part(&self) -> String {
+        format!("{}/{}", self.profile.as_str(), self.weight_name())
+    }
+}
+
+/// A place given on the command line or in a pairs file: a node key, or
+/// `lon,lat` to snap.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Endpoint {
+    Key(String),
+    At(Coord<f64>),
+}
+
+pub fn parse_endpoint(s: &str) -> Endpoint {
+    if let Some((a, b)) = s.split_once(',') {
+        if let (Ok(x), Ok(y)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+            return Endpoint::At(Coord { x, y });
+        }
+    }
+    Endpoint::Key(s.to_string())
+}
+
+/// Where isochrones start.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Origins {
+    /// One `--origin`.
+    One(Endpoint),
+    /// Every feature of a label (`--origins-from`), optionally filtered
+    /// and windowed.
+    Label {
+        label: String,
+        filter: Option<String>,
+        limit: Option<u64>,
+        cursor: i64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
-    Pairs,
-    Isochrone,
-    Snap,
-    Matrix,
-    NearestFacility,
+    Pairs {
+        csv: PathBuf,
+        steps: bool,
+    },
+    Isochrone {
+        origins: Origins,
+        /// Ascending, distinct, in the weight's unit.
+        bands: Vec<f64>,
+        reachable: bool,
+    },
+    Snap {
+        label: String,
+    },
+    Matrix {
+        label: String,
+        k: usize,
+    },
+    NearestFacility {
+        places: String,
+        facilities: String,
+        k: usize,
+    },
+    Transit {
+        from: String,
+        to: String,
+        depart_s: i64,
+    },
+}
+
+impl Mode {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Pairs { .. } => "pairs",
+            Self::Isochrone { .. } => "isochrone",
+            Self::Snap { .. } => "snap",
+            Self::Matrix { .. } => "matrix",
+            Self::NearestFacility { .. } => "nearest-facility",
+            Self::Transit { .. } => "transit",
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct Opts {
+    pub mode: Mode,
     pub edge_type: String,
     pub node_label: String,
-    pub weight: String,
-    pub speed_kph: f64,
-    pub mode: Mode,
-    pub pairs: Option<PathBuf>,
-    pub origin: Option<String>,
-    pub bands: Vec<f64>,
-    pub snap_label: Option<String>,
-    pub facility_label: Option<String>,
-    pub k: usize,
-    pub steps: bool,
-    pub reachable: bool,
+    pub costing: Costing,
+    pub max_snap_m: f64,
+    pub any_component: bool,
+    /// Write results to the store (`--no-write` turns it off).
     pub write: bool,
     pub out: Option<PathBuf>,
 }
 
+const MODES: &str = "pairs|isochrone|snap|matrix|nearest-facility|transit";
+
+/// `HH:MM[:SS]` to seconds since midnight. Hours may pass 24: a service
+/// day runs on after midnight.
+pub fn parse_clock(s: &str) -> Result<i64, String> {
+    let bad = || format!("--depart expects HH:MM or HH:MM:SS, got '{s}'");
+    let parts: Vec<&str> = s.split(':').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return Err(bad());
+    }
+    let mut n = [0i64; 3];
+    for (i, p) in parts.iter().enumerate() {
+        if p.is_empty() || p.len() > 3 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+        n[i] = p.parse::<i64>().map_err(|_| bad())?;
+    }
+    if n[1] > 59 || n[2] > 59 {
+        return Err(bad());
+    }
+    Ok(n[0] * 3600 + n[1] * 60 + n[2])
+}
+
+/// Seconds since midnight as `HH:MM:SS`.
+pub fn clock(s: i64) -> String {
+    format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+}
+
+/// A number as it appears in keys and messages: no trailing `.0`.
+pub fn fmt_num(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
 impl Envelope {
     pub fn opts(&self) -> Result<Opts, String> {
-        let opt = |s: &String| (!s.is_empty()).then(|| s.clone());
-        let mode = match self.mode.as_str() {
-            "pairs" => Mode::Pairs,
-            "isochrone" => Mode::Isochrone,
-            "snap" => Mode::Snap,
-            "matrix" => Mode::Matrix,
-            "nearest-facility" => Mode::NearestFacility,
-            other => {
+        let set = |s: &String| !s.is_empty();
+        // Each mode's own flags; a flag given to a mode that does not
+        // read it is an error rather than a silent no-op.
+        let given: [(&str, bool, &[&str]); 16] = [
+            ("pairs", set(&self.pairs), &["pairs"]),
+            ("steps", self.steps, &["pairs"]),
+            ("origin", set(&self.origin), &["isochrone"]),
+            ("origins-from", set(&self.origins_from), &["isochrone"]),
+            ("origins-where", set(&self.origins_where), &["isochrone"]),
+            ("origins-limit", self.origins_limit != 0, &["isochrone"]),
+            ("origins-cursor", self.origins_cursor != 0, &["isochrone"]),
+            ("bands", !self.bands.is_empty(), &["isochrone"]),
+            ("reachable", self.reachable, &["isochrone"]),
+            (
+                "snap-label",
+                set(&self.snap_label),
+                &["snap", "matrix", "nearest-facility"],
+            ),
+            (
+                "facility-label",
+                set(&self.facility_label),
+                &["nearest-facility"],
+            ),
+            ("k", self.k != 0, &["matrix", "nearest-facility"]),
+            ("from-stop", set(&self.from_stop), &["transit"]),
+            ("to-stop", set(&self.to_stop), &["transit"]),
+            ("depart", set(&self.depart), &["transit"]),
+            (
+                "out",
+                set(&self.out) || self.no_write,
+                &["pairs", "isochrone", "transit"],
+            ),
+        ];
+        let mode_name = self.mode.as_str();
+        if !MODES.split('|').any(|m| m == mode_name) {
+            return Err(format!("--mode must be {MODES}, got '{mode_name}'"));
+        }
+        for (flag, is_set, modes) in given {
+            if is_set && !modes.contains(&mode_name) {
+                let flag = if flag == "out" {
+                    "out/--no-write"
+                } else {
+                    flag
+                };
                 return Err(format!(
-                    "--mode must be pairs|isochrone|snap|matrix|nearest-facility, got '{other}'"
-                ))
+                    "--{flag} does not apply to --mode {mode_name} (it belongs to: {})",
+                    modes.join(", ")
+                ));
+            }
+        }
+        if self.k < 0 {
+            return Err("--k must be positive".into());
+        }
+        let k_or = |default: usize| {
+            if self.k == 0 {
+                default
+            } else {
+                self.k as usize
             }
         };
-        if mode == Mode::Pairs && self.pairs.is_empty() {
-            return Err("--mode pairs needs --pairs <csv>".into());
+        let mode = match mode_name {
+            "pairs" => {
+                if self.pairs.is_empty() {
+                    return Err("--mode pairs needs --pairs <csv>".into());
+                }
+                Mode::Pairs {
+                    csv: PathBuf::from(&self.pairs),
+                    steps: self.steps,
+                }
+            }
+            "isochrone" => Mode::Isochrone {
+                origins: self.origins()?,
+                bands: self.band_list()?,
+                reachable: self.reachable,
+            },
+            "snap" => {
+                if self.snap_label.is_empty() {
+                    return Err("--mode snap needs --snap-label <label>".into());
+                }
+                Mode::Snap {
+                    label: self.snap_label.clone(),
+                }
+            }
+            "matrix" => {
+                if self.snap_label.is_empty() {
+                    return Err(
+                        "--mode matrix needs --snap-label <label> (the places to connect)".into(),
+                    );
+                }
+                Mode::Matrix {
+                    label: self.snap_label.clone(),
+                    k: k_or(5),
+                }
+            }
+            "nearest-facility" => {
+                if self.snap_label.is_empty() || self.facility_label.is_empty() {
+                    return Err("--mode nearest-facility needs --snap-label <places> and \
+                         --facility-label <facilities>"
+                        .into());
+                }
+                Mode::NearestFacility {
+                    places: self.snap_label.clone(),
+                    facilities: self.facility_label.clone(),
+                    k: k_or(1),
+                }
+            }
+            _ => {
+                if self.from_stop.is_empty() || self.to_stop.is_empty() || self.depart.is_empty() {
+                    return Err(
+                        "--mode transit needs --from-stop <key>, --to-stop <key> and \
+                         --depart HH:MM[:SS]"
+                            .into(),
+                    );
+                }
+                if self.from_stop == self.to_stop {
+                    return Err("--from-stop and --to-stop are the same stop".into());
+                }
+                Mode::Transit {
+                    from: self.from_stop.clone(),
+                    to: self.to_stop.clone(),
+                    depart_s: parse_clock(&self.depart)?,
+                }
+            }
+        };
+        if matches!(mode, Mode::Transit { .. }) {
+            // Transit reads the timetable, not the street network.
+            let street = [
+                ("edge-type", self.edge_type != d_edge()),
+                ("node-label", self.node_label != d_node()),
+                ("profile", self.profile != d_profile()),
+                ("weight", self.weight != d_weight()),
+                ("max-snap-m", self.max_snap_m != d_max_snap()),
+                ("any-component", self.any_component),
+            ];
+            if let Some((flag, _)) = street.iter().find(|(_, changed)| *changed) {
+                return Err(format!(
+                    "--{flag} does not apply to --mode transit (it reads StopTime nodes and \
+                     TRANSFER relationships, not a street network)"
+                ));
+            }
         }
-        if mode == Mode::Isochrone && (self.origin.is_empty() || self.bands.is_empty()) {
-            return Err("--mode isochrone needs --origin and at least one --bands".into());
+        ident(&self.node_label).map_err(|e| format!("--node-label: {e}"))?;
+        ident(&self.edge_type).map_err(|e| format!("--edge-type: {e}"))?;
+        for (flag, label) in [
+            ("snap-label", &self.snap_label),
+            ("facility-label", &self.facility_label),
+            ("origins-from", &self.origins_from),
+        ] {
+            if !label.is_empty() {
+                ident(label).map_err(|e| format!("--{flag}: {e}"))?;
+            }
         }
-        if mode == Mode::Snap && self.snap_label.is_empty() {
-            return Err("--mode snap needs --snap-label".into());
+        if self.max_snap_m <= 0 {
+            return Err("--max-snap-m must be positive (metres)".into());
         }
-        if mode == Mode::NearestFacility
-            && (self.snap_label.is_empty() || self.facility_label.is_empty())
-        {
-            return Err("--mode nearest-facility needs --snap-label and --facility-label".into());
+        if self.no_write && self.out.is_empty() {
+            return Err(
+                "--no-write needs --out <file>: with neither, the run would produce nothing".into(),
+            );
         }
-        if mode == Mode::Matrix && self.snap_label.is_empty() {
-            return Err("--mode matrix needs --snap-label (the places to connect)".into());
+        Ok(Opts {
+            mode,
+            edge_type: self.edge_type.clone(),
+            node_label: self.node_label.clone(),
+            costing: Costing::parse(&self.profile, &self.weight)?,
+            max_snap_m: self.max_snap_m as f64,
+            any_component: self.any_component,
+            write: !self.no_write,
+            out: (!self.out.is_empty()).then(|| PathBuf::from(&self.out)),
+        })
+    }
+
+    fn origins(&self) -> Result<Origins, String> {
+        match (self.origin.is_empty(), self.origins_from.is_empty()) {
+            (true, true) => Err(
+                "--mode isochrone needs --origin <node key | lon,lat> or --origins-from <label>"
+                    .into(),
+            ),
+            (false, false) => Err("give --origin or --origins-from, not both".into()),
+            (false, true) => {
+                for (flag, given) in [
+                    ("origins-where", !self.origins_where.is_empty()),
+                    ("origins-limit", self.origins_limit != 0),
+                    ("origins-cursor", self.origins_cursor != 0),
+                ] {
+                    if given {
+                        return Err(format!("--{flag} needs --origins-from <label>"));
+                    }
+                }
+                Ok(Origins::One(parse_endpoint(&self.origin)))
+            }
+            (true, false) => {
+                if !self.origins_where.is_empty() {
+                    check_fragment("origins-where", &self.origins_where)?;
+                }
+                if self.origins_limit < 0 || self.origins_cursor < 0 {
+                    return Err("--origins-limit and --origins-cursor must be non-negative".into());
+                }
+                Ok(Origins::Label {
+                    label: self.origins_from.clone(),
+                    filter: (!self.origins_where.is_empty()).then(|| self.origins_where.clone()),
+                    limit: (self.origins_limit > 0).then_some(self.origins_limit as u64),
+                    cursor: self.origins_cursor,
+                })
+            }
+        }
+    }
+
+    fn band_list(&self) -> Result<Vec<f64>, String> {
+        if self.bands.is_empty() {
+            return Err(
+                "--mode isochrone needs at least one --bands <limit> (metres for --weight \
+                 distance, seconds for --weight time)"
+                    .into(),
+            );
         }
         let mut bands = Vec::new();
         for b in &self.bands {
-            bands.push(b.parse::<f64>().map_err(|_| {
-                format!("invalid --bands value '{b}' (metres, or seconds when --weight is time)")
-            })?);
+            let v = b
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .ok_or_else(|| format!("--bands '{b}' is not a positive number"))?;
+            bands.push(v);
         }
-        if self.k <= 0 {
-            return Err("--k must be > 0".into());
-        }
-        if !self.write && self.out.is_empty() {
-            return Err("--write false needs --out <path>".into());
-        }
-        Ok(Opts {
-            edge_type: self.edge_type.clone(),
-            node_label: self.node_label.clone(),
-            weight: self.weight.clone(),
-            speed_kph: self.speed_kph as f64,
-            mode,
-            pairs: opt(&self.pairs).map(PathBuf::from),
-            origin: opt(&self.origin),
-            bands,
-            snap_label: opt(&self.snap_label),
-            facility_label: opt(&self.facility_label),
-            k: self.k as usize,
-            steps: self.steps,
-            reachable: self.reachable,
-            write: self.write,
-            out: opt(&self.out).map(PathBuf::from),
-        })
+        bands.sort_by(|a, b| a.total_cmp(b));
+        bands.dedup();
+        Ok(bands)
     }
 }
 
-/// Read the whole network: junctions (key + loc) and segments
-/// (endpoint keys + weight), paged.
-fn read_network(session: &mut RealSession, opts: &Opts) -> Result<Network, SessionError> {
-    let jstmt =
-        statements::paged_read(&opts.node_label, &["loc"], None).map_err(SessionError::Geo)?;
-    let mut junctions = Vec::new();
-    let mut after = -1;
-    loop {
-        let (page, next) = session.read_page(&jstmt, after, 4096)?;
-        if page.is_empty() {
-            break;
-        }
-        for row in &page {
-            let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
-            let Some(loc) = row.get("loc").and_then(wire::decode_point) else {
-                continue;
-            };
-            junctions.push((key.to_string(), loc));
-        }
-        match next {
-            Some(a) => after = a,
-            None => break,
-        }
-    }
-    if junctions.is_empty() {
-        return Err(SessionError::Msg(format!(
-            "no :{} nodes with loc found — import a street graph first (osm-to-graph)",
-            opts.node_label
-        )));
-    }
-
-    let estmt = cypher::paged_segments(&opts.node_label, &opts.edge_type, &opts.weight)
-        .map_err(SessionError::Geo)?;
-    let mut segments = Vec::new();
-    let mut after = -1;
-    loop {
-        let (page, next) = session.read_page(&estmt, after, 2048)?;
-        if page.is_empty() {
-            break;
-        }
-        for row in &page {
-            let (Some(a), Some(b)) = (
-                row.get("a").and_then(Value::as_str),
-                row.get("b").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            let Some(w) = row.get("w").and_then(Value::as_f64) else {
-                continue;
-            };
-            segments.push(SegmentRow {
-                from: a.to_string(),
-                to: b.to_string(),
-                weight: w,
-                key: row
-                    .get("key")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-            });
-        }
-        match next {
-            Some(a) => after = a,
-            None => break,
-        }
-    }
-    Ok(Network::build(&junctions, &segments))
+/// The loaded network with what every street mode needs around it.
+pub struct Street {
+    pub net: Network,
+    pub comps: Components,
 }
 
-/// A `--origin` / pairs endpoint: a junction key, or `lon,lat` to snap.
-enum Endpoint {
-    Key(String),
-    Snap(Coord<f64>),
-}
-
-fn parse_endpoint(s: &str) -> Result<Endpoint, String> {
-    if let Some((a, b)) = s.split_once(',') {
-        if let (Ok(x), Ok(y)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
-            return Ok(Endpoint::Snap(Coord { x, y }));
+impl Street {
+    /// The snapper the run's flags ask for: the largest component only,
+    /// unless `--any-component`.
+    pub fn snapper(&self, opts: &Opts) -> Snapper<'_> {
+        if opts.any_component {
+            Snapper::new(&self.net, None, opts.max_snap_m)
+        } else {
+            let main = |n: usize| self.comps.in_largest(n);
+            Snapper::new(&self.net, Some(&main), opts.max_snap_m)
         }
-    }
-    Ok(Endpoint::Key(s.to_string()))
-}
-
-fn resolve(net: &Network, ep: &Endpoint) -> Result<petgraph::graph::NodeIndex, String> {
-    match ep {
-        Endpoint::Key(k) => net
-            .node(k)
-            .ok_or_else(|| format!("no junction with key '{k}'")),
-        Endpoint::Snap(c) => net
-            .nearest_node(*c)
-            .map(|(idx, _)| idx)
-            .ok_or_else(|| "the network is empty".to_string()),
     }
 }
 
-/// The weight-mode heuristic speed for A* (metre weights use a fast
-/// road speed; time weights use the best plausible speed).
-fn heuristic_speed(opts: &Opts) -> Option<f64> {
-    Some(if opts.weight == "time" {
-        33.0 // ~120 kph: never overestimates real road speeds
-    } else {
-        f64::INFINITY // metres: haversine is already a true lower bound
-    })
+/// Features that could not be snapped, for one warning at the end.
+#[derive(Debug, Default)]
+pub struct Unsnapped {
+    pub count: u64,
+    pub first: Vec<String>,
 }
 
-/// One routing run.
-pub fn route(mut session: RealSession, envelope: Envelope) -> Result<(), String> {
-    let opts = envelope.opts()?;
-    let net = read_network(&mut session, &opts).map_err(String::from)?;
-    let outcome = match opts.mode {
-        Mode::Pairs => mode_pairs(&mut session, &opts, &net),
-        Mode::Isochrone => mode_isochrone(&mut session, &opts, &net),
-        Mode::Snap => mode_snap(&mut session, &opts, &net),
-        Mode::Matrix => mode_matrix(&mut session, &opts, &net),
-        Mode::NearestFacility => mode_nearest_facility(&mut session, &opts, &net),
-    }?;
-    session
-        .record_run(&RunRecord {
-            tool: "geo-route",
-            source: format!("{} via {}", opts.edge_type, opts.node_label),
-            window: format!("mode={:?}", opts.mode),
-            next_offset: None,
-            written: outcome.1,
-        })
-        .map_err(String::from)?;
-    session
-        .report_output(&outcome.0, &outcome.2)
-        .map_err(String::from)?;
+impl Unsnapped {
+    pub fn add(&mut self, key: &str) {
+        self.count += 1;
+        if self.first.len() < 5 {
+            self.first.push(key.to_string());
+        }
+    }
+
+    /// Report the tally: one warning and a `details` entry.
+    pub fn report(&self, session: &mut RealSession, what: &str, total: u64, opts: &Opts) {
+        session.run().detail("unsnapped", self.count);
+        if self.count == 0 {
+            return;
+        }
+        let scope = if opts.any_component {
+            "the network"
+        } else {
+            "the network's largest connected component"
+        };
+        session.run().warn(format!(
+            "{} of {total} {what} are farther than {} m from {scope} and were not snapped \
+             (first: {}); raise --max-snap-m{} to include them",
+            self.count,
+            fmt_num(opts.max_snap_m),
+            self.first.join(", "),
+            if opts.any_component {
+                ""
+            } else {
+                " or pass --any-component"
+            }
+        ));
+    }
+}
+
+/// The `props` of a GeoJSON feature for `--out`: the result's properties
+/// plus its key.
+pub fn out_feature(key: &str, geometry: geo::Geometry<f64>, props: &Map<String, Value>) -> Feature {
+    Feature {
+        key: key.to_string(),
+        geometry,
+        props: props.clone(),
+    }
+}
+
+/// Write the run's features to `--out` as a GeoJSON FeatureCollection.
+pub fn write_out(path: &Path, features: Vec<Feature>) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("--out {}: {e}", path.display());
+    let file = std::fs::File::create(path).map_err(err)?;
+    let mut w =
+        GeoJsonWriter::new(std::io::BufWriter::new(file), Framing::Collection).map_err(err)?;
+    for f in &features {
+        // The key is the feature id and, as before, also a property.
+        let mut props = f.props.clone();
+        props
+            .entry("key".to_string())
+            .or_insert_with(|| Value::String(f.key.clone()));
+        w.write(Some(&f.key), &f.geometry, &props).map_err(err)?;
+    }
+    w.finish().map(|_| ()).map_err(err)
+}
+
+/// Run one writing statement over `keys` in chunks (the deletes that
+/// make a re-run replace), with `extra` parameters beside `$keys`.
+pub fn exec_keyed(
+    session: &mut RealSession,
+    statement: &str,
+    keys: &[String],
+    extra: &Map<String, Value>,
+) -> Result<(), String> {
+    for chunk in keys.chunks(500) {
+        let mut params = extra.clone();
+        params.insert("keys".into(), json!(chunk));
+        session
+            .exec(REPLACED, statement, Value::Object(params))
+            .map_err(String::from)?;
+    }
     Ok(())
 }
 
-/// (summary, written, starters)
-type Outcome = (String, u64, Vec<String>);
+/// The phase the superseding deletes are tallied under.
+pub const REPLACED: &str = "replaced";
 
-/// Read a `--pairs` CSV: `fromKey,toKey` or `fromLon,fromLat,toLon,toLat`.
-fn read_pairs(path: &PathBuf) -> Result<Vec<(Endpoint, Endpoint)>, String> {
-    let mut rdr = csv::Reader::from_path(path).map_err(|e| e.to_string())?;
-    let headers: Vec<String> = rdr
-        .headers()
-        .map_err(|e| e.to_string())?
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let has = |n: &str| headers.iter().any(|h| h.eq_ignore_ascii_case(n));
-    let coord_form = has("fromLon") && has("fromLat") && has("toLon") && has("toLat");
-    let key_form = has("fromKey") && has("toKey");
-    if !coord_form && !key_form {
-        return Err(format!(
-            "--pairs csv needs fromKey,toKey or fromLon,fromLat,toLon,toLat columns, got {headers:?}"
-        ));
-    }
-    let get = |rec: &csv::StringRecord, name: &str| -> String {
-        headers
-            .iter()
-            .position(|h| h.eq_ignore_ascii_case(name))
-            .and_then(|i| rec.get(i))
-            .unwrap_or("")
-            .to_string()
-    };
-    let mut out = Vec::new();
-    for rec in rdr.records() {
-        let rec = rec.map_err(|e| e.to_string())?;
-        if coord_form {
-            let f = format!("{},{}", get(&rec, "fromLon"), get(&rec, "fromLat"));
-            let t = format!("{},{}", get(&rec, "toLon"), get(&rec, "toLat"));
-            out.push((parse_endpoint(&f)?, parse_endpoint(&t)?));
-        } else {
-            out.push((
-                Endpoint::Key(get(&rec, "fromKey")),
-                Endpoint::Key(get(&rec, "toKey")),
-            ));
-        }
-    }
-    Ok(out)
-}
+/// What a mode hands back: the headline and the starter queries.
+pub type Outcome = (String, Vec<String>);
 
-/// A routed path's stitched geometry: the LineString through the path's
-/// junction coordinates (segment geometries stitch in a later release —
-/// the junction chain is exact at junction resolution).
-fn path_linestring(
-    net: &Network,
-    path: &[petgraph::graph::NodeIndex],
-) -> Option<geo::LineString<f64>> {
-    let coords: Vec<Coord<f64>> = path.iter().filter_map(|n| net.coord(*n)).collect();
-    (coords.len() >= 2).then_some(geo::LineString(coords))
-}
-
-fn mode_pairs(session: &mut RealSession, opts: &Opts, net: &Network) -> Result<Outcome, String> {
-    let pairs = read_pairs(opts.pairs.as_ref().unwrap())?;
-    let mut rows = Vec::new();
-    let mut step_rows = Vec::new();
-    let mut features = Vec::new(); // for --write false GeoJSON
-    let mut failed = 0usize;
-    for (i, (from, to)) in pairs.iter().enumerate() {
-        let (a, b) = (resolve(net, from)?, resolve(net, to)?);
-        let Some((cost, path)) = net.shortest_path(a, b, heuristic_speed(opts)) else {
-            failed += 1;
-            continue;
-        };
-        let (dist_m, cost_s) = if opts.weight == "time" {
-            (path_length_m(net, &path), cost)
-        } else {
-            (cost, path_cost_s(net, &path, opts.speed_kph))
-        };
-        let key = format!("route-{i}");
-        if let Some(ls) = path_linestring(net, &path) {
-            let geom = geo::Geometry::LineString(ls);
-            let stored = StoredGeometry::encode(&geom).map_err(|e| e.to_string())?;
-            let mut props = Map::new();
-            props.insert("fromKey".into(), json!(net.key(a)));
-            props.insert("toKey".into(), json!(net.key(b)));
-            props.insert("distanceM".into(), json!(dist_m));
-            props.insert("costS".into(), json!(cost_s));
-            if opts.write {
-                rows.push(stored_row(&key, &stored, props));
-            } else {
-                let mut fprops = Map::new();
-                fprops.insert("distanceM".into(), json!(dist_m));
-                fprops.insert("costS".into(), json!(cost_s));
-                features.push(relate_geo::model::Feature {
-                    key: key.clone(),
-                    geometry: geom,
-                    props: fprops,
-                });
-            }
-            if opts.steps {
-                for (seq, n) in path.iter().enumerate() {
-                    step_rows.push(json!({
-                        "route": key, "seq": seq as i64, "node": net.key(*n),
-                    }));
-                }
-            }
-        }
+/// One routing run.
+pub fn route(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+    let opts = envelope.opts()?;
+    // `--no-write` computes and writes `--out` only: nothing reaches the
+    // store, not even a run record, which is what a dry run is.
+    session.run().dry_run = !opts.write;
+    session.run().detail("mode", opts.mode.name());
+    if let Some(out) = &opts.out {
+        session.run().detail("out", out.display().to_string());
     }
-    let mut written = 0u64;
     if opts.write {
-        session
-            .write_budgeted(cypher::merge_route(), rows.into_iter())
-            .map_err(String::from)?;
-        written += pairs.len() as u64 - failed as u64;
-        if !step_rows.is_empty() {
-            let n = step_rows.len() as u64;
-            session
-                .write_budgeted(cypher::merge_route_step(), step_rows.into_iter())
-                .map_err(String::from)?;
-            written += n;
+        let mut ddl = Vec::new();
+        let labels: &[&str] = match opts.mode {
+            Mode::Pairs { .. } | Mode::Transit { .. } => &[statements::route::ROUTE_PATH],
+            Mode::Isochrone { .. } => &[statements::route::ISOCHRONE],
+            _ => &[],
+        };
+        for label in labels {
+            ddl.push(statements::range_index(label).map_err(|e| e.to_string())?);
         }
+        session.ensure_schema(&ddl).map_err(String::from)?;
+    }
+    let (message, starters) = if let Mode::Transit { from, to, depart_s } = &opts.mode {
+        session.run().source = "StopTime, TRANSFER".into();
+        session.run().window = format!("mode=transit depart={}", clock(*depart_s));
+        transit::run(session, &opts, from, to, *depart_s)?
     } else {
-        let mut f =
-            std::fs::File::create(opts.out.as_ref().unwrap()).map_err(|e| format!("--out: {e}"))?;
-        geojson_writer::write_feature_collection(&mut f, features.into_iter())
-            .map_err(|e| e.to_string())?;
-    }
-    Ok((
-        format!(
-            "routed {} pairs ({} unreachable){}",
-            pairs.len() - failed,
-            failed,
-            if opts.write { "" } else { " — written to GeoJSON, not the store" }
-        ),
-        written,
-        vec![
-            "MATCH (r:Route) RETURN r.key, round(r.distanceM) AS m, round(r.costS) AS s LIMIT 25".into(),
-            "MATCH (r:Route)-[s:ROUTE_STEP]->(j:Junction) RETURN r.key, s.seq, j.key ORDER BY r.key, s.seq LIMIT 25".into(),
-        ],
-    ))
-}
-
-fn stored_row(key: &str, stored: &StoredGeometry, mut props: Map<String, Value>) -> Value {
-    props.insert("geom".into(), json!(stored.geom));
-    props.insert(
-        "bbox".into(),
-        Value::Array(stored.bbox.iter().map(|v| json!(v)).collect()),
-    );
-    props.insert("geomType".into(), json!(stored.geom_type));
-    json!({
-        "key": key,
-        "lon": stored.lon,
-        "lat": stored.lat,
-        "props": props,
-    })
-}
-
-/// Path length from junction coordinates (haversine per hop).
-fn path_length_m(net: &Network, path: &[petgraph::graph::NodeIndex]) -> f64 {
-    path.windows(2)
-        .filter_map(|w| match (net.coord(w[0]), net.coord(w[1])) {
-            (Some(a), Some(b)) => Some(relate_geo::measure::haversine_m(a, b)),
-            _ => None,
-        })
-        .sum()
-}
-
-/// Time cost of a path in seconds: hop lengths at the default speed.
-fn path_cost_s(net: &Network, path: &[petgraph::graph::NodeIndex], speed_kph: f64) -> f64 {
-    let mps = (speed_kph * 1000.0 / 3600.0).max(1.0);
-    path_length_m(net, path) / mps
-}
-
-fn mode_isochrone(
-    session: &mut RealSession,
-    opts: &Opts,
-    net: &Network,
-) -> Result<Outcome, String> {
-    let origin = resolve(net, &parse_endpoint(opts.origin.as_ref().unwrap())?)?;
-    let max_band = opts.bands.iter().cloned().fold(0.0, f64::max);
-    let reached = net.reachable_within(origin, max_band);
-    let points: Vec<(Coord<f64>, f64)> = reached
-        .iter()
-        .filter_map(|(idx, cost)| net.coord(*idx).map(|c| (c, *cost)))
-        .collect();
-    let bands = hull::bands(&points, &opts.bands, 2.0);
-
-    let mut rows = Vec::new();
-    let mut reached_rows = Vec::new();
-    for (limit, poly) in &bands {
-        let Some(poly) = poly else { continue };
-        let geom = geo::Geometry::Polygon(poly.clone());
-        let stored = StoredGeometry::encode(&geom).map_err(|e| e.to_string())?;
-        let mut props = Map::new();
-        props.insert("originKey".into(), json!(net.key(origin)));
-        props.insert("band".into(), json!(limit));
-        let in_band = points.iter().filter(|(_, c)| c <= limit).count();
-        props.insert("nodes".into(), json!(in_band as i64));
-        rows.push(stored_row(
-            &format!("iso-{}-{limit}", net.key(origin)),
-            &stored,
-            props,
-        ));
-    }
-    if opts.reachable {
-        for (idx, cost) in &reached {
-            reached_rows.push(json!({
-                "node": net.key(*idx),
-                "iso": format!("iso-{}", net.key(origin)),
-                "cost": cost,
-            }));
-        }
-    }
-    let n_bands = rows.len() as u64;
-    let mut written = n_bands;
-    session
-        .write_budgeted(cypher::merge_isochrone(), rows.into_iter())
-        .map_err(String::from)?;
-    if !reached_rows.is_empty() {
-        written += reached_rows.len() as u64;
+        session.run().source = format!(":{} via :{}", opts.edge_type, opts.node_label);
+        session.run().window = format!(
+            "mode={} profile={} weight={}",
+            opts.mode.name(),
+            opts.costing.profile.as_str(),
+            opts.costing.weight_name()
+        );
         session
-            .write_budgeted(cypher::merge_reachable(), reached_rows.into_iter())
-            .map_err(String::from)?;
-    }
-    Ok((
-        format!(
-            "isochrone from '{}': {n_bands} bands, {} junctions within {}",
-            net.key(origin),
-            reached.len(),
-            max_band
-        ),
-        written,
-        vec!["MATCH (i:Isochrone) RETURN i.key, i.band, i.nodes ORDER BY i.band".into()],
-    ))
-}
-
-/// Read a label's points (key + loc) for snap/matrix/facility modes.
-fn read_points(
-    session: &mut RealSession,
-    label: &str,
-) -> Result<Vec<(String, Coord<f64>)>, SessionError> {
-    let stmt = statements::paged_read(label, &["loc"], None).map_err(SessionError::Geo)?;
-    let mut out = Vec::new();
-    let mut after = -1;
-    loop {
-        let (page, next) = session.read_page(&stmt, after, 4096)?;
-        if page.is_empty() {
-            break;
-        }
-        for row in &page {
-            let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
-            if let Some(c) = row.get("loc").and_then(wire::decode_point) {
-                out.push((key.to_string(), c));
-            }
-        }
-        match next {
-            Some(a) => after = a,
-            None => break,
-        }
-    }
-    Ok(out)
-}
-
-fn mode_snap(session: &mut RealSession, opts: &Opts, net: &Network) -> Result<Outcome, String> {
-    let label = opts.snap_label.as_ref().unwrap();
-    let points = read_points(session, label).map_err(String::from)?;
-    let rows: Vec<Value> = points
-        .iter()
-        .filter_map(|(key, c)| {
-            net.nearest_node(*c)
-                .map(|(idx, d)| json!({"a": key, "b": net.key(idx), "props": {"distanceM": d}}))
-        })
-        .collect();
-    let n = rows.len() as u64;
-    let stmt = cypher::merge_typed_rel(label, &opts.node_label, "NEAREST_NODE")
-        .map_err(|e| e.to_string())?;
-    session
-        .write_budgeted(&stmt, rows.into_iter())
-        .map_err(String::from)?;
-    Ok((
-        format!("snapped {n} :{label} nodes to their nearest :{}", opts.node_label),
-        n,
-        vec![format!(
-            "MATCH (p:`{label}`)-[r:NEAREST_NODE]->(j:`{}`) RETURN p.key, j.key, round(r.distanceM) AS m ORDER BY m DESC LIMIT 25",
-            opts.node_label
-        )],
-    ))
-}
-
-fn mode_matrix(session: &mut RealSession, opts: &Opts, net: &Network) -> Result<Outcome, String> {
-    let label = opts.snap_label.as_ref().unwrap();
-    let points = read_points(session, label).map_err(String::from)?;
-    // Snap once, then one Dijkstra per source, taking the k nearest other
-    // places by network distance (never all pairs, §6.6).
-    let snapped: Vec<(String, petgraph::graph::NodeIndex)> = points
-        .iter()
-        .filter_map(|(key, c)| net.nearest_node(*c).map(|(idx, _)| (key.clone(), idx)))
-        .collect();
-    let mut rows = Vec::new();
-    for (from_key, from_idx) in &snapped {
-        let costs = petgraph::algo::dijkstra(net.graph(), *from_idx, None, |e| *e.weight());
-        let mut nearest: Vec<(&String, f64)> = snapped
-            .iter()
-            .filter(|(k, _)| k != from_key)
-            .filter_map(|(k, idx)| costs.get(idx).map(|c| (k, *c)))
-            .collect();
-        nearest.sort_by(|a, b| a.1.total_cmp(&b.1));
-        for (to_key, cost) in nearest.into_iter().take(opts.k) {
-            let (dist_m, cost_s) = if opts.weight == "time" {
-                (cost * opts.speed_kph / 3.6, cost)
-            } else {
-                (cost, cost / (opts.speed_kph * 1000.0 / 3600.0))
-            };
-            rows.push(json!({
-                "a": from_key, "b": to_key,
-                "props": {"distanceM": dist_m, "costS": cost_s},
-            }));
-        }
-    }
-    let n = rows.len() as u64;
-    let stmt =
-        cypher::merge_typed_rel(label, label, "NETWORK_DISTANCE").map_err(|e| e.to_string())?;
-    session
-        .write_budgeted(&stmt, rows.into_iter())
-        .map_err(String::from)?;
-    Ok((
-        format!("network-distance matrix over {n} pairs ({} places, k={})", snapped.len(), opts.k),
-        n,
-        vec![format!(
-            "MATCH (a:`{label}`)-[r:NETWORK_DISTANCE]->(b:`{label}`) RETURN a.key, b.key, round(r.distanceM) AS m ORDER BY m LIMIT 25"
-        )],
-    ))
-}
-
-fn mode_nearest_facility(
-    session: &mut RealSession,
-    opts: &Opts,
-    net: &Network,
-) -> Result<Outcome, String> {
-    let places = read_points(session, opts.snap_label.as_ref().unwrap()).map_err(String::from)?;
-    let facilities =
-        read_points(session, opts.facility_label.as_ref().unwrap()).map_err(String::from)?;
-    if facilities.is_empty() {
-        return Err(format!(
-            "no :{} nodes found",
-            opts.facility_label.as_ref().unwrap()
-        ));
-    }
-    let facility_nodes: Vec<(String, petgraph::graph::NodeIndex)> = facilities
-        .iter()
-        .filter_map(|(key, c)| net.nearest_node(*c).map(|(idx, _)| (key.clone(), idx)))
-        .collect();
-    let sources: Vec<petgraph::graph::NodeIndex> =
-        facility_nodes.iter().map(|(_, idx)| *idx).collect();
-    let best = net.nearest_sources(&sources);
-    // Junction → facility key, for labelling.
-    let facility_at: std::collections::HashMap<_, _> = facility_nodes
-        .into_iter()
-        .map(|(k, idx)| (idx, k))
-        .collect();
-    let mut rows = Vec::new();
-    for (key, c) in &places {
-        let Some((junc, snap_d)) = net.nearest_node(*c) else {
-            continue;
-        };
-        let Some((src, cost)) = best.get(&junc) else {
-            continue;
-        };
-        let Some(fkey) = facility_at.get(src) else {
-            continue;
-        };
-        let (dist_m, cost_s) = if opts.weight == "time" {
-            (cost * opts.speed_kph / 3.6 + snap_d, *cost)
-        } else {
-            (
-                cost + snap_d,
-                (cost + snap_d) / (opts.speed_kph * 1000.0 / 3600.0),
-            )
-        };
-        rows.push(json!({
-            "a": key, "b": fkey,
-            "props": {"distanceM": dist_m, "costS": cost_s},
-        }));
-    }
-    let n = rows.len() as u64;
-    let stmt = cypher::merge_typed_rel(
-        opts.snap_label.as_ref().unwrap(),
-        opts.facility_label.as_ref().unwrap(),
-        "NEAREST_FACILITY",
-    )
-    .map_err(|e| e.to_string())?;
-    session
-        .write_budgeted(&stmt, rows.into_iter())
-        .map_err(String::from)?;
-    Ok((
-        format!("assigned {n} places to their nearest facility by network distance"),
-        n,
-        vec!["MATCH (p)-[r:NEAREST_FACILITY]->(f) RETURN p.key, f.key, round(r.distanceM) AS m LIMIT 25".into()],
-    ))
+            .run()
+            .detail("profile", opts.costing.profile.as_str());
+        session.run().detail("weight", opts.costing.weight_name());
+        session.run().detail("unit", opts.costing.unit());
+        let started = std::time::Instant::now();
+        let street = load::read_network(session, &opts)?;
+        session
+            .run()
+            .detail("loadMs", started.elapsed().as_millis() as u64);
+        match &opts.mode {
+            Mode::Pairs { csv, steps } => pairs::run(session, &opts, &street, csv, *steps),
+            Mode::Isochrone {
+                origins,
+                bands,
+                reachable,
+            } => isochrone::run(session, &opts, &street, origins, bands, *reachable),
+            Mode::Snap { label } => places::snap(session, &opts, &street, label),
+            Mode::Matrix { label, k } => places::matrix(session, &opts, &street, label, *k),
+            Mode::NearestFacility {
+                places,
+                facilities,
+                k,
+            } => places::nearest_facility(session, &opts, &street, places, facilities, *k),
+            Mode::Transit { .. } => unreachable!("handled above"),
+        }?
+    };
+    session.finish(&message, &starters).map_err(String::from)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn env(v: Value) -> Envelope {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn the_manifest_and_the_envelope_agree() {
+        relate_geo_child::testing::assert_manifest_matches_envelope::<Envelope>(include_str!(
+            "../package/extension.json"
+        ));
+    }
+
+    /// F-37: no boolean in the manifest defaults to true (the host's
+    /// booleans are bare flags and cannot be turned off).
+    #[test]
+    fn no_boolean_defaults_to_true() {
+        let m: Value = serde_json::from_str(include_str!("../package/extension.json")).unwrap();
+        for f in m["flags"].as_array().unwrap() {
+            if f["kind"] == "boolean" {
+                assert_eq!(f["default"], false, "{f}");
+            }
+        }
+        // And --out is reachable: --no-write with --out is a valid run.
+        let o =
+            env(json!({"mode": "pairs", "pairs": "p.csv", "no-write": true, "out": "r.geojson"}))
+                .opts()
+                .unwrap();
+        assert!(!o.write);
+        assert_eq!(o.out.as_deref(), Some(Path::new("r.geojson")));
+        let e = env(json!({"mode": "pairs", "pairs": "p.csv", "no-write": true}))
+            .opts()
+            .unwrap_err();
+        assert!(e.contains("--out"), "{e}");
+    }
+
     #[test]
     fn endpoints_parse_both_forms() {
-        assert!(matches!(parse_endpoint("j-12").unwrap(), Endpoint::Key(_)));
-        let Endpoint::Snap(c) = parse_endpoint("-122.67,45.52").unwrap() else {
+        assert_eq!(parse_endpoint("j-12"), Endpoint::Key("j-12".into()));
+        let Endpoint::At(c) = parse_endpoint("-122.67,45.52") else {
             panic!()
         };
-        assert!((c.x + 122.67).abs() < 1e-9);
+        assert!((c.x + 122.67).abs() < 1e-9 && (c.y - 45.52).abs() < 1e-9);
+        // A key that merely contains a comma stays a key.
+        assert_eq!(parse_endpoint("a,b"), Endpoint::Key("a,b".into()));
     }
 
     #[test]
     fn mode_validation() {
-        let e: Envelope = serde_json::from_value(json!({})).unwrap();
-        assert!(e.opts().unwrap_err().contains("--mode"));
-        let e: Envelope = serde_json::from_value(json!({"mode": "pairs"})).unwrap();
-        assert!(e.opts().unwrap_err().contains("--pairs"));
-        let e: Envelope =
-            serde_json::from_value(json!({"mode": "isochrone", "origin": "a"})).unwrap();
-        assert!(e.opts().unwrap_err().contains("--bands"));
-        let e: Envelope = serde_json::from_value(
-            json!({"mode": "isochrone", "origin": "-122.67,45.52", "bands": ["300", "600"]}),
+        assert!(env(json!({})).opts().unwrap_err().contains("--mode"));
+        assert!(env(json!({"mode": "pairs"}))
+            .opts()
+            .unwrap_err()
+            .contains("--pairs"));
+        assert!(env(json!({"mode": "isochrone", "origin": "a"}))
+            .opts()
+            .unwrap_err()
+            .contains("--bands"));
+        let o = env(json!({"mode": "isochrone", "origin": "-122.67,45.52",
+                           "bands": ["600", "300", "600"]}))
+        .opts()
+        .unwrap();
+        let Mode::Isochrone { bands, origins, .. } = o.mode else {
+            panic!()
+        };
+        assert_eq!(bands, vec![300.0, 600.0], "sorted, distinct");
+        assert!(matches!(origins, Origins::One(Endpoint::At(_))));
+        for bad in ["0", "-5", "abc", "inf"] {
+            assert!(
+                env(json!({"mode": "isochrone", "origin": "a", "bands": [bad]}))
+                    .opts()
+                    .is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flag_for_another_mode_is_refused() {
+        let e = env(json!({"mode": "snap", "snap-label": "Place", "steps": true}))
+            .opts()
+            .unwrap_err();
+        assert!(e.contains("--steps does not apply to --mode snap"), "{e}");
+        let e = env(json!({"mode": "pairs", "pairs": "p.csv", "bands": ["300"]}))
+            .opts()
+            .unwrap_err();
+        assert!(e.contains("--bands"), "{e}");
+        let e = env(json!({"mode": "snap", "snap-label": "Place", "out": "x.geojson"}))
+            .opts()
+            .unwrap_err();
+        assert!(e.contains("--out/--no-write does not apply"), "{e}");
+        let e = env(json!({"mode": "transit", "from-stop": "a", "to-stop": "b",
+                           "depart": "08:00", "profile": "drive"}))
+        .opts()
+        .unwrap_err();
+        assert!(
+            e.contains("--profile does not apply to --mode transit"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn origins_come_from_a_key_or_a_label() {
+        let base = json!({"mode": "isochrone", "bands": ["300"]});
+        let with = |extra: Value| {
+            let mut v = base.clone();
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            env(v).opts()
+        };
+        assert!(with(json!({})).unwrap_err().contains("--origin"));
+        assert!(with(json!({"origin": "a", "origins-from": "Place"}))
+            .unwrap_err()
+            .contains("not both"));
+        assert!(with(json!({"origin": "a", "origins-limit": 5}))
+            .unwrap_err()
+            .contains("--origins-from"));
+        let o = with(
+            json!({"origins-from": "Place", "origins-where": "n.kind = 'school'",
+                            "origins-limit": 10, "origins-cursor": 7}),
         )
         .unwrap();
-        let o = e.opts().unwrap();
-        assert_eq!(o.bands, vec![300.0, 600.0]);
+        let Mode::Isochrone { origins, .. } = o.mode else {
+            panic!()
+        };
+        assert_eq!(
+            origins,
+            Origins::Label {
+                label: "Place".into(),
+                filter: Some("n.kind = 'school'".into()),
+                limit: Some(10),
+                cursor: 7
+            }
+        );
+        // The fragment guard and the identifier guard both apply.
+        assert!(with(
+            json!({"origins-from": "Place", "origins-where": "true) DETACH DELETE n //"})
+        )
+        .is_err());
+        assert!(with(json!({"origins-from": "Place` DETACH DELETE n //"})).is_err());
+    }
+
+    #[test]
+    fn labels_are_identifiers() {
+        let e = env(json!({"mode": "snap", "snap-label": "Place", "node-label": "J-1"}))
+            .opts()
+            .unwrap_err();
+        assert!(e.contains("--node-label"), "{e}");
+        assert!(env(json!({"mode": "snap", "snap-label": "Pl ace"}))
+            .opts()
+            .is_err());
+        assert!(
+            env(json!({"mode": "snap", "snap-label": "Place", "edge-type": "A;B"}))
+                .opts()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn k_defaults_by_mode() {
+        let o = env(json!({"mode": "matrix", "snap-label": "Place"}))
+            .opts()
+            .unwrap();
+        assert!(matches!(o.mode, Mode::Matrix { k: 5, .. }));
+        let o = env(json!({"mode": "nearest-facility", "snap-label": "Place",
+                           "facility-label": "Clinic"}))
+        .opts()
+        .unwrap();
+        assert!(matches!(o.mode, Mode::NearestFacility { k: 1, .. }));
+        let o = env(json!({"mode": "nearest-facility", "snap-label": "Place",
+                           "facility-label": "Clinic", "k": 3}))
+        .opts()
+        .unwrap();
+        assert!(matches!(o.mode, Mode::NearestFacility { k: 3, .. }));
+    }
+
+    #[test]
+    fn weights_and_units() {
+        let c = Costing::parse("walk", "distance").unwrap();
+        assert_eq!((c.unit(), c.weight_name()), ("m", "distance"));
+        assert_eq!(Costing::parse("walk", "lengthM").unwrap(), c);
+        assert_eq!(
+            c.arc_cost(Some(120.0), "residential", None, None),
+            Some(120.0)
+        );
+        assert_eq!(c.arc_cost(None, "residential", None, Some(9.0)), None);
+        let p = c.props(120.0);
+        assert_eq!(p["cost"], 120.0);
+        assert_eq!(p["distanceM"], 120.0);
+        assert_eq!(p["unit"], "m");
+        assert_eq!(p["profile"], "walk");
+        assert_eq!(p["weight"], "distance");
+        assert!(!p.contains_key("costS"));
+        assert_eq!(c.key_part(), "walk/distance");
+
+        // F-10: time is seconds from the shared speed table, never a
+        // literal `time` property.
+        let walk = Costing::parse("walk", "time").unwrap();
+        assert_eq!(walk.unit(), "s");
+        // 100 m at 5 km/h is 72 s; steps are 2.5 km/h.
+        assert!(
+            (walk
+                .arc_cost(Some(100.0), "residential", None, None)
+                .unwrap()
+                - 72.0)
+                .abs()
+                < 1e-9
+        );
+        assert!((walk.arc_cost(Some(100.0), "steps", None, None).unwrap() - 144.0).abs() < 1e-9);
+        let drive = Costing::parse("drive", "time").unwrap();
+        // The posted limit wins over the class default; no limit falls
+        // back to the class (residential 30, primary 65).
+        assert!(
+            (drive
+                .arc_cost(Some(100.0), "residential", Some(50.0), None)
+                .unwrap()
+                - 7.2)
+                .abs()
+                < 1e-9
+        );
+        assert!(
+            (drive
+                .arc_cost(Some(100.0), "residential", None, None)
+                .unwrap()
+                - 12.0)
+                .abs()
+                < 1e-9
+        );
+        assert!(
+            (drive
+                .arc_cost(Some(100.0), "primary_link", None, None)
+                .unwrap()
+                - 100.0 / (65.0 / 3.6))
+                .abs()
+                < 1e-9
+        );
+        let p = drive.props(7.2);
+        assert_eq!(p["costS"], 7.2);
+        assert_eq!(p["unit"], "s");
+        assert!(!p.contains_key("distanceM"));
+        assert_eq!(drive.metres_per_unit(), Some(130.0 / 3.6));
+
+        let toll = Costing::parse("drive", "toll").unwrap();
+        assert_eq!((toll.unit(), toll.weight_name()), ("custom", "toll"));
+        assert_eq!(toll.arc_cost(Some(100.0), "", None, Some(3.5)), Some(3.5));
+        assert_eq!(toll.arc_cost(Some(100.0), "", None, None), None);
+        assert_eq!(toll.arc_cost(Some(100.0), "", None, Some(0.0)), None);
+        assert_eq!(toll.metres_per_unit(), None, "custom weights use Dijkstra");
+        let p = toll.props(3.5);
+        assert!(!p.contains_key("distanceM") && !p.contains_key("costS"));
+
+        assert!(Costing::parse("hover", "distance").is_err());
+        assert!(Costing::parse("walk", "len; DROP").is_err());
+    }
+
+    #[test]
+    fn clocks() {
+        assert_eq!(parse_clock("08:05").unwrap(), 8 * 3600 + 300);
+        assert_eq!(parse_clock("8:05:30").unwrap(), 8 * 3600 + 330);
+        assert_eq!(parse_clock("25:10:00").unwrap(), 25 * 3600 + 600);
+        for bad in ["8", "08:60", "08:00:61", "a:b", "08:00:00:00", "-1:00", ""] {
+            assert!(parse_clock(bad).is_err(), "{bad}");
+        }
+        assert_eq!(clock(8 * 3600 + 330), "08:05:30");
+        assert_eq!(clock(25 * 3600), "25:00:00");
+    }
+
+    #[test]
+    fn numbers_in_keys() {
+        assert_eq!(fmt_num(300.0), "300");
+        assert_eq!(fmt_num(0.5), "0.5");
+        assert_eq!(fmt_num(1200.25), "1200.25");
     }
 }

@@ -1,18 +1,18 @@
 {
   "kind": "command",
   "name": "osm-to-graph",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "protocol": "2025-06-18",
   "flags": [
+    {"kind": "string", "name": "network", "default": "all"},
     {"kind": "string", "name": "bbox", "default": ""},
-    {"kind": "string", "name": "network", "default": "drive"},
-    {"kind": "boolean", "name": "simplify", "default": true},
+    {"kind": "boolean", "name": "no-simplify", "default": false},
     {"kind": "boolean", "name": "pois", "default": false},
-    {"kind": "boolean", "name": "boundaries", "default": false},
-    {"kind": "boolean", "name": "turn-restrictions", "default": true},
     {"kind": "repeatable", "name": "tags", "default": []},
+    {"kind": "boolean", "name": "turn-restrictions", "default": false},
     {"kind": "integer", "name": "max-ways", "default": 0},
-    {"kind": "integer", "name": "offset", "default": 0}
+    {"kind": "integer", "name": "offset", "default": 0},
+    {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "FILE"},
   "requires-fresh-store": false,

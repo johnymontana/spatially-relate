@@ -1,56 +1,11 @@
-//! The session stream budget (plan §5 `budget` and §3.3): the child
-//! measures its own child-to-host bytes against the handshake's
-//! `maxStreamBytes` and stops at a feature boundary *before* the host's
-//! refusal arrives. The wire kit counts exactly; this module tracks a
-//! conservative estimate with headroom so the stop is clean and the run
-//! record can be written afterwards.
-
-/// Headroom kept free at the cap: room for the run-record node, the
-/// `report_output` call, and estimation error.
-pub const HEADROOM_BYTES: u64 = 4 * 1024 * 1024;
-
-/// A byte accountant against the session stream cap.
-#[derive(Debug, Clone)]
-pub struct Budget {
-    cap: u64,
-    used: u64,
-}
-
-impl Budget {
-    /// A budget against the handshake's `maxStreamBytes`, minus headroom.
-    pub fn new(max_stream_bytes: u64) -> Self {
-        Self {
-            cap: max_stream_bytes.saturating_sub(HEADROOM_BYTES),
-            used: 0,
-        }
-    }
-
-    /// Bytes still available for write calls.
-    pub fn remaining(&self) -> u64 {
-        self.cap.saturating_sub(self.used)
-    }
-
-    pub fn used(&self) -> u64 {
-        self.used
-    }
-
-    /// Record a call's estimated cost.
-    pub fn record(&mut self, bytes: u64) {
-        self.used += bytes;
-    }
-
-    /// Whether a call of `bytes` still fits.
-    pub fn fits(&self, bytes: u64) -> bool {
-        self.used.saturating_add(bytes) <= self.cap
-    }
-}
-
-/// Estimate the wire cost of one `write_cypher` call: the request line is
-/// the JSON-RPC envelope (~200 bytes) plus the statement plus the
-/// serialized rows array (brackets and commas).
-pub fn call_cost(statement: &str, rows_bytes: u64, n_rows: usize) -> u64 {
-    256 + statement.len() as u64 + rows_bytes + n_rows as u64 + 2
-}
+//! Wire-size helpers the session layer shares: the serialized size of a
+//! row (for chunking under the per-call caps) and the adaptive pager for
+//! `read_cypher` pages.
+//!
+//! This module used to hold a byte budget against the 128 MiB whole-run
+//! stream cap. relate v1.2.0 scopes that cap to `whole-import` framing
+//! only (ADR-0598); every package here is `per-batch`, so the budget is
+//! gone and the session watches the store's remaining capacity instead.
 
 /// The serialized size of one row.
 pub fn row_bytes(row: &serde_json::Value) -> u64 {
@@ -101,16 +56,6 @@ impl Pager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn the_budget_counts_and_refuses() {
-        let mut b = Budget::new(1024 + HEADROOM_BYTES);
-        assert!(b.fits(1024));
-        b.record(512);
-        assert!(b.fits(512));
-        assert!(!b.fits(513));
-    }
 
     #[test]
     fn the_pager_halves_and_refuses_at_one() {
@@ -122,16 +67,5 @@ mod tests {
         p.shrink().unwrap();
         assert_eq!(p.page_size(), 1);
         assert!(p.shrink().is_err());
-    }
-
-    #[test]
-    fn call_cost_counts_the_array() {
-        let row = json!({"key": "abc"});
-        let cost = call_cost(
-            "UNWIND $rows AS row CREATE (n:N {key: row.key})",
-            row_bytes(&row),
-            1,
-        );
-        assert!(cost > 256 + row_bytes(&row));
     }
 }

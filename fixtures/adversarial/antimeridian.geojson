@@ -1,0 +1,26 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "taveuni-split",
+      "properties": {"name": "Crosses 180°, split per RFC 7946 §3.1.9", "form": "multipolygon"},
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [[[179.9, -16.9], [180.0, -16.9], [180.0, -16.8], [179.9, -16.8], [179.9, -16.9]]],
+          [[[-180.0, -16.9], [-179.9, -16.9], [-179.9, -16.8], [-180.0, -16.8], [-180.0, -16.9]]]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "taveuni-unsplit",
+      "properties": {"name": "The same area drawn straight across 180° (179.9 to -179.9)", "form": "polygon"},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[179.9, -16.9], [-179.9, -16.9], [-179.9, -16.8], [179.9, -16.8], [179.9, -16.9]]]
+      }
+    }
+  ]
+}

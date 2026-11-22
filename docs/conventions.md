@@ -2,20 +2,23 @@
 
 *This is the contract users write their own Cypher against. Every package in this repository
 writes it, reads it, and refuses to guess about it (plan §3.1). Changing it is a major
-version of every package.*
+version of every package. This is the 0.2 convention: stores written by 0.1 packages should
+be re-imported (ring orientation, areas, network keys and run records all changed).*
 
 ## Node properties
 
-Every geometry-bearing node carries:
+A node follows the convention when it has a `key` and a `loc`. Importers write the full set
+below; a node made some other way with only `key` and `loc` still works everywhere a point
+is enough (radius and nearest-neighbour joins, snapping, export as a point).
 
 | Property | Type | Meaning |
 | --- | --- | --- |
 | `loc` | `POINT` (SRID 4326) | The representative point: the point itself; a line's midpoint by length; a polygon's centroid, or its interior point when the centroid falls outside. `POINT INDEX`, `point.distance` and `point.withinBBox` operate here |
 | `geom` | `STRING` | The full geometry as WKT, lon/lat order, coordinates rounded to 7 decimals (~1 cm) |
 | `geomType` | `STRING` | `Point`, `LineString`, `Polygon`, `MultiPolygon`, … |
-| `bbox` | `LIST<FLOAT>` | `[minLon, minLat, maxLon, maxLat]` — pre-filter in Cypher without parsing WKT |
+| `bbox` | `LIST<FLOAT>` | `[west, south, east, north]` — pre-filter in Cypher without parsing WKT. For a geometry that crosses the antimeridian, west is greater than east (RFC 7946) |
 | `srid` | `INTEGER` | Always `4326`. The source CRS rides as metadata |
-| `sourceSrid` | `INTEGER` | The source's EPSG code (absent when the source was already 4326 or undeclared) |
+| `sourceSrid` | `INTEGER` | The source's EPSG code. Absent when the source was already 4326, undeclared, or described only by a `.prj` without a code |
 | `lengthM` | `FLOAT` | Geodesic length in metres (lines) |
 | `areaM2` | `FLOAT` | Geodesic area in square metres (polygons; holes subtract) |
 | `perimeterM` | `FLOAT` | Geodesic perimeter in metres (polygons) |
@@ -24,12 +27,20 @@ Every geometry-bearing node carries:
 Rules:
 
 - **WGS 84 only.** The importer reprojects on the way in (`proj4rs` + `crs-definitions`;
-  no datum grid shifts) and records the source CRS in `sourceSrid`. `point.distance` returns
-  metres because everything is 4326.
-- **WKT only.** One encoding, a third the size of GeoJSON under the stream cap. Use
-  `geo-export` (M3) when a web map needs GeoJSON.
-- **No silent truncation.** `--simplify-m` and `--max-vertices` bound geometry size; a
-  geometry that still exceeds the row budget is refused with the feature named.
+  no datum grid shifts) and records a non-4326 source CRS in `sourceSrid`. `point.distance`
+  returns metres because everything is 4326. A coordinate outside lon ±180 / lat ±90 after
+  reprojection is refused, never stored.
+- **WKT only.** One encoding, a third the size of GeoJSON on the wire. Use `geo-export` when
+  a web map needs GeoJSON.
+- **One winding.** Polygon rings are stored oriented per RFC 7946 (exterior
+  counter-clockwise, holes clockwise) whatever the source used, and areas are measured
+  independently of winding.
+- **No silent truncation.** `--simplify-m` and `--max-vertices` bound geometry size with a
+  tolerance in metres; a polygon whose simplified form would be invalid or more than 5 % off
+  in area is kept as it was, and a geometry that still exceeds the vertex cap is skipped
+  with the feature named.
+- **Reserved names.** The properties above, plus `key`, belong to the convention. A source
+  column with one of those names is stored as `src_<name>` and the run warns about it.
 
 ## Relationship vocabulary
 
@@ -39,29 +50,214 @@ Rules:
 | `NEAR` | `geo-enrich --predicate dwithin/knn` | `distanceM`, `rank` (kNN) |
 | `IN_CELL` | `geo-enrich --predicate h3` | `res` |
 | `ADJACENT` | H3 lattice; Delaunay/Voronoi (`geo-enrich`) | `distanceM` (mesh modes) |
-| `PART_OF` | Overture divisions | — |
-| `SEGMENT` | `osm-to-graph`, `overture-to-graph` | `key`, `lengthM`, `highway`/`class`, `maxspeedKph`, `oneway`, `geom`, `bbox`, source id |
-| `NO_TURN`, `ONLY_TURN` | `osm-to-graph` turn restrictions | `via`, `kind` |
-| `NEXT_STOP`, `TRANSFER`, `WALK` | `gtfs-to-graph` | `tripKey`, `departsS`, `arrivesS`, `seq`, `distanceM` |
-| `ENDPOINT` | `overture-to-graph` | `at` (linear reference fraction) |
-| `NEAREST_NODE`, `NETWORK_DISTANCE`, `NEAREST_FACILITY`, `ROUTE_STEP`, `REACHABLE` | `geo-route` | `distanceM`, `costS`, `seq`, `rank` |
+| `PART_OF` | Overture divisions; GTFS parent stations | — |
+| `SEGMENT` | `osm-to-graph`, `overture-to-graph` | see [Network](#network) |
+| `NO_TURN`, `ONLY_TURN` | `osm-to-graph --turn-restrictions` | `via`, `fromWay`, `toWay`, `kind` |
+| `NEXT_STOP`, `TRANSFER`, `WALK`, `AT`, `RIDE`, `WAIT` | `gtfs-to-graph` | see [Transit](#transit) |
+| `NEAREST_NODE`, `NETWORK_DISTANCE`, `NEAREST_FACILITY`, `ROUTE_STEP`, `REACHABLE`, `ISOCHRONE_OF` | `geo-route` | see [Routing results](#routing-results) |
 
-Undirected self-joins (`--from X` without `--to`, `--directed` off) write one relationship
-per unordered pair, from the lexicographically smaller key to the larger, so re-runs merge.
+Direction means something:
+
+- **Symmetric predicates** (`touches`, `intersects`, `overlaps`, `crosses`, `equals`,
+  `dwithin`, and the mesh modes): a self-join (`--from X` with no `--to`) writes one
+  relationship per unordered pair, from the lexicographically smaller key to the larger, so
+  re-runs merge. Match it undirected: `(a)-[:TOUCHES]-(b)`. `--directed` writes both.
+- **Asymmetric predicates** (`within`, `contains`, `covers`, `knn`): always written in the
+  direction that holds. `(a)-[:WITHIN]->(b)` means a is within b, in a self-join too.
 
 ## Keys and idempotency
 
-Every write `MERGE`s on the node's `key`: the source feature id, a named property
-(`--key`), or a SHA-256 of the canonical WKT when the source has neither. Re-running any
-package is safe and cheap.
+Every write `MERGE`s on the node's `key`, chosen in this order: the property named by
+`--key`; else the source format's own feature id; else a SHA-256 of the canonical geometry
+(rings oriented and rotated to a fixed start) and the feature's properties. Re-running any
+package is safe and cheap. A feature the importer cannot decode or encode is skipped,
+counted and named in the run's warnings; `--strict` makes the first such feature fail the
+run instead.
 
-## Windows and the byte budget
+- The format's own id is the GeoJSON feature `id`, a GeoParquet `id` or `fid` column, or a
+  GeoPackage primary key. Shapefile, FlatGeobuf, GPX and CSV have none: pass `--key`.
+- The content hash covers the geometry and all source properties, before any `--props`
+  filter. Two features that are identical in both keep separate nodes: the later ones get
+  `<hash>#2`, `#3`, … and the run warns.
 
-A session may write at most 128 MiB to the host. Every package measures its own budget from
-the handshake, stops at a feature boundary before the host's refusal, writes a
-`(:GeoImportRun {tool, source, window, nextOffset, written, finishedAt})` node, and prints
-the continuation command in its summary. `--bbox`, `--limit` and `--offset` partition any
-import; two windowed runs equal one full run (pinned by the e2e suite).
+## Property values
+
+A property is a scalar or a list of scalars of one kind. A source value that is anything
+else (a struct, a map, a list of structs, a mixed list) is stored as a JSON string, and the
+run's `details.jsonProps` names those properties; `geo-import --flatten` lifts one level of
+struct fields to `parent_child` properties instead. The dataset-specific importers do their
+own flattening (an Overture place gets `name`, `category`, `address`, …).
+
+## Runs, windows and capacity
+
+Since relate v1.2.0 a `per-batch` session has no whole-run stream cap, and every package
+here is `per-batch`. One run streams as much as the per-call caps (1000 rows, 8 MiB) and the
+store's capacity admit. A run ends in one of these states:
+
+| `status` | Meaning |
+| --- | --- |
+| `complete` | Everything the invocation asked for was written |
+| `window` | A requested `--limit`/`--max-*` window finished; `nextOffset` and `continuation` say how to go on |
+| `capacity` | The store ran out of room (its `--logical-graph-size-limit`); the run stopped at a chunk boundary. Raise the limit and re-run |
+| `dry-run` | `--dry-run`: nothing written, nothing recorded |
+| `failed` | The run failed; whatever its phases report had already committed |
+
+Every run that writes to the store records itself as one `(:GeoImportRun)` node, and the
+summary printed at the end is rendered from that same record. A dry run and the read-only
+packages (`geo-inspect`, `geo-describe`, `geo-export`) store no record; their summaries say
+`recorded: false`.
+
+| Property | Meaning |
+| --- | --- |
+| `key` | The run id (also printed as `run: <key>`) |
+| `tool`, `toolVersion`, `hostVersion` | Which package wrote it, on which relate |
+| `status` | As above |
+| `source`, `window` | What was read, and which window of it |
+| `args` | The whole invocation (every flag and the positional) as a JSON string |
+| `written` | Rows the host accepted across all phases |
+| `nodesCreated`, `relationshipsCreated`, `propertiesSet` | The host's own counters, summed. A re-run creates nothing and still writes rows |
+| `phases` | Per-phase rows and counters, as a JSON string |
+| `skipped`, `warnings` | Source records skipped, and why (the first 20) |
+| `nextOffset`, `continuation` | Where the next window starts, and the full command that continues, with every flag |
+| `startedAtMs`, `elapsedMs`, `finishedAt` | Timing |
+| `message` | The one-line headline |
+
+Every package accepts `--json`, which prints that record as one JSON object and nothing
+else: the same fields in camelCase (`rowsSent` for `written`), plus `recorded`, `details`
+(package-specific facts) and `starters` (the follow-up queries prose mode prints). All counts come from the host's write results, never from what the package intended
+to write.
+
+`--bbox`, `--limit` and `--offset` (or the package's own `--max-*`) partition an import; a
+windowed sequence of runs equals one full run (pinned by the e2e suite).
+
+## Network
+
+A street network is junction nodes joined by `SEGMENT` relationships, written identically
+by `osm-to-graph` and `overture-to-graph` and read by `geo-route`.
+
+**Nodes.** `(:Junction {key, loc, geom, geomType, bbox, srid})`. Overture connectors are
+`(:Connector:Junction)`, so every query and routing default works on either source.
+
+**Arcs.** There is one `SEGMENT` relationship per direction of travel that any mode may
+use: `(a:Junction)-[:SEGMENT]->(b:Junction)` means *you can travel from a to b*. A two-way
+street is two relationships. A one-way street has a reverse relationship too if people may
+walk against the traffic, with `car: false`.
+
+| Property | Meaning |
+| --- | --- |
+| `key` | `<sourceKey>/<piece>/f` or `/r` (forward or reverse of the digitised direction) |
+| `sourceKey` | The OSM way key or the Overture segment GERS id |
+| `lengthM` | Geodesic length in metres |
+| `class` | Road class in OpenStreetMap `highway` vocabulary (`residential`, `primary`, `footway`, `steps`, …); `*_link` folds into its parent |
+| `subtype` | `road`, `rail` or `water`. Importers write `road` only unless asked |
+| `foot`, `bike`, `car` | Whether that mode may use this direction |
+| `oneway` | The source marked the feature one-way for vehicles |
+| `maxspeedKph` | The posted limit in km/h, when known |
+| `name` | The street name, when known |
+| `geom`, `bbox` | The line in the direction of travel, and its bbox |
+| `highway` | `osm-to-graph` only: the raw `highway` tag, beside the normalised `class` |
+
+Keys by source: OpenStreetMap junctions and places are `n<node id>`, ways `w<way id>`, so
+an arc is `w<way id>/<piece>/f`; Overture uses GERS ids throughout. `osm-to-graph` also
+writes tagged nodes as `(:Place)` with their tags as properties.
+
+`overture-to-graph` adds `roadSurface` and `roadFlags` to arcs when the source has them.
+Rail and water segments are imported only on request (`--subtypes`), with `foot`, `bike`
+and `car` all false, so they are in the graph and no profile routes over them.
+
+Turn restrictions (`osm-to-graph --turn-restrictions`, experimental) are stored as
+`(from:Junction)-[:NO_TURN|ONLY_TURN {key, via, fromWay, toWay, kind}]->(to:Junction)` with
+key `r<relation id>`. `geo-route` does not honour them yet.
+
+Plain Cypher follows from that: `(a)-[:SEGMENT {car: true}]->(b)` is a legal drive, and
+`(a)-[:SEGMENT {foot: true}]->(b)` a legal walk.
+
+**Profiles.** `walk`, `bike` and `drive` filter on `foot`, `bike` and `car`. Travel time is
+`lengthM` over the profile's speed: 5 km/h on foot (2.5 on steps), about 16 km/h by bike,
+and for driving the posted limit or a default by class. The table lives in
+`relate_geo::profile` and is the only one.
+
+## Overture features
+
+`overture-to-graph` writes these labels, all keyed by Overture's GERS ids:
+
+| Label | Properties beyond the geometry convention |
+| --- | --- |
+| `Place` | `name`, `category`, `categoriesAlternate`, `basic_category`, `address`, `locality`, `region`, `postcode`, `country`, `brand`, `website`, `phone`, `email`, `confidence`, `source`, `operatingStatus` |
+| `Building` | `name`, `source`, and the source's scalar columns in camelCase (`height`, `numFloors`, `class`, `subtype`, `roofShape`, …) |
+| `Division` | `name`, `subtype`, `class`, `country`, `region`, `adminLevel`, `parentDivisionId`; from its area `areaClass`, `isLand`, `isTerritorial`. `(child)-[:PART_OF]->(parent)`. A parent outside the imported data is a stub: `stub: true`, a name, no geometry |
+| `Connector`, `Junction` | The street network's nodes (both labels) |
+
+`--raw-props` also keeps each nested source column whole as `raw_<column>`.
+
+## Routing results
+
+Everything `geo-route` writes carries how it was computed: `profile` (`walk`, `bike`,
+`drive`), `weight` (`distance`, `time` or a property name) and `unit` (`m` or `s`), plus
+`cost` in that unit. `distanceM` or `costS` repeats the cost under the name that matches
+its unit.
+
+| Shape | Meaning |
+| --- | --- |
+| `(:RoutePath {key, originKey, destKey, cost, unit, profile, weight, lengthM, geom, …})` | One computed path. Key `route/<origin>/<dest>/<profile>/<weight>` |
+| `(:RoutePath)-[:ROUTE_STEP {seq}]->(:Junction)` | The path as a traversable sequence |
+| `(:Isochrone {key, originKey, band, unit, profile, weight, geom, …})` | One reachability band as a polygon. Key `iso/<origin>/<profile>/<weight>/<band>` |
+| `(:Junction)-[:REACHABLE {cost}]->(:Isochrone)` | Each reached junction, to the smallest band that contains it |
+| `(:Isochrone)-[:ISOCHRONE_OF]->(origin)` | The feature or junction the band was computed from |
+| `(feature)-[:NEAREST_NODE {distanceM}]->(:Junction)` | A feature snapped to the network |
+| `(a)-[:NETWORK_DISTANCE {cost, unit, profile, weight}]->(b)` | A matrix cell |
+| `(place)-[:NEAREST_FACILITY {cost, unit, profile, weight, rank}]->(facility)` | Cost of travelling from the place to the facility |
+
+Re-running with the same origin, profile and weight replaces the earlier result rather than
+adding beside it. A custom `--weight <property>` has `unit: 'custom'`. Costs run junction to
+junction: the snap offsets at either end are on `NEAREST_NODE` (`distanceM` to the network,
+`alongM` along the arc to the junction, `segmentKey`), not added to `cost`. A transit answer
+is a `RoutePath` keyed `route/<from stop>/<to stop>/transit/<departS>` with
+`profile: 'transit'`, `departS`, `arriveS`, `transfers` and a `legs` JSON string.
+
+## Transit
+
+`gtfs-to-graph` writes one service day of a feed. Times are seconds since that day's
+midnight and may exceed 86,400.
+
+| Shape | Meaning |
+| --- | --- |
+| `(:Stop {key, name, code, locationType, …})` | A stop, platform or station, with the full geometry convention |
+| `(:Stop)-[:PART_OF]->(:Stop)` | Platform to parent station |
+| `(:Route {key, shortName, longName, type, agency})` | A GTFS route |
+| `(:Trip {key, routeKey, serviceId, headsign, directionId})` | A trip running on the service day |
+| `(a:Stop)-[:NEXT_STOP {key, routeKey, directionId, trips, minSeconds, medianSeconds, headwaySeconds, firstDepartsS, lastDepartsS}]->(b:Stop)` | One relationship per route, direction and consecutive stop pair, aggregated over the day's trips |
+| `(a:Stop)-[:TRANSFER {distanceM, minTransferS, source}]->(b:Stop)` | A walkable interchange, one relationship per direction. `source` is `transfers.txt` or `proximity` |
+| `(:Stop)-[:WALK {distanceM}]->(:Junction)` | The stop's access point on a street network (`--walk-to`) |
+
+With `--time-expanded` the timetable itself is in the graph:
+
+| Shape | Meaning |
+| --- | --- |
+| `(:StopTime {key, tripKey, stopKey, routeKey, seq, arrivesS, departsS})` | One scheduled call. Key `<tripKey>/<seq>` |
+| `(:StopTime)-[:AT]->(:Stop)` | Where it calls |
+| `(:StopTime)-[:RIDE {seconds}]->(:StopTime)` | Staying on the vehicle to its next call |
+| `(:StopTime)-[:WAIT {seconds}]->(:StopTime)` | Waiting at the stop for the next departure there |
+
+`geo-route --mode transit` answers earliest-arrival questions from the `StopTime` nodes and
+`TRANSFER` relationships, and writes its answer as a `RoutePath` with `mode: 'transit'`.
+
+Details worth knowing before querying:
+
+- **One day.** Pass `--date YYYYMMDD`. Without it every trip in the feed is overlaid, and
+  `trips` and `headwaySeconds` then mix all service patterns (the run warns).
+- **`NEXT_STOP`.** Key `<route id>/<direction id or ->/<from>/<to>`. `headwaySeconds` is the
+  median gap between consecutive departures of that relationship's own trips, null with
+  fewer than two.
+- **`TRANSFER`.** `minTransferS` is always present: the feed's value, 0 for a timed
+  transfer, otherwise the walk at 5 km/h. A stop paired with itself appears only when the
+  feed gives it a minimum change time.
+- **`WAIT`.** `seconds` is departure to departure, along a chain ordered by `departsS`.
+- **Frequency-based trips** are expanded; each departure's `Trip.key` is
+  `<trip id>@HH:MM:SS`.
+- **Windows** (`--max-trips`, `--offset`, in trips ordered by id) apply to the
+  time-expanded timetable only. The rest of the graph is aggregated over the whole day and
+  is written whole on every run.
 
 ## Cypher patterns
 

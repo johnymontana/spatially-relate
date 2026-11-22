@@ -45,11 +45,34 @@ pub fn band_polygon(points: &[Coord<f64>], _concavity: f64) -> Option<Polygon<f6
         _ => {
             let mp = MultiPoint(distinct.iter().map(|c| geo::Point(*c)).collect());
             let hull = mp.concave_hull();
-            if hull.exterior().0.len() >= 4 {
-                Some(hull)
+            let hull = if hull.exterior().0.len() >= 4 {
+                hull
             } else {
-                Some(mp.convex_hull())
+                mp.convex_hull()
+            };
+            // Three or more points on one straight street hull to a line:
+            // a ring with no area. Widen it to a corridor about 20 m
+            // either side so the band is still a polygon things can be
+            // tested against.
+            use geo::{Area, Buffer};
+            let r = hull.exterior().0.iter().fold(
+                (
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ),
+                |b, c| (b.0.min(c.x), b.1.min(c.y), b.2.max(c.x), b.3.max(c.y)),
+            );
+            let span = (r.2 - r.0).max(r.3 - r.1);
+            if hull.unsigned_area() > span * 1e-7 {
+                return Some(hull);
             }
+            let line = geo::LineString(distinct.clone());
+            line.buffer(0.0002)
+                .0
+                .into_iter()
+                .max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))
         }
     }
 }
@@ -109,6 +132,23 @@ mod tests {
     fn degenerate_bands_still_polygon() {
         let one = band_polygon(&[Coord { x: 1.0, y: 1.0 }], 2.0).unwrap();
         assert!(one.exterior().0.len() >= 4);
+    }
+
+    #[test]
+    fn collinear_points_get_a_corridor() {
+        // Five junctions along one straight street.
+        let pts: Vec<Coord<f64>> = (0..5)
+            .map(|i| Coord {
+                x: -122.68 + i as f64 * 0.001,
+                y: 45.52 + i as f64 * 0.0005,
+            })
+            .collect();
+        let band = band_polygon(&pts, 2.0).unwrap();
+        use geo::Area;
+        assert!(band.unsigned_area() > 1e-7, "{}", band.unsigned_area());
+        for p in &pts {
+            assert!(band.contains(&Point(*p)), "the corridor covers {p:?}");
+        }
     }
 
     #[test]

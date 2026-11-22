@@ -1,20 +1,135 @@
 # geo-export
 
-A labelled set, a relationship set, or a route back to a file (plan §6.7).
+The nodes of a label, or the relationships of a type, back to a file with their properties:
+GeoJSON, newline-delimited GeoJSON, or CSV with a WKT column. Read-only: it writes nothing
+to the store and records no run.
 
 ```
-relate run geo-export (--label L | --rel-type R) --format geojson|csv --out FILE [flags]
+relate run geo-export (--label <Label> | --rel-type <TYPE>) --out <FILE> [flags] -d <store>
 ```
 
-| Flag | Default | Meaning |
-| --- | --- | --- |
-| `--label` | — | Export nodes of this label (geometry from `geom`) |
-| `--rel-type` | — | Export relationships (their own `geom`, or endpoint lines) |
-| `--where` | — | Read-only `WHERE` fragment (host plan-classifies it) |
-| `--format` | `geojson` | `geojson` or `csv` (WKT column). GeoParquet/FlatGeobuf writers land with the arrow chunk |
-| `--out` | required | Output path |
-| `--props` | all | Property allow-list |
-| `--rels-as-lines` | `false` | A relationship without its own `geom` exports as a two-point line between endpoint `loc`s |
-| `--bbox` | — | Clip the export |
+```console
+$ relate run geo-export --label Buildings --out buildings.geojson -d ./pdx
+exported 13043 features from :Buildings to buildings.geojson (GeoJSON, 12342103 bytes)
+```
 
-Import → export → re-import of the same file is a fixed point (pinned by the e2e suite).
+## Flags
+
+| Flag | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `--label` | string | — | Export the nodes of this label. Exactly one of `--label` and `--rel-type` is required |
+| `--rel-type` | string | — | Export the relationships of this type that carry a `geom` (street `SEGMENT` arcs), as lines |
+| `--out` | string | required | The file to write. An existing file is refused unless `--overwrite` |
+| `--overwrite` | boolean | off | Replace `--out` if it exists |
+| `--format` | string | from the `--out` extension | `geojson` (`.geojson`, `.json`), `geojsonl` (`.geojsonl`, `.ndjson`, `.jsonl`) or `csv` (`.csv`). The flag wins over the extension |
+| `--props` | repeatable | all | Export only these properties (and `key`): `--props name --props floors` |
+| `--no-props` | boolean | off | Export the geometry and `key` only |
+| `--where` | string | — | A Cypher predicate over `n` (nodes) or `r` (relationships; the endpoints are `a` and `b`): `--where "n.floors > 10"` |
+| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` in WGS 84. Nodes are selected by `loc`, their representative point; relationships by their own `bbox` |
+| `--limit` | integer | `0` (all) | Stop after this many features |
+| `--rels-as-lines` | boolean | off | With `--rel-type`: a relationship without a `geom` is drawn as a straight line between its endpoints' `loc`s (for `NEAR`, `NEXT_STOP`, …) |
+| `--json` | boolean | off | Print the run summary as one JSON object |
+
+How flags are written: a boolean is a bare flag (`--overwrite`, never `--overwrite true`);
+a value follows its flag after a space (`--format csv`, never `--format=csv`); a value that
+starts with `-`, such as `--bbox -122.70,45.50,-122.64,45.54`, is fine after the space.
+
+## What is exported
+
+**Geometry.** A node's `geom` (WKT) when it has one, otherwise a Point from its `loc`, so a
+label that carries only locations (`Junction`, `Connector`, `Stop`) exports as points. A
+node with neither is left out and counted in a warning. A relationship exports its own
+`geom`; without one it is left out and counted, unless `--rels-as-lines` is set.
+
+**Properties.** Every property of the node or relationship, with its type: numbers as
+numbers, booleans as booleans, lists as arrays. The convention's geometry columns are not
+repeated as properties (`loc` and `geom` are the feature's geometry; `bbox`, `srid` and
+`geomType` describe its stored form), while `key`, the measures (`areaM2`, `lengthM`,
+`perimeterM`), `sourceSrid` and `h3r<res>` cells are kept. `--props` narrows this to the
+named properties plus `key`, and may name `bbox`, `srid` or `geomType` to get them back. A
+relationship feature also carries `from` and `to`, the keys of its endpoint nodes. A point
+property other than `loc` is written as WKT; a date or datetime as its ISO 8601 text.
+
+**The key.** `key` is the feature `id` in GeoJSON and the first column in CSV, and also a
+property, so any reader finds it.
+
+**Counts.** The headline counts the features that are in the file. `--json` adds
+`details.features`, `details.bytes`, `details.format`, `details.out`, `details.rowsRead`,
+`details.withoutGeometry` and `details.limitReached`.
+
+The file is written as `<out>.partial` and renamed once complete, so an interrupted or
+failed export never leaves half a document under the name you asked for. Memory is one page
+of the read (at most 4,096 rows) whatever the size of the export.
+
+## Formats
+
+- **GeoJSON** (`geojson`): one RFC 7946 `FeatureCollection`, one feature per line of the
+  file. Coordinates are WGS 84 lon/lat at the stored precision (7 decimals); polygon rings
+  are already wound the way RFC 7946 asks.
+- **Newline-delimited GeoJSON** (`geojsonl`): one `Feature` object per line and no enclosing
+  collection. For large exports and for tools that stream: `ogr2ogr` (the `GeoJSONSeq`
+  driver), `tippecanoe`, DuckDB's `read_json`. `geo-import` does not read this format.
+- **CSV** (`csv`): `key`, `geom` (WKT), then one column per property in alphabetical order.
+  The header is exact: before any row is written the store is asked for every property name
+  the selected nodes carry (one extra read), so a property that only the last node has
+  still gets its column. Lists are written as JSON text; an absent property is an empty
+  cell.
+
+## Examples
+
+Look at a result on a map: export to GeoJSON and drag the file onto
+[geojson.io](https://geojson.io), or add it to QGIS (Layer → Add Layer → Add Vector Layer).
+
+```console
+$ relate run geo-export --label Isochrone --out walkshed.geojson -d ./pdx
+$ relate run geo-export --label Building --where "n.floors >= 10" \
+    --bbox -122.70,45.50,-122.64,45.54 --props name --props floors \
+    --out tall.geojson -d ./pdx
+```
+
+A street network as lines, with the drivable arcs only:
+
+```console
+$ relate run geo-export --rel-type SEGMENT --where "r.car = true" --out drive.geojsonl -d ./pdx
+```
+
+Materialised relationships as lines between their endpoints:
+
+```console
+$ relate run geo-export --rel-type NEAR --rels-as-lines --out near.geojson -d ./pdx
+```
+
+A table for a spreadsheet or for QGIS's delimited-text layer (geometry field `geom`, WKT):
+
+```console
+$ relate run geo-export --label Place --format csv --out places.csv -d ./pdx
+```
+
+## Round trip
+
+Exporting a label and importing the file into a fresh store gives back the same keys, the
+same `geom` strings and the same property values:
+
+```console
+$ relate run geo-export --label Building --out buildings.geojson -d ./pdx
+$ relate run geo-import buildings.geojson --label Building --key key -d ./copy
+```
+
+What does not come back identical, and why:
+
+- **Convention names in the file.** The exported `key`, the measures and any `h3r<res>`
+  property are convention names, so `geo-import` stores them as `src_key`, `src_areaM2`, …
+  beside the values it computes itself (which equal the originals), and warns once per
+  name. Export with `--props` naming only your own properties to keep the measures out; a
+  `src_key` copy of the key remains either way.
+- **JSON strings stay strings.** A nested source value that `geo-import` stored as a JSON
+  string is exported, and re-imported, as that string.
+- **CSV has no types.** On re-import a cell is a number when its text reads as one, so a
+  string property holding `42` comes back as the number 42 (text such as `02134` is safe;
+  `--types zip:string` forces a column). Booleans come back as the text `true`/`false`
+  unless `--types flag:bool` is given, lists as their JSON text, and a property holding an
+  empty string as no property at all. GeoJSON keeps all of these.
+- **Relationships do not round-trip.** A relationship export is a set of line features;
+  importing it creates nodes with a `LineString` geometry, not relationships.
+- **Hand-written geometry.** A `geom` written outside the importers with more than 7
+  decimals is exported as it is and stored rounded on re-import.

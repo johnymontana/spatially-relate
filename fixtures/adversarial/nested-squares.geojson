@@ -1,0 +1,23 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "outer",
+      "properties": {"name": "outer square", "level": 1},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-122.68, 45.52], [-122.676, 45.52], [-122.676, 45.524], [-122.68, 45.524], [-122.68, 45.52]]]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "inner",
+      "properties": {"name": "inner square", "level": 2},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-122.679, 45.521], [-122.677, 45.521], [-122.677, 45.523], [-122.679, 45.523], [-122.679, 45.521]]]
+      }
+    }
+  ]
+}

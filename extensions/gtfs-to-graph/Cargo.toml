@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The `gtfs-to-graph` extension (plan §6.5): a GTFS feed (zip or
-# directory) to a time-dependent transit graph — Stop/Route/Trip nodes,
-# NEXT_STOP chains, TRANSFER radius edges, WALK snaps to a street graph —
-# with calendar expansion for one service day. `package/extension.json`
-# is the manifest the release tarballs ship beside this executable.
+# The `gtfs-to-graph` extension: one service day of a GTFS feed (zip or
+# directory) as the transit graph of docs/conventions.md — Stop/Route/Trip
+# nodes, aggregated NEXT_STOP, TRANSFER, PART_OF, WALK to a street
+# network, and with --time-expanded the StopTime/AT/RIDE/WAIT timetable.
+# `package/extension.json` is the manifest the release tarballs ship
+# beside this executable.
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }

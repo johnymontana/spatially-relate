@@ -1,17 +1,21 @@
 {
   "kind": "command",
   "name": "geo-export",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "label", "default": ""},
     {"kind": "string", "name": "rel-type", "default": ""},
     {"kind": "string", "name": "where", "default": ""},
-    {"kind": "string", "name": "format", "default": "geojson"},
-    {"kind": "string", "name": "out", "default": ""},
+    {"kind": "string", "name": "bbox", "default": ""},
+    {"kind": "integer", "name": "limit", "default": 0},
     {"kind": "repeatable", "name": "props", "default": []},
+    {"kind": "boolean", "name": "no-props", "default": false},
     {"kind": "boolean", "name": "rels-as-lines", "default": false},
-    {"kind": "string", "name": "bbox", "default": ""}
+    {"kind": "string", "name": "format", "default": ""},
+    {"kind": "string", "name": "out", "default": ""},
+    {"kind": "boolean", "name": "overwrite", "default": false},
+    {"kind": "boolean", "name": "json", "default": false}
   ],
   "requires-fresh-store": false,
   "commit": "per-batch",
