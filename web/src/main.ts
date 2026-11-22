@@ -11,6 +11,8 @@ import {
   showArea,
   setBasemapUrl,
   setBasemapFile,
+  featureAt,
+  setSelectedFeature,
   Sketch,
   type Area,
 } from "./map";
@@ -52,6 +54,7 @@ const drawBboxEl = document.getElementById("draw-bbox")!;
 const drawPolygonEl = document.getElementById("draw-polygon")!;
 const clearAreaEl = document.getElementById("clear-area")!;
 const areaLabelEl = document.getElementById("area-label")!;
+const inspectorEl = document.getElementById("inspector")!;
 const searchInputEl = document.getElementById(
   "search-input",
 ) as HTMLInputElement;
@@ -141,6 +144,99 @@ clearAreaEl.addEventListener("click", () => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") sketch.cancel();
+});
+
+// --- The feature inspector -------------------------------------------------
+//
+// A click on a rendered feature opens the panel's Inspector section: it
+// highlights the feature on the map and reads the full stored node back
+// through the store on its `key` — the map feature only carries the
+// GeoJSON export's properties, the stored node has every column of the
+// convention (geom, loc, bbox, …).
+
+const INSPECTOR_EMPTY = "click a feature on the map to inspect it";
+
+function closeInspector(): void {
+  setSelectedFeature(map, null);
+  inspectorEl.textContent = "";
+  const empty = document.createElement("p");
+  empty.className = "inspector-empty";
+  empty.textContent = INSPECTOR_EMPTY;
+  inspectorEl.appendChild(empty);
+}
+
+async function openInspector(label: string, key: string): Promise<void> {
+  setSelectedFeature(map, key);
+  inspectorEl.textContent = "";
+  const head = document.createElement("div");
+  head.className = "inspector-head";
+  const name = document.createElement("span");
+  name.className = "inspector-label";
+  name.textContent = `:${label}`;
+  const close = document.createElement("button");
+  close.id = "inspector-close";
+  close.title = "close the inspector";
+  close.textContent = "✕";
+  close.addEventListener("click", closeInspector);
+  head.append(name, close);
+  inspectorEl.appendChild(head);
+
+  // The full stored node, matched on the convention's stable `key`
+  // (identifiers backtick-quoted, the value a string literal).
+  const env = await bridge.query(
+    `MATCH (n:\`${label.replace(/`/g, "``")}\` {key: ${JSON.stringify(key)}}) ` +
+      "RETURN labels(n) AS labels, properties(n) AS props LIMIT 1",
+  );
+  if (env.error) {
+    const div = document.createElement("div");
+    div.className = "error";
+    div.textContent = env.error;
+    inspectorEl.appendChild(div);
+    return;
+  }
+  const props = env.rows[0]?.props as Record<string, unknown> | undefined;
+  if (!props) {
+    const div = document.createElement("div");
+    div.className = "inspector-empty";
+    div.textContent = "no stored node for this feature";
+    inspectorEl.appendChild(div);
+    return;
+  }
+  const table = document.createElement("table");
+  for (const [prop, value] of Object.entries(props)) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.textContent = prop;
+    const tdValue = document.createElement("td");
+    tdValue.textContent =
+      value === null || value === undefined
+        ? "null"
+        : typeof value === "object"
+          ? JSON.stringify(value)
+          : String(value);
+    tdValue.title = tdValue.textContent;
+    tr.append(td, tdValue);
+    table.appendChild(tr);
+  }
+  inspectorEl.appendChild(table);
+}
+
+// Hover: a pointer over a feature (the Sketch owns the cursor while a
+// draw is active). Click: open the inspector for that feature.
+map.on("mousemove", (e) => {
+  if (sketch.active()) return;
+  map.getCanvas().style.cursor = featureAt(map, e.point) ? "pointer" : "";
+});
+map.on("click", (e) => {
+  if (sketch.active()) return;
+  const hit = featureAt(map, e.point);
+  const key = hit?.properties.key;
+  const label = hit?.properties.label;
+  if (typeof key === "string" && key && typeof label === "string") {
+    openInspector(label, key).catch((err: unknown) =>
+      importError("inspect", err),
+    );
+  }
 });
 
 /** The Nominatim hit as it comes back. */

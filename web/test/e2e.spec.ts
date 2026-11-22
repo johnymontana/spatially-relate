@@ -304,3 +304,106 @@ test("the basemap: the pmtiles source ships by default and a dead URL falls back
   await page.locator("#console-run").click();
   await expect(page.locator("#console-results")).toContainText("nodes");
 });
+
+// The inspector: clicking a rendered feature reads the stored node back
+// into the panel; closing it clears the panel and the highlight.
+
+/** The map, through the `window.__app` debug handle — plus the bits the
+ * inspector checks: the canvas cursor, a layer's filter and a page point
+ * for a lng/lat (project + the container's page offset). */
+function inspectorMap(page: import("@playwright/test").Page) {
+  return {
+    pagePoint: (lngLat: [number, number]) =>
+      page.evaluate(
+        ([lng, lat]) => {
+          const m = (
+            window as unknown as {
+              __app: {
+                map: {
+                  project: (ll: [number, number]) => { x: number; y: number };
+                  getContainer: () => {
+                    getBoundingClientRect: () => DOMRect;
+                  };
+                };
+              };
+            }
+          ).__app.map;
+          const p = m.project([lng, lat]);
+          const r = m.getContainer().getBoundingClientRect();
+          return { x: r.left + p.x, y: r.top + p.y };
+        },
+        lngLat,
+      ),
+    cursor: () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __app: {
+                map: { getCanvas: () => { style: { cursor: string } } };
+              };
+            }
+          ).__app.map.getCanvas().style.cursor,
+      ),
+    highlightedCount: () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __app: {
+                map: {
+                  queryRenderedFeatures: (
+                    opts: { layers: string[] },
+                  ) => unknown[];
+                };
+              };
+            }
+          ).__app.map.queryRenderedFeatures({
+            layers: ["features-selected-line", "features-selected-circle"],
+          }).length,
+      ),
+  };
+}
+
+test("the inspector: a clicked feature shows the stored node and closes clean", async ({
+  page,
+}) => {
+  await waitReady(page);
+  await page.locator("#file-input").setInputFiles(fixture);
+  await expect(page.locator("#summary")).toContainText('"complete"', {
+    timeout: 120_000,
+  });
+  await expect
+    .poll(() => shellMap(page).renderedCount(), { timeout: 30_000 })
+    .toBeGreaterThan(0);
+
+  // Pioneer Tower fills the screen's center after the fit; click it.
+  const point = await inspectorMap(page).pagePoint([-122.6775, 45.5185]);
+  await page.mouse.move(point.x, point.y);
+
+  // Hovering a feature sets a pointer cursor…
+  await expect.poll(() => inspectorMap(page).cursor()).toBe("pointer");
+
+  // …and clicking it populates the inspector: the node's label and the
+  // full stored node read back through the store on its key.
+  await page.mouse.click(point.x, point.y);
+  const inspector = page.locator("#inspector");
+  await expect(inspector).toContainText(":Feature");
+  await expect(inspector).toContainText("Pioneer Tower");
+  await expect(inspector).toContainText("floors");
+  await expect(inspector).toContainText("42");
+  // The stored node, not just the export's properties: the WKT `geom`
+  // never rides along in the GeoJSON export.
+  await expect(inspector).toContainText("POLYGON");
+
+  // The selection highlights the clicked feature until deselected.
+  await expect
+    .poll(() => inspectorMap(page).highlightedCount())
+    .toBeGreaterThan(0);
+
+  // Closing clears the panel and the highlight.
+  await page.locator("#inspector-close").click();
+  await expect(inspector).toContainText("click a feature on the map");
+  await expect(inspector).not.toContainText("Pioneer Tower");
+  await expect.poll(() => inspectorMap(page).highlightedCount()).toBe(0);
+});
