@@ -11,6 +11,7 @@ and through guided tours.
 npm ci
 npm run dev    # http://localhost:5198
 npm run build  # type-check + static bundle in dist/
+npm run test:smoke  # Playwright smoke suite against the built app (uses system Chrome)
 ```
 
 ## How a store loads
