@@ -57,8 +57,15 @@ const urlImportEl = document.getElementById("url-import")!;
 const bridge = new Bridge();
 const map = createMap(document.getElementById("map")!);
 
-/** Small debug handle the smoke test (test/smoke.spec.ts) asserts on. */
-const app = { featureCount: 0, lastSummary: null as unknown };
+/** Small debug handle the browser tests (test/*.spec.ts) assert on:
+ * the feature count, the last run summary, a raw Cypher query and the
+ * import-area setter (the drawn area, without drawing it on the map). */
+const app = {
+  featureCount: 0,
+  lastSummary: null as unknown,
+  query: (cypher: string) => bridge.query(cypher),
+  setArea: (next: Area | null) => setArea(next),
+};
 (window as unknown as { __app: typeof app }).__app = app;
 
 function setStatus(text: string, kind: "" | "ready" | "error" = ""): void {
