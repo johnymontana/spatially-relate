@@ -1,0 +1,85 @@
+# Examples
+
+The spatial extension packages build spatial knowledge graphs on the command
+line. The examples here show what one of those graphs looks like once it
+leaves the CLI: the same built stores, opened in the browser as an interactive
+explorer and from Python through `relate-db` — one store directory, many
+clients.
+
+A live version of the site and app is deployed at
+**<https://johnymontana.github.io/spatially-relate/>**.
+
+## The stores
+
+Three example stores, all written by this repository's packages
+(`overture-to-graph`, `gtfs-to-graph`, `geo-import`, `geo-enrich`,
+`geo-route`) into `examples/data/` (a generated, gitignored directory):
+
+| Store | What is in it |
+| --- | --- |
+| `pdx` | downtown Portland in one graph: Overture places, buildings, streets and divisions, one TriMet GTFS service day, Metro RLIS parcels, and ten-/fifteen-minute walk-sheds with enrichment |
+| `h3-fusion` | Overture places and buildings compared cell by cell on one H3 res-9 lattice |
+| `fixtures` | the committed `fixtures/` data at toy scale — offline, and the store the app's smoke tests replay |
+
+Build them with the build script in [`tools/`](tools/README.md), which pins
+its sources and installs its own data-local relate config (nothing outside
+`examples/data/` is written):
+
+```console
+$ sh examples/tools/build_data.sh              # all three
+$ sh examples/tools/build_data.sh pdx          # downtown Portland (networked, ~220 MB of downloads)
+$ sh examples/tools/build_data.sh h3-fusion    # the H3 lattice store (networked)
+$ sh examples/tools/build_data.sh fixtures     # the tiny offline store
+```
+
+`tools/README.md` has the full requirements (`relate` >= 1.2.0, `cargo`,
+`curl`, `unzip`) and the exact commands each store runs.
+
+## The explorer app
+
+[`app/`](app/) is a Vite + MapLibre web app that loads a built store into the
+browser through `@relate/relate-wasm` — replayed from a generated Cypher
+script into a persisted OPFS database — and explores it on a map, in a free
+Cypher console, and through guided tours (committed as data in `app/src/tours/`).
+
+```console
+$ cd examples/app
+$ npm ci
+$ npm run dev          # http://localhost:5198
+```
+
+`npm run build` produces the static bundle the deployed site serves, and
+`npm run test:smoke` / `npm run test:tours` check the app against the
+`fixtures` store. `app/README.md` explains how a store loads.
+
+## The notebooks
+
+[`notebooks/`](notebooks/) are executable Quarto (`.qmd`) Python notebooks
+using `relate-db` against the built stores, in reading order:
+
+1. [`01-first-queries.qmd`](notebooks/01-first-queries.qmd) — open a store, run Cypher, read the convention's properties back
+2. [`02-geopandas-shapely-round-trip.qmd`](notebooks/02-geopandas-shapely-round-trip.qmd) — WKT geometry properties become GeoDataFrames and back
+3. [`03-lonboard-deckgl-maps.qmd`](notebooks/03-lonboard-deckgl-maps.qmd) — query results on GPU-rendered maps
+4. [`04-folium-contextily-basemaps.qmd`](notebooks/04-folium-contextily-basemaps.qmd) — leaflet maps over tiled basemaps
+5. [`05-h3-networkx-osmnx-analytics.qmd`](notebooks/05-h3-networkx-osmnx-analytics.qmd) — the stored graph meets the analytics stack
+6. [`06-duckdb-geoparquet-interchange.qmd`](notebooks/06-duckdb-geoparquet-interchange.qmd) — the store's Parquet shards in SQL
+7. [`07-cross-domain-pdx.qmd`](notebooks/07-cross-domain-pdx.qmd) — parcel, walk-shed, stop and county in one Cypher query
+8. [`08-rebuild-a-dataset.qmd`](notebooks/08-rebuild-a-dataset.qmd) — the CLI loop the build scripts automate
+
+Build the stores first (above); each notebook's header names its Python
+dependencies (`relate-db`, `geopandas`, `lonboard`, …).
+
+## The site
+
+[`site/`](site/) is the Quarto project behind the deployed site: it renders
+`site/index.qmd` plus the notebooks, and post-render copies the built app
+bundle in as static assets. Render it locally with:
+
+```console
+$ sh examples/tools/build_data.sh fixtures          # the app needs a store to load
+$ cd examples/app && npm ci && npm run build
+$ quarto render examples/site                       # into examples/site/_site/
+```
+
+The deployed copy renders the notebooks at
+<https://johnymontana.github.io/spatially-relate/>.

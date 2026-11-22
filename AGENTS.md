@@ -105,6 +105,8 @@ crates/relate-geo-web     the browser bridge: the packages' inspect/import/expor
                           RelateDb (build/test in crates/relate-geo-web/README.md)
 vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
                           wasm32 entry point (see its README)
+examples/                 the showcase: dataset build scripts, the explorer app, the
+                          notebooks and the Quarto site (deployed; see examples/README.md)
 web/                      the Vite + MapLibre app that runs the bridge: drag-and-drop and
                           remote imports into an OPFS store, a Cypher console, export
                           (dev/test in web/README.md)
