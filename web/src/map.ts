@@ -10,14 +10,17 @@ import { layers, namedFlavor } from "@protomaps/basemaps";
 
 export const SOURCE_ID = "imported-features";
 
-/** The pinned default basemap archive (Protomaps' daily build). */
-export const DEFAULT_BASEMAP_URL = "https://build.protomaps.com/20251020.pmtiles";
+/** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
+ * build on Source Cooperative (CORS-open, range-request friendly —
+ * `build.protomaps.com` archives ship no `access-control-allow-origin`
+ * header, so the browser cannot read them). */
+export const DEFAULT_BASEMAP_URL =
+  "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles";
 
 /** The style source the basemap's vector tiles come from. */
 const BASEMAP_SOURCE = "protomaps";
 
-const GLYPHS =
-  "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf";
+const GLYPHS = "https://cdn.protomaps.com/fonts/pbf/{fontstack}/{range}.pbf";
 
 const ATTRIBUTION =
   '<a href="https://github.com/protomaps/basemaps">Protomaps</a> © ' +
@@ -29,10 +32,13 @@ const ATTRIBUTION =
 const protocol = new Protocol();
 maplibregl.addProtocol("pmtiles", protocol.tile);
 
-/** The Protomaps style's layers for the light flavor, their ids prefixed
+/** The Protomaps style's layers for the light flavor — `lang` so the
+ * label layers (roads, places, water) ship too — their ids prefixed
  * `basemap-` so they can be told apart from the app's own layers (the
  * style ships its own `background`). */
-const BASEMAP_LAYERS = layers(BASEMAP_SOURCE, namedFlavor("light")).map((layer) => ({
+const BASEMAP_LAYERS = layers(BASEMAP_SOURCE, namedFlavor("light"), {
+  lang: "en",
+}).map((layer) => ({
   ...layer,
   id: `basemap-${layer.id}`,
 }));
