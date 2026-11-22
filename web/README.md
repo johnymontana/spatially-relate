@@ -46,7 +46,7 @@ AGENTS.md).
 The base map is a blank background style — no tile server is needed, so
 the app works fully offline.
 
-## Smoke check
+## Browser checks (headless e2e)
 
 ```sh
 npm run test:smoke
@@ -54,10 +54,24 @@ npm run test:smoke
 
 drives the app in a real browser (Playwright, using the installed Google
 Chrome; if Chrome is absent, `npx playwright install chromium` and drop
-`channel: "chrome"` from `playwright.config.ts`). It imports
-`../fixtures/downtown-buildings.geojson`, asserts the run summary reports
-`complete` and the map layer holds the four features, runs
-`MATCH (n:Feature) RETURN count(n)` in the console, then reloads the page
-and asserts the nodes and the layer are still there — the OPFS
-persistence check. The page exposes a small `window.__app` handle
-(`featureCount`, `lastSummary`) for the assertions.
+`channel: "chrome"` from `playwright.config.ts`). From a clean checkout,
+`npm ci` is enough — the `predev` hook builds the wasm bridge, using
+`scripts/wasm-ar.sh` as the archiver on macOS (ADR 0014). The suite
+(`test/`):
+
+- **smoke** — imports `../fixtures/downtown-buildings.geojson`, asserts
+  the run summary reports `complete` and the map layer holds the four
+  features, runs `MATCH (n:Feature) RETURN count(n)` in the console, then
+  reloads the page and asserts the nodes and the layer are still there —
+  the OPFS persistence check.
+- **convention** — the same import, then a Cypher query asserting each
+  `:Feature` carries the full node shape of `docs/conventions.md` (`key`,
+  `loc`, `geom`, `geomType`, `bbox`).
+- **overture** — imports Overture `theme=places` for a one-block bbox
+  (the real public bucket over range requests) and asserts `:Place`
+  nodes exist in the store.
+- **export** — clicks Download GeoJSON and parses the downloaded
+  FeatureCollection.
+
+The page exposes a small `window.__app` handle (`featureCount`,
+`lastSummary`, `query`, `setArea`) for the assertions.

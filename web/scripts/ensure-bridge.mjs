@@ -16,7 +16,16 @@ if (!existsSync(join(pkg, "relate_geo_web.js"))) {
   console.log(
     "building the relate-geo-web bridge (wasm-pack build --target web)…",
   );
-  execSync("wasm-pack build --target web", { cwd: crate, stdio: "inherit" });
+  const env = { ...process.env };
+  if (process.platform === "darwin" && !env.AR) {
+    // The zstd C objects need an llvm-ar archiver on macOS (ADR 0014).
+    env.AR = join(web, "scripts", "wasm-ar.sh");
+  }
+  execSync("wasm-pack build --target web", {
+    cwd: crate,
+    stdio: "inherit",
+    env,
+  });
 }
 
 cpSync(pkg, join(web, "src", "gen"), { recursive: true });
