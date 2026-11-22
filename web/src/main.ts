@@ -16,6 +16,7 @@ import {
   Sketch,
   type Area,
 } from "./map";
+import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
 
 /** The eight local input kinds, by file extension (the bridge's
  * `format` names). `.shx`/`.dbf`/`.prj` travel as shapefile sidecars. */
@@ -65,6 +66,8 @@ const basemapUrlEl = document.getElementById("basemap-url") as HTMLInputElement;
 const basemapUrlApplyEl = document.getElementById("basemap-url-apply")!;
 const basemapFileEl = document.getElementById("basemap-file") as HTMLInputElement;
 const basemapFileButtonEl = document.getElementById("basemap-file-button")!;
+const graphToggleEl = document.getElementById("graph-toggle")!;
+const graphViewEl = document.getElementById("graph-view")!;
 
 const bridge = new Bridge();
 const map = createMap(document.getElementById("map")!);
@@ -79,6 +82,8 @@ const app = {
   lastSummary: null as unknown,
   query: (cypher: string) => bridge.query(cypher),
   setArea: (next: Area | null) => setArea(next),
+  graphNodeCount: 0,
+  graphNodeLabels: [] as string[],
 };
 (window as unknown as { __app: typeof app }).__app = app;
 
@@ -237,6 +242,86 @@ map.on("click", (e) => {
       importError("inspect", err),
     );
   }
+});
+
+// --- The graph view --------------------------------------------------------
+//
+// The store's nodes and relationships on an NVL canvas, over the map.
+// A node click opens the same inspector as a map click (matched on the
+// node's label + key); leaving the view destroys the NVL instance and
+// its interaction handlers.
+
+let graphView: GraphView | null = null;
+
+async function openGraphView(): Promise<void> {
+  // The nodes (label, key, a caption from the name when there is one)
+  // and the relationships between them, as reads over the store.
+  const nodeEnv = await bridge.query(
+    "MATCH (n) RETURN labels(n)[0] AS label, n.key AS key, n.name AS name",
+  );
+  if (nodeEnv.error) throw new Error(nodeEnv.error);
+  const relEnv = await bridge.query(
+    "MATCH (a)-[r]->(b) RETURN labels(a)[0] AS fromLabel, a.key AS fromKey, " +
+      "labels(b)[0] AS toLabel, b.key AS toKey, type(r) AS type",
+  );
+  if (relEnv.error) throw new Error(relEnv.error);
+
+  // The id namespaces the key by its label (keys are only unique within
+  // a label).
+  const nodes: GraphNode[] = nodeEnv.rows.map((row) => {
+    const label = String(row.label ?? "");
+    const key = String(row.key ?? "");
+    const name = typeof row.name === "string" ? row.name : "";
+    return {
+      id: `${label}:${key}`,
+      label,
+      key,
+      caption: name || `:${label} ${key}`,
+    };
+  });
+  const rels: GraphRelationship[] = relEnv.rows.map((row, i) => ({
+    id: `rel-${i}`,
+    from: `${row.fromLabel}:${row.fromKey}`,
+    to: `${row.toLabel}:${row.toKey}`,
+    type: String(row.type ?? "RELATES_TO"),
+  }));
+
+  graphViewEl.hidden = false;
+  graphView = new GraphView(graphViewEl, nodes, rels, (node) =>
+    openInspector(node.label, node.key).catch((err: unknown) =>
+      importError("inspect", err),
+    ),
+  );
+  app.graphNodeCount = nodes.length;
+  app.graphNodeLabels = nodes.map((n) => n.label);
+  graphToggleEl.textContent = "Close graph view";
+  setStatus(
+    `graph view: ${nodes.length} nodes, ${rels.length} relationships`,
+    "ready",
+  );
+}
+
+function closeGraphView(): void {
+  // The handlers first, then the NVL instance (see GraphView.destroy).
+  graphView?.destroy();
+  graphView = null;
+  graphViewEl.hidden = true;
+  graphViewEl.textContent = "";
+  app.graphNodeCount = 0;
+  app.graphNodeLabels = [];
+  graphToggleEl.textContent = "Graph view";
+}
+
+graphToggleEl.addEventListener("click", () => {
+  if (graphView) {
+    closeGraphView();
+    setStatus("graph view closed");
+    return;
+  }
+  openGraphView().catch((e: unknown) => {
+    closeGraphView();
+    importError("graph view", e);
+  });
 });
 
 /** The Nominatim hit as it comes back. */

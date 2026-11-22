@@ -55,9 +55,23 @@ body {
   min-height: 0;
 }
 
+/* The map fills the viewport; the graph view overlays it. */
+#viewport {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
+
 #map {
   flex: 1;
   min-width: 0;
+}
+
+#graph-view {
+  position: absolute;
+  inset: 0;
+  background: #0d1117;
 }
 
 #panel {

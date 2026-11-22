@@ -42,6 +42,11 @@ AGENTS.md).
 - **Map** — imported features render as one GeoJSON layer, re-read from
   the store through the bridge's `exportStore` (fill / line / circle by
   geometry kind), including after a reload.
+- **Graph view** — the store's nodes and relationships on an NVL canvas
+  (`@neo4j-nvl/base` + `@neo4j-nvl/interaction-handlers`), over the map
+  (the **Graph view** toolbar button toggles it). Clicking a node opens
+  the same inspector as a map click; leaving the view destroys the NVL
+  instance and its interaction handlers.
 - **Basemap** — a PMTiles vector basemap under the features, over the
   `pmtiles://` protocol (built with `@protomaps/basemaps`, light
   flavor). The Layers panel points it at another archive: a `pmtiles://`
@@ -112,6 +117,10 @@ Chrome; if Chrome is absent, `npx playwright install chromium` and drop
 - **basemap** — the style carries the pinned `pmtiles://` source on
   load (no tile fetch required), and an unreachable basemap URL falls
   back to the blank background with the failure in the status line.
+- **graph view** — after the fixture import, the graph view renders the
+  store's nodes (the 4 `:Feature` nodes plus the run record) and
+  leaving it destroys the NVL instance.
 
 The page exposes a small `window.__app` handle (`featureCount`,
-`lastSummary`, `query`, `setArea`, the `map`) for the assertions.
+`lastSummary`, `query`, `setArea`, the `map`, `graphNodeCount`,
+`graphNodeLabels`) for the assertions.

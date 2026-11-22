@@ -407,3 +407,57 @@ test("the inspector: a clicked feature shows the stored node and closes clean", 
   await expect(inspector).not.toContainText("Pioneer Tower");
   await expect.poll(() => inspectorMap(page).highlightedCount()).toBe(0);
 });
+
+// The graph view: the store's nodes and relationships on an NVL canvas,
+// over the map; a node click opens the same inspector as a map click.
+
+/** The page's graph-view debug handle (`window.__app`), plus the toggle
+ * and the overlay's canvas. */
+function graph(page: import("@playwright/test").Page) {
+  return {
+    nodeCount: () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __app: { graphNodeCount: number };
+            }
+          ).__app.graphNodeCount,
+      ),
+    nodeLabels: () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __app: { graphNodeLabels: string[] };
+            }
+          ).__app.graphNodeLabels,
+      ),
+  };
+}
+
+test("the graph view: the imported nodes render and leaving it destroys the instance", async ({
+  page,
+}) => {
+  await waitReady(page);
+  await page.locator("#file-input").setInputFiles(fixture);
+  await expect(page.locator("#summary")).toContainText('"complete"', {
+    timeout: 120_000,
+  });
+
+  // Opening the graph view renders the store's nodes on an NVL canvas:
+  // all 5 of them — the 4 :Feature nodes plus the import's run record.
+  await page.locator("#graph-toggle").click();
+  await expect(page.locator("#graph-view canvas").first()).toBeVisible();
+  await expect.poll(() => graph(page).nodeCount()).toBe(5);
+  const labels = await graph(page).nodeLabels();
+  expect(labels.filter((l) => l === "Feature")).toHaveLength(4);
+
+  // Leaving it destroys the NVL instance and its interaction handlers:
+  // the overlay hides and the debug counts reset.
+  await page.locator("#graph-toggle").click();
+  await expect(page.locator("#graph-view")).toBeHidden();
+  await expect(page.locator("#graph-view canvas")).toHaveCount(0);
+  await expect.poll(() => graph(page).nodeCount()).toBe(0);
+  await expect(graph(page).nodeLabels()).resolves.toEqual([]);
+});
