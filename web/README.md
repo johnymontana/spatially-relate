@@ -34,6 +34,11 @@ AGENTS.md).
   sidecars from the same drop, `.fgb`, `.parquet`, `.gpx`, `.pbf` (OSM)
   and `.zip` (GTFS) — the eight byte-readable input kinds. The run
   summary (the stored `GeoImportRun` record) shows in the panel.
+- **Remote import** — pull public data over `fetch` without downloading
+  whole files: Overture `places` or `buildings` (any release, `latest`
+  included) for a drawn area, or any `https://` GeoParquet/GeoJSON URL.
+  Parquet is read with HTTP range requests — footers first, then only
+  the row groups intersecting the area.
 - **Map** — imported features render as one GeoJSON layer, re-read from
   the store through the bridge's `exportStore` (fill / line / circle by
   geometry kind), including after a reload.
@@ -42,6 +47,25 @@ AGENTS.md).
 - **Export** — buttons download the store as GeoJSON (one merged
   FeatureCollection) or CSV (one file per label), produced by the
   bridge's `exportStore`.
+
+## Picking the import area
+
+A remote import needs an area (a bbox or a polygon). Pick it one of
+three ways; the current one is painted in yellow on the map and named in
+the panel:
+
+- **Draw bbox** — drag a rectangle on the map.
+- **Draw polygon** — click vertices on the map; a click near the first
+  vertex closes the ring.
+- **Find a place** — search a place name (Nominatim); the map flies to
+  it and its bounding box becomes the area.
+
+Esc cancels a draw in progress; **Clear area** drops the picked one.
+With an area set, **Import Overture** runs the `overture-to-graph`
+pipeline for the chosen theme and release; **Import URL** passes the
+area's bbox as geo-import's `--bbox`. A remote read without a bbox is
+refused — the CLI's own rule, surfaced as the status line ("a remote
+read needs --bbox").
 
 The base map is a blank background style — no tile server is needed, so
 the app works fully offline.
