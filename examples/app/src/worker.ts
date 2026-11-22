@@ -6,6 +6,7 @@
 
 import relateInit, { RelateDb } from "@relate/relate-wasm";
 import relateWasmUrl from "@relate/relate-wasm/relate_bg.wasm?url";
+import { REPLAY_CHUNK, parseReplayScript } from "./replay";
 
 export interface Request {
   id: number;
@@ -22,10 +23,6 @@ export interface Envelope {
   stats: Record<string, number>;
   error: string | null;
 }
-
-/** Statements per `executeScript` call during replay: chunking is what makes
- * load progress reportable. */
-const REPLAY_CHUNK = 25;
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -64,10 +61,7 @@ async function open(store: string): Promise<{ loaded: boolean; nodes: number }> 
 function replay(store: string, script: string): { nodes: number; statements: number } {
   const db = stores.get(store);
   if (!db || current !== store) throw new Error(`store '${store}' is not open`);
-  const statements = script
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("//"));
+  const statements = parseReplayScript(script);
   let done = 0;
   for (let i = 0; i < statements.length; i += REPLAY_CHUNK) {
     const chunk = statements.slice(i, i + REPLAY_CHUNK).join("\n");

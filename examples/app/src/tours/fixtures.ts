@@ -30,9 +30,9 @@ export const fixturesTour: Tour = {
     {
       title: "Buildings in the CX zone",
       prose:
-        "The WITHIN edges were written at import time: each building points " +
-        "at the zone containing its centroid. Containment is a traversal, " +
-        "not a spatial recomputation.",
+        "The WITHIN edges were written by one geo-enrich run over the built " +
+        "store: each building points at the zone containing it. Containment " +
+        "is a traversal, not a spatial recomputation.",
       query: "MATCH (b:Building)-[:WITHIN]->(z:Zone {zone: 'CX'}) RETURN b",
     },
     {

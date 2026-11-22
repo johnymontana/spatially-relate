@@ -40,8 +40,8 @@ out/
 # Python bytecode
 __pycache__/
 
-# Generated showcase replay scripts (examples/tools/build_data.sh); the one
-# committed script is fixtures.cypher
+# Generated showcase replay scripts — the last step of build_data.sh, dumped
+# by examples/tools/dump_replay.py; the one committed script is fixtures.cypher
 examples/app/public/stores/*.cypher
 !examples/app/public/stores/fixtures.cypher
 

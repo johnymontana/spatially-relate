@@ -10,7 +10,8 @@
 #
 # The extension packages are built from this repo and installed into a
 # data-local relate config (examples/data/xdg); nothing outside
-# examples/data is written. See examples/tools/README.md.
+# examples/data is written except the app's replay scripts, dumped as the
+# last step of every build (see dump_store below). See examples/tools/README.md.
 set -eu
 
 # Pinned sources (see examples/tools/README.md); override via the environment.
@@ -38,7 +39,7 @@ die() { echo "build_data: $1" >&2; exit 1; }
 
 # --- environment -------------------------------------------------------------
 
-for tool in relate cargo curl unzip; do
+for tool in relate cargo curl unzip python3; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
 done
 
@@ -95,9 +96,16 @@ build_fixtures() {
     --theme divisions -d "$DATA/fixtures"
   run_ext overture-to-graph "$ROOT/fixtures/overture/transportation" \
     --theme transportation -d "$DATA/fixtures"
-  run_ext geo-import "$ROOT/fixtures/downtown-buildings.geojson" -d "$DATA/fixtures"
-  run_ext geo-import "$ROOT/fixtures/downtown-zoning.geojson" -d "$DATA/fixtures"
-  run_ext geo-import "$ROOT/fixtures/downtown-pois.csv" -d "$DATA/fixtures"
+  run_ext geo-import "$ROOT/fixtures/downtown-buildings.geojson" \
+    --label Building -d "$DATA/fixtures"
+  run_ext geo-import "$ROOT/fixtures/downtown-zoning.geojson" \
+    --label Zone -d "$DATA/fixtures"
+  run_ext geo-import "$ROOT/fixtures/downtown-pois.csv" \
+    --label Poi --key name -d "$DATA/fixtures"
+  # Buildings into the zones that contain them (the fixtures tour's
+  # containment traversal).
+  run_ext geo-enrich --from Building --to Zone --predicate within \
+    -d "$DATA/fixtures"
 }
 
 build_pdx() {
@@ -171,11 +179,23 @@ build_h3_fusion() {
 
 # --- main --------------------------------------------------------------------
 
+# Dump a built store to the app's replay script — the last step of every
+# build, so local and CI runs serve the same scripts the app fetches
+# (examples/app/public/stores/<store>.cypher).
+dump_store() {
+  mkdir -p "$ROOT/examples/app/public/stores"
+  python3 "$ROOT/examples/tools/dump_replay.py" "$DATA/$1" \
+    "$ROOT/examples/app/public/stores/$1.cypher"
+}
+
 case "${1:-}" in
-  pdx) ensure_dist; ensure_installed; build_pdx ;;
-  h3-fusion) ensure_dist; ensure_installed; build_h3_fusion ;;
-  fixtures) ensure_dist; ensure_installed; build_fixtures ;;
-  "") ensure_dist; ensure_installed; build_fixtures; build_h3_fusion; build_pdx ;;
+  pdx) ensure_dist; ensure_installed; build_pdx; dump_store pdx ;;
+  h3-fusion) ensure_dist; ensure_installed; build_h3_fusion; dump_store h3-fusion ;;
+  fixtures) ensure_dist; ensure_installed; build_fixtures; dump_store fixtures ;;
+  "") ensure_dist; ensure_installed
+      build_fixtures; dump_store fixtures
+      build_h3_fusion; dump_store h3-fusion
+      build_pdx; dump_store pdx ;;
   *) usage; exit 2 ;;
 esac
 
