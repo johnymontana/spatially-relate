@@ -105,6 +105,7 @@ skills/spatially-relate   the agent skill
 fixtures/                 small original or synthetic test data
 tests/e2e/                drives a real relate binary
 docs/                     the convention, recipes, benchmarks
+docs/adr/                 architecture decision records: what was decided and why
 ```
 
 ## Development

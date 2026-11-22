@@ -71,6 +71,11 @@ What this does **not** fix:
 
 These change the design. Each has a recommendation; the plan assumes it.
 
+> **Recorded as ADRs, 2026-11-21.** The owner accepted all eight recommendations. D1 to D8
+> are [ADR 0002](docs/adr/0002-released-binary-as-reference-host.md) to
+> [ADR 0009](docs/adr/0009-validated-where-fragments.md), in order; the ADRs are the
+> record from here on. See [docs/adr](docs/adr/README.md).
+
 | # | Decision | Recommendation |
 | --- | --- | --- |
 | D1 | Reference host for e2e: the released binary or a source checkout? | The released v1.2.0 binary, pinned by one variable in CI and resolved from `RELATE_BIN` or `PATH` locally. Drop the hardcoded `/Users/lyonwj/…` path |

@@ -6,9 +6,23 @@ Three documents bind the work, in this order when they disagree:
 
 1. `docs/conventions.md` — the contract users write Cypher against (the 0.2 convention).
 2. `relate-spatial-remediation-plan.md` — the plan that followed the adversarial review
-   (`relate-spatial-adversarial-review.md`); its §3 decisions are settled.
+   (`relate-spatial-adversarial-review.md`); its §3 decisions are settled and recorded as
+   ADRs 0002 to 0009.
 3. `relate-spatial-t3-implementation-plan.md` — the original design. Its §3.3 (the session
    byte budget) is superseded: see the amendment note at its top.
+
+## Decisions
+
+`docs/adr/` holds one record per decision that shapes the project: what was decided, why,
+and what follows. Read the index (`docs/adr/README.md`) before proposing a change to the
+design; the reason a thing is the way it is is usually there.
+
+**Write a new ADR before merging** a change that alters the convention, adds, removes or
+relaxes a hard rule below, adds a dependency that is not pure Rust or a new network or
+file-system capability, or changes a default that alters what an import writes or what a
+route means. Accepted records are not rewritten: a new ADR supersedes the old one. A record
+marked `Proposed` with "Implemented: yes" describes what the code does today and is still
+the owner's to accept or reject; do not treat it as settled.
 
 ## Build and test
 
@@ -27,7 +41,7 @@ Three documents bind the work, in this order when they disagree:
 - **The convention is the contract** (`docs/conventions.md`): `loc`/`geom`/`geomType`/`bbox`/
   measures, WGS 84 only, WKT only, 7-decimal coordinates, RFC 7946 ring orientation, the
   network and transit shapes, the run record. Every package writes and reads it. Changing it
-  is a major version.
+  is a major version and needs an ADR.
 - **Summaries are the host's counts.** Every write goes through `Session::write`, whose
   `WriteReport` is `#[must_use]`; every package crate is `#![deny(unused_must_use)]`. A
   number in a summary comes from a `WriteReport` or the run's phase tally, never from what
