@@ -169,3 +169,70 @@ test("export downloads a GeoJSON FeatureCollection that parses", async ({ page }
   const names = fc.features.map((f) => f.properties.name);
   expect(names).toContain("Pioneer Tower");
 });
+
+// The shell checks: the status bar's viewport readout follows a pan, and
+// the layer panel carries a visibility checkbox per imported label.
+
+/** The page's map, through the `window.__app` debug handle. */
+function shellMap(page: import("@playwright/test").Page) {
+  return {
+    panBy: (dx: number, dy: number) =>
+      page.evaluate(
+        ([x, y]) =>
+          (
+            window as unknown as {
+              __app: {
+                map: {
+                  panBy: (xy: [number, number], opts?: unknown) => void;
+                };
+              };
+            }
+          ).__app.map.panBy([x, y], { duration: 0 }),
+        [dx, dy],
+      ),
+    renderedCount: () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __app: {
+                map: { queryRenderedFeatures: () => unknown[] };
+              };
+            }
+          ).__app.map.queryRenderedFeatures().length,
+      ),
+  };
+}
+
+test("the shell: the status bar follows a pan and the layer list toggles a label", async ({
+  page,
+}) => {
+  await waitReady(page);
+  await page.locator("#file-input").setInputFiles(fixture);
+  await expect(page.locator("#summary")).toContainText('"complete"', {
+    timeout: 120_000,
+  });
+  await expect
+    .poll(() => shellMap(page).renderedCount(), { timeout: 30_000 })
+    .toBeGreaterThan(0);
+
+  // One layer per imported geometry label, with a visibility checkbox.
+  const layer = page
+    .locator("#layer-list .layer-item")
+    .filter({ hasText: "Feature" });
+  await expect(layer).toHaveCount(1);
+
+  // The checkbox hides that label's features on the map, and shows them
+  // again.
+  await layer.locator('input[type="checkbox"]').uncheck();
+  await expect.poll(() => shellMap(page).renderedCount()).toBe(0);
+  await layer.locator('input[type="checkbox"]').check();
+  await expect
+    .poll(() => shellMap(page).renderedCount())
+    .toBeGreaterThan(0);
+
+  // The status bar reads the viewport: its text changes when the map pans.
+  const before = await page.locator("#statusbar").innerText();
+  await shellMap(page).panBy(120, 60);
+  await expect(page.locator("#statusbar")).not.toHaveText(before);
+});
