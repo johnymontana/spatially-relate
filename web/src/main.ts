@@ -7,6 +7,7 @@ import {
   createMap,
   setFeatures,
   fitToFeatures,
+  setVisibleLabels,
   showArea,
   Sketch,
   type Area,
@@ -29,6 +30,8 @@ const SIDECAR_EXTS = new Set(["shx", "dbf", "prj", "cpg"]);
 
 const statusEl = document.getElementById("status")!;
 const summaryEl = document.getElementById("summary")!;
+const layerListEl = document.getElementById("layer-list")!;
+const mapCoordsEl = document.getElementById("map-coords")!;
 const dropzoneEl = document.getElementById("dropzone")!;
 const fileInput = document.getElementById("file-input") as HTMLInputElement;
 const consoleInput = document.getElementById(
@@ -58,9 +61,11 @@ const bridge = new Bridge();
 const map = createMap(document.getElementById("map")!);
 
 /** Small debug handle the browser tests (test/*.spec.ts) assert on:
- * the feature count, the last run summary, a raw Cypher query and the
- * import-area setter (the drawn area, without drawing it on the map). */
+ * the map, the feature count, the last run summary, a raw Cypher query
+ * and the import-area setter (the drawn area, without drawing it on the
+ * map). */
 const app = {
+  map,
   featureCount: 0,
   lastSummary: null as unknown,
   query: (cypher: string) => bridge.query(cypher),
@@ -72,6 +77,15 @@ function setStatus(text: string, kind: "" | "ready" | "error" = ""): void {
   statusEl.textContent = text;
   statusEl.className = kind;
 }
+
+/** The status bar's viewport readout: the map center and zoom, updated
+ * as the map pans. */
+function updateMapCoords(): void {
+  const c = map.getCenter();
+  mapCoordsEl.textContent = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)} · z ${map.getZoom().toFixed(2)}`;
+}
+map.on("move", updateMapCoords);
+updateMapCoords();
 
 function showSummary(summary: RunSummary): void {
   app.lastSummary = summary;
@@ -228,16 +242,58 @@ async function geometryLabels(): Promise<string[]> {
 
 let fitted = false;
 
+/** The labels currently shown on the map (the layer panel's checked
+ * boxes); `setVisibleLabels` applies it as the feature layers' filter. */
+const visibleLabels = new Set<string>();
+
+/** The layer panel: one checkbox per imported geometry label; unchecking
+ * one hides that label's features on the map. */
+function renderLayerList(
+  labels: string[],
+  counts: Map<string, number>,
+): void {
+  layerListEl.textContent = "";
+  if (labels.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "layer-empty";
+    empty.textContent = "no layers imported yet";
+    layerListEl.appendChild(empty);
+    return;
+  }
+  for (const label of labels) {
+    const item = document.createElement("label");
+    item.className = "layer-item";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = visibleLabels.has(label);
+    box.addEventListener("change", () => {
+      if (box.checked) visibleLabels.add(label);
+      else visibleLabels.delete(label);
+      setVisibleLabels(map, [...visibleLabels]);
+    });
+    const name = document.createElement("span");
+    name.className = "layer-name";
+    name.textContent = label;
+    const count = document.createElement("span");
+    count.className = "layer-count";
+    count.textContent = String(counts.get(label) ?? 0);
+    item.append(box, name, count);
+    layerListEl.appendChild(item);
+  }
+}
+
 /** Re-export every geometry-bearing label through the bridge and put the
- * merged FeatureCollection on the map. */
+ * merged FeatureCollection on the map, then refresh the layer panel. */
 async function refreshMap(): Promise<void> {
   const labels = await geometryLabels();
   const features: GeoJSON.Feature[] = [];
+  const counts = new Map<string, number>();
   for (const label of labels) {
     const text = await bridge.exportStore(
       JSON.stringify({ label, format: "geojson" }),
     );
     const fc = JSON.parse(text) as GeoJSON.FeatureCollection;
+    counts.set(label, (fc.features ?? []).length);
     for (const f of fc.features ?? []) {
       f.properties = { ...f.properties, label };
       features.push(f);
@@ -249,6 +305,16 @@ async function refreshMap(): Promise<void> {
   };
   setFeatures(map, merged);
   app.featureCount = features.length;
+
+  // The layer panel: track the labels that exist now (new ones shown,
+  // gone ones dropped) and re-apply the visibility filter.
+  for (const label of labels) visibleLabels.add(label);
+  for (const label of [...visibleLabels]) {
+    if (!labels.includes(label)) visibleLabels.delete(label);
+  }
+  setVisibleLabels(map, [...visibleLabels]);
+  renderLayerList(labels, counts);
+
   if (features.length > 0 && !fitted) {
     fitted = true;
     fitToFeatures(map, merged);

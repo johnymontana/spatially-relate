@@ -66,6 +66,23 @@ export function setFeatures(
   source?.setData(fc);
 }
 
+/** The three style layers that draw the imported features, one per
+ * geometry kind. */
+const FEATURE_LAYERS = ["features-fill", "features-line", "features-circle"];
+
+/** Show only the features whose `label` property is in `visible`
+ * (features of every label when `visible` is null). The layer panel's
+ * checkboxes drive this. */
+export function setVisibleLabels(
+  map: maplibregl.Map,
+  visible: string[] | null,
+): void {
+  const filter = ["in", ["get", "label"], ["literal", visible ?? []]];
+  for (const id of FEATURE_LAYERS) {
+    if (map.getLayer(id)) map.setFilter(id, filter as unknown as maplibregl.FilterSpecification);
+  }
+}
+
 /** Fit the map to the features' bounding box (once, after first data). */
 export function fitToFeatures(
   map: maplibregl.Map,
