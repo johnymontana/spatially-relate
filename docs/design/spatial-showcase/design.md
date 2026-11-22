@@ -174,16 +174,48 @@ windows live in the build scripts, not in committed prose.
    (Overture, TriMet GTFS, Multnomah parcels) — see open question 1 on how CI splits.
 4. **Deploy-preview check** — CI builds the full static site bundle and verifies it loads.
 
+### D14 — CI splits PR / deploy
+
+PR CI runs the cheap, hermetic layers: replay validation, Playwright smoke (fixture-based),
+and the site build. The deploy workflow rebuilds the datasets from their network sources,
+executes the notebooks, builds the site, and deploys; a scheduled job re-runs the same to
+catch data-source drift. PRs stay fast; every deploy is proven end-to-end.
+
+### D15 — Store granularity: one combined PDX store, plus fixtures and H3
+
+Three stores total:
+
+1. **`pdx`** — 15-minute city + multimodal transit + admin containment + cadastral
+   parcels, co-located so cross-domain traversal is one Cypher query (a parcel, its
+   walk-shed, the stop inside it, the county it sits in). This is the knowledge-graph
+   story; Cypher cannot join across connections, so co-location is the point.
+2. **`h3-fusion`** — the schema-free comparison story on its own lattice store.
+3. **`fixtures`** — the committed tiny stores for fast offline demos and tests.
+
+### D16 — `examples/` layout
+
+```
+examples/
+  README.md      landing page: what this shows, how to run it
+  app/           the Vite + MapLibre showcase app (explorer + tours)
+  site/          the Quarto website project (notebooks render into it)
+  notebooks/     the .qmd notebooks
+  tools/         dataset build scripts + the Python replay dumper
+  data/          gitignored: built stores and generated replay scripts
+```
+
 ## Open questions
 
-1. **CI split** — notebook execution + dataset builds need network and minutes of time.
-   Proposed split: PR CI runs hermetic replay tests + Playwright smoke + site build;
-   dataset rebuild + notebook execution + deploy run in the deploy workflow (and/or a
-   scheduled job). Confirm, or should PR CI do everything?
-2. **Store granularity** — six separate stores, or one combined PDX store (15-min city +
-   transit + containment + parcels all traversable in one graph — the strongest
-   knowledge-graph story) plus the fixture store and the H3 store? Notebooks can open
-   several stores, but Cypher cannot join across connections.
-3. **`examples/` layout** — proposed: `examples/app/` (Vite map app), `examples/site/`
-   (Quarto project), `examples/notebooks/*.qmd`, `examples/tools/` (dataset build scripts +
-   Python dumper), `examples/data/` (gitignored build output). Confirm or adjust.
+*(none — the design is settled pending the human's call)*
+
+## Content outline (guides the decomposition, not a contract)
+
+**Tours (app):** one per store theme — the 15-minute walk-shed, transit in one graph,
+hexagon fusion, containment traversal, parcels — plus a cross-domain tour on `pdx`
+(a parcel × its walk-shed × the stop inside it × its county).
+
+**Notebooks (site):** 01 first queries on the convention (`relate-db` basics);
+02 GeoPandas/Shapely round-trip; 03 lonboard/deck.gl interactive maps; 04
+folium/ipyleaflet + contextily basemaps; 05 H3 + networkx/osmnx analytics; 06
+DuckDB/GeoParquet interchange; 07 cross-domain knowledge-graph queries on `pdx`;
+08 rebuild a dataset yourself (the CLI loop the build scripts automate).
