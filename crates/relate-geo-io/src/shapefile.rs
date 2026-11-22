@@ -23,25 +23,39 @@ use shapefile::dbase::{self, FieldValue, Record};
 use shapefile::{PolygonRing, Shape, ShapeReader};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::{
-    bad_record, fatal, Column, ColumnType, FeatureIter, FeatureSource, ReadOptions, ReadStats,
-    Schema,
+    bad_record, fatal, Column, ColumnType, FeatureIter, FeatureSource, ReadOptions, ReadSeek,
+    ReadStats, Schema,
 };
 
-type FileReader = BufReader<File>;
+/// A file or an in-memory cursor behind the readers, boxed.
+type DynReader = Box<dyn ReadSeek>;
 
 /// An opened shapefile: with its attribute table, or (no `.dbf`) shapes
 /// alone.
 enum Opened {
-    Full(Box<shapefile::Reader<FileReader, FileReader>>),
-    ShapesOnly(Box<ShapeReader<FileReader>>),
+    Full(Box<shapefile::Reader<DynReader, DynReader>>),
+    ShapesOnly(Box<ShapeReader<DynReader>>),
+}
+
+/// The shapefile's own files: a `.shp` path (its sidecars found beside
+/// it), or the whole set held in memory (see [`ShapefileSource::from_bytes`]).
+enum ShpInput {
+    Path(PathBuf),
+    Bytes {
+        shp: Arc<[u8]>,
+        shx: Option<Arc<[u8]>>,
+        dbf: Option<Arc<[u8]>>,
+        prj: Option<Arc<[u8]>>,
+    },
 }
 
 pub struct ShapefileSource {
-    path: PathBuf,
+    input: ShpInput,
     opts: ReadOptions,
     stats: ReadStats,
     opened: Option<Opened>,
@@ -57,60 +71,155 @@ struct DbfField {
 impl ShapefileSource {
     pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
         Self {
-            path: path.into(),
+            input: ShpInput::Path(path.into()),
             opts: opts.clone(),
             stats: ReadStats::default(),
             opened: None,
         }
     }
 
-    fn dbf_path(&self) -> PathBuf {
-        sidecar(&self.path, "dbf")
+    /// A shapefile held in memory (see [`crate::open_bytes`]): the `.shp`
+    /// bytes, and its sidecars as named buffers matched on the extension
+    /// either case — `.shx` (the index, for the feature count), `.dbf`
+    /// (the attributes) and `.prj` (the CRS). Other names are ignored.
+    pub fn from_bytes(shp: Vec<u8>, sidecars: Vec<(String, Vec<u8>)>, opts: &ReadOptions) -> Self {
+        let take = |ext: &str| {
+            sidecars
+                .iter()
+                .find(|(name, _)| {
+                    name.rsplit('.')
+                        .next()
+                        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+                })
+                .map(|(_, bytes)| Arc::from(&bytes[..]))
+        };
+        Self {
+            input: ShpInput::Bytes {
+                shp: shp.into(),
+                shx: take("shx"),
+                dbf: take("dbf"),
+                prj: take("prj"),
+            },
+            opts: opts.clone(),
+            stats: ReadStats::default(),
+            opened: None,
+        }
+    }
+
+    /// The `.dbf` attribute table, when the input has one.
+    fn dbf(&self) -> io::Result<Option<dbase::Reader<DynReader>>> {
+        let cursor = |bytes: &Arc<[u8]>| -> DynReader { Box::new(Cursor::new(bytes.clone())) };
+        match &self.input {
+            ShpInput::Path(path) => {
+                let dbf = sidecar(path, "dbf");
+                if !dbf.is_file() {
+                    return Ok(None);
+                }
+                let file = File::open(&dbf)
+                    .map_err(|e| fatal(format!("cannot read {}: {e}", dbf.display())))?;
+                dbase::Reader::new(Box::new(BufReader::new(file)) as DynReader)
+                    .map(Some)
+                    .map_err(|e| fatal(format!("cannot read the .dbf: {e}")))
+            }
+            ShpInput::Bytes { dbf: Some(dbf), .. } => dbase::Reader::new(cursor(dbf))
+                .map(Some)
+                .map_err(|e| fatal(format!("cannot read the .dbf: {e}"))),
+            ShpInput::Bytes { dbf: None, .. } => Ok(None),
+        }
+    }
+
+    /// The `.shp` shapes, with the `.shx` index when the input has one.
+    fn shapes(&self) -> io::Result<ShapeReader<DynReader>> {
+        match &self.input {
+            ShpInput::Path(path) => {
+                let open = |p: &Path| -> io::Result<DynReader> {
+                    Ok(Box::new(BufReader::new(File::open(p).map_err(|e| {
+                        fatal(format!("cannot read {}: {e}", p.display()))
+                    })?)))
+                };
+                // What `ShapeReader::from_path` does: the `.shx` beside the
+                // `.shp`, when there is one, feeds the feature count.
+                let shx = path.with_extension("shx");
+                let reader = if shx.is_file() {
+                    ShapeReader::with_shx(open(path)?, open(&shx)?)
+                } else {
+                    ShapeReader::new(open(path)?)
+                };
+                reader.map_err(shape_err)
+            }
+            ShpInput::Bytes { shp, shx, .. } => {
+                let shp: DynReader = Box::new(Cursor::new(shp.clone()));
+                let reader = match shx {
+                    Some(shx) => ShapeReader::with_shx(shp, Box::new(Cursor::new(shx.clone()))),
+                    None => ShapeReader::new(shp),
+                };
+                reader.map_err(shape_err)
+            }
+        }
     }
 
     fn open(&self) -> io::Result<Opened> {
-        if self.dbf_path().is_file() {
-            // `Reader::from_path` looks for a lower-case `.dbf` beside the
-            // `.shp`; build it by hand so `ROADS.SHP` + `ROADS.DBF` works.
-            let shapes = ShapeReader::from_path(&self.path).map_err(shape_err)?;
-            let table = dbase::Reader::from_path(self.dbf_path())
-                .map_err(|e| fatal(format!("cannot read the .dbf: {e}")))?;
-            Ok(Opened::Full(Box::new(shapefile::Reader::new(
-                shapes, table,
-            ))))
-        } else {
-            ShapeReader::from_path(&self.path)
-                .map(|r| Opened::ShapesOnly(Box::new(r)))
-                .map_err(shape_err)
+        match self.dbf()? {
+            Some(table) => Ok(Opened::Full(Box::new(shapefile::Reader::new(
+                self.shapes()?,
+                table,
+            )))),
+            None => Ok(Opened::ShapesOnly(Box::new(self.shapes()?))),
         }
     }
 
     /// The `.prj` sidecar's CRS: `None` when there is no sidecar, an
     /// error when there is one that cannot be understood.
     fn prj_crs(&self) -> io::Result<Option<Crs>> {
-        let prj = sidecar(&self.path, "prj");
-        if !prj.is_file() {
+        let found: Option<(String, String)> = match &self.input {
+            ShpInput::Path(path) => {
+                let prj = sidecar(path, "prj");
+                if !prj.is_file() {
+                    None
+                } else {
+                    let text = std::fs::read_to_string(&prj)
+                        .map_err(|e| fatal(format!("cannot read {}: {e}", prj.display())))?;
+                    Some((prj.display().to_string(), text))
+                }
+            }
+            ShpInput::Bytes { prj, .. } => prj.as_ref().map(|b| {
+                (
+                    "the .prj sidecar".to_string(),
+                    String::from_utf8_lossy(b).into_owned(),
+                )
+            }),
+        };
+        let Some((name, text)) = found else {
             return Ok(None);
-        }
-        let text = std::fs::read_to_string(&prj)
-            .map_err(|e| fatal(format!("cannot read {}: {e}", prj.display())))?;
-        relate_geo::crs::crs_from_prj(&text).map(Some).map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{}: {e}", prj.display()),
-            )
-        })
+        };
+        relate_geo::crs::crs_from_prj(&text)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{name}: {e}")))
     }
 
     /// The DBF field descriptors, in file order.
     fn dbf_fields(&self) -> io::Result<Vec<DbfField>> {
-        let path = self.dbf_path();
-        if !path.is_file() {
-            return Ok(Vec::new());
-        }
-        let table = dbase::Reader::from_path(&path)
-            .map_err(|e| fatal(format!("cannot read {}: {e}", path.display())))?;
-        let decimals = dbf_decimals(&path).unwrap_or_default();
+        let (table, decimals) = match &self.input {
+            ShpInput::Path(path) => {
+                let dbf = sidecar(path, "dbf");
+                if !dbf.is_file() {
+                    return Ok(Vec::new());
+                }
+                let file = File::open(&dbf)
+                    .map_err(|e| fatal(format!("cannot read {}: {e}", dbf.display())))?;
+                let decimals = dbf_decimals(File::open(&dbf)?).unwrap_or_default();
+                let table = dbase::Reader::new(Box::new(BufReader::new(file)) as DynReader)
+                    .map_err(|e| fatal(format!("cannot read {}: {e}", dbf.display())))?;
+                (table, decimals)
+            }
+            ShpInput::Bytes { dbf: Some(dbf), .. } => {
+                let decimals = dbf_decimals(Cursor::new(dbf.clone())).unwrap_or_default();
+                let table = dbase::Reader::new(Box::new(Cursor::new(dbf.clone())) as DynReader)
+                    .map_err(|e| fatal(format!("cannot read the .dbf: {e}")))?;
+                (table, decimals)
+            }
+            ShpInput::Bytes { dbf: None, .. } => return Ok(Vec::new()),
+        };
         Ok(table
             .fields()
             .iter()
@@ -142,8 +251,8 @@ fn sidecar(shp: &Path, ext: &str) -> PathBuf {
 /// The decimal count of each field, read from the DBF header (the dbase
 /// crate does not expose it): 32 bytes of file header, then one 32-byte
 /// descriptor per field (byte 17 holds the decimals) up to a 0x0D.
-fn dbf_decimals(path: &Path) -> io::Result<Vec<u8>> {
-    let mut f = BufReader::new(File::open(path)?);
+fn dbf_decimals(r: impl Read) -> io::Result<Vec<u8>> {
+    let mut f = BufReader::new(r);
     let mut header = [0u8; 32];
     f.read_exact(&mut header)?;
     let mut out = Vec::new();
@@ -378,7 +487,7 @@ impl FeatureSource for ShapefileSource {
             Some(c) => Some(c.clone()),
             None => self.prj_crs()?,
         };
-        let shapes = ShapeReader::from_path(&self.path).map_err(shape_err)?;
+        let shapes = self.shapes()?;
         let header = shapes.header();
         let (min, max) = (header.bbox.min, header.bbox.max);
         let extent = (min.x.is_finite()

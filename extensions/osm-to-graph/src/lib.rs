@@ -23,6 +23,7 @@ pub mod pipeline;
 mod fixture;
 
 use build::{Network, DEFAULT_PLACE_KEYS};
+use pbf::Input;
 use pipeline::{Phase, Plan, Sink, Written};
 use relate_geo_child::statements::{self, network, osm};
 use relate_geo_child::RealSession;
@@ -100,7 +101,7 @@ impl Envelope {
             None
         };
         Ok(Plan {
-            file,
+            input: Input::Path(file),
             network: Network::parse(&self.network)?,
             bbox,
             simplify: !self.no_simplify,
@@ -182,7 +183,7 @@ impl Sink for SessionSink<'_> {
 /// One import over the session.
 pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
     let plan = envelope.plan()?;
-    session.run().source = plan.file.display().to_string();
+    session.run().source = plan.input.label();
     session.run().window = envelope.window_label();
 
     let geo = |e: relate_geo::Error| e.to_string();
@@ -260,7 +261,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
             no.counts.relationships_created + only.counts.relationships_created
         ));
     }
-    text.push_str(&format!(", in {}", plan.file.display()));
+    text.push_str(&format!(", in {}", plan.input.label()));
 
     let starters = vec![
         "MATCH (j:Junction) RETURN count(j) AS junctions".to_string(),

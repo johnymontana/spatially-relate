@@ -8,8 +8,9 @@
 
 use geo::Coord;
 use std::collections::{BTreeSet, HashMap};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// How many skip reasons are kept verbatim (the run record keeps 20).
 const KEEP_REASONS: usize = 20;
@@ -48,20 +49,66 @@ impl Notes {
     }
 }
 
-/// A feed on disk: a directory of `.txt` tables or a zip of them. A zip
-/// that wraps the tables in one folder is accepted too.
+/// A feed: a directory of `.txt` tables or a zip of them, on disk or
+/// ([`Source::from_bytes`]) held in memory. A zip that wraps the tables
+/// in one folder is accepted too.
 #[derive(Debug)]
 pub struct Source {
-    path: PathBuf,
+    backing: Backing,
     /// For a zip: table name (`stops.txt`) to the entry that holds it.
     members: Option<HashMap<String, String>>,
+}
+
+#[derive(Debug)]
+enum Backing {
+    /// A directory of tables.
+    Dir(PathBuf),
+    /// A zip on disk.
+    ZipPath(PathBuf),
+    /// A zip held in memory (a browser upload).
+    ZipBytes(Arc<[u8]>),
+}
+
+/// A zip's table name (`stops.txt`) to the entry that holds it. The
+/// shallowest entry wins, so a table at the root beats a copy in a
+/// subfolder.
+fn members_of<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> HashMap<String, String> {
+    let mut members: HashMap<String, String> = HashMap::new();
+    for entry in zip.file_names() {
+        if entry.ends_with('/') {
+            continue;
+        }
+        let base = entry.rsplit('/').next().unwrap_or(entry).to_string();
+        let depth = |e: &str| e.matches('/').count();
+        match members.get(&base) {
+            Some(existing) if depth(existing) <= depth(entry) => {}
+            _ => {
+                members.insert(base, entry.to_string());
+            }
+        }
+    }
+    members
+}
+
+/// Run `f` over one entry of `zip`, named `name` in messages.
+fn read_member<R: Read + Seek, T>(
+    zip: &mut zip::ZipArchive<R>,
+    entry: &str,
+    name: &str,
+    shown: &str,
+    f: impl FnOnce(&mut dyn Read) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let mut member = zip
+        .by_name(entry)
+        .map_err(|e| format!("cannot read {name} in {shown}: {e}"))?;
+    f(&mut member).map(Some)
 }
 
 impl Source {
     pub fn open(path: &Path) -> Result<Self, String> {
         if path.is_dir() {
             return Ok(Self {
-                path: path.to_path_buf(),
+                backing: Backing::Dir(path.to_path_buf()),
                 members: None,
             });
         }
@@ -69,30 +116,38 @@ impl Source {
             .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let zip = zip::ZipArchive::new(file)
             .map_err(|e| format!("{} is not a GTFS zip: {e}", path.display()))?;
-        let mut members: HashMap<String, String> = HashMap::new();
-        for entry in zip.file_names() {
-            if entry.ends_with('/') {
-                continue;
-            }
-            let base = entry.rsplit('/').next().unwrap_or(entry).to_string();
-            // The shallowest entry wins, so a table at the root beats a
-            // copy in a subfolder.
-            let depth = |e: &str| e.matches('/').count();
-            match members.get(&base) {
-                Some(existing) if depth(existing) <= depth(entry) => {}
-                _ => {
-                    members.insert(base, entry.to_string());
-                }
-            }
-        }
         Ok(Self {
-            path: path.to_path_buf(),
-            members: Some(members),
+            backing: Backing::ZipPath(path.to_path_buf()),
+            members: Some(members_of(&zip)),
         })
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    /// A feed's zip held in memory: the tables are looked up exactly as
+    /// for a zip on disk.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
+        let bytes: Arc<[u8]> = bytes.into();
+        let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone()))
+            .map_err(|e| format!("the feed bytes are not a GTFS zip: {e}"))?;
+        Ok(Self {
+            backing: Backing::ZipBytes(bytes),
+            members: Some(members_of(&zip)),
+        })
+    }
+
+    /// The feed's path on disk; `None` for a feed held in memory.
+    pub fn path(&self) -> Option<&Path> {
+        match &self.backing {
+            Backing::Dir(p) | Backing::ZipPath(p) => Some(p),
+            Backing::ZipBytes(_) => None,
+        }
+    }
+
+    /// How the feed is named in messages.
+    fn label(&self) -> String {
+        match &self.backing {
+            Backing::Dir(p) | Backing::ZipPath(p) => p.display().to_string(),
+            Backing::ZipBytes(_) => "the feed bytes".to_string(),
+        }
     }
 
     /// Run `f` over a streaming reader of one table. `Ok(None)` when the
@@ -102,26 +157,34 @@ impl Source {
         name: &str,
         f: impl FnOnce(&mut dyn Read) -> Result<T, String>,
     ) -> Result<Option<T>, String> {
-        let Some(members) = &self.members else {
-            let path = self.path.join(name);
+        if let Backing::Dir(dir) = &self.backing {
+            let path = dir.join(name);
             return match std::fs::File::open(&path) {
                 Ok(file) => f(&mut std::io::BufReader::with_capacity(1 << 16, file)).map(Some),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(format!("cannot read {}: {e}", path.display())),
             };
-        };
-        let Some(entry) = members.get(name) else {
+        }
+        let Some(entry) = self.members.as_ref().and_then(|m| m.get(name)) else {
             return Ok(None);
         };
-        let shown = self.path.display();
-        let file =
-            std::fs::File::open(&self.path).map_err(|e| format!("cannot open {shown}: {e}"))?;
-        let mut zip = zip::ZipArchive::new(std::io::BufReader::with_capacity(1 << 16, file))
-            .map_err(|e| format!("{shown} is not a GTFS zip: {e}"))?;
-        let mut member = zip
-            .by_name(entry)
-            .map_err(|e| format!("cannot read {name} in {shown}: {e}"))?;
-        f(&mut member).map(Some)
+        let shown = self.label();
+        match &self.backing {
+            Backing::ZipPath(path) => {
+                let file =
+                    std::fs::File::open(path).map_err(|e| format!("cannot open {shown}: {e}"))?;
+                let mut zip =
+                    zip::ZipArchive::new(std::io::BufReader::with_capacity(1 << 16, file))
+                        .map_err(|e| format!("{shown} is not a GTFS zip: {e}"))?;
+                read_member(&mut zip, entry, name, &shown, f)
+            }
+            Backing::ZipBytes(bytes) => {
+                let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone()))
+                    .map_err(|e| format!("{shown} is not a GTFS zip: {e}"))?;
+                read_member(&mut zip, entry, name, &shown, f)
+            }
+            Backing::Dir(_) => unreachable!("a directory returns above"),
+        }
     }
 
     /// [`Self::read`] for a table the feed must have.
@@ -323,7 +386,16 @@ impl Feed {
     /// `stop_times.txt`. stops, routes and trips are required (and
     /// `stop_times.txt` must exist); the rest are optional.
     pub fn open(path: &Path) -> Result<Feed, String> {
-        let source = Source::open(path)?;
+        Self::from_source(Source::open(path)?)
+    }
+
+    /// A feed zip held in memory (a browser upload), read exactly as the
+    /// same zip on disk.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Feed, String> {
+        Self::from_source(Source::from_bytes(bytes)?)
+    }
+
+    fn from_source(source: Source) -> Result<Feed, String> {
         let mut notes = Notes::default();
         let stops = source.read_required("stops.txt", |r| read_stops(r, &mut notes))?;
         let routes = source.read_required("routes.txt", |r| read_routes(r, &mut notes))?;

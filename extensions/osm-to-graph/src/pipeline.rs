@@ -23,12 +23,11 @@ use crate::build::{
     place_row, read_restriction, restriction_row, way_rows, MemberType, Network, NodeTable,
     NodeTableBuilder, Restriction, RestrictionSkip, WayAttrs, WayTags,
 };
-use crate::pbf::{Flow, Pbf, NODES, RELATIONS, WAYS};
+use crate::pbf::{Flow, Input, Pbf, NODES, RELATIONS, WAYS};
 use geo::Coord;
 use osmpbf::{PrimitiveBlock, RelMemberType};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 
 /// Ways per write batch in pass 3.
 const BATCH_WAYS: usize = 2_000;
@@ -38,7 +37,8 @@ const BATCH_PLACES: usize = 2_000;
 /// What a run was asked to do, lowered from the flags.
 #[derive(Debug, Clone)]
 pub struct Plan {
-    pub file: PathBuf,
+    /// The extract to read: a file on disk, or its bytes in memory.
+    pub input: Input,
     pub network: Network,
     /// `[min lon, min lat, max lon, max lat]` in units of 1e-7 degrees.
     pub bbox: Option<[i64; 4]>,
@@ -386,7 +386,10 @@ fn flush(
 
 /// Run the import.
 pub fn run(plan: &Plan, sink: &mut dyn Sink) -> Result<Outcome, String> {
-    let mut pbf = Pbf::open(&plan.file)?;
+    let mut pbf = match &plan.input {
+        Input::Path(path) => Pbf::open(path)?,
+        Input::Bytes(bytes) => Pbf::from_bytes(bytes.clone()),
+    };
     let mut out = Outcome::default();
 
     let selector = Selector {
@@ -546,6 +549,7 @@ mod tests {
     use super::*;
     use crate::fixture::{self, contract_facts, Layout, Osm};
     use std::collections::BTreeSet;
+    use std::path::PathBuf;
 
     /// Records what a run writes; optionally a store that fills up.
     #[derive(Default)]
@@ -617,7 +621,7 @@ mod tests {
 
     fn plan(file: &std::path::Path) -> Plan {
         Plan {
-            file: file.to_path_buf(),
+            input: Input::Path(file.to_path_buf()),
             network: Network::All,
             bbox: None,
             simplify: true,
@@ -976,7 +980,7 @@ mod tests {
             &[("type", "restriction"), ("restriction", "no_right_turn")],
         );
         let (_d, path) = write(&osm, Layout::default());
-        p.file = path;
+        p.input = Input::Path(path);
         let (rec, out) = import(&p);
         assert_eq!(rec.count(Phase::NoTurns), 1);
         assert_eq!(out.restriction_skips[&RestrictionSkip::OutsideNetwork], 1);
@@ -1065,5 +1069,35 @@ mod tests {
         let mut rec = Recorder::default();
         let err = run(&plan(&path), &mut rec).unwrap_err();
         assert!(err.contains("no OSM data"), "{err}");
+    }
+
+    /// The committed fixture as one in-memory buffer runs the same
+    /// passes (the index is built, then reused) and writes the same
+    /// graph as the file on disk.
+    #[test]
+    fn an_extract_in_memory_imports_like_the_file_on_disk() {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/osm/contract.osm.pbf"
+        );
+        let bytes = std::fs::read(fixture).unwrap_or_else(|e| panic!("{fixture}: {e}"));
+        for bbox in [
+            None,
+            Some([-1_227_000_000, 455_000_000, -1_226_000_000, 456_000_000]),
+        ] {
+            let mut from_bytes = plan(std::path::Path::new(fixture));
+            from_bytes.input = Input::Bytes(bytes.clone());
+            from_bytes.bbox = bbox;
+            let mut from_disk = plan(std::path::Path::new(fixture));
+            from_disk.bbox = bbox;
+            let (a, out_a) = import(&from_disk);
+            let (b, out_b) = import(&from_bytes);
+            assert_eq!(a.graph(), b.graph(), "{bbox:?}");
+            assert_eq!(out_a.ways_selected, out_b.ways_selected, "{bbox:?}");
+            assert_eq!(out_a.ways_written, out_b.ways_written, "{bbox:?}");
+            assert_eq!(out_a.junctions_in_file, out_b.junctions_in_file, "{bbox:?}");
+            assert_eq!(out_a.next_offset, out_b.next_offset, "{bbox:?}");
+            assert_eq!(out_a.skips, out_b.skips, "{bbox:?}");
+        }
     }
 }

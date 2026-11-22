@@ -18,32 +18,36 @@ use geo::{Geometry, Rect};
 use relate_geo::crs::Crs;
 use relate_geo::model::Feature;
 use serde_json::Value;
-use std::fs::File;
-use std::io::{self, BufRead, BufReader};
-use std::path::PathBuf;
+use std::io::{self, BufRead};
 
-use crate::{bad_record, fatal, FeatureIter, FeatureSource, ReadOptions, ReadStats, Schema};
+use crate::{bad_record, fatal, FeatureIter, FeatureSource, Input, ReadOptions, ReadStats, Schema};
 
 pub struct GeoJsonSource {
-    path: PathBuf,
+    input: Input,
     opts: ReadOptions,
     stats: ReadStats,
 }
 
 impl GeoJsonSource {
-    pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
+    pub fn new(path: impl Into<std::path::PathBuf>, opts: &ReadOptions) -> Self {
         Self {
-            path: path.into(),
+            input: Input::Path(path.into()),
             opts: opts.clone(),
             stats: ReadStats::default(),
         }
     }
 
-    fn scanner(&self) -> io::Result<Scanner<BufReader<File>>> {
-        Ok(Scanner::new(BufReader::with_capacity(
-            1 << 16,
-            File::open(&self.path)?,
-        )))
+    /// A GeoJSON document held in memory (see [`crate::open_bytes`]).
+    pub fn from_bytes(bytes: Vec<u8>, opts: &ReadOptions) -> Self {
+        Self {
+            input: Input::Bytes(bytes.into()),
+            opts: opts.clone(),
+            stats: ReadStats::default(),
+        }
+    }
+
+    fn scanner(&self) -> io::Result<Scanner<Box<dyn BufRead>>> {
+        Ok(Scanner::new(self.input.reader()?))
     }
 }
 
@@ -387,7 +391,7 @@ impl FeatureSource for GeoJsonSource {
             if pre.ty.as_deref() == Some("FeatureCollection") {
                 return Ok(Box::new(std::iter::empty()));
             }
-            let doc = geojson::GeoJson::from_reader(BufReader::new(File::open(&self.path)?))
+            let doc = geojson::GeoJson::from_reader(self.input.reader()?)
                 .map_err(|e| fatal(format!("not GeoJSON: {e}")))?;
             let feats = match doc {
                 geojson::GeoJson::FeatureCollection(fc) => fc.features,
