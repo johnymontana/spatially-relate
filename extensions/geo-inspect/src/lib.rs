@@ -30,7 +30,7 @@ use relate_geo::crs::{Crs, Transformer};
 use relate_geo::model::{is_reserved_prop, storable, stored_props, Feature, StoredGeometry};
 use relate_geo::wkt_io;
 use relate_geo_child::run::shell_quote;
-use relate_geo_child::RealSession;
+use relate_geo_child::Session;
 use relate_geo_io::{
     is_record_error, is_remote, parse_types, rects_intersect, resolve_paths, ColumnType,
     ReadOptions, ReadStats, Schema, Window,
@@ -846,7 +846,7 @@ fn percent(part: u64, whole: u64) -> String {
 }
 
 /// The inspection, ready to print.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Report {
     /// The one-line summary.
     pub headline: String,
@@ -872,14 +872,25 @@ fn source_err(file: &str, e: impl std::fmt::Display) -> String {
 /// features, and compose the report. Touches nothing but the file.
 pub fn analyse(opts: &Opts) -> Result<Report, String> {
     let path = Path::new(&opts.file);
-    let mut source =
-        relate_geo_io::open(path, &opts.read).map_err(|e| source_err(&opts.file, e))?;
-    let schema = source.schema().map_err(|e| source_err(&opts.file, e))?;
+    let source = relate_geo_io::open(path, &opts.read).map_err(|e| source_err(&opts.file, e))?;
     let files = if is_remote(path) {
         Vec::new()
     } else {
         resolve_paths(path).unwrap_or_default()
     };
+    analyse_source(opts, source, files)
+}
+
+/// The inspection itself over an already-open source: a file from
+/// [`relate_geo_io::open`], or a buffer from [`relate_geo_io::open_bytes`]
+/// (the wasm bridge's upload). `files` names the files the report lists
+/// (empty for a buffer).
+pub fn analyse_source(
+    opts: &Opts,
+    mut source: Box<dyn relate_geo_io::FeatureSource>,
+    files: Vec<std::path::PathBuf>,
+) -> Result<Report, String> {
+    let schema = source.schema().map_err(|e| source_err(&opts.file, e))?;
     let crs = crs_report(&schema.crs, opts.srid);
     let transformer = Transformer::new(&crs.used).map_err(|e| {
         format!(
@@ -1498,7 +1509,7 @@ fn compose(
 
 /// One inspection over the session. The session is used only to report:
 /// nothing is read from or written to the store.
-pub fn inspect(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+pub fn inspect<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
     session.run().read_only = true;
     let opts = envelope.opts()?;
     session.run().source = opts.file.clone();

@@ -26,7 +26,7 @@ use build::{Network, DEFAULT_PLACE_KEYS};
 use pbf::Input;
 use pipeline::{Phase, Plan, Sink, Written};
 use relate_geo_child::statements::{self, network, osm};
-use relate_geo_child::RealSession;
+use relate_geo_child::Session;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -72,7 +72,7 @@ fn default_network() -> String {
 }
 
 impl Envelope {
-    /// Validate the flags and lower them into a [`Plan`].
+    /// Validate the flags and lower them into a [`Plan`] over the file.
     pub fn plan(&self) -> Result<Plan, String> {
         let file = self
             .file
@@ -82,6 +82,12 @@ impl Envelope {
         if !file.is_file() {
             return Err(format!("not a file: {}", file.display()));
         }
+        self.plan_with(Input::Path(file))
+    }
+
+    /// The flags lowered into a [`Plan`] over the given input: a path, or
+    /// an in-memory extract (the wasm bridge's upload).
+    pub fn plan_with(&self, input: Input) -> Result<Plan, String> {
         let bbox = if self.bbox.is_empty() {
             None
         } else {
@@ -101,7 +107,7 @@ impl Envelope {
             None
         };
         Ok(Plan {
-            input: Input::Path(file),
+            input,
             network: Network::parse(&self.network)?,
             bbox,
             simplify: !self.no_simplify,
@@ -112,7 +118,8 @@ impl Envelope {
         })
     }
 
-    fn window_label(&self) -> String {
+    /// The window as the run record reports it.
+    pub fn window_label(&self) -> String {
         let mut label = format!("network={} offset={}", self.network, self.offset);
         if self.max_ways > 0 {
             label.push_str(&format!(" max-ways={}", self.max_ways));
@@ -151,8 +158,8 @@ fn parse_bbox(s: &str) -> Result<[i64; 4], String> {
 
 /// The session as the pipeline's sink: each phase has its statement, and
 /// every write's report goes into the run record.
-struct SessionSink<'s> {
-    session: &'s mut RealSession,
+struct SessionSink<'s, S: Session> {
+    session: &'s mut S,
     places: String,
     junctions: String,
     segments: String,
@@ -160,7 +167,7 @@ struct SessionSink<'s> {
     only_turns: String,
 }
 
-impl Sink for SessionSink<'_> {
+impl<S: Session> Sink for SessionSink<'_, S> {
     fn write(&mut self, phase: Phase, rows: Vec<Value>) -> Result<Written, String> {
         let statement = match phase {
             Phase::Places => &self.places,
@@ -180,11 +187,22 @@ impl Sink for SessionSink<'_> {
     }
 }
 
-/// One import over the session.
-pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+/// One import over the session: the file, then [`import_plan`].
+pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
     let plan = envelope.plan()?;
+    import_plan(session, &plan, &envelope.network, &envelope.window_label())
+}
+
+/// The import itself over a lowered [`Plan`] (a file, or an in-memory
+/// extract from the wasm bridge).
+pub fn import_plan<S: Session>(
+    session: &mut S,
+    plan: &Plan,
+    network: &str,
+    window: &str,
+) -> Result<(), String> {
     session.run().source = plan.input.label();
-    session.run().window = envelope.window_label();
+    session.run().window = window.to_string();
 
     let geo = |e: relate_geo::Error| e.to_string();
     let mut ddl = vec![
@@ -206,7 +224,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
             only_turns: osm::merge_only_turn(),
             session: &mut *session,
         };
-        pipeline::run(&plan, &mut sink)?
+        pipeline::run(plan, &mut sink)?
     };
 
     for reason in outcome.skips {
@@ -219,7 +237,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
         session.continue_from("offset", next as i64);
     }
     let run = session.run();
-    run.detail("network", envelope.network.clone());
+    run.detail("network", network.to_string());
     run.detail("waysSelected", outcome.ways_selected);
     run.detail("waysWritten", outcome.ways_written);
     run.detail("nodesIndexed", outcome.nodes_indexed);

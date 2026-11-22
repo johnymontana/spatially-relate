@@ -7,7 +7,7 @@ use geo::{Coord, Polygon};
 use relate_geo::hull;
 use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::network::{band_of, Network, Snapper};
-use relate_geo_child::{statements, RealSession};
+use relate_geo_child::{statements, RealSession, Session};
 use serde_json::{json, Map, Value};
 
 use crate::load::decode_place;

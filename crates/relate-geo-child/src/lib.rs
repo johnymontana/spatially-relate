@@ -1,8 +1,11 @@
-//! `relate-geo-child` — the session layer over `relate-wire`: chunked
-//! writes counted from the host's results, the store-capacity guard,
-//! adaptive paged reads, schema DDL, the run record and its summary, and
-//! identifier quoting. A package's `main` is [`run`] plus its envelope
-//! type and import closure.
+//! `relate-geo-child` — the session layer: chunked writes counted from
+//! the host's results, the store-capacity guard, adaptive paged reads,
+//! schema DDL, the run record and its summary, and identifier quoting.
+//! [`Session`] is the trait a package drives; [`McpSession`] implements
+//! it over `relate-wire` stdio (a package's `main` is [`run`] plus its
+//! envelope type and import closure), and the wasm bridge
+//! (`relate-geo-web`) implements it over the embedded engine's
+//! `execute`.
 
 pub mod ident;
 pub mod run;
@@ -12,7 +15,7 @@ pub mod testing;
 
 pub use ident::ident;
 pub use run::{continuation, Counts, Phase, Run, Status, Summary};
-pub use session::{run, RealSession, Session, SessionError, WriteReport, WriteStatus};
+pub use session::{run, McpSession, RealSession, Session, SessionError, WriteReport, WriteStatus};
 
 /// Validate a raw `--where`-style Cypher fragment before it is spliced
 /// into a read statement as `AND (<fragment>)`. Fragments cannot be

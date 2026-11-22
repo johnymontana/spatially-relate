@@ -33,6 +33,9 @@ the owner's to accept or reject; do not treat it as settled.
   else `relate` on `PATH`. It must be relate >= 1.2.0; otherwise the e2e tests skip with a
   note. The harness runs the built executables, so build the packages first.
 - `relate extension check ./dist/<name>` must pass before any release.
+- `cargo build --target wasm32-unknown-unknown -p relate-geo-web` — the browser bridge;
+  `wasm-pack test --node` in `crates/relate-geo-web` (after `npm install` there) runs its
+  wasm-bindgen suite against `@relate/relate-wasm`.
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI
   bar.
 
@@ -91,8 +94,15 @@ crates/relate-geo         the geometry kernel: convention encoder, measures, pre
                           indexes, CRS, simplification, H3, travel profiles, arc builder,
                           routing graph
 crates/relate-geo-io      format readers and writers behind one FeatureSource trait
-crates/relate-geo-child   the session layer over relate-wire: counted writes, the capacity
-                          guard, paged reads, the run record, the statements
+crates/relate-geo-child   the session layer: the `Session` trait (counted writes,
+                          the capacity guard, paged reads, the run record, the
+                          statements); `McpSession` implements it over relate-wire
+crates/relate-geo-web     the browser bridge: the packages' inspect/import/export
+                          pipelines over the byte sources, compiled to wasm32, with
+                          statements executed through a JS `@relate/relate-wasm`
+                          RelateDb (build/test in crates/relate-geo-web/README.md)
+vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
+                          wasm32 entry point (see its README)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary
 fixtures/                 small, original or synthetic test data

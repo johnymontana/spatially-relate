@@ -23,7 +23,7 @@ use geo::Coord;
 use links::{plan_part_of, plan_transfers, plan_walk, Transfers};
 use relate_geo::wire;
 use relate_geo_child::statements::{self, transit};
-use relate_geo_child::{RealSession, WriteReport};
+use relate_geo_child::{Session, WriteReport};
 use schedule::{
     clean_trip, plan_day, replay_trips, sort_waits, stop_time_key, trip_key, wait_pairs, Day, Plan,
     TripState, WaitEntry, NO_DIRECTION,
@@ -103,6 +103,13 @@ impl Envelope {
         if !feed.is_file() && !feed.is_dir() {
             return Err(format!("not a GTFS zip or directory: {}", feed.display()));
         }
+        self.lowered(feed)
+    }
+
+    /// The flags lowered to [`Opts`], with `feed` naming the feed in
+    /// messages and the run record: a path, or a label for an in-memory
+    /// feed (the wasm bridge's upload).
+    pub fn lowered(&self, feed: PathBuf) -> Result<Opts, String> {
         let date = if self.date.is_empty() {
             None
         } else {
@@ -287,7 +294,7 @@ fn wait_key(feed: &Feed, e: &WaitEntry) -> String {
 // ---------------------------------------------------------------------------
 
 /// Copy notes gathered without a session into the run record.
-fn record_notes(session: &mut RealSession, notes: Notes) {
+fn record_notes<S: Session>(session: &mut S, notes: Notes) {
     let kept = notes.reasons.len() as u64;
     for reason in notes.reasons {
         session.run().skip(reason);
@@ -304,10 +311,17 @@ fn text(e: relate_geo::Error) -> String {
     e.to_string()
 }
 
-/// One import over the session.
-pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+/// One import over the session: open the feed, then [`import_feed`].
+pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
     let opts = envelope.opts()?;
-    let mut feed = Feed::open(&opts.feed)?;
+    let feed = Feed::open(&opts.feed)?;
+    import_feed(session, &opts, feed)
+}
+
+/// The import itself over an already-read feed: [`Feed::open`] from a
+/// path, or [`Feed::from_bytes`] (the wasm bridge's upload).
+pub fn import_feed<S: Session>(session: &mut S, opts: &Opts, feed: Feed) -> Result<(), String> {
+    let mut feed = feed;
     let mut notes = std::mem::take(&mut feed.notes);
     let feed = feed;
     let plan = Plan::new(&feed, opts.date, &mut notes);
@@ -317,7 +331,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     notes.absorb(day_notes);
 
     session.run().source = opts.feed.display().to_string();
-    session.run().window = window_label(&opts, plan.on_day);
+    session.run().window = window_label(opts, plan.on_day);
     match opts.date {
         None => session.run().warn(
             "no --date: every trip of the feed is overlaid as one day, so `trips` and \
@@ -420,7 +434,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     complete &= report.complete();
 
     if opts.time_expanded && complete {
-        let finished = write_timetable(session, &opts, &plan, &lookup, &mut day, sorted.as_ref())?;
+        let finished = write_timetable(session, opts, &plan, &lookup, &mut day, sorted.as_ref())?;
         let end = opts.window_end(plan.on_day);
         if finished && end < plan.on_day {
             session.continue_from("offset", i64::from(end));
@@ -428,8 +442,8 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     }
     drop(sorted);
 
-    details(session, &opts, &plan, &day, &transfers, walk.as_ref());
-    let (headline, starters) = summarize(session, &opts, &plan, walk.as_ref());
+    details(session, opts, &plan, &day, &transfers, walk.as_ref());
+    let (headline, starters) = summarize(session, opts, &plan, walk.as_ref());
     session.finish(&headline, &starters).map_err(String::from)
 }
 
@@ -448,8 +462,8 @@ struct Walk {
 /// the nearest one within `max_m`, and write `WALK`. A stop's `WALK` to
 /// some other node of the label (from a run against an earlier network)
 /// is removed first, so each stop has one access point.
-fn write_walk(
-    session: &mut RealSession,
+fn write_walk<S: Session>(
+    session: &mut S,
     plan: &Plan,
     label: &str,
     max_m: f64,
@@ -546,8 +560,8 @@ const TIMETABLE_BATCH: usize = 20_000;
 /// write each one's `StopTime` nodes (with `AT`) and `RIDE`s, then the
 /// `WAIT` chains that touch the window. Returns whether everything
 /// landed (`false` when the store ran out of room).
-fn write_timetable(
-    session: &mut RealSession,
+fn write_timetable<S: Session>(
+    session: &mut S,
     opts: &Opts,
     plan: &Plan,
     lookup: &stop_times::Lookup,
@@ -557,23 +571,21 @@ fn write_timetable(
     let feed = plan.feed;
     let mut calls: Vec<Value> = Vec::with_capacity(TIMETABLE_BATCH);
     let mut rides: Vec<Value> = Vec::with_capacity(TIMETABLE_BATCH);
-    let flush = |session: &mut RealSession,
-                 calls: &mut Vec<Value>,
-                 rides: &mut Vec<Value>|
-     -> Result<bool, String> {
-        let nodes = session
-            .write("stop-times", transit::merge_stop_time(), calls.drain(..))
-            .map_err(String::from)?;
-        if !nodes.complete() {
-            rides.clear();
-            return Ok(false);
-        }
-        // RIDE matches both of its StopTime nodes, so it follows them.
-        let edges = session
-            .write("ride", transit::merge_ride(), rides.drain(..))
-            .map_err(String::from)?;
-        Ok(edges.complete())
-    };
+    let flush =
+        |session: &mut S, calls: &mut Vec<Value>, rides: &mut Vec<Value>| -> Result<bool, String> {
+            let nodes = session
+                .write("stop-times", transit::merge_stop_time(), calls.drain(..))
+                .map_err(String::from)?;
+            if !nodes.complete() {
+                rides.clear();
+                return Ok(false);
+            }
+            // RIDE matches both of its StopTime nodes, so it follows them.
+            let edges = session
+                .write("ride", transit::merge_ride(), rides.drain(..))
+                .map_err(String::from)?;
+            Ok(edges.complete())
+        };
     let mut landed = true;
     replay_trips(plan, lookup, sorted, |trip, raw| {
         let t = trip as usize;
@@ -660,8 +672,8 @@ fn window_label(opts: &Opts, on_day: u32) -> String {
 }
 
 /// Package facts for the JSON summary.
-fn details(
-    session: &mut RealSession,
+fn details<S: Session>(
+    session: &mut S,
     opts: &Opts,
     plan: &Plan,
     day: &Day,
@@ -723,8 +735,8 @@ fn details(
 
 /// The headline and the starter queries. Every number is the host's:
 /// rows it accepted, and how many of them were new.
-fn summarize(
-    session: &RealSession,
+fn summarize<S: Session>(
+    session: &S,
     opts: &Opts,
     plan: &Plan,
     walk: Option<&Walk>,

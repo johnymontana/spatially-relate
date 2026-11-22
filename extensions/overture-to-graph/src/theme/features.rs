@@ -2,7 +2,7 @@
 //! carrying the geometry convention and the theme's flattened properties.
 
 use relate_geo::Feature;
-use relate_geo_child::{statements, RealSession};
+use relate_geo_child::{statements, RealSession, Session};
 use relate_geo_io::{ColumnType, Schema};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;

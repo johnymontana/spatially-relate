@@ -11,11 +11,21 @@ license.workspace = true
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }
-relate-geo-io = { path = "../../crates/relate-geo-io" }
+# As geo-import: the wasm-safe readers are the base set; native adds
+# GeoPackage and remote reads.
+relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false, features = [
+    "shapefile",
+    "flatgeobuf",
+    "geoparquet",
+    "gpx",
+] }
 relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 geo = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+relate-geo-io = { path = "../../crates/relate-geo-io", features = ["geopackage", "remote"] }
 
 [[bin]]
 name = "geo-inspect"
