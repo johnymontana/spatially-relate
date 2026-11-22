@@ -1,0 +1,100 @@
+---
+title: "06 — DuckDB / GeoParquet interchange"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+Relate results come out as Arrow (`cursor.to_arrow()`), which DuckDB queries in place —
+and a GeoDataFrame writes GeoParquet that DuckDB's spatial extension reads back. The
+store, Arrow, Parquet and SQL all pass the same rows around.
+
+```{python}
+import relate
+
+conn = relate.connect("../data/fixtures", read_only=True)
+```
+
+## relate → Arrow → DuckDB
+
+No serialization at all: DuckDB sees the Arrow table directly:
+
+```{python}
+import duckdb
+
+arrow = conn.execute(
+    "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, "
+    "p.loc.x AS lon, p.loc.y AS lat"
+).to_arrow()
+duckdb.sql("SELECT category, count(*) AS n FROM arrow GROUP BY category ORDER BY n DESC").df()
+```
+
+## GeoDataFrame → GeoParquet → DuckDB spatial
+
+Write the convention geometries out as GeoParquet (WKB inside Parquet, with the
+`geo` metadata), then let DuckDB's spatial extension do the overlay:
+
+```{python}
+import geopandas as gpd
+import tempfile, os
+
+tmp = tempfile.mkdtemp(prefix="relate-geo-")
+
+def to_geoparquet(cypher, name):
+    rows = conn.execute(cypher).fetchall()
+    gdf = gpd.GeoDataFrame(rows, geometry=gpd.GeoSeries.from_wkt([r.pop("geom") for r in rows]), crs=4326)
+    path = os.path.join(tmp, name)
+    gdf.to_parquet(path)
+    return path
+
+buildings_pq = to_geoparquet(
+    "MATCH (b:Feature) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom",
+    "buildings.parquet",
+)
+zoning_pq = to_geoparquet(
+    "MATCH (z:Feature) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.geom AS geom",
+    "zoning.parquet",
+)
+```
+
+```{python}
+duckdb.install_extension("spatial")
+duckdb.load_extension("spatial")
+
+overlay = duckdb.sql(f"""
+SELECT b.name AS building, z.zone AS zone
+FROM read_parquet('{buildings_pq}') b
+JOIN read_parquet('{zoning_pq}') z ON ST_Within(b.geometry, z.geometry)
+ORDER BY b.name
+""").df()
+overlay
+```
+
+## And back again
+
+The SQL result is a DataFrame; writing it back is the same MERGE-on-`key` pattern as
+every package in this repository uses:
+
+```{python}
+mem = relate.connect(":memory:")
+for _, row in overlay.iterrows():
+    mem.execute(
+        "MERGE (b:Building {key: $b}) MERGE (z:Zone {key: $z}) MERGE (b)-[:IN_ZONE]->(z)",
+        {"b": row["building"], "z": "z-" + row["zone"].lower()},
+    )
+mem.execute("MATCH (b:Building)-[:IN_ZONE]->(z:Zone) RETURN count(*) AS assignments").single()
+```
+
+The other direction on the CLI side is `geo-export`, which writes a store out as
+GeoJSON/CSV/WKT for tools that do not speak Arrow (GeoParquet/FlatGeobuf *writers* are a
+documented deferral).
+
+```{python}
+conn.close()
+mem.close()
+```
+
+Next: [07 — cross-domain knowledge-graph queries on `pdx`](07-cross-domain-pdx.qmd).

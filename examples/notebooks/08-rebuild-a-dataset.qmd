@@ -1,0 +1,113 @@
+---
+title: "08 — Rebuild a dataset yourself"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+Everything under `examples/data/` is a generated artifact. The stores these notebooks read
+are rebuilt from their sources by one script, `examples/tools/build_data.sh`:
+
+| Store | Build command | Sources |
+| --- | --- | --- |
+| `fixtures` | `sh examples/tools/build_data.sh fixtures` | the committed `fixtures/` data — fully offline |
+| `h3-fusion` | `sh examples/tools/build_data.sh h3-fusion` | Overture places + buildings, bbox'd, on one H3 lattice |
+| `pdx` | `sh examples/tools/build_data.sh pdx` | Overture ×4 themes, one TriMet GTFS day, Metro RLIS taxlots |
+| all | `sh examples/tools/build_data.sh` | the three above, in order |
+
+The script builds this repository's extension packages (`cargo build --release`),
+installs them into a data-local relate config at `examples/data/xdg/` — your global
+relate config is never touched — then runs the packages into a fresh store directory.
+
+## Run the offline build
+
+From this notebook's directory (`examples/notebooks/`), the fixtures store rebuilds in
+seconds with no network:
+
+```{python}
+import subprocess
+
+result = subprocess.run(
+    ["sh", "../tools/build_data.sh", "fixtures"],
+    capture_output=True, text=True,
+)
+print(result.stdout[-1200:])
+result.returncode
+```
+
+## What the script runs
+
+Each line of the build is a `relate run <package>` invocation against the store
+directory (`-d`). The fixtures build, verbatim from the script:
+
+```console
+$ relate run overture-to-graph ../../fixtures/overture/places         --theme places         -d ../data/fixtures
+$ relate run overture-to-graph ../../fixtures/overture/buildings.parquet --theme buildings  -d ../data/fixtures
+$ relate run overture-to-graph ../../fixtures/overture/divisions      --theme divisions      -d ../data/fixtures
+$ relate run overture-to-graph ../../fixtures/overture/transportation --theme transportation -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-buildings.geojson -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-zoning.geojson    -d ../data/fixtures
+$ relate run geo-import ../../fixtures/downtown-pois.csv          -d ../data/fixtures
+```
+
+The same loop works by hand. The one piece of setup the script owns is the extension
+install — so point `XDG_CONFIG_HOME` at it and drive `relate` yourself. Import the POI
+CSV into a scratch store and read the machine-readable summary:
+
+```{python}
+import json, os, tempfile
+
+XDG = os.path.abspath("../data/xdg")
+scratch = tempfile.mkdtemp(prefix="relate-scratch-")
+
+def relate_run(*args):
+    env = {**os.environ, "XDG_CONFIG_HOME": XDG}
+    out = subprocess.run(["relate", "run", *args, "-d", scratch, "--json"],
+                         capture_output=True, text=True, env=env)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+summary = relate_run("geo-import", "../../fixtures/downtown-pois.csv",
+                     "--label", "Place", "--key", "name")
+{ k: summary[k] for k in ("tool", "status", "rowsSent", "nodesCreated") }
+```
+
+Every write MERGEs on the stable `key`, so re-running the same command is safe and
+creates nothing:
+
+```{python}
+again = relate_run("geo-import", "../../fixtures/downtown-pois.csv",
+                   "--label", "Place", "--key", "name")
+again["nodesCreated"], again["rowsSent"]
+```
+
+## Verify with relate-db
+
+The scratch store opens exactly like the showcase ones — and its `GeoImportRun` record
+carries the full invocation as `args`, so a store always remembers how it was made:
+
+```{python}
+import relate
+
+conn = relate.connect(scratch, read_only=True)
+conn.execute("MATCH (p:Place) RETURN p.name AS name, p.kind AS kind ORDER BY name").fetchall()
+```
+
+```{python}
+run = conn.execute(
+    "MATCH (r:GeoImportRun) RETURN r.args AS args ORDER BY r.startedAtMs LIMIT 1"
+).single()
+json.loads(run["args"])
+```
+
+```{python}
+conn.close()
+```
+
+To rebuild the networked stores, run `sh examples/tools/build_data.sh pdx` (Overture,
+TriMet GTFS, RLIS taxlots — downloads cached in `examples/data/downloads/`) and
+`sh examples/tools/build_data.sh h3-fusion`; see `examples/tools/README.md` for the
+pinned sources and licences.
