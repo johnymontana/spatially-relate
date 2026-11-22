@@ -105,6 +105,9 @@ crates/relate-geo-web     the browser bridge: the packages' inspect/import/expor
                           RelateDb (build/test in crates/relate-geo-web/README.md)
 vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
                           wasm32 entry point (see its README)
+web/                      the Vite + MapLibre app that runs the bridge: drag-and-drop and
+                          remote imports into an OPFS store, a Cypher console, export
+                          (dev/test in web/README.md)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary
 fixtures/                 small, original or synthetic test data
@@ -113,7 +116,8 @@ fixtures/                 small, original or synthetic test data
 ## Status
 
 Shipped: `geo-import`, `geo-enrich`, `geo-inspect`, `geo-describe`, `osm-to-graph`,
-`gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`. Deliberately deferred, with
+`gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`, and the browser app
+(`web/` over the `crates/relate-geo-web` bridge). Deliberately deferred, with
 the deferral noted in the relevant package docs: contraction hierarchies (`fast_paths`),
 OSM boundary relations (ring assembly) and multipolygon relations, turn restrictions in
 routing (stored, not honoured), `geo-enrich-py` (docs/geo-enrich-py.md is the design),
