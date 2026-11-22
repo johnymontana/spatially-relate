@@ -24,7 +24,7 @@ def read_features(cypher):
     return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
 
 buildings = read_features(
-    "MATCH (b:Feature) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
+    "MATCH (b:Building) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
 )
 places = read_features(
     "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, p.geom AS geom"

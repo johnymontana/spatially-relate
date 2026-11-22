@@ -36,13 +36,15 @@ their downloads in `examples/data/downloads/`.
 | Bbox | `-122.7000000,45.5000000,-122.6400000,45.5400000` (downtown Portland, `minLon,minLat,maxLon,maxLat`) | — |
 
 Each has an environment override: `OVERTURE_RELEASE`, `TRIMET_GTFS_URL`,
-`GTFS_DATE`, `PARCELS_URL`, `PDX_BBOX`. The GTFS date must fall inside the
+`GTFS_DATE`, `MAX_TRIPS`, `PARCELS_URL`, `PDX_BBOX`. The GTFS date must fall inside the
 feed's service window; bump `GTFS_DATE` when the feed has moved past
-`20261118`.
+`20261118`. `MAX_TRIPS` windows the time-expanded timetable (default 1000
+trips): the full service day is ~300k `StopTime` nodes, which no browser
+replay survives.
 
-The parcels shapefile is projected (NAD83 Oregon Statewide Lambert, feet);
-`geo-import` reprojects from its `.prj` to WGS 84 and clips to the bbox, per
-the convention (WGS 84 only).
+The parcels shapefile is projected (NAD83 Oregon Statewide Lambert, feet,
+EPSG:2913); the build passes `--srid 2913` explicitly and `geo-import`
+reprojects to WGS 84, clipping to the bbox, per the convention (WGS 84 only).
 
 ## What each build runs
 
@@ -54,8 +56,8 @@ $ relate run overture-to-graph --theme places         --release 2026-11-18.0 --b
 $ relate run overture-to-graph --theme buildings      --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
 $ relate run overture-to-graph --theme transportation --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
 $ relate run overture-to-graph --theme divisions      --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
-$ relate run gtfs-to-graph ../data/downloads/trimet.zip --date 20261118 --walk-to Junction --time-expanded -d ../data/pdx
-$ relate run geo-import ../data/downloads/taxlots/taxlots.shp --label Parcel --key TLID --bbox $PDX_BBOX -d ../data/pdx
+$ relate run gtfs-to-graph ../data/downloads/trimet.zip --date 20261118 --walk-to Junction --time-expanded --max-trips "$MAX_TRIPS" -d ../data/pdx
+$ relate run geo-import ../data/downloads/taxlots/taxlots.shp --label Parcel --key TLID --srid 2913 --bbox $PDX_BBOX -d ../data/pdx
 $ relate run geo-route --mode isochrone --origin -122.6794,45.5189 --weight time --bands 600 --bands 900 --reachable -d ../data/pdx
 $ relate run geo-enrich --from Place    --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 900" -d ../data/pdx
 $ relate run geo-enrich --from Building --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 600" -d ../data/pdx
@@ -108,7 +110,9 @@ $ relate query -d ../data/fixtures "MATCH (n) RETURN count(n) AS c"
 - Every count a run prints is the host's own; a re-run over an existing store
   merges on stable keys and creates nothing new. The script still starts each
   store fresh so a build is reproducible.
-- One TriMet service day with `--time-expanded` is ~300k `StopTime` nodes; the
-  whole-feed timetable (no `--date`) takes minutes and ~6 GB — do not.
+- One TriMet service day with `--time-expanded` windowed to `MAX_TRIPS`
+  (default 1000) trips is ~59k `StopTime` nodes; the unwindowed service day is
+  ~300k — and the whole-feed timetable (no `--date`) takes minutes and ~6 GB —
+  do not.
 - `GTFS_DATE` must be a service day the feed covers; a feed older or newer
   than the pinned date fails (or imports an empty day).

@@ -24,13 +24,13 @@ def read_features(cypher):
     return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
 
 zoning = read_features(
-    "MATCH (z:Feature) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.desc AS desc, z.geom AS geom"
+    "MATCH (z:Zone) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.desc AS desc, z.geom AS geom"
 )
 buildings = read_features(
-    "MATCH (b:Feature) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
+    "MATCH (b:Building) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
 )
 pois = read_features(
-    "MATCH (p:Feature) WHERE p.kind IS NOT NULL RETURN p.key AS key, p.name AS name, p.kind AS kind, p.geom AS geom"
+    "MATCH (p:Poi) WHERE p.kind IS NOT NULL RETURN p.key AS key, p.name AS name, p.kind AS kind, p.geom AS geom"
 )
 ```
 

@@ -52,7 +52,7 @@ conn.execute("MATCH (p:Place) RETURN p.key, p.name, p.category, p.geom ORDER BY 
 `loc` comes back as a `relate.Point`; `geom` is the WKT string:
 
 ```{python}
-row = conn.execute("MATCH (z:Feature {key: 'z-cx'}) RETURN z.geomType, z.bbox, z.areaM2, z.srid").single()
+row = conn.execute("MATCH (z:Zone {key: 'z-cx'}) RETURN z.geomType, z.bbox, z.areaM2, z.srid").single()
 row
 ```
 

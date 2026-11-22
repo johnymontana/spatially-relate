@@ -51,11 +51,11 @@ def to_geoparquet(cypher, name):
     return path
 
 buildings_pq = to_geoparquet(
-    "MATCH (b:Feature) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom",
+    "MATCH (b:Building) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom",
     "buildings.parquet",
 )
 zoning_pq = to_geoparquet(
-    "MATCH (z:Feature) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.geom AS geom",
+    "MATCH (z:Zone) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.geom AS geom",
     "zoning.parquet",
 )
 ```

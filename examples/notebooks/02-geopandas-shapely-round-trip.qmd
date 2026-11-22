@@ -31,14 +31,14 @@ def read_features(cypher):
     return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
 
 buildings = read_features(
-    "MATCH (b:Feature) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
+    "MATCH (b:Building) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
 )
 buildings
 ```
 
 ```{python}
 zoning = read_features(
-    "MATCH (z:Feature) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.desc AS desc, z.geom AS geom"
+    "MATCH (z:Zone) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.desc AS desc, z.geom AS geom"
 )
 zoning
 ```
@@ -47,7 +47,7 @@ The WKT round-trips exactly — coordinates are stored at the convention's 7 dec
 so Shapely sees the same geometry the importer wrote:
 
 ```{python}
-wkt = conn.execute("MATCH (b:Feature {key: 'b1'}) RETURN b.geom AS geom").single()["geom"]
+wkt = conn.execute("MATCH (b:Building {key: 'b1'}) RETURN b.geom AS geom").single()["geom"]
 poly = shapely.from_wkt(wkt)
 poly.wkt == wkt, poly.area > 0
 ```
