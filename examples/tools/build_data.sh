@@ -189,7 +189,8 @@ build_h3_fusion() {
 dump_store() {
   mkdir -p "$ROOT/examples/app/public/stores"
   python3 "$ROOT/examples/tools/dump_replay.py" "$DATA/$1" \
-    "$ROOT/examples/app/public/stores/$1.cypher"
+    "$ROOT/examples/app/public/stores/$1.cypher" \
+    --rewrite-path "$ROOT=."
 }
 
 case "${1:-}" in

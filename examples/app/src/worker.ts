@@ -6,7 +6,7 @@
 
 import relateInit, { RelateDb } from "@relate/relate-wasm";
 import relateWasmUrl from "@relate/relate-wasm/relate_bg.wasm?url";
-import { REPLAY_CHUNK, parseReplayScript } from "./replay";
+import { parseReplayScript, replayStatements } from "./replay";
 
 export interface Request {
   id: number;
@@ -55,27 +55,16 @@ async function open(store: string): Promise<{ loaded: boolean; nodes: number }> 
   return { loaded: nodes > 0, nodes };
 }
 
-/** Replay a dumped `.cypher` script (one statement per line, `//` header
- * comments, `;`-terminated — examples/tools/dump_replay.py's format) into the
- * store's OPFS database, chunk by chunk through `executeScript`. */
+/** Replay a dumped `.cypher` script (examples/tools/dump_replay.py's format)
+ * into the store's OPFS database, via the shared replay loop
+ * (src/replay.ts). */
 function replay(store: string, script: string): { nodes: number; statements: number } {
   const db = stores.get(store);
   if (!db || current !== store) throw new Error(`store '${store}' is not open`);
   const statements = parseReplayScript(script);
-  let done = 0;
-  for (let i = 0; i < statements.length; i += REPLAY_CHUNK) {
-    const chunk = statements.slice(i, i + REPLAY_CHUNK).join("\n");
-    // executeScript stops after the first error, returning one envelope per
-    // statement it ran — so an envelope carrying an error is always last.
-    for (const wire of db.executeScript(chunk, null)) {
-      const env = JSON.parse(wire) as Envelope;
-      if (env.error) {
-        throw new Error(`replay statement ${done + 1} failed: ${env.error}`);
-      }
-      done += 1;
-    }
-    ctx.postMessage({ type: "progress", store, done, total: statements.length });
-  }
+  const done = replayStatements(db, statements, (done, total) =>
+    ctx.postMessage({ type: "progress", store, done, total }),
+  );
   const count = run(db, "MATCH (n) RETURN count(n) AS n");
   return { nodes: Number(count.rows[0]?.n ?? 0), statements: done };
 }

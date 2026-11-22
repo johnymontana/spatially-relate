@@ -115,6 +115,62 @@ def test_dump_refuses_node_without_key(tmp_path):
         dump_replay.dump(store_dir, str(tmp_path / "replay.cypher"))
 
 
+def test_rewrite_path_rewrites_run_record_strings(tmp_path):
+    """--rewrite-path replaces path prefixes in the dumped GeoImportRun
+    records' string properties (args, source, message) — and nowhere else."""
+    store_dir = str(tmp_path / "store")
+    conn = relate.connect(store_dir)
+    try:
+        conn.execute(
+            "CREATE (:GeoImportRun {key: 'run-1',"
+            " args: '{\"FILE\": \"/Users/me/repo/fixtures/d.csv\"}',"
+            " source: '/Users/me/repo/fixtures/d.csv',"
+            " message: 'merged 4 features from /Users/me/repo/fixtures/d.csv',"
+            " status: 'complete'})"
+        )
+        conn.execute(
+            "CREATE (:Building {key: 'b1',"
+            " name: '/Users/me/repo/fixtures/d.csv'})"
+        )
+    finally:
+        conn.close()
+
+    out = str(tmp_path / "replay.cypher")
+    result = subprocess.run(
+        [
+            sys.executable, "dump_replay.py", store_dir, out,
+            "--rewrite-path", "/Users/me/repo=.",
+            "--rewrite-path", "/Users/me/other=.",
+        ],
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+    with open(out, encoding="utf-8") as f:
+        text = f.read()
+    run_stmt = next(l for l in text.splitlines() if ":GeoImportRun" in l)
+    assert "/Users/me" not in run_stmt
+    assert "source: './fixtures/d.csv'" in text
+    assert "'./fixtures/d.csv'" in text
+
+    conn = replay(out)
+    try:
+        run = conn.execute(
+            "MATCH (n:GeoImportRun {key: 'run-1'}) RETURN n AS n"
+        ).single()["n"]
+        assert run["source"] == "./fixtures/d.csv"
+        assert run["args"] == '{"FILE": "./fixtures/d.csv"}'
+        assert run["message"] == "merged 4 features from ./fixtures/d.csv"
+        assert run["status"] == "complete"
+        # Non-run nodes keep their strings verbatim.
+        b1 = conn.execute("MATCH (n:Building {key: 'b1'}) RETURN n AS n").single()["n"]
+        assert b1["name"] == "/Users/me/repo/fixtures/d.csv"
+    finally:
+        conn.close()
+
+
 def test_committed_fixture_script_replays():
     """The committed app fixture script round-trips into an empty store.
 
