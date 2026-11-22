@@ -444,27 +444,16 @@ impl FetchReader {
         };
         let mut data = Bytes::from(body);
         let mut start = start;
-        let mut footer_len = 0;
-        // A Parquet file ends `<footer length: u32 LE>PAR1`.
-        if data.len() >= 8 && data.ends_with(b"PAR1") {
-            let at = data.len() - 8;
-            let metadata = u64::from(u32::from_le_bytes([
-                data[at],
-                data[at + 1],
-                data[at + 2],
-                data[at + 3],
-            ]));
-            footer_len = metadata + 8;
-            if footer_len <= len && footer_len > data.len() as u64 {
-                // The footer starts before the tail: fetch the missing
-                // front and make one piece of the two.
-                let front = get_range(url, len - footer_len..start, &traffic, true).await?;
-                let mut whole = bytes::BytesMut::with_capacity(front.len() + data.len());
-                whole.extend_from_slice(&front);
-                whole.extend_from_slice(&data);
-                start = len - footer_len;
-                data = whole.freeze();
-            }
+        let footer_len = io_remote::parquet_footer_len(&data).unwrap_or(0);
+        if footer_len <= len && footer_len > data.len() as u64 {
+            // The footer starts before the tail: fetch the missing
+            // front and make one piece of the two.
+            let front = get_range(url, len - footer_len..start, &traffic, true).await?;
+            let mut whole = bytes::BytesMut::with_capacity(front.len() + data.len());
+            whole.extend_from_slice(&front);
+            whole.extend_from_slice(&data);
+            start = len - footer_len;
+            data = whole.freeze();
         }
         let cache = if data.is_empty() {
             Vec::new()
@@ -940,19 +929,10 @@ mod tests {
             let len = bytes.len() as u64;
             let mut start = len.saturating_sub(tail);
             let mut data = Bytes::copy_from_slice(&bytes[start as usize..]);
-            let mut footer_len = 0;
-            if data.len() >= 8 && data.ends_with(b"PAR1") {
-                let at = data.len() - 8;
-                footer_len = u64::from(u32::from_le_bytes([
-                    data[at],
-                    data[at + 1],
-                    data[at + 2],
-                    data[at + 3],
-                ])) + 8;
-                if footer_len <= len && footer_len > data.len() as u64 {
-                    start = len - footer_len;
-                    data = Bytes::copy_from_slice(&bytes[start as usize..]);
-                }
+            let footer_len = io_remote::parquet_footer_len(&data).unwrap_or(0);
+            if footer_len <= len && footer_len > data.len() as u64 {
+                start = len - footer_len;
+                data = Bytes::copy_from_slice(&bytes[start as usize..]);
             }
             Self {
                 inner: Arc::new(Inner {
