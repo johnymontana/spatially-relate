@@ -8,6 +8,12 @@
  * below. */
 
 import { fixturesTour } from "./tours/fixtures";
+import { pdxWalkshedTour } from "./tours/pdx-walkshed";
+import { pdxTransitTour } from "./tours/pdx-transit";
+import { h3FusionTour } from "./tours/h3-fusion";
+import { pdxContainmentTour } from "./tours/pdx-containment";
+import { pdxParcelsTour } from "./tours/pdx-parcels";
+import { pdxCrossDomainTour } from "./tours/pdx-cross-domain";
 
 export interface TourStep {
   /** Short step heading in the steps list. */
@@ -27,7 +33,15 @@ export interface Tour {
   steps: TourStep[];
 }
 
-export const TOURS: Tour[] = [fixturesTour];
+export const TOURS: Tour[] = [
+  pdxWalkshedTour,
+  pdxTransitTour,
+  h3FusionTour,
+  pdxContainmentTour,
+  pdxParcelsTour,
+  pdxCrossDomainTour,
+  fixturesTour,
+];
 
 export function toursFor(store: string): Tour[] {
   return TOURS.filter((t) => t.store === store);

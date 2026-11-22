@@ -17,12 +17,12 @@ their downloads in `examples/data/downloads/`.
 
 - `relate` >= 1.2.0 on `PATH` (the script checks).
 - `cargo` (release channel), `curl`, `unzip`.
-- The four extension packages the builds use — `geo-import`, `geo-enrich`,
-  `overture-to-graph`, `gtfs-to-graph` — are built from this repo on first run
-  (`cargo build --release`) and installed into a data-local relate config at
-  `examples/data/xdg/`; nothing outside `examples/data/` is written. The
-  script always uses that config, so a pre-existing global install is neither
-  used nor touched.
+- The five extension packages the builds use — `geo-import`, `geo-enrich`,
+  `geo-route`, `overture-to-graph`, `gtfs-to-graph` — are built from this repo
+  on first run (`cargo build --release`) and installed into a data-local
+  relate config at `examples/data/xdg/`; nothing outside `examples/data/` is
+  written. The script always uses that config, so a pre-existing global
+  install is neither used nor touched.
 
 ## Sources (pinned)
 
@@ -54,7 +54,16 @@ $ relate run overture-to-graph --theme transportation --release 2026-11-18.0 --b
 $ relate run overture-to-graph --theme divisions      --release 2026-11-18.0 --bbox $PDX_BBOX -d ../data/pdx
 $ relate run gtfs-to-graph ../data/downloads/trimet.zip --date 20261118 --walk-to Junction --time-expanded -d ../data/pdx
 $ relate run geo-import ../data/downloads/taxlots/taxlots.shp --label Parcel --key TLID --bbox $PDX_BBOX -d ../data/pdx
+$ relate run geo-route --mode isochrone --origin -122.6794,45.5189 --weight time --bands 600 --bands 900 --reachable -d ../data/pdx
+$ relate run geo-enrich --from Place    --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 900" -d ../data/pdx
+$ relate run geo-enrich --from Building --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 600" -d ../data/pdx
+$ relate run geo-enrich --from Parcel   --to Isochrone --predicate within --type IN_WALKSHED --to-where "n.band = 900" -d ../data/pdx
+$ relate run geo-enrich --from Parcel   --to Division  --predicate within --to-where "n.subtype = 'county'" -d ../data/pdx
 ```
+
+The walk-shed is Pioneer Courthouse Square at ten- and fifteen-minute bands
+(`docs/recipes/walkshed.md`); the parcels join the division hierarchy at the
+county level (`docs/recipes/containment.md`).
 
 `h3-fusion` — places and buildings compared cell by cell on one lattice:
 
