@@ -162,8 +162,62 @@ export function createMap(container: HTMLElement): maplibregl.Map {
       filter: ["==", ["geometry-type"], "Point"],
       paint: { "circle-radius": 5, "circle-color": "#ffd43b" },
     });
+    // The selected feature's highlight: the same source, filtered on the
+    // one `key` (no selection matches the empty filter). Two layers, so a
+    // point gets a ring and a polygon or line a heavier outline.
+    map.addLayer({
+      id: "features-selected-line",
+      type: "line",
+      source: SOURCE_ID,
+      filter: NO_SELECTION,
+      paint: { "line-color": "#ffd43b", "line-width": 4 },
+    });
+    map.addLayer({
+      id: "features-selected-circle",
+      type: "circle",
+      source: SOURCE_ID,
+      filter: NO_SELECTION,
+      paint: {
+        "circle-radius": 9,
+        "circle-color": "rgba(0,0,0,0)",
+        "circle-stroke-color": "#ffd43b",
+        "circle-stroke-width": 3,
+      },
+    });
   });
   return map;
+}
+
+/** The selection filter with nothing selected: no feature has an empty
+ * `key`. */
+const NO_SELECTION = [
+  "==",
+  ["get", "key"],
+  ["literal", ""],
+] as unknown as maplibregl.FilterSpecification;
+
+/** Highlight the feature with `key` on the map until deselected (the
+ * inspector's close button passes null). */
+export function setSelectedFeature(
+  map: maplibregl.Map,
+  key: string | null,
+): void {
+  const filter = key
+    ? (["==", ["get", "key"], ["literal", key]] as unknown as maplibregl.FilterSpecification)
+    : NO_SELECTION;
+  for (const id of ["features-selected-line", "features-selected-circle"]) {
+    if (map.getLayer(id)) map.setFilter(id, filter);
+  }
+}
+
+/** The top rendered feature under a pixel point (any of the three
+ * feature layers), or null when the point is over bare map. */
+export function featureAt(
+  map: maplibregl.Map,
+  point: maplibregl.PointLike,
+): { properties: Record<string, unknown> } | null {
+  const hits = map.queryRenderedFeatures(point, { layers: FEATURE_LAYERS });
+  return hits.length > 0 ? hits[0] : null;
 }
 
 export function setFeatures(
