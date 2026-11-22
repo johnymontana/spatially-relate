@@ -1,0 +1,43 @@
+[package]
+edition = "2024"
+name = "proj4wkt"
+version = "0.2.0"
+authors = ["David Marteau <dmarteau@3liz.com>"]
+description = "Parse WKT to Proj strings"
+homepage = "https://github.com/3liz/proj4wkt-rs/"
+documentation = "https://docs.rs/proj4wkt/"
+readme = "README.md"
+keywords = ["gis", "proj", "projection", "geography", "geospatial"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/3liz/proj4wkt-rs/"
+
+# Vendored from crates.io proj4wkt 0.2.0 (see README.md in this
+# directory): the upstream crate unconditionally compiles a wasm32
+# `#[wasm_bindgen(start)] fn main`, which collides with any
+# wasm-bindgen-test binary's own `main` and runs at module start in every
+# consumer's package. The vendored copy drops `src/wasm.rs` (and the
+# wasm-only dependencies and cdylib crate-type that exist for it) and is
+# otherwise identical — `src/parse.rs` still uses js-sys for number
+# parsing on wasm32, exactly as upstream.
+
+[lib]
+name = "proj4wkt"
+path = "src/lib.rs"
+
+[features]
+logging = ["log"]
+proj4js-compat = []
+wasm-strict = []
+
+[dependencies.log]
+version = "0.4"
+optional = true
+
+[dependencies.nom]
+version = "8"
+
+[dependencies.thiserror]
+version = "2"
+
+[target.wasm32-unknown-unknown.dependencies.js-sys]
+version = "0.3"

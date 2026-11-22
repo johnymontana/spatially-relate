@@ -1,0 +1,171 @@
+// The import-flow checks: the convention's node shape for a fixtures/
+// GeoJSON import, a remote Overture places import for one block, and an
+// export that comes back as a parseable GeoJSON FeatureCollection.
+//
+// Run with `npm run test:smoke` (see README.md). Each test gets a fresh
+// browser context, so the OPFS store starts empty every time.
+
+import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Envelope } from "../src/bridge";
+
+const fixture = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../fixtures/downtown-buildings.geojson",
+);
+
+/** One block of downtown Portland — the fixtures' own streets. */
+const BLOCK = "-122.6780,45.5180,-122.6770,45.5190";
+
+/** The page's debug handle (`window.__app`), through the test's page. */
+function app(page: import("@playwright/test").Page) {
+  return {
+    query: (cypher: string) =>
+      page.evaluate(
+        (c) =>
+          (
+            window as unknown as {
+              __app: { query: (q: string) => Promise<Envelope> };
+            }
+          ).__app.query(c),
+        cypher,
+      ),
+    setArea: (area: { bbox?: string; polygon?: string; label: string } | null) =>
+      page.evaluate(
+        (a) =>
+          (
+            window as unknown as {
+              __app: { setArea: (x: unknown) => void };
+            }
+          ).__app.setArea(a),
+        area,
+      ),
+  };
+}
+
+async function waitReady(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  await expect(page.locator("#status")).toContainText("ready", {
+    timeout: 60_000,
+  });
+}
+
+test("a GeoJSON import writes the convention's node shape", async ({ page }) => {
+  await waitReady(page);
+  await page.locator("#file-input").setInputFiles(fixture);
+  await expect(page.locator("#summary")).toContainText('"complete"', {
+    timeout: 120_000,
+  });
+
+  // The run wrote 4 :Feature nodes, each with the convention's full set
+  // (docs/conventions.md): key, loc, geom, geomType, bbox.
+  const counts = await app(page).query(
+    "MATCH (n:Feature) RETURN count(n) AS nodes, count(n.key) AS keys, " +
+      "count(n.loc) AS locs, count(n.geom) AS geoms, " +
+      "count(n.geomType) AS types, count(n.bbox) AS bboxes",
+  );
+  expect(counts.error).toBeNull();
+  const row = counts.rows[0] as Record<string, number>;
+  expect(row.nodes).toBe(4);
+  expect(row.keys).toBe(4);
+  expect(row.locs).toBe(4);
+  expect(row.geoms).toBe(4);
+  expect(row.types).toBe(4);
+  expect(row.bboxes).toBe(4);
+
+  // The shape itself: geomType names the geometry kind, loc is the
+  // engine's WGS 84 point, geom a WKT polygon, bbox [w, s, e, n].
+  const shape = await app(page).query(
+    "MATCH (n:Feature) RETURN n.geomType AS geomType, n.loc AS loc, " +
+      "n.geom AS geom, n.bbox AS bbox LIMIT 1",
+  );
+  expect(shape.error).toBeNull();
+  const first = shape.rows[0] as Record<string, unknown>;
+  expect(first.geomType).toBe("Polygon");
+  // loc: the engine's point shape (wgs-84, SRID 4326).
+  const loc = first.loc as { crs: string; srid: number; longitude: number; latitude: number };
+  expect(loc.crs).toBe("wgs-84");
+  expect(loc.srid).toBe(4326);
+  expect(loc.longitude).toBeGreaterThan(-123);
+  expect(loc.latitude).toBeGreaterThan(45);
+  // geom: WKT, coordinates at 7-decimal precision or coarser.
+  expect(String(first.geom)).toMatch(/^POLYGON\s*\(\(/);
+  expect(String(first.geom)).not.toMatch(/\.\d{8,}/);
+  const bbox =
+    typeof first.bbox === "string"
+      ? (JSON.parse(first.bbox) as number[])
+      : (first.bbox as number[]);
+  expect(bbox).toHaveLength(4);
+  for (const n of bbox) expect(typeof n).toBe("number");
+  const [west, south, east, north] = bbox;
+  expect(west).toBeLessThanOrEqual(east);
+  expect(south).toBeLessThanOrEqual(north);
+  // The bbox intersects the fixture's own block (each node's bbox is its
+  // geometry's [west, south, east, north], so an arbitrary feature's
+  // extent meets the block's overall extent).
+  expect(west).toBeLessThanOrEqual(-122.676);
+  expect(east).toBeGreaterThanOrEqual(-122.679);
+  expect(south).toBeLessThanOrEqual(45.52);
+  expect(north).toBeGreaterThanOrEqual(45.517);
+});
+
+test("an Overture places import for one block stores :Place nodes", async ({ page }) => {
+  test.setTimeout(300_000); // the latest-release listing, footers, then the clipped ranges
+  await waitReady(page);
+
+  // The import area, as the panel's Draw-bbox path would set it.
+  await app(page).setArea({ bbox: BLOCK, label: "test block" });
+  await expect(page.locator("#area-label")).toContainText("test block");
+
+  await page.locator("#overture-theme").selectOption("places");
+  await page.locator("#overture-import").click();
+  await expect(page.locator("#status")).toContainText("imported Overture places", {
+    timeout: 300_000,
+  });
+  await expect(page.locator("#summary")).toContainText('"complete"');
+
+  const places = await app(page).query("MATCH (n:Place) RETURN count(n) AS places");
+  expect(places.error).toBeNull();
+  expect(Number((places.rows[0] as Record<string, unknown>).places)).toBeGreaterThan(0);
+
+  // A :Place carries the convention's point shape (the engine's WGS 84
+  // point, `geomType` `Point`).
+  const one = await app(page).query(
+    "MATCH (n:Place) RETURN n.loc AS loc, n.geomType AS geomType LIMIT 1",
+  );
+  expect(one.error).toBeNull();
+  const place = one.rows[0] as Record<string, unknown>;
+  expect(place.geomType).toBe("Point");
+  const loc = place.loc as { crs: string; srid: number; longitude: number; latitude: number };
+  expect(loc.crs).toBe("wgs-84");
+  expect(loc.srid).toBe(4326);
+});
+
+test("export downloads a GeoJSON FeatureCollection that parses", async ({ page }) => {
+  await waitReady(page);
+  await page.locator("#file-input").setInputFiles(fixture);
+  await expect(page.locator("#summary")).toContainText('"complete"', {
+    timeout: 120_000,
+  });
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#export-geojson").click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("export.geojson");
+  const text = await readFile(await download.path(), "utf8");
+  const fc = JSON.parse(text) as {
+    type: string;
+    features: Array<{ type: string; geometry: unknown; properties: Record<string, unknown> }>;
+  };
+  expect(fc.type).toBe("FeatureCollection");
+  expect(fc.features).toHaveLength(4);
+  for (const f of fc.features) {
+    expect(f.type).toBe("Feature");
+    expect(f.geometry).not.toBeNull();
+  }
+  const names = fc.features.map((f) => f.properties.name);
+  expect(names).toContain("Pioneer Tower");
+});

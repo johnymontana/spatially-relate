@@ -1,0 +1,169 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font-family: system-ui, sans-serif;
+  background: #0d1117;
+  color: #e6edf3;
+}
+
+#map {
+  position: fixed;
+  inset: 0;
+}
+
+#panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  box-sizing: border-box;
+  padding: 16px;
+  overflow-y: auto;
+  background: rgba(13, 17, 23, 0.92);
+  border-left: 1px solid #30363d;
+}
+
+#panel h1 {
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+
+#panel h2 {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8b949e;
+  margin: 16px 0 6px;
+}
+
+#status.ready {
+  color: #3fb950;
+}
+
+#status.error {
+  color: #f85149;
+}
+
+#dropzone {
+  border: 2px dashed #30363d;
+  border-radius: 8px;
+  padding: 14px;
+  text-align: center;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+#dropzone.active,
+#dropzone:hover {
+  border-color: #4dabf7;
+}
+
+#dropzone small {
+  color: #8b949e;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.row input,
+.row select {
+  flex: 1;
+  min-width: 0;
+  background: #161b22;
+  color: #e6edf3;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.row button {
+  margin: 0;
+  white-space: nowrap;
+}
+
+#area-label {
+  color: #8b949e;
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+
+pre#summary {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 11px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#console-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #161b22;
+  color: #e6edf3;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 8px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+button {
+  margin: 6px 6px 0 0;
+  background: #21262d;
+  color: #e6edf3;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #30363d;
+}
+
+#console-results {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+
+#console-results table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+}
+
+#console-results th,
+#console-results td {
+  border: 1px solid #30363d;
+  padding: 4px 8px;
+  text-align: left;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#console-results th {
+  background: #161b22;
+}
+
+#console-results .error {
+  color: #f85149;
+  white-space: pre-wrap;
+}
+
+#console-results .stats {
+  color: #8b949e;
+  font-size: 11px;
+  margin-top: 4px;
+}

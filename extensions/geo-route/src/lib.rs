@@ -32,7 +32,7 @@ use geo::Coord;
 use relate_geo::model::Feature;
 use relate_geo::network::{Components, Network, Snapper};
 use relate_geo::profile::Profile;
-use relate_geo_child::{check_fragment, ident, statements, RealSession};
+use relate_geo_child::{check_fragment, ident, statements, RealSession, Session};
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};

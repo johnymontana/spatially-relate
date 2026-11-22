@@ -27,7 +27,7 @@ use relate_geo::crs::{Crs, Transformer};
 use relate_geo::grid;
 use relate_geo::model::{is_reserved_prop, Feature, StoredGeometry};
 use relate_geo::simplify::{enforce_vertex_cap, simplify_m};
-use relate_geo_child::{statements, RealSession};
+use relate_geo_child::{statements, Session};
 use relate_geo_io::{
     is_record_error, parse_types, rects_intersect, FeatureIter, ReadOptions, Schema, Window,
 };
@@ -498,12 +498,22 @@ impl Pipeline<'_> {
 
 pub use relate_geo::model::{storable, stored_props};
 
-/// One import over the session.
-pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+/// One import over the session: open the source, then [`import_source`].
+pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
     let opts = envelope.opts()?;
-    let mut source =
-        relate_geo_io::open(&opts.file, &opts.read).map_err(|e| source_err(&opts, e))?;
-    let schema = source.schema().map_err(|e| source_err(&opts, e))?;
+    let source = relate_geo_io::open(&opts.file, &opts.read).map_err(|e| source_err(&opts, e))?;
+    import_source(session, &opts, source)
+}
+
+/// The import itself over an already-open source: a file from
+/// [`relate_geo_io::open`], or a buffer from [`relate_geo_io::open_bytes`]
+/// (the wasm bridge's upload).
+pub fn import_source<S: Session>(
+    session: &mut S,
+    opts: &Opts,
+    mut source: Box<dyn relate_geo_io::FeatureSource>,
+) -> Result<(), String> {
+    let schema = source.schema().map_err(|e| source_err(opts, e))?;
     if let Some(key) = &opts.key {
         if schema.has_column(key) == Some(false) {
             return Err(format!(
@@ -522,7 +532,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
         (None, None) => (Crs::Wgs84, "assumed"),
     };
     let transformer = Transformer::new(&crs).map_err(|e| e.to_string())?;
-    source.set_columns(projection(&opts, &schema));
+    source.set_columns(projection(opts, &schema));
     if let Some(bbox) = &opts.window.bbox {
         // The cheap pre-filter, in source coordinates; the exact test
         // runs on reprojected geometry in the pipeline.
@@ -530,7 +540,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     }
 
     session.run().source = opts.file.display().to_string();
-    session.run().window = window_label(&opts);
+    session.run().window = window_label(opts);
     session.run().detail("label", opts.label.clone());
     session.run().detail("format", schema.format);
     session.run().detail("sourceCrs", crs.label());
@@ -575,8 +585,8 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     let limit = opts.window.limit.map(|l| l as u64);
     let (report, outcome) = {
         let mut pipeline = Pipeline {
-            features: source.features().map_err(|e| source_err(&opts, e))?,
-            opts: &opts,
+            features: source.features().map_err(|e| source_err(opts, e))?,
+            opts,
             transformer: &transformer,
             source_srid: crs.epsg(),
             offset,
@@ -602,7 +612,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     session.run().detail("reader", stats.to_json());
     let report = report.map_err(String::from)?;
     if let Some(e) = outcome.fatal {
-        return Err(source_err(&opts, std::io::Error::other(e)));
+        return Err(source_err(opts, std::io::Error::other(e)));
     }
 
     // What the user should know, the general things first (the record
@@ -663,7 +673,7 @@ pub fn import(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     }
 
     let created = report.counts.nodes_created;
-    let (summary, starters) = summarize(&opts, report.rows_sent, created, outcome.extent);
+    let (summary, starters) = summarize(opts, report.rows_sent, created, outcome.extent);
     session.finish(&summary, &starters).map_err(String::from)
 }
 

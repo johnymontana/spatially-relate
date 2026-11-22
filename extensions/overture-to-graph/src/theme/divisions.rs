@@ -24,7 +24,7 @@
 use geo::Area;
 use relate_geo::Feature;
 use relate_geo_child::statements::{self, overture};
-use relate_geo_child::RealSession;
+use relate_geo_child::{RealSession, Session};
 use relate_geo_io::is_remote;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

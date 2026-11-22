@@ -12,7 +12,7 @@
 use geo::Coord;
 use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::wire;
-use relate_geo_child::{statements, RealSession};
+use relate_geo_child::{statements, RealSession, Session};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 

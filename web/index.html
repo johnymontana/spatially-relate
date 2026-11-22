@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>spatially-relate — web import</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <aside id="panel">
+      <h1>spatially-relate</h1>
+      <p id="status">starting…</p>
+
+      <section id="dropzone" tabindex="0">
+        Drop a file on the map to import it, or click to browse.<br />
+        <small>
+          .geojson .csv .shp (+ .shx/.dbf/.prj) .fgb .parquet .gpx .pbf .zip
+          (GTFS)
+        </small>
+        <input id="file-input" type="file" multiple hidden />
+      </section>
+
+      <section>
+        <h2>Remote import</h2>
+        <div class="row">
+          <select id="overture-theme">
+            <option value="places">places</option>
+            <option value="buildings">buildings</option>
+          </select>
+          <select id="overture-release">
+            <option value="latest">latest release</option>
+            <option value="2026-11-18.0">2026-11-18.0</option>
+          </select>
+          <button id="overture-import">Import Overture</button>
+        </div>
+        <div class="row">
+          <button id="draw-bbox">Draw bbox</button>
+          <button id="draw-polygon">Draw polygon</button>
+          <button id="clear-area">Clear area</button>
+        </div>
+        <p id="area-label">no import area — draw one on the map or search a place below</p>
+      </section>
+
+      <section>
+        <h2>Find a place</h2>
+        <div class="row">
+          <input
+            id="search-input"
+            type="text"
+            placeholder="place name (Nominatim)"
+            spellcheck="false"
+          />
+          <button id="search-go">Search</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Import from URL</h2>
+        <div class="row">
+          <input
+            id="url-input"
+            type="text"
+            placeholder="https://… .parquet or .geojson"
+            spellcheck="false"
+          />
+          <button id="url-import">Import URL</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Run summary</h2>
+        <pre id="summary">no import yet</pre>
+      </section>
+
+      <section>
+        <h2>Cypher console</h2>
+        <textarea
+          id="console-input"
+          rows="3"
+          spellcheck="false"
+        >MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea>
+        <button id="console-run">Run</button>
+        <div id="console-results"></div>
+      </section>
+
+      <section>
+        <h2>Export</h2>
+        <button id="export-geojson">Download GeoJSON</button>
+        <button id="export-csv">Download CSV</button>
+      </section>
+    </aside>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

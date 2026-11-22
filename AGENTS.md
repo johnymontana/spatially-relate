@@ -33,6 +33,9 @@ the owner's to accept or reject; do not treat it as settled.
   else `relate` on `PATH`. It must be relate >= 1.2.0; otherwise the e2e tests skip with a
   note. The harness runs the built executables, so build the packages first.
 - `relate extension check ./dist/<name>` must pass before any release.
+- `cargo build --target wasm32-unknown-unknown -p relate-geo-web` — the browser bridge;
+  `wasm-pack test --node` in `crates/relate-geo-web` (after `npm install` there) runs its
+  wasm-bindgen suite against `@relate/relate-wasm`.
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI
   bar.
 
@@ -73,9 +76,10 @@ the owner's to accept or reject; do not treat it as settled.
   warnings; `--strict` makes it fatal where a package offers it.
 - The child never sees a store path; file paths come from flags/positional relative to the
   inherited CWD.
-- No new dependency without checking it is pure Rust. Two named exceptions: a bundled C
-  SQLite for GeoPackage, and (behind the `remote` cargo feature of `relate-geo-io`) the TLS
-  stack remote reads need, which builds on `ring`.
+- No new dependency without checking it is pure Rust. Named exceptions: a bundled C
+  SQLite for GeoPackage, (behind the `remote` cargo feature of `relate-geo-io`) the TLS
+  stack remote reads need, which builds on `ring`, and `zstd-sys` behind GeoParquet —
+  which on wasm32 builds its bundled C through its own wasm shim (ADR 0014).
 
 ## Dependency pins
 
@@ -91,8 +95,19 @@ crates/relate-geo         the geometry kernel: convention encoder, measures, pre
                           indexes, CRS, simplification, H3, travel profiles, arc builder,
                           routing graph
 crates/relate-geo-io      format readers and writers behind one FeatureSource trait
-crates/relate-geo-child   the session layer over relate-wire: counted writes, the capacity
-                          guard, paged reads, the run record, the statements
+crates/relate-geo-child   the session layer: the `Session` trait (counted writes,
+                          the capacity guard, paged reads, the run record, the
+                          statements); `McpSession` implements it over relate-wire
+crates/relate-geo-web     the browser bridge: the packages' inspect/import/export
+                          pipelines over the byte sources, plus remote reads (Overture
+                          and URLs over fetch range requests), compiled to wasm32,
+                          with statements executed through a JS `@relate/relate-wasm`
+                          RelateDb (build/test in crates/relate-geo-web/README.md)
+vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
+                          wasm32 entry point (see its README)
+web/                      the Vite + MapLibre app that runs the bridge: drag-and-drop and
+                          remote imports into an OPFS store, a Cypher console, export
+                          (dev/test in web/README.md)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary
 fixtures/                 small, original or synthetic test data
@@ -101,7 +116,8 @@ fixtures/                 small, original or synthetic test data
 ## Status
 
 Shipped: `geo-import`, `geo-enrich`, `geo-inspect`, `geo-describe`, `osm-to-graph`,
-`gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`. Deliberately deferred, with
+`gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`, and the browser app
+(`web/` over the `crates/relate-geo-web` bridge). Deliberately deferred, with
 the deferral noted in the relevant package docs: contraction hierarchies (`fast_paths`),
 OSM boundary relations (ring assembly) and multipolygon relations, turn restrictions in
 routing (stored, not honoured), `geo-enrich-py` (docs/geo-enrich-py.md is the design),

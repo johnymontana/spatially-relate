@@ -19,7 +19,7 @@ gpx = ["dep:gpx"]
 # Brings in `ureq` with rustls + `ring` (C/assembly): the one approved
 # non-pure-Rust exception besides the bundled SQLite. Off, a remote path
 # is refused with one sentence.
-remote = ["geoparquet", "dep:ureq", "dep:bytes"]
+remote = ["geoparquet", "dep:ureq"]
 
 [dependencies]
 relate-geo = { path = "../relate-geo" }
@@ -33,14 +33,19 @@ wkt = { workspace = true }
 shapefile = { workspace = true, optional = true, features = ["geo-types"] }
 flatgeobuf = { workspace = true, optional = true }
 geo-traits = { version = "0.3", optional = true }
-parquet = { workspace = true, optional = true }
+# zstd-compressed Parquet pages (Overture's, and the writer's default)
+# need zstd-sys, which is C; on wasm32 it builds with zstd-sys's bundled
+# wasm shim (ADR 0014).
+parquet = { workspace = true, features = ["zstd"], optional = true }
 arrow-array = { workspace = true, optional = true }
 arrow-schema = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 gpx = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
-# Already in the tree through `parquet` (its `ChunkReader` returns `Bytes`).
-bytes = { version = "1", optional = true }
+# Already in the tree through `parquet` (its `ChunkReader` returns
+# `Bytes`): in-memory GeoParquet (`open_bytes`) and the remote reader
+# both go through it.
+bytes = "1"
 
 [dev-dependencies]
 tempfile = "3"

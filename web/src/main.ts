@@ -1,0 +1,443 @@
+/** The page: the map, drag-and-drop import through the bridge, the run
+ * summary panel, the Cypher console and the export buttons. All store
+ * work happens in the dedicated worker (see worker.ts / bridge.ts). */
+
+import { Bridge, type Envelope, type RunSummary } from "./bridge";
+import {
+  createMap,
+  setFeatures,
+  fitToFeatures,
+  showArea,
+  Sketch,
+  type Area,
+} from "./map";
+
+/** The eight local input kinds, by file extension (the bridge's
+ * `format` names). `.shx`/`.dbf`/`.prj` travel as shapefile sidecars. */
+const FORMATS: Record<string, string> = {
+  geojson: "geojson",
+  json: "geojson",
+  csv: "csv",
+  shp: "shapefile",
+  fgb: "flatgeobuf",
+  parquet: "geoparquet",
+  gpx: "gpx",
+  pbf: "osm",
+  zip: "gtfs",
+};
+const SIDECAR_EXTS = new Set(["shx", "dbf", "prj", "cpg"]);
+
+const statusEl = document.getElementById("status")!;
+const summaryEl = document.getElementById("summary")!;
+const dropzoneEl = document.getElementById("dropzone")!;
+const fileInput = document.getElementById("file-input") as HTMLInputElement;
+const consoleInput = document.getElementById(
+  "console-input",
+) as HTMLTextAreaElement;
+const consoleRunEl = document.getElementById("console-run")!;
+const consoleResultsEl = document.getElementById("console-results")!;
+const overtureThemeEl = document.getElementById(
+  "overture-theme",
+) as HTMLSelectElement;
+const overtureReleaseEl = document.getElementById(
+  "overture-release",
+) as HTMLSelectElement;
+const overtureImportEl = document.getElementById("overture-import")!;
+const drawBboxEl = document.getElementById("draw-bbox")!;
+const drawPolygonEl = document.getElementById("draw-polygon")!;
+const clearAreaEl = document.getElementById("clear-area")!;
+const areaLabelEl = document.getElementById("area-label")!;
+const searchInputEl = document.getElementById(
+  "search-input",
+) as HTMLInputElement;
+const searchGoEl = document.getElementById("search-go")!;
+const urlInputEl = document.getElementById("url-input") as HTMLInputElement;
+const urlImportEl = document.getElementById("url-import")!;
+
+const bridge = new Bridge();
+const map = createMap(document.getElementById("map")!);
+
+/** Small debug handle the browser tests (test/*.spec.ts) assert on:
+ * the feature count, the last run summary, a raw Cypher query and the
+ * import-area setter (the drawn area, without drawing it on the map). */
+const app = {
+  featureCount: 0,
+  lastSummary: null as unknown,
+  query: (cypher: string) => bridge.query(cypher),
+  setArea: (next: Area | null) => setArea(next),
+};
+(window as unknown as { __app: typeof app }).__app = app;
+
+function setStatus(text: string, kind: "" | "ready" | "error" = ""): void {
+  statusEl.textContent = text;
+  statusEl.className = kind;
+}
+
+function showSummary(summary: RunSummary): void {
+  app.lastSummary = summary;
+  summaryEl.textContent = JSON.stringify(summary, null, 2);
+}
+
+function importError(what: string, e: unknown): void {
+  setStatus(`${what} failed: ${e instanceof Error ? e.message : e}`, "error");
+}
+
+// --- The import area: drawn on the map or from a place search -------------
+
+const sketch = new Sketch(map);
+let area: Area | null = null;
+
+function setArea(next: Area | null): void {
+  area = next;
+  showArea(map, next);
+  areaLabelEl.textContent = next
+    ? `import area: ${next.label}`
+    : "no import area — draw one on the map or search a place below";
+}
+
+drawBboxEl.addEventListener("click", () => {
+  sketch.start("bbox", (a) => {
+    setArea(a);
+    if (a) setStatus(`import area set: ${a.label}`, "ready");
+    else setStatus("draw cancelled");
+  });
+  setStatus("drag on the map to draw a bbox (Esc cancels)");
+});
+
+drawPolygonEl.addEventListener("click", () => {
+  sketch.start("polygon", (a) => {
+    setArea(a);
+    if (a) setStatus(`import area set: ${a.label}`, "ready");
+    else setStatus("draw cancelled");
+  });
+  setStatus("click vertices on the map; click the first to close (Esc cancels)");
+});
+
+clearAreaEl.addEventListener("click", () => {
+  sketch.cancel();
+  setArea(null);
+  setStatus("import area cleared");
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") sketch.cancel();
+});
+
+/** The Nominatim hit as it comes back. */
+interface Place {
+  display_name: string;
+  boundingbox: [string, string, string, string]; // south, north, west, east
+}
+
+async function searchPlace(): Promise<void> {
+  const q = searchInputEl.value.trim();
+  if (!q) return;
+  sketch.cancel();
+  setStatus(`searching “${q}”…`);
+  try {
+    const reply = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`,
+    );
+    const hits = (await reply.json()) as Place[];
+    if (!Array.isArray(hits) || hits.length === 0) {
+      setStatus(`no place found for “${q}”`, "error");
+      return;
+    }
+    const [south, north, west, east] = hits[0].boundingbox.map(Number);
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north],
+      ],
+      { padding: 60, duration: 0 },
+    );
+    setArea({
+      bbox: `${west},${south},${east},${north}`,
+      label: hits[0].display_name,
+    });
+    setStatus(`import area set: ${hits[0].display_name}`, "ready");
+  } catch (e) {
+    importError("search", e);
+  }
+}
+
+searchGoEl.addEventListener("click", () => void searchPlace());
+searchInputEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void searchPlace();
+});
+
+// --- The remote imports ---------------------------------------------------
+
+overtureImportEl.addEventListener("click", async () => {
+  if (!area || (!area.bbox && !area.polygon)) {
+    setStatus("no import area — draw a bbox or polygon, or search a place", "error");
+    return;
+  }
+  const theme = overtureThemeEl.value;
+  const release = overtureReleaseEl.value;
+  setStatus(`importing Overture ${theme} (${release})…`);
+  try {
+    const summary = await bridge.importOverture(
+      theme,
+      release,
+      area.bbox,
+      area.polygon,
+      undefined,
+    );
+    showSummary(summary);
+    setStatus(`imported Overture ${theme}: ${summary.status}`, "ready");
+    await refreshMap();
+  } catch (e) {
+    importError("Overture import", e);
+  }
+});
+
+urlImportEl.addEventListener("click", async () => {
+  const url = urlInputEl.value.trim();
+  if (!url) {
+    setStatus("enter a URL to import", "error");
+    return;
+  }
+  // geo-import's rule: a remote read needs a bbox unless
+  // allow-full-remote; pass the drawn area's bbox when there is one and
+  // let a refusal surface as the error it is.
+  const opts: Record<string, unknown> = {};
+  if (area?.bbox) opts.bbox = area.bbox;
+  const optsJson = Object.keys(opts).length > 0 ? JSON.stringify(opts) : undefined;
+  sketch.cancel();
+  setStatus(`importing ${url}…`);
+  try {
+    const summary = await bridge.importUrl(url, optsJson);
+    showSummary(summary);
+    setStatus(`imported ${url}: ${summary.status}`, "ready");
+    await refreshMap();
+  } catch (e) {
+    importError("URL import", e);
+  }
+});
+
+/** Labels of nodes carrying a geometry (`geom` WKT or a `loc` point). */
+async function geometryLabels(): Promise<string[]> {
+  const env = await bridge.query(
+    "MATCH (n) WHERE n.geom IS NOT NULL OR n.loc IS NOT NULL " +
+      "UNWIND labels(n) AS label RETURN DISTINCT label",
+  );
+  if (env.error) throw new Error(env.error);
+  return env.rows.map((r) => r.label).filter((l): l is string => typeof l === "string");
+}
+
+let fitted = false;
+
+/** Re-export every geometry-bearing label through the bridge and put the
+ * merged FeatureCollection on the map. */
+async function refreshMap(): Promise<void> {
+  const labels = await geometryLabels();
+  const features: GeoJSON.Feature[] = [];
+  for (const label of labels) {
+    const text = await bridge.exportStore(
+      JSON.stringify({ label, format: "geojson" }),
+    );
+    const fc = JSON.parse(text) as GeoJSON.FeatureCollection;
+    for (const f of fc.features ?? []) {
+      f.properties = { ...f.properties, label };
+      features.push(f);
+    }
+  }
+  const merged: GeoJSON.FeatureCollection = {
+    type: "FeatureCollection",
+    features,
+  };
+  setFeatures(map, merged);
+  app.featureCount = features.length;
+  if (features.length > 0 && !fitted) {
+    fitted = true;
+    fitToFeatures(map, merged);
+  }
+}
+
+function ext(name: string): string {
+  return name.split(".").pop()!.toLowerCase();
+}
+
+/** Import the dropped/chosen files: one primary file plus, for a
+ * shapefile, its sidecar buffers from the same drop. */
+async function handleFiles(files: File[]): Promise<void> {
+  const primary = files.find((f) => FORMATS[ext(f.name)] !== undefined);
+  if (!primary) {
+    setStatus("no importable file in the drop", "error");
+    return;
+  }
+  const format = FORMATS[ext(primary.name)];
+  let sidecars: [string, Uint8Array][] | undefined;
+  if (format === "shapefile") {
+    sidecars = [];
+    for (const f of files) {
+      if (f !== primary && SIDECAR_EXTS.has(ext(f.name))) {
+        sidecars.push([f.name, new Uint8Array(await f.arrayBuffer())]);
+      }
+    }
+  }
+  setStatus(`importing ${primary.name}…`);
+  try {
+    const bytes = new Uint8Array(await primary.arrayBuffer());
+    const summary = await bridge.importFile(format, bytes, sidecars, primary.name);
+    showSummary(summary);
+    setStatus(`imported ${primary.name}: ${summary.status}`, "ready");
+    await refreshMap();
+  } catch (e) {
+    importError("import", e);
+  }
+}
+
+// Drag and drop onto the map (a dragenter/dragleave counter keeps the
+// highlight steady over child elements).
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  dragDepth += 1;
+  dropzoneEl.classList.add("active");
+});
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("dragleave", () => {
+  dragDepth -= 1;
+  if (dragDepth <= 0) dropzoneEl.classList.remove("active");
+});
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropzoneEl.classList.remove("active");
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length > 0) void handleFiles(files);
+});
+
+// The same path via a file picker (and the smoke test's setInputFiles).
+dropzoneEl.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  const files = Array.from(fileInput.files ?? []);
+  fileInput.value = "";
+  if (files.length > 0) void handleFiles(files);
+});
+
+function renderEnvelope(env: Envelope): void {
+  consoleResultsEl.textContent = "";
+  if (env.error) {
+    const div = document.createElement("div");
+    div.className = "error";
+    div.textContent = env.error;
+    consoleResultsEl.appendChild(div);
+    return;
+  }
+  const table = document.createElement("table");
+  const head = document.createElement("tr");
+  for (const c of env.columns) {
+    const th = document.createElement("th");
+    th.textContent = c;
+    head.appendChild(th);
+  }
+  table.appendChild(head);
+  for (const row of env.rows) {
+    const tr = document.createElement("tr");
+    for (const c of env.columns) {
+      const td = document.createElement("td");
+      const v = row[c];
+      td.textContent =
+        v === null || v === undefined
+          ? "null"
+          : typeof v === "object"
+            ? JSON.stringify(v)
+            : String(v);
+      td.title = td.textContent;
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+  consoleResultsEl.appendChild(table);
+  const changed = Object.entries(env.stats ?? {}).filter(([, n]) => n !== 0);
+  if (changed.length > 0) {
+    const div = document.createElement("div");
+    div.className = "stats";
+    div.textContent = changed.map(([k, n]) => `${k}: ${n}`).join("  ");
+    consoleResultsEl.appendChild(div);
+  }
+}
+
+consoleRunEl.addEventListener("click", async () => {
+  try {
+    renderEnvelope(await bridge.query(consoleInput.value));
+  } catch (e) {
+    const div = document.createElement("div");
+    div.className = "error";
+    div.textContent = e instanceof Error ? e.message : String(e);
+    consoleResultsEl.textContent = "";
+    consoleResultsEl.appendChild(div);
+  }
+});
+
+function download(name: string, text: string, type: string): void {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+document.getElementById("export-geojson")!.addEventListener("click", async () => {
+  try {
+    const labels = await geometryLabels();
+    if (labels.length === 0) {
+      setStatus("nothing to export", "error");
+      return;
+    }
+    const features: GeoJSON.Feature[] = [];
+    for (const label of labels) {
+      const text = await bridge.exportStore(
+        JSON.stringify({ label, format: "geojson" }),
+      );
+      const fc = JSON.parse(text) as GeoJSON.FeatureCollection;
+      for (const f of fc.features ?? []) {
+        f.properties = { ...f.properties, label };
+        features.push(f);
+      }
+    }
+    download(
+      "export.geojson",
+      JSON.stringify({ type: "FeatureCollection", features }, null, 2),
+      "application/geo+json",
+    );
+  } catch (e) {
+    setStatus(`export failed: ${e instanceof Error ? e.message : e}`, "error");
+  }
+});
+
+document.getElementById("export-csv")!.addEventListener("click", async () => {
+  try {
+    const labels = await geometryLabels();
+    if (labels.length === 0) {
+      setStatus("nothing to export", "error");
+      return;
+    }
+    // geo-export reads one label at a time: one CSV per label.
+    for (const label of labels) {
+      const text = await bridge.exportStore(
+        JSON.stringify({ label, format: "csv" }),
+      );
+      download(labels.length === 1 ? "export.csv" : `${label}.csv`, text, "text/csv");
+    }
+  } catch (e) {
+    setStatus(`export failed: ${e instanceof Error ? e.message : e}`, "error");
+  }
+});
+
+// Start: the worker opens the OPFS store, then the map shows whatever a
+// previous session imported.
+map.on("load", () => {
+  bridge
+    .ready()
+    .then(() => {
+      setStatus("ready — store: opfs://spatial-web-import", "ready");
+      return refreshMap();
+    })
+    .catch((e) =>
+      setStatus(`worker failed: ${e instanceof Error ? e.message : e}`, "error"),
+    );
+});

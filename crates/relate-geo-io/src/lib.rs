@@ -69,6 +69,11 @@
 //! | GeoPackage | `.gpkg` | the integer primary key | `gpkg_spatial_ref_sys` | yes |
 //! | GPX | `.gpx` | none | always WGS 84 | no |
 //!
+//! [`open_bytes`] is the same door for a buffer already in memory (a
+//! browser upload): the caller names the format, and a shapefile's
+//! sidecars come as named buffers. Every format but GeoPackage (SQLite
+//! needs a real file) reads from bytes exactly as from a path.
+//!
 //! GeoParquet specifics (module [`geoparquet`]): row groups are pruned on
 //! the covering-bbox column statistics, only the needed columns are
 //! decoded (`ProjectionMask`), nested columns arrive intact as
@@ -93,7 +98,7 @@ pub mod geopackage;
 pub mod geoparquet;
 #[cfg(feature = "gpx")]
 pub mod gpx;
-#[cfg(feature = "remote")]
+#[cfg(feature = "geoparquet")]
 pub mod remote;
 #[cfg(feature = "shapefile")]
 pub mod shapefile;
@@ -105,9 +110,49 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub use relate_geo::crs::Crs;
 pub use relate_geo::model::Feature;
+
+/// `Read + Seek` as one object-safe trait, for boxing a file or an
+/// in-memory cursor behind one reader type.
+pub(crate) trait ReadSeek: io::Read + io::Seek {}
+impl<T: io::Read + io::Seek> ReadSeek for T {}
+
+/// Where a reader's bytes come from: a file on disk ([`open`]), or a
+/// buffer the caller already holds ([`open_bytes`]). Both hand out a
+/// fresh reader per pass: the path streams from disk, the buffer
+/// cursors over memory.
+#[derive(Clone)]
+pub(crate) enum Input {
+    Path(PathBuf),
+    Bytes(Arc<[u8]>),
+}
+
+impl Input {
+    /// A fresh buffered reader over the input.
+    pub(crate) fn reader(&self) -> io::Result<Box<dyn io::BufRead>> {
+        Ok(match self {
+            Self::Path(path) => Box::new(io::BufReader::with_capacity(
+                1 << 16,
+                std::fs::File::open(path)?,
+            )),
+            Self::Bytes(bytes) => Box::new(io::Cursor::new(bytes.clone())),
+        })
+    }
+
+    /// A fresh seekable reader over the input.
+    pub(crate) fn cursor(&self) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(match self {
+            Self::Path(path) => Box::new(io::BufReader::with_capacity(
+                1 << 16,
+                std::fs::File::open(path)?,
+            )),
+            Self::Bytes(bytes) => Box::new(io::Cursor::new(bytes.clone())),
+        })
+    }
+}
 
 /// Where the documentation for getting remote data lives; named in the
 /// refusal of a remote path by a build without the `remote` feature.
@@ -635,6 +680,65 @@ pub fn open(path: &Path, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource
     Ok(source)
 }
 
+/// Open a buffer held in memory with the reader for `format` — a browser
+/// upload, say. The reader is the one [`open`] gives a file of the
+/// format, over the bytes instead of a path. A shapefile's sidecars come
+/// as named buffers, matched on the extension either case (`.shx`, `.dbf`,
+/// `.prj`); the other formats take none and ignore them. A GeoPackage is
+/// a SQLite database and cannot be read from bytes: write it to a file
+/// for [`open`].
+#[allow(unused_variables)]
+pub fn open_bytes(
+    format: Format,
+    bytes: Vec<u8>,
+    sidecars: Vec<(String, Vec<u8>)>,
+    opts: &ReadOptions,
+) -> io::Result<Box<dyn FeatureSource>> {
+    if opts.layer.is_some() && !format.has_layers() {
+        return Err(no_layers(format));
+    }
+    let source: Box<dyn FeatureSource> = match format {
+        Format::GeoJson => Box::new(geojson_reader::GeoJsonSource::from_bytes(bytes, opts)),
+        Format::Csv => Box::new(csv_wkt::CsvSource::from_bytes(bytes, opts)),
+        #[cfg(feature = "shapefile")]
+        Format::Shapefile => Box::new(shapefile::ShapefileSource::from_bytes(
+            bytes, sidecars, opts,
+        )),
+        #[cfg(not(feature = "shapefile"))]
+        Format::Shapefile => return not_built(format, "shapefile"),
+        #[cfg(feature = "flatgeobuf")]
+        Format::FlatGeobuf => Box::new(flatgeobuf::FlatgeobufSource::from_bytes(bytes, opts)),
+        #[cfg(not(feature = "flatgeobuf"))]
+        Format::FlatGeobuf => return not_built(format, "flatgeobuf"),
+        #[cfg(feature = "geoparquet")]
+        Format::GeoParquet => Box::new(geoparquet::GeoparquetSource::from_bytes(
+            "in-memory GeoParquet",
+            bytes,
+            opts,
+        )),
+        #[cfg(not(feature = "geoparquet"))]
+        Format::GeoParquet => return not_built(format, "geoparquet"),
+        Format::GeoPackage => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a GeoPackage is a SQLite database and cannot be read from bytes; \
+                 write it to a file and open that",
+            ));
+        }
+        #[cfg(feature = "gpx")]
+        Format::Gpx => Box::new(gpx::GpxSource::from_bytes(bytes, opts)),
+        #[cfg(not(feature = "gpx"))]
+        Format::Gpx => return not_built(format, "gpx"),
+    };
+    if !opts.types.is_empty() && format != Format::Csv {
+        return Ok(Box::new(Typed {
+            inner: source,
+            types: opts.types.clone(),
+        }));
+    }
+    Ok(source)
+}
+
 fn unsupported(path: &Path) -> io::Error {
     let ext = path
         .extension()
@@ -649,40 +753,43 @@ fn unsupported(path: &Path) -> io::Error {
     )
 }
 
+/// A reader of a format this build lacks says so (features off).
+#[allow(dead_code)] // every reader is built with default features
+fn not_built(format: Format, feature: &str) -> io::Result<Box<dyn FeatureSource>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!(
+            "this build has no {} reader (cargo feature '{feature}')",
+            format.name()
+        ),
+    ))
+}
+
 #[allow(unused_variables)]
 fn open_one(path: &Path, format: Format, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>> {
-    let not_built = |feature: &str| -> io::Result<Box<dyn FeatureSource>> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!(
-                "this build has no {} reader (cargo feature '{feature}')",
-                format.name()
-            ),
-        ))
-    };
     match format {
         Format::GeoJson => Ok(Box::new(geojson_reader::GeoJsonSource::new(path, opts))),
         Format::Csv => Ok(Box::new(csv_wkt::CsvSource::new(path, opts))),
         #[cfg(feature = "shapefile")]
         Format::Shapefile => Ok(Box::new(shapefile::ShapefileSource::new(path, opts))),
         #[cfg(not(feature = "shapefile"))]
-        Format::Shapefile => not_built("shapefile"),
+        Format::Shapefile => not_built(format, "shapefile"),
         #[cfg(feature = "flatgeobuf")]
         Format::FlatGeobuf => Ok(Box::new(flatgeobuf::FlatgeobufSource::new(path, opts))),
         #[cfg(not(feature = "flatgeobuf"))]
-        Format::FlatGeobuf => not_built("flatgeobuf"),
+        Format::FlatGeobuf => not_built(format, "flatgeobuf"),
         #[cfg(feature = "geoparquet")]
         Format::GeoParquet => Ok(Box::new(geoparquet::GeoparquetSource::new(path, opts))),
         #[cfg(not(feature = "geoparquet"))]
-        Format::GeoParquet => not_built("geoparquet"),
+        Format::GeoParquet => not_built(format, "geoparquet"),
         #[cfg(feature = "geopackage")]
         Format::GeoPackage => Ok(Box::new(geopackage::GpkgSource::new(path, opts))),
         #[cfg(not(feature = "geopackage"))]
-        Format::GeoPackage => not_built("geopackage"),
+        Format::GeoPackage => not_built(format, "geopackage"),
         #[cfg(feature = "gpx")]
         Format::Gpx => Ok(Box::new(gpx::GpxSource::new(path, opts))),
         #[cfg(not(feature = "gpx"))]
-        Format::Gpx => not_built("gpx"),
+        Format::Gpx => not_built(format, "gpx"),
     }
 }
 

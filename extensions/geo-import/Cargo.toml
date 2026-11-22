@@ -10,12 +10,22 @@ license.workspace = true
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }
-relate-geo-io = { path = "../../crates/relate-geo-io" }
+# The base feature set is what relate-geo-web compiles for wasm32; the
+# native targets add GeoPackage (bundled C SQLite) and remote reads (TLS).
+relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false, features = [
+    "shapefile",
+    "flatgeobuf",
+    "geoparquet",
+    "gpx",
+] }
 relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 geo = { workspace = true }
 h3o = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+relate-geo-io = { path = "../../crates/relate-geo-io", features = ["geopackage", "remote"] }
 
 [[bin]]
 name = "geo-import"

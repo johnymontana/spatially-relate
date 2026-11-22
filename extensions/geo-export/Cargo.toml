@@ -10,7 +10,9 @@ license.workspace = true
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }
-relate-geo-io = { path = "../../crates/relate-geo-io" }
+# Only the writers are used, so none of the reader features: this is the
+# set relate-geo-web compiles for wasm32.
+relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false }
 relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
 serde_json = { workspace = true }

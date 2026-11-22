@@ -2,14 +2,15 @@
 //! carrying the geometry convention and the theme's flattened properties.
 
 use relate_geo::Feature;
-use relate_geo_child::{statements, RealSession};
-use relate_geo_io::{ColumnType, Schema};
+use relate_geo_child::{statements, Session};
+use relate_geo_io::{ColumnType, FeatureSource, Schema};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 use super::{feature_row, open, present_columns};
 use crate::window::Windowed;
 use crate::{flatten, source_err, typed_path, Opts, Theme};
+use std::path::Path;
 
 /// One feature theme: where it is, what it becomes.
 pub struct Kind {
@@ -73,8 +74,9 @@ pub const BUILDINGS: Kind = Kind {
 };
 
 impl Kind {
-    /// The reader's projection for this theme over `schema`.
-    fn projection(&self, schema: &Schema) -> Vec<String> {
+    /// The reader's projection for this theme over `schema` (a browser
+    /// remote read asks for the same columns before it streams).
+    pub fn projection(&self, schema: &Schema) -> Vec<String> {
         match self.columns {
             Some(columns) => present_columns(schema, columns),
             None => {
@@ -111,8 +113,8 @@ impl Kind {
 }
 
 /// Import one feature theme. Returns the headline and the starters.
-pub fn run(
-    session: &mut RealSession,
+pub fn run<S: Session>(
+    session: &mut S,
     opts: &Opts,
     kind: &Kind,
 ) -> Result<(String, Vec<String>), String> {
@@ -121,8 +123,31 @@ pub fn run(
         .as_deref()
         .ok_or("the PATH_OR_URL positional is required")?;
     let path = typed_path(base, kind.theme, kind.type_name);
-    session.run().source = path.display().to_string();
-    let (mut source, schema) = open(&path, opts.bbox, None)?;
+    let (source, schema) = open(&path, opts.bbox, None)?;
+    run_source(
+        session,
+        opts,
+        kind,
+        source,
+        schema,
+        &path.display().to_string(),
+    )
+}
+
+/// Import one feature theme over an **already-open** source — the seam a
+/// caller with its own reader drives (the browser bridge opens a release
+/// over `fetch`; the theme's rows, statements and window are the same).
+/// `schema` is the source's; `label` names it in the run record and the
+/// headline. Returns the headline and the starters.
+pub fn run_source<S: Session>(
+    session: &mut S,
+    opts: &Opts,
+    kind: &Kind,
+    mut source: Box<dyn FeatureSource>,
+    schema: Schema,
+    label: &str,
+) -> Result<(String, Vec<String>), String> {
+    session.run().source = label.to_string();
     // Everything with --raw-props; otherwise only what is flattened.
     source.set_columns((!opts.raw_props).then(|| kind.projection(&schema)));
     if let Some(n) = schema.feature_count {
@@ -140,7 +165,9 @@ pub fn run(
 
     let mut json_props = BTreeSet::new();
     let (report, counted, outside_bbox, skips, fatal, more, resume) = {
-        let features = source.features().map_err(|e| source_err(&path, e))?;
+        let features = source
+            .features()
+            .map_err(|e| source_err(Path::new(label), e))?;
         let mut rows = Windowed::new(
             features,
             opts.bbox,
@@ -167,7 +194,7 @@ pub fn run(
     session.run().detail("reader", source.stats().to_json());
     let report = report.map_err(String::from)?;
     if let Some(e) = fatal {
-        return Err(source_err(&path, e));
+        return Err(source_err(Path::new(label), e));
     }
 
     // A run the store cut short reports only what lies before its last
@@ -195,11 +222,7 @@ pub fn run(
 
     let headline = format!(
         "merged {} {} into :{} ({} created) from {}",
-        report.rows_sent,
-        kind.phase,
-        kind.label,
-        report.counts.nodes_created,
-        path.display()
+        report.rows_sent, kind.phase, kind.label, report.counts.nodes_created, label
     );
     Ok((
         headline,

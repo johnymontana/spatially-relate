@@ -9,7 +9,7 @@
 
 #![deny(unused_must_use)]
 
-use relate_geo_child::{statements::admin, RealSession};
+use relate_geo_child::{statements::admin, RealSession, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
