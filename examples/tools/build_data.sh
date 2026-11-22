@@ -21,7 +21,7 @@ PARCELS_URL="${PARCELS_URL:-https://www.arcgis.com/sharing/rest/content/items/9d
 PDX_BBOX="${PDX_BBOX:--122.7000000,45.5000000,-122.6400000,45.5400000}"
 
 # The packages the builds use, all shipped by this repo.
-PKGS="geo-import geo-enrich overture-to-graph gtfs-to-graph"
+PKGS="geo-import geo-enrich geo-route overture-to-graph gtfs-to-graph"
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 DATA="$ROOT/examples/data"
@@ -139,6 +139,22 @@ build_pdx() {
   [ -n "$SHP" ] || die "no taxlot .shp found in $DOWNLOADS/taxlots"
   run_ext geo-import "$SHP" --label Parcel --key TLID \
     --bbox "$PDX_BBOX" -d "$DATA/pdx"
+
+  # The flagship walk-shed (docs/recipes/walkshed.md): Pioneer Courthouse
+  # Square, ten- and fifteen-minute bands, with the reached junctions linked
+  # so transit access is a traversal.
+  run_ext geo-route --mode isochrone --origin -122.6794,45.5189 \
+    --weight time --bands 600 --bands 900 --reachable -d "$DATA/pdx"
+  run_ext geo-enrich --from Place --to Isochrone --predicate within \
+    --type IN_WALKSHED --to-where "n.band = 900" -d "$DATA/pdx"
+  run_ext geo-enrich --from Building --to Isochrone --predicate within \
+    --type IN_WALKSHED --to-where "n.band = 600" -d "$DATA/pdx"
+  run_ext geo-enrich --from Parcel --to Isochrone --predicate within \
+    --type IN_WALKSHED --to-where "n.band = 900" -d "$DATA/pdx"
+
+  # Parcels into the county they sit in (docs/recipes/containment.md).
+  run_ext geo-enrich --from Parcel --to Division --predicate within \
+    --to-where "n.subtype = 'county'" -d "$DATA/pdx"
 }
 
 build_h3_fusion() {
