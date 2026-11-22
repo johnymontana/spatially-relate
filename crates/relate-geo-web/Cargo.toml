@@ -1,0 +1,53 @@
+[package]
+name = "relate-geo-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The browser bridge (see README.md): the spatially-relate import,
+# inspect and export pipelines compiled to WebAssembly, driven by a
+# JS-supplied `@relate/relate-wasm` RelateDb. Cypher comes only from
+# `relate-geo-child::statements`; writes are counted from the engine's
+# own envelope stats, exactly as the MCP session counts them.
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+relate-geo = { path = "../relate-geo" }
+relate-geo-child = { path = "../relate-geo-child" }
+relate-geo-io = { path = "../relate-geo-io", default-features = false, features = [
+    "shapefile",
+    "flatgeobuf",
+    "geoparquet",
+    "gpx",
+] }
+geo-import = { path = "../../extensions/geo-import" }
+geo-inspect = { path = "../../extensions/geo-inspect" }
+geo-export = { path = "../../extensions/geo-export" }
+osm-to-graph = { path = "../../extensions/osm-to-graph" }
+gtfs-to-graph = { path = "../../extensions/gtfs-to-graph" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3"
+# The GTFS fixture zip is written in the test (the package's own tests do
+# the same); both are already in the tree.
+zip = { workspace = true }
+csv = { workspace = true }
+
+# The workspace release profile's `strip = true` drops the target-features
+# section, so wasm-opt is handed the feature set explicitly.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+    "-O",
+    "--enable-bulk-memory",
+    "--enable-sign-ext",
+    "--enable-nontrapping-float-to-int",
+    "--enable-reference-types",
+    "--enable-mutable-globals",
+    "--enable-multivalue",
+]

@@ -16,6 +16,10 @@
 # macOS
 .DS_Store
 
+# The wasm bridge's npm dependencies and packaged output
+node_modules/
+/crates/relate-geo-web/pkg/
+
 # Editors
 .idea/
 .vscode/

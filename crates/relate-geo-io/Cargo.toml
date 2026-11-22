@@ -44,6 +44,11 @@ ureq = { workspace = true, optional = true }
 # both go through it.
 bytes = "1"
 
+# zstd-compressed Parquet pages (the writer's default, so most files in
+# the wild) need zstd-sys, which is C: native targets only.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+parquet = { workspace = true, features = ["zstd"], optional = true }
+
 [dev-dependencies]
 tempfile = "3"
 proptest = { workspace = true }

@@ -21,7 +21,7 @@ use relate_geo::arcs::{arc_rows, Piece};
 use relate_geo::profile::Access;
 use relate_geo::{Feature, StoredGeometry};
 use relate_geo_child::statements::{self, network as net, overture};
-use relate_geo_child::RealSession;
+use relate_geo_child::{RealSession, Session};
 use relate_geo_io::is_record_error;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;

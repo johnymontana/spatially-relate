@@ -3,7 +3,7 @@
 //! nearest others) and `nearest-facility` (`NEAREST_FACILITY`).
 
 use relate_geo::network::{Snap, Snapper};
-use relate_geo_child::{statements, RealSession};
+use relate_geo_child::{statements, RealSession, Session};
 use serde_json::{json, Map, Value};
 
 use crate::load::{read_places, Place};

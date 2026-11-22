@@ -1,0 +1,293 @@
+//! `relate-geo-web` — the spatially-relate pipelines compiled to
+//! WebAssembly for the browser: inspect, import and export over uploads
+//! held in memory, with every statement executed through a JS-supplied
+//! `@relate/relate-wasm` `RelateDb` handle (its
+//! `execute(query, paramsJson)`). All Cypher comes from
+//! `relate-geo-child::statements` through the packages themselves
+//! (`geo-import`, `geo-inspect`, `geo-export`, `osm-to-graph`,
+//! `gtfs-to-graph`); every count in a summary is the engine's own
+//! envelope stats; every import stores the `GeoImportRun` record of
+//! `docs/conventions.md`.
+//!
+//! The JS API (see README.md):
+//!
+//! ```js
+//! const report = JSON.parse(inspect("geojson", bytes, undefined, "buildings.geojson"));
+//! const summary = JSON.parse(importFile(db, "geojson", bytes, undefined, "buildings.geojson"));
+//! const text = exportStore(db, '{"label": "Feature", "format": "geojson"}');
+//! ```
+
+#![deny(unused_must_use)]
+
+mod session;
+
+use relate_geo_child::Session;
+use relate_geo_io::Format;
+use serde_json::{json, Value};
+use session::WebSession;
+use wasm_bindgen::prelude::*;
+
+/// The local input kinds: the six byte-readable feature formats, an OSM
+/// PBF extract and a GTFS feed zip. (GeoPackage is a SQLite database and
+/// cannot be read from bytes.)
+enum Kind {
+    Feature(Format),
+    Osm,
+    Gtfs,
+}
+
+fn kind(format: &str) -> Result<Kind, JsError> {
+    Ok(match format.to_ascii_lowercase().as_str() {
+        "geojson" | "json" => Kind::Feature(Format::GeoJson),
+        "csv" => Kind::Feature(Format::Csv),
+        "shapefile" | "shp" => Kind::Feature(Format::Shapefile),
+        "flatgeobuf" | "fgb" => Kind::Feature(Format::FlatGeobuf),
+        "geoparquet" | "parquet" => Kind::Feature(Format::GeoParquet),
+        "gpx" => Kind::Feature(Format::Gpx),
+        "osm" | "osm.pbf" | "pbf" => Kind::Osm,
+        "gtfs" => Kind::Gtfs,
+        other => {
+            return Err(JsError::new(&format!(
+                "unknown format '{other}': expected geojson, csv, shapefile, flatgeobuf, \
+                 geoparquet, gpx, osm or gtfs"
+            )))
+        }
+    })
+}
+
+/// A package's `String` error as a JS exception.
+fn js_err(e: String) -> JsError {
+    JsError::new(&e)
+}
+
+/// The sidecars argument: an array of `[name, Uint8Array]` pairs (a
+/// shapefile's `.shx`/`.dbf`/`.prj`); undefined or null is none.
+fn decode_sidecars(value: JsValue) -> Result<Vec<(String, Vec<u8>)>, JsError> {
+    if value.is_null() || value.is_undefined() {
+        return Ok(Vec::new());
+    }
+    if !js_sys::Array::is_array(&value) {
+        return Err(JsError::new(
+            "sidecars must be an array of [name, bytes] pairs",
+        ));
+    }
+    let list = js_sys::Array::from(&value);
+    let mut out = Vec::with_capacity(list.length() as usize);
+    for entry in list.iter() {
+        let pair = js_sys::Array::from(&entry);
+        let name = pair
+            .get(0)
+            .as_string()
+            .ok_or_else(|| JsError::new("a sidecar is [name, bytes]: the name is missing"))?;
+        let data = js_sys::Uint8Array::new(&pair.get(1)).to_vec();
+        out.push((name, data));
+    }
+    Ok(out)
+}
+
+/// The package envelope: the opts JSON object with the positional
+/// (`FILE`/`FEED`) set to the upload's name. The keys are the CLI
+/// package's flag names verbatim (kebab-case, `default` applies where
+/// omitted), exactly as `relate run <package>` would resolve them.
+fn envelope(opts_json: Option<String>, positional: &str, name: &str) -> Result<Value, JsError> {
+    let mut v: Value = match opts_json.as_deref().map(str::trim) {
+        None | Some("") => json!({}),
+        Some(text) => serde_json::from_str(text)
+            .map_err(|e| JsError::new(&format!("opts is not a JSON object: {e}")))?,
+    };
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| JsError::new("opts must be a JSON object"))?;
+    obj.insert(positional.to_string(), Value::String(name.to_string()));
+    Ok(v)
+}
+
+/// What is in these bytes, and what would `importFile` do with them:
+/// the source's declared schema plus a scan of its first features
+/// (`geo-inspect` over the byte sources; OSM PBF and GTFS answer from
+/// their own readers). Returns the report as a JSON string.
+#[wasm_bindgen(js_name = inspect)]
+pub fn inspect(
+    format: &str,
+    bytes: Vec<u8>,
+    sidecars: JsValue,
+    name: &str,
+    opts_json: Option<String>,
+) -> Result<String, JsError> {
+    match kind(format)? {
+        Kind::Feature(f) => {
+            let v = envelope(opts_json, "FILE", name)?;
+            let envelope: geo_inspect::Envelope =
+                serde_json::from_value(v).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+            let opts = envelope.opts().map_err(js_err)?;
+            let source =
+                relate_geo_io::open_bytes(f, bytes, decode_sidecars(sidecars)?, &opts.read)
+                    .map_err(|e| JsError::new(&format!("cannot read {name}: {e}")))?;
+            let report = geo_inspect::analyse_source(&opts, source, Vec::new()).map_err(js_err)?;
+            serde_json::to_string(&report).map_err(|e| JsError::new(&e.to_string()))
+        }
+        Kind::Osm => inspect_osm(bytes),
+        Kind::Gtfs => inspect_gtfs(bytes),
+    }
+}
+
+/// Import an upload into the store behind `db`: the same pipeline the
+/// CLI package runs, ended by the `GeoImportRun` record of
+/// docs/conventions.md. Returns the run summary as one JSON object
+/// (with `starters`, the package's suggested first queries).
+#[wasm_bindgen(js_name = importFile)]
+pub fn import_file(
+    db: JsValue,
+    format: &str,
+    bytes: Vec<u8>,
+    sidecars: JsValue,
+    name: &str,
+    opts_json: Option<String>,
+) -> Result<String, JsError> {
+    match kind(format)? {
+        Kind::Feature(f) => {
+            let v = envelope(opts_json, "FILE", name)?;
+            let envelope: geo_import::Envelope = serde_json::from_value(v.clone())
+                .map_err(|e| JsError::new(&format!("opts: {e}")))?;
+            let opts = envelope.opts().map_err(js_err)?;
+            let source =
+                relate_geo_io::open_bytes(f, bytes, decode_sidecars(sidecars)?, &opts.read)
+                    .map_err(|e| JsError::new(&format!("cannot read {name}: {e}")))?;
+            let mut session = WebSession::new(db, "geo-import", v).map_err(js_err)?;
+            run_import(&mut session, |s| {
+                geo_import::import_source(s, &opts, source)
+            })
+        }
+        Kind::Osm => {
+            let v = envelope(opts_json, "FILE", name)?;
+            let envelope: osm_to_graph::Envelope = serde_json::from_value(v.clone())
+                .map_err(|e| JsError::new(&format!("opts: {e}")))?;
+            let plan = envelope
+                .plan_with(osm_to_graph::pbf::Input::Bytes(bytes))
+                .map_err(js_err)?;
+            let window = envelope.window_label();
+            let network = envelope.network.clone();
+            let mut session = WebSession::new(db, "osm-to-graph", v).map_err(js_err)?;
+            run_import(&mut session, |s| {
+                osm_to_graph::import_plan(s, &plan, &network, &window)
+            })
+        }
+        Kind::Gtfs => {
+            let v = envelope(opts_json, "FEED", name)?;
+            let envelope: gtfs_to_graph::Envelope = serde_json::from_value(v.clone())
+                .map_err(|e| JsError::new(&format!("opts: {e}")))?;
+            let opts = envelope
+                .lowered(std::path::PathBuf::from(name))
+                .map_err(js_err)?;
+            let feed = gtfs_to_graph::feed::Feed::from_bytes(bytes).map_err(js_err)?;
+            let mut session = WebSession::new(db, "gtfs-to-graph", v).map_err(js_err)?;
+            run_import(&mut session, |s| gtfs_to_graph::import_feed(s, &opts, feed))
+        }
+    }
+}
+
+/// Export the store behind `db`: the nodes of `label` or the
+/// relationships of `rel-type`, as a GeoJSON FeatureCollection
+/// (`format: "geojson"`), newline-delimited GeoJSON (`"geojsonl"`) or
+/// CSV with a WKT `geom` column (`"csv"`). Accepts the `geo-export`
+/// flags as a JSON object (`where`, `bbox`, `limit`, `props`,
+/// `no-props`, `rels-as-lines`); `out`/`overwrite` do not apply — the
+/// document is returned as a string, not written to a file.
+#[wasm_bindgen(js_name = exportStore)]
+pub fn export_store(db: JsValue, opts_json: &str) -> Result<String, JsError> {
+    let mut v: Value = serde_json::from_str(opts_json.trim())
+        .map_err(|e| JsError::new(&format!("opts is not a JSON object: {e}")))?;
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| JsError::new("opts must be a JSON object"))?;
+    // `out` only resolves the format by extension and names errors here;
+    // give it a name so a bare `label`+`format` opts object is complete.
+    if obj
+        .get("out")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .is_empty()
+    {
+        let format = obj
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("geojson");
+        obj.insert("out".into(), json!(format!("export.{format}")));
+    }
+    let envelope: geo_export::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let opts = envelope.opts().map_err(js_err)?;
+    let mut session = WebSession::new(db, "geo-export", v).map_err(js_err)?;
+    session.run().read_only = true;
+    session.run().source = match &opts.target {
+        geo_export::Target::Label(l) => format!(":{l}"),
+        geo_export::Target::RelType(r) => format!("[:{r}]"),
+    };
+    let mut buf: Vec<u8> = Vec::new();
+    if let Err(e) = geo_export::export_sink(&mut session, &opts, &mut buf) {
+        session.fail(&e);
+        return Err(JsError::new(&e));
+    }
+    String::from_utf8(buf).map_err(|e| JsError::new(&format!("the export is not UTF-8: {e}")))
+}
+
+/// Drive one import to its summary JSON; a failure still leaves its
+/// `GeoImportRun` (status `failed`) before it is returned as the error.
+fn run_import(
+    session: &mut WebSession,
+    import: impl FnOnce(&mut WebSession) -> Result<(), String>,
+) -> Result<String, JsError> {
+    if let Err(e) = import(session) {
+        session.fail(&e);
+        return Err(JsError::new(&e));
+    }
+    let Some((summary, starters)) = session.summary() else {
+        return Err(JsError::new("the import ended without finishing its run"));
+    };
+    let mut v = serde_json::to_value(summary).map_err(|e| JsError::new(&e.to_string()))?;
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("starters".into(), json!(starters));
+    }
+    Ok(v.to_string())
+}
+
+/// An OSM PBF extract's headline numbers: elements by kind, from one
+/// scan (no `geo-inspect` covers PBF; this is the pass the importer's
+/// first pass runs).
+fn inspect_osm(bytes: Vec<u8>) -> Result<String, JsError> {
+    use osm_to_graph::pbf::{Flow, Pbf, NODES, RELATIONS, WAYS};
+    let mut pbf = Pbf::from_bytes(bytes);
+    let (mut nodes, mut ways, mut relations) = (0u64, 0u64, 0u64);
+    pbf.scan(NODES | WAYS | RELATIONS, |block| {
+        for group in block.groups() {
+            nodes += group.nodes().count() as u64 + group.dense_nodes().count() as u64;
+            ways += group.ways().count() as u64;
+            relations += group.relations().count() as u64;
+        }
+        Ok(Flow::Continue)
+    })
+    .map_err(js_err)?;
+    Ok(json!({
+        "format": "OSM PBF",
+        "nodes": nodes,
+        "ways": ways,
+        "relations": relations,
+    })
+    .to_string())
+}
+
+/// A GTFS feed's headline numbers, from its small tables.
+fn inspect_gtfs(bytes: Vec<u8>) -> Result<String, JsError> {
+    let feed = gtfs_to_graph::feed::Feed::from_bytes(bytes).map_err(js_err)?;
+    let span = gtfs_to_graph::feed::calendar_span(&feed);
+    Ok(json!({
+        "format": "GTFS",
+        "stops": feed.stops.len(),
+        "routes": feed.routes.len(),
+        "trips": feed.trips.len(),
+        "calendarStart": span.map(|(lo, _)| lo),
+        "calendarEnd": span.map(|(_, hi)| hi),
+        "skippedRecords": feed.notes.skipped,
+    })
+    .to_string())
+}

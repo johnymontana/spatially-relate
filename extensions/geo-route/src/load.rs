@@ -4,7 +4,7 @@
 use geo::Coord;
 use relate_geo::network::{ArcInput, Network};
 use relate_geo::{wire, wkt_io};
-use relate_geo_child::{statements, RealSession};
+use relate_geo_child::{statements, RealSession, Session};
 use serde_json::{json, Value};
 
 use crate::{Opts, Street, Weight};

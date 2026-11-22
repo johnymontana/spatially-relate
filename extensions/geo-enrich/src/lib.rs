@@ -25,7 +25,7 @@ use relate_geo::measure;
 use relate_geo::predicate::{self, Predicate};
 use relate_geo::wire;
 use relate_geo::wkt_io;
-use relate_geo_child::{check_fragment, statements, RealSession, SessionError};
+use relate_geo_child::{check_fragment, statements, RealSession, Session, SessionError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};

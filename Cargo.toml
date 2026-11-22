@@ -2,6 +2,13 @@
 resolver = "2"
 members = ["crates/*", "extensions/*", "tests/e2e"]
 
+# Vendored (vendor/proj4wkt/README.md): upstream 0.2.0 with its wasm32
+# `#[wasm_bindgen(start)] fn main` dropped — it collides with every
+# wasm-bindgen-test binary linking it and pollutes every consumer's
+# package exports.
+[patch.crates-io]
+proj4wkt = { path = "vendor/proj4wkt" }
+
 [workspace.package]
 version = "0.2.0"
 edition = "2021"
@@ -37,7 +44,18 @@ shapefile = "0.9"
 # Without the default `http` feature, which pulls in reqwest, tokio and
 # native-tls (openssl on Linux) for a remote reader this project does not use.
 flatgeobuf = { version = "6", default-features = false }
-parquet = { version = "60", features = ["arrow"] }
+# Default features minus zstd (zstd-sys is C and cannot link on
+# wasm32-unknown-unknown); relate-geo-io adds zstd back for native
+# targets only.
+parquet = { version = "60", default-features = false, features = [
+    "arrow",
+    "snap",
+    "brotli",
+    "flate2-zlib-rs",
+    "lz4",
+    "base64",
+    "simdutf8",
+] }
 arrow-array = "60"
 arrow-schema = "60"
 rusqlite = { version = "0.32", features = ["bundled"] }

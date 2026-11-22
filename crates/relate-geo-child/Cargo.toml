@@ -17,3 +17,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
+
+# The run record's wall clock on wasm32 is `Date.now()` (std's clocks are
+# unsupported there); js-sys is pure Rust.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+js-sys = "0.3"

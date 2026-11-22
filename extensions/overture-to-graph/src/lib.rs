@@ -28,7 +28,7 @@ pub mod window;
 mod fixture;
 
 use geo::Rect;
-use relate_geo_child::RealSession;
+use relate_geo_child::{RealSession, Session};
 use relate_geo_io::{is_remote, Window};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

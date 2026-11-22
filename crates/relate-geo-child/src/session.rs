@@ -77,9 +77,96 @@ const HEADROOM_DIVISOR: u64 = 16;
 /// The headroom's ceiling.
 const HEADROOM_MAX: u64 = 64 * 1024 * 1024;
 
-/// A live session: the MCP client, the handshake facts, the run record,
-/// and the store's remaining capacity as the host last reported it.
-pub struct Session<I: BufRead, O: std::io::Write> {
+/// What a package drives, however statements reach the engine: schema
+/// DDL, chunked writes counted from the host's own counters, paged
+/// reads, the run record and its conclusion. [`McpSession`] is the
+/// implementation over relate-wire stdio (the T3 extension host); the
+/// wasm bridge (`relate-geo-web`) has its own over the embedded
+/// engine's `execute`. Either way the contract holds: every number in a
+/// summary is the host's, and a run ends through [`Session::finish`].
+pub trait Session {
+    /// The run record so far: set `source`, `window`, `dry_run`, add
+    /// details and warnings through it.
+    fn run(&mut self) -> &mut Run;
+
+    /// The run record, read-only.
+    fn run_ref(&self) -> &Run;
+
+    /// Issue schema DDL (indexes, constraints) before the first write.
+    fn ensure_schema(&mut self, ddl: &[String]) -> Result<(), SessionError>;
+
+    /// Write rows through `statement` (which binds `$rows`), in chunks,
+    /// and tally the host's counters under `phase`. The report says how
+    /// many rows landed and how the host counted them.
+    fn write(
+        &mut self,
+        phase: &str,
+        statement: &str,
+        rows: impl Iterator<Item = Value>,
+    ) -> Result<WriteReport, SessionError>;
+
+    /// One read statement, returning its envelope.
+    fn read(&mut self, statement: &str, parameters: Value) -> Result<Value, SessionError>;
+
+    /// Read exactly one page of a `$after`/`$limit` paged statement,
+    /// returning the rows and the cursor for the next page (`None` when
+    /// the page came back short). The page-at-a-time primitive lets a
+    /// package interleave reads and writes through the one session
+    /// without holding an iterator borrow across a write.
+    fn read_page(
+        &mut self,
+        statement: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<(Vec<Value>, Option<i64>), SessionError>;
+
+    /// One read, returning its rows.
+    fn read_rows(
+        &mut self,
+        statement: &str,
+        parameters: Value,
+    ) -> Result<Vec<Value>, SessionError> {
+        let result = self.read(statement, parameters)?;
+        Ok(result
+            .get("rows")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// Page a read statement keyed on `id(n)`: the statement must bind
+    /// `$after`/`$limit` and return an `id` column. Pages shrink on a
+    /// response-cap refusal and grow back cautiously.
+    fn read_paged<'s, 'q>(
+        &'s mut self,
+        statement: &'q str,
+        page_size: usize,
+    ) -> Result<PagedRows<'s, 'q, Self>, SessionError>
+    where
+        Self: Sized,
+    {
+        Ok(PagedRows {
+            session: self,
+            statement,
+            after: -1,
+            pager: Pager::new(page_size),
+            pending: Vec::new().into_iter(),
+            finished: false,
+        })
+    }
+
+    /// Name where the next window starts: the run's `nextOffset`.
+    fn continue_from(&mut self, cursor_flag: &str, next: i64);
+
+    /// End the run: store the `GeoImportRun` node (unless the run is
+    /// read-only or a dry run) and report the summary.
+    fn finish(&mut self, message: &str, starters: &[String]) -> Result<(), SessionError>;
+}
+
+/// A live session over relate-wire stdio: the MCP client, the handshake
+/// facts, the run record, and the store's remaining capacity as the host
+/// last reported it.
+pub struct McpSession<I: BufRead, O: std::io::Write> {
     child: McpChild<I, O>,
     facts: ServerFacts,
     run: Run,
@@ -91,7 +178,7 @@ pub struct Session<I: BufRead, O: std::io::Write> {
     finished: bool,
 }
 
-impl Session<std::io::BufReader<std::io::Stdin>, std::io::Stdout> {
+impl McpSession<std::io::BufReader<std::io::Stdin>, std::io::Stdout> {
     /// The real bootstrap: read the envelope, handshake, and return the
     /// session with the decoded envelope (the package's flag struct).
     /// `manifest` is the package's own `extension.json` text, used to
@@ -118,7 +205,7 @@ impl Session<std::io::BufReader<std::io::Stdin>, std::io::Stdout> {
     }
 }
 
-impl<I: BufRead, O: std::io::Write> Session<I, O> {
+impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
     /// Wrap an already-started client (the tests' fake-host seam).
     pub fn wrap(
         child: McpChild<I, O>,
@@ -155,41 +242,10 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         &self.facts
     }
 
-    /// The run record so far: set `source`, `window`, `dry_run`, add
-    /// details and warnings through it.
-    pub fn run(&mut self) -> &mut Run {
-        &mut self.run
-    }
-
-    /// The run record, read-only.
-    pub fn run_ref(&self) -> &Run {
-        &self.run
-    }
-
     /// Whether the store ran out of room; once true, every further write
     /// is refused without touching the wire.
     pub fn stopped(&self) -> bool {
         self.capacity_stop
-    }
-
-    /// Name where the next window starts and build the full command that
-    /// continues from there (every non-default flag kept).
-    pub fn continue_from(&mut self, cursor_flag: &str, next: i64) {
-        self.run.next_offset = Some(next);
-        self.continuation = Some(continuation(
-            &self.manifest,
-            &self.run.args,
-            cursor_flag,
-            next,
-        ));
-    }
-
-    /// Issue schema DDL (indexes, constraints) before the first write.
-    pub fn ensure_schema(&mut self, ddl: &[String]) -> Result<(), SessionError> {
-        for statement in ddl {
-            self.child.update_schema(statement)?;
-        }
-        Ok(())
     }
 
     fn headroom(&self) -> u64 {
@@ -199,27 +255,6 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         } else {
             (limit / HEADROOM_DIVISOR).min(HEADROOM_MAX)
         }
-    }
-
-    /// Write rows through `statement` (which binds `$rows`), one
-    /// `write_cypher` call per chunk under the per-call caps, and tally
-    /// the host's counters under `phase`. Stops cleanly at a chunk
-    /// boundary when the store is out of room; the report says how many
-    /// rows landed.
-    pub fn write(
-        &mut self,
-        phase: &str,
-        statement: &str,
-        rows: impl Iterator<Item = Value>,
-    ) -> Result<WriteReport, SessionError> {
-        let mut report = WriteReport {
-            rows_sent: 0,
-            counts: Counts::default(),
-            status: WriteStatus::Done,
-        };
-        let outcome = self.write_inner(statement, rows, &mut report);
-        self.run.record(phase, report.rows_sent, &report.counts);
-        outcome.map(|()| report)
     }
 
     fn write_inner(
@@ -323,89 +358,6 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         Ok(counts)
     }
 
-    /// One `read_cypher` call.
-    pub fn read(&mut self, statement: &str, parameters: Value) -> Result<Value, SessionError> {
-        Ok(self.child.call(
-            READ_CYPHER,
-            json!({"statement": statement, "parameters": parameters}),
-        )?)
-    }
-
-    /// One `read_cypher` call, returning its rows.
-    pub fn read_rows(
-        &mut self,
-        statement: &str,
-        parameters: Value,
-    ) -> Result<Vec<Value>, SessionError> {
-        let result = self.read(statement, parameters)?;
-        Ok(result
-            .get("rows")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default())
-    }
-
-    /// Read exactly one page of a `$after`/`$limit` paged statement,
-    /// returning the rows and the cursor for the next page (`None` when
-    /// the page came back short). The page-at-a-time primitive lets a
-    /// package interleave reads and writes through the one session
-    /// without holding an iterator borrow across a write.
-    pub fn read_page(
-        &mut self,
-        statement: &str,
-        after: i64,
-        limit: usize,
-    ) -> Result<(Vec<Value>, Option<i64>), SessionError> {
-        let mut limit = limit.max(1);
-        loop {
-            match self.read(statement, json!({"after": after, "limit": limit})) {
-                Ok(result) => {
-                    let rows = result
-                        .get("rows")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    let next = if rows.len() < limit {
-                        None
-                    } else {
-                        rows.last()
-                            .and_then(|r| r.get("id"))
-                            .and_then(Value::as_i64)
-                    };
-                    return Ok((rows, next));
-                }
-                Err(e) if is_response_cap(&e) => {
-                    if limit == 1 {
-                        return Err(SessionError::Msg(
-                            "a single row exceeds the 8 MiB response cap; narrow the RETURN list"
-                                .into(),
-                        ));
-                    }
-                    limit = (limit / 2).max(1);
-                }
-                Err(e) => return Err(e),
-            }
-        }
-    }
-
-    /// Page a read statement keyed on `id(n)`: the statement must bind
-    /// `$after`/`$limit` and return an `id` column. Pages shrink on a
-    /// response-cap refusal and grow back cautiously.
-    pub fn read_paged<'s, 'q>(
-        &'s mut self,
-        statement: &'q str,
-        page_size: usize,
-    ) -> Result<PagedRows<'s, 'q, I, O>, SessionError> {
-        Ok(PagedRows {
-            session: self,
-            statement,
-            after: -1,
-            pager: Pager::new(page_size),
-            pending: Vec::new().into_iter(),
-            finished: false,
-        })
-    }
-
     fn status(&self) -> Status {
         if self.capacity_stop {
             Status::Capacity
@@ -416,16 +368,6 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
         } else {
             Status::Complete
         }
-    }
-
-    /// End the run: store the `GeoImportRun` node and report the summary.
-    /// `message` is the package's one-line headline; the status, the
-    /// continuation command, skips and warnings are appended from the run
-    /// record, and `--json` replaces the prose with the same record as
-    /// one JSON object. A dry run and a read-only run store nothing.
-    pub fn finish(&mut self, message: &str, starters: &[String]) -> Result<(), SessionError> {
-        let status = self.status();
-        self.conclude(status, message, starters)
     }
 
     /// Record a failed run (best effort) so the store explains itself.
@@ -489,6 +431,110 @@ impl<I: BufRead, O: std::io::Write> Session<I, O> {
     }
 }
 
+impl<I: BufRead, O: std::io::Write> Session for McpSession<I, O> {
+    fn run(&mut self) -> &mut Run {
+        &mut self.run
+    }
+
+    fn run_ref(&self) -> &Run {
+        &self.run
+    }
+
+    fn ensure_schema(&mut self, ddl: &[String]) -> Result<(), SessionError> {
+        for statement in ddl {
+            self.child.update_schema(statement)?;
+        }
+        Ok(())
+    }
+
+    /// One `write_cypher` call per chunk under the per-call caps; stops
+    /// cleanly at a chunk boundary when the store is out of room.
+    fn write(
+        &mut self,
+        phase: &str,
+        statement: &str,
+        rows: impl Iterator<Item = Value>,
+    ) -> Result<WriteReport, SessionError> {
+        let mut report = WriteReport {
+            rows_sent: 0,
+            counts: Counts::default(),
+            status: WriteStatus::Done,
+        };
+        let outcome = self.write_inner(statement, rows, &mut report);
+        self.run.record(phase, report.rows_sent, &report.counts);
+        outcome.map(|()| report)
+    }
+
+    /// One `read_cypher` call.
+    fn read(&mut self, statement: &str, parameters: Value) -> Result<Value, SessionError> {
+        Ok(self.child.call(
+            READ_CYPHER,
+            json!({"statement": statement, "parameters": parameters}),
+        )?)
+    }
+
+    fn read_page(
+        &mut self,
+        statement: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<(Vec<Value>, Option<i64>), SessionError> {
+        let mut limit = limit.max(1);
+        loop {
+            match self.read(statement, json!({"after": after, "limit": limit})) {
+                Ok(result) => {
+                    let rows = result
+                        .get("rows")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let next = if rows.len() < limit {
+                        None
+                    } else {
+                        rows.last()
+                            .and_then(|r| r.get("id"))
+                            .and_then(Value::as_i64)
+                    };
+                    return Ok((rows, next));
+                }
+                Err(e) if is_response_cap(&e) => {
+                    if limit == 1 {
+                        return Err(SessionError::Msg(
+                            "a single row exceeds the 8 MiB response cap; narrow the RETURN list"
+                                .into(),
+                        ));
+                    }
+                    limit = (limit / 2).max(1);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Name where the next window starts, and (on the CLI surface) build
+    /// the full command that continues from there (every non-default
+    /// flag kept).
+    fn continue_from(&mut self, cursor_flag: &str, next: i64) {
+        self.run.next_offset = Some(next);
+        self.continuation = Some(continuation(
+            &self.manifest,
+            &self.run.args,
+            cursor_flag,
+            next,
+        ));
+    }
+
+    /// Store the `GeoImportRun` node and report the summary on the wire.
+    /// `message` is the package's one-line headline; the status, the
+    /// continuation command, skips and warnings are appended from the run
+    /// record, and `--json` replaces the prose with the same record as
+    /// one JSON object. A dry run and a read-only run store nothing.
+    fn finish(&mut self, message: &str, starters: &[String]) -> Result<(), SessionError> {
+        let status = self.status();
+        self.conclude(status, message, starters)
+    }
+}
+
 /// Whether the host refused a write because the store is full.
 fn is_capacity_refusal(e: &McpChildError) -> bool {
     match e {
@@ -513,8 +559,8 @@ fn is_response_cap(e: &SessionError) -> bool {
 
 /// The paged-read iterator [`Session::read_paged`] returns: one
 /// column-keyed row object per item.
-pub struct PagedRows<'s, 'q, I: BufRead, O: std::io::Write> {
-    session: &'s mut Session<I, O>,
+pub struct PagedRows<'s, 'q, S: Session + ?Sized> {
+    session: &'s mut S,
     statement: &'q str,
     after: i64,
     pager: Pager,
@@ -522,7 +568,7 @@ pub struct PagedRows<'s, 'q, I: BufRead, O: std::io::Write> {
     finished: bool,
 }
 
-impl<I: BufRead, O: std::io::Write> PagedRows<'_, '_, I, O> {
+impl<S: Session + ?Sized> PagedRows<'_, '_, S> {
     /// Pull the next page from the host, shrinking on a cap refusal.
     fn pull(&mut self) -> Result<(), SessionError> {
         loop {
@@ -560,7 +606,7 @@ impl<I: BufRead, O: std::io::Write> PagedRows<'_, '_, I, O> {
     }
 }
 
-impl<I: BufRead, O: std::io::Write> Iterator for PagedRows<'_, '_, I, O> {
+impl<S: Session + ?Sized> Iterator for PagedRows<'_, '_, S> {
     type Item = Result<Value, SessionError>;
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -594,7 +640,7 @@ where
     E: DeserializeOwned,
     F: FnOnce(&mut RealSession, E) -> Result<(), String>,
 {
-    let (mut session, envelope) = match Session::start_stdio::<E>(name, version, manifest) {
+    let (mut session, envelope) = match McpSession::start_stdio::<E>(name, version, manifest) {
         Ok(started) => started,
         Err(e) => {
             eprintln!("{e}");
@@ -619,7 +665,7 @@ where
 }
 
 /// The real stdio session type.
-pub type RealSession = Session<std::io::BufReader<std::io::Stdin>, std::io::Stdout>;
+pub type RealSession = McpSession<std::io::BufReader<std::io::Stdin>, std::io::Stdout>;
 
 #[cfg(test)]
 mod tests {
@@ -681,7 +727,7 @@ mod tests {
         )
     }
 
-    type FakeSession = Session<Cursor<Vec<u8>>, Spy>;
+    type FakeSession = McpSession<Cursor<Vec<u8>>, Spy>;
 
     /// A session over a scripted host: the envelope, the handshake, then
     /// one response per subsequent request id.
@@ -708,7 +754,7 @@ mod tests {
             {"kind": "string", "name": "label", "default": "Feature"}
         ]});
         Ok((
-            Session::wrap(child, facts, "test", "0.1.0", manifest, env)?,
+            McpSession::wrap(child, facts, "test", "0.1.0", manifest, env)?,
             spy,
         ))
     }
@@ -843,7 +889,7 @@ mod tests {
             "0.1.0",
         )
         .unwrap();
-        let mut s = Session::wrap(child, facts, "test", "0.1.0", json!({}), env).unwrap();
+        let mut s = McpSession::wrap(child, facts, "test", "0.1.0", json!({}), env).unwrap();
         let report = s
             .write("nodes", STMT, (0..10i64).map(|i| json!({"key": i})))
             .unwrap();

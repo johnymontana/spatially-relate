@@ -6,7 +6,22 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// The current time as milliseconds since the epoch. On wasm32 the wall
+/// clock comes from `Date.now()` (std's clocks are unsupported there).
+#[cfg(not(target_arch = "wasm32"))]
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// The wasm32 wall clock: `Date.now()`.
+#[cfg(target_arch = "wasm32")]
+fn now_ms() -> u64 {
+    js_sys::Date::now() as u64
+}
 
 /// The host's mutation counters for one or more writing calls, in the
 /// wire's vocabulary (`nodes_created`, …).
@@ -98,7 +113,6 @@ pub struct Run {
     pub(crate) host_version: String,
     pub(crate) key: String,
     pub(crate) args: Value,
-    pub(crate) started: Instant,
     pub(crate) started_at_ms: u64,
     pub(crate) phases: Vec<Phase>,
     pub(crate) warnings: Vec<String>,
@@ -143,16 +157,34 @@ pub struct Summary {
 }
 
 impl Run {
+    /// A run stamped with the wall clock and this process's id.
     pub(crate) fn new(tool: &str, tool_version: &str, host_version: &str, args: Value) -> Self {
-        let started_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        Self::new_at(
+            tool,
+            tool_version,
+            host_version,
+            args,
+            now_ms(),
+            u64::from(std::process::id()),
+        )
+    }
+
+    /// A run with the clock and the key's entropy handed in: the wasm
+    /// bridge stamps runs with `Date.now()` and a random nonce (std's
+    /// clock and `process::id` are unsupported on wasm32).
+    pub fn new_at(
+        tool: &str,
+        tool_version: &str,
+        host_version: &str,
+        args: Value,
+        started_at_ms: u64,
+        nonce: u64,
+    ) -> Self {
         let mut h = Sha256::new();
         h.update(tool.as_bytes());
         h.update(args.to_string().as_bytes());
         h.update(started_at_ms.to_le_bytes());
-        h.update(std::process::id().to_le_bytes());
+        h.update(nonce.to_le_bytes());
         let digest = h.finalize();
         let key: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
         Self {
@@ -161,7 +193,6 @@ impl Run {
             host_version: host_version.to_string(),
             key,
             args,
-            started: Instant::now(),
             started_at_ms,
             phases: Vec::new(),
             warnings: Vec::new(),
@@ -182,7 +213,7 @@ impl Run {
     }
 
     /// Record rows and counters against a named phase.
-    pub(crate) fn record(&mut self, phase: &str, rows: u64, counts: &Counts) {
+    pub fn record(&mut self, phase: &str, rows: u64, counts: &Counts) {
         match self.phases.iter_mut().find(|p| p.name == phase) {
             Some(p) => {
                 p.rows_sent += rows;
@@ -248,12 +279,7 @@ impl Run {
         c
     }
 
-    pub(crate) fn summary(
-        &self,
-        status: Status,
-        continuation: Option<String>,
-        message: &str,
-    ) -> Summary {
+    pub fn summary(&self, status: Status, continuation: Option<String>, message: &str) -> Summary {
         let mut warnings = self.warnings.clone();
         if self.warnings_dropped > 0 {
             warnings.push(format!("… and {} more warnings", self.warnings_dropped));
@@ -274,7 +300,7 @@ impl Run {
             warnings,
             next_offset: self.next_offset,
             continuation,
-            elapsed_ms: self.started.elapsed().as_millis() as u64,
+            elapsed_ms: now_ms().saturating_sub(self.started_at_ms),
             details: self.details.clone(),
             message: message.to_string(),
         }

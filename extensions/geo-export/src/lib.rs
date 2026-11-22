@@ -26,7 +26,7 @@
 use geo::Geometry;
 use relate_geo::{wire, wkt_io};
 use relate_geo_child::statements::export as stmts;
-use relate_geo_child::{check_fragment, RealSession};
+use relate_geo_child::{check_fragment, Session};
 use relate_geo_io::csv_writer::CsvWriter;
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
 use relate_geo_io::Window;
@@ -509,8 +509,8 @@ fn window_label(opts: &Opts) -> String {
     parts.join(" ")
 }
 
-/// One export run.
-pub fn export(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+/// One export run: the file, then [`export_sink`].
+pub fn export<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
     // Read-only from the first line: a refused invocation must not leave
     // a failed-run record in a store this package never writes to.
     session.run().read_only = true;
@@ -524,6 +524,37 @@ pub fn export(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
         ));
     }
 
+    let (partial, file) = Partial::create(&opts.out)?;
+    let (written, limit_reached) = export_sink(session, &opts, BufWriter::new(file))?;
+    let bytes = partial.commit()?;
+
+    let pattern = opts.target.pattern();
+    let run = session.run();
+    run.detail("out", opts.out.display().to_string());
+    run.detail("bytes", bytes);
+    let headline = format!(
+        "exported {written} features from {pattern} to {} ({}, {bytes} bytes){}",
+        opts.out.display(),
+        opts.format.label(),
+        if limit_reached {
+            " — stopped at --limit"
+        } else {
+            ""
+        }
+    );
+    session.finish(&headline, &[]).map_err(String::from)
+}
+
+/// The store-to-writer half of an export: the CSV header read, the paged
+/// scan, one feature written as it is read. Warnings and the run's
+/// details ride the run record; the pair returned is the features written
+/// and whether `--limit` stopped the scan. `geo-export` writes a file;
+/// the wasm bridge writes an in-memory buffer.
+pub fn export_sink<S: Session, W: Write>(
+    session: &mut S,
+    opts: &Opts,
+    out: W,
+) -> Result<(u64, bool), String> {
     let is_rel = matches!(opts.target, Target::RelType(_));
     let bbox = opts.bbox.map(|b| {
         if is_rel {
@@ -573,8 +604,7 @@ pub fn export(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     }
 
     let io_err = |e: io::Error| format!("cannot write {}: {e}", opts.out.display());
-    let (partial, file) = Partial::create(&opts.out)?;
-    let mut sink = Sink::new(BufWriter::new(file), opts.format, &columns).map_err(io_err)?;
+    let mut sink = Sink::new(out, opts.format, &columns).map_err(io_err)?;
 
     let mut rows_read = 0u64;
     let mut without_geometry = 0u64;
@@ -638,7 +668,6 @@ pub fn export(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     let (mut w, dropped) = sink.finish().map_err(io_err)?;
     w.flush().map_err(io_err)?;
     drop(w);
-    let bytes = partial.commit()?;
 
     let pattern = opts.target.pattern();
     if rows_read == 0 {
@@ -702,9 +731,7 @@ pub fn export(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     run.detail("features", written);
     run.detail("rowsRead", rows_read);
     run.detail("withoutGeometry", without_geometry);
-    run.detail("out", opts.out.display().to_string());
     run.detail("format", opts.format.name());
-    run.detail("bytes", bytes);
     run.detail("limitReached", limit_reached);
     match &opts.target {
         Target::Label(l) => run.detail("label", l.clone()),
@@ -714,17 +741,7 @@ pub fn export(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
         run.detail("columns", json!(columns));
     }
 
-    let headline = format!(
-        "exported {written} features from {pattern} to {} ({}, {bytes} bytes){}",
-        opts.out.display(),
-        opts.format.label(),
-        if limit_reached {
-            " — stopped at --limit"
-        } else {
-            ""
-        }
-    );
-    session.finish(&headline, &[]).map_err(String::from)
+    Ok((written, limit_reached))
 }
 
 #[cfg(test)]
