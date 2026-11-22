@@ -27,10 +27,19 @@ geo-inspect = { path = "../../extensions/geo-inspect" }
 geo-export = { path = "../../extensions/geo-export" }
 osm-to-graph = { path = "../../extensions/osm-to-graph" }
 gtfs-to-graph = { path = "../../extensions/gtfs-to-graph" }
+overture-to-graph = { path = "../../extensions/overture-to-graph" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
+futures-util = "0.3"
+# The remote reader (`src/remote.rs`): a Parquet `ChunkReader` over byte
+# ranges fetched with the browser's fetch API, over a sparse cache.
+geo = { workspace = true }
+geojson = { workspace = true }
+bytes = "1"
+parquet = { workspace = true }
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"

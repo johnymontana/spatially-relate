@@ -44,9 +44,9 @@ shapefile = "0.9"
 # Without the default `http` feature, which pulls in reqwest, tokio and
 # native-tls (openssl on Linux) for a remote reader this project does not use.
 flatgeobuf = { version = "6", default-features = false }
-# Default features minus zstd (zstd-sys is C and cannot link on
-# wasm32-unknown-unknown); relate-geo-io adds zstd back for native
-# targets only.
+# Default features minus zstd, which relate-geo-io adds back for every
+# target (Overture's pages are zstd; on wasm32 zstd-sys builds its bundled
+# C through its own wasm shim — ADR 0014).
 parquet = { version = "60", default-features = false, features = [
     "arrow",
     "snap",

@@ -12,11 +12,20 @@ license.workspace = true
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }
-relate-geo-io = { path = "../../crates/relate-geo-io" }
+# GeoParquet only: the browser bridge compiles this crate for wasm32,
+# where the `remote` HTTP stack (ureq, ring) does not exist — a release
+# is read over the browser's fetch API there (ADR 0014).
+relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false, features = [
+    "geoparquet",
+] }
 relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 geo = { workspace = true }
+
+# Native builds read straight from the bucket over HTTP range requests.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+relate-geo-io = { path = "../../crates/relate-geo-io", features = ["remote"] }
 
 [[bin]]
 name = "overture-to-graph"

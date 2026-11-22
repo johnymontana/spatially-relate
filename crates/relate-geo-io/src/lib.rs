@@ -98,7 +98,7 @@ pub mod geopackage;
 pub mod geoparquet;
 #[cfg(feature = "gpx")]
 pub mod gpx;
-#[cfg(feature = "remote")]
+#[cfg(feature = "geoparquet")]
 pub mod remote;
 #[cfg(feature = "shapefile")]
 pub mod shapefile;

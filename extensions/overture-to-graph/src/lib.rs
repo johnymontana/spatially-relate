@@ -87,6 +87,20 @@ pub struct Envelope {
     pub json: bool,
 }
 
+/// The newest release id in the public bucket, resolved over HTTP.
+#[cfg(not(target_arch = "wasm32"))]
+fn latest_release() -> Result<String, String> {
+    relate_geo_io::remote::overture_latest_release()
+        .map_err(|e| format!("cannot list the Overture releases: {e}"))
+}
+
+/// A wasm build has no HTTP stack of its own: the browser bridge lists
+/// the bucket itself and hands this package a release id.
+#[cfg(target_arch = "wasm32")]
+fn latest_release() -> Result<String, String> {
+    Err("release 'latest' is resolved by the caller in this build".into())
+}
+
 /// Where a release lives in the public Overture bucket.
 pub fn release_base(release: &str) -> String {
     format!(
@@ -311,7 +325,9 @@ impl Envelope {
         })
     }
 
-    fn window_label(&self) -> String {
+    /// The `--bbox`/`--offset`/`--max-rows` part of the invocation, as
+    /// the run record's `window`.
+    pub fn window_label(&self) -> String {
         let mut label = format!("theme={} offset={}", self.theme.trim(), self.offset);
         if self.max_rows > 0 {
             label.push_str(&format!(" max-rows={}", self.max_rows));
@@ -379,8 +395,7 @@ pub fn source_err(path: &Path, e: impl std::fmt::Display) -> String {
 /// One import over the session.
 pub fn import(session: &mut RealSession, mut envelope: Envelope) -> Result<(), String> {
     if envelope.release.trim() == "latest" {
-        envelope.release = relate_geo_io::remote::overture_latest_release()
-            .map_err(|e| format!("cannot list the Overture releases: {e}"))?;
+        envelope.release = latest_release()?;
     }
     if !envelope.release.trim().is_empty() {
         session.run().detail("release", envelope.release.trim());

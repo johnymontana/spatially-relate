@@ -40,14 +40,21 @@ pub fn open(
         drop(source.features().map_err(|e| source_err(path, e))?);
     }
     let schema = source.schema().map_err(|e| source_err(path, e))?;
+    check_wgs84(&schema, &path.display().to_string())?;
+    Ok((source, schema))
+}
+
+/// Overture publishes WGS 84; a file in anything else is geo-import's
+/// job (`--srid`). The caller names the source in the error.
+pub fn check_wgs84(schema: &Schema, label: &str) -> Result<(), String> {
     if let Some(crs) = schema.crs.as_ref().filter(|c| **c != Crs::Wgs84) {
         return Err(format!(
-            "{} is in {}; Overture data is WGS 84 (use geo-import for other GeoParquet files)",
-            path.display(),
+            "{label} is in {}; Overture data is WGS 84 (use geo-import for other GeoParquet \
+             files)",
             crs.label()
         ));
     }
-    Ok((source, schema))
+    Ok(())
 }
 
 /// The columns of `wanted` the source has (a projection may only name

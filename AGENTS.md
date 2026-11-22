@@ -76,9 +76,10 @@ the owner's to accept or reject; do not treat it as settled.
   warnings; `--strict` makes it fatal where a package offers it.
 - The child never sees a store path; file paths come from flags/positional relative to the
   inherited CWD.
-- No new dependency without checking it is pure Rust. Two named exceptions: a bundled C
-  SQLite for GeoPackage, and (behind the `remote` cargo feature of `relate-geo-io`) the TLS
-  stack remote reads need, which builds on `ring`.
+- No new dependency without checking it is pure Rust. Named exceptions: a bundled C
+  SQLite for GeoPackage, (behind the `remote` cargo feature of `relate-geo-io`) the TLS
+  stack remote reads need, which builds on `ring`, and `zstd-sys` behind GeoParquet —
+  which on wasm32 builds its bundled C through its own wasm shim (ADR 0014).
 
 ## Dependency pins
 
@@ -98,8 +99,9 @@ crates/relate-geo-child   the session layer: the `Session` trait (counted writes
                           the capacity guard, paged reads, the run record, the
                           statements); `McpSession` implements it over relate-wire
 crates/relate-geo-web     the browser bridge: the packages' inspect/import/export
-                          pipelines over the byte sources, compiled to wasm32, with
-                          statements executed through a JS `@relate/relate-wasm`
+                          pipelines over the byte sources, plus remote reads (Overture
+                          and URLs over fetch range requests), compiled to wasm32,
+                          with statements executed through a JS `@relate/relate-wasm`
                           RelateDb (build/test in crates/relate-geo-web/README.md)
 vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
                           wasm32 entry point (see its README)
