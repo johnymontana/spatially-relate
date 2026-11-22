@@ -1033,6 +1033,23 @@ pub struct RangeReader {
     inner: Arc<Inner>,
 }
 
+/// The Parquet footer's length from the tail bytes of an object:
+/// `<footer length: u32 LE>PAR1`, so `Some(metadata + 8)` when the tail
+/// ends in the Parquet magic, `None` when it does not (or is too short).
+pub fn parquet_footer_len(tail: &[u8]) -> Option<u64> {
+    if tail.len() < 8 || !tail.ends_with(b"PAR1") {
+        return None;
+    }
+    let at = tail.len() - 8;
+    let metadata = u64::from(u32::from_le_bytes([
+        tail[at],
+        tail[at + 1],
+        tail[at + 2],
+        tail[at + 3],
+    ]));
+    Some(metadata + 8)
+}
+
 /// `bytes 0-99/1234` → `(0, 99, 1234)`.
 pub fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
     let rest = value.trim().strip_prefix("bytes")?.trim_start();
@@ -1156,26 +1173,16 @@ impl RangeReader {
         let mut data = Bytes::from(body);
         let mut start = start;
         // A Parquet file ends `<footer length: u32 LE>PAR1`.
-        let mut footer_len = 0;
-        if data.len() >= 8 && data.ends_with(b"PAR1") {
-            let at = data.len() - 8;
-            let metadata = u64::from(u32::from_le_bytes([
-                data[at],
-                data[at + 1],
-                data[at + 2],
-                data[at + 3],
-            ]));
-            footer_len = metadata + 8;
-            if footer_len <= len && footer_len > data.len() as u64 {
-                // The footer starts before the tail: fetch the missing
-                // front and make one piece of the two.
-                let front = get_range(&url, len - footer_len..start, &traffic, Class::Footer)?;
-                let mut whole = BytesMut::with_capacity(front.len() + data.len());
-                whole.extend_from_slice(&front);
-                whole.extend_from_slice(&data);
-                start = len - footer_len;
-                data = whole.freeze();
-            }
+        let footer_len = parquet_footer_len(&data).unwrap_or(0);
+        if footer_len <= len && footer_len > data.len() as u64 {
+            // The footer starts before the tail: fetch the missing
+            // front and make one piece of the two.
+            let front = get_range(&url, len - footer_len..start, &traffic, Class::Footer)?;
+            let mut whole = BytesMut::with_capacity(front.len() + data.len());
+            whole.extend_from_slice(&front);
+            whole.extend_from_slice(&data);
+            start = len - footer_len;
+            data = whole.freeze();
         }
         let mut pinned = Vec::new();
         if !data.is_empty() {
