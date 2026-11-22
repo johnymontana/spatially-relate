@@ -144,15 +144,46 @@ Same PDX geography as the flagship, so cross-dataset stories (parcels × walk-sh
 transit) are possible. Source is the Portland open parcel shapefiles (portlandmaps.com /
 Metro RLIS open data).
 
+### D10 — The showcase site is one Quarto website
+
+The deployed site is a Quarto website project: the `.qmd` notebooks render to HTML pages
+inside it, and the Vite map app is built and copied in as static assets. One site, one
+deploy — not two artifacts cross-linking.
+
+### D11 — Hosting is GitHub Pages
+
+A GitHub Actions workflow in this repo deploys the built site to GitHub Pages at the
+default `<user>.github.io/spatially-relate/` URL.
+
+### D12 — Sizing: the downtown-bbox rule
+
+Every dataset is windowed to roughly the README's downtown Portland bbox
+(`-122.70,45.50,-122.64,45.54` or close): one TriMet service day for downtown-serving
+routes, parcels windowed to the same bbox, Overture reads bbox'd. Target ≤ ~50k nodes per
+store and replay in a few seconds — browser-tab- and notebook-kernel-friendly. Per-dataset
+windows live in the build scripts, not in committed prose.
+
+### D13 — Test bar: four layers
+
+1. **Playwright smoke** — headless browser: replay scripts load into relate-wasm, one tour
+   query per dataset returns expected counts (mirrors `web/`'s suite).
+2. **Hermetic replay validation** — unit tests over the replay scripts (parse, stable-key
+   MERGEs, fixture-store counts), no browser, no network.
+3. **Notebook execution in CI** — Quarto executes the `.qmd` notebooks in CI. Implication
+   of D5 (stores uncommitted): CI must build the datasets first, which needs network pulls
+   (Overture, TriMet GTFS, Multnomah parcels) — see open question 1 on how CI splits.
+4. **Deploy-preview check** — CI builds the full static site bundle and verifies it loads.
+
 ## Open questions
 
-1. **Quarto pipeline** — is `.qmd` execution/rendering part of CI (needs the built stores,
-   hence network) or a documented local step with committed rendered HTML? How do rendered
-   notebook pages integrate with the showcase site (one Quarto site that embeds the app,
-   or two artifacts linked)?
-2. **Hosting target** — GitHub Pages confirmed? Custom subpath/repo-pages URL is fine?
-3. **Dataset sizing policy** — bbox/size budgets per dataset (browser-tab memory); is
-   "downtown Portland bbox, one TriMet service day, parcels windowed to the same bbox" the
-   right rule of thumb?
-4. **CI/test bar** — Playwright smoke for the showcase app (replay loads, tour query
-   runs)? Replay-script validation as a hermetic test? Notebook execution in CI or not?
+1. **CI split** — notebook execution + dataset builds need network and minutes of time.
+   Proposed split: PR CI runs hermetic replay tests + Playwright smoke + site build;
+   dataset rebuild + notebook execution + deploy run in the deploy workflow (and/or a
+   scheduled job). Confirm, or should PR CI do everything?
+2. **Store granularity** — six separate stores, or one combined PDX store (15-min city +
+   transit + containment + parcels all traversable in one graph — the strongest
+   knowledge-graph story) plus the fixture store and the H3 store? Notebooks can open
+   several stores, but Cypher cannot join across connections.
+3. **`examples/` layout** — proposed: `examples/app/` (Vite map app), `examples/site/`
+   (Quarto project), `examples/notebooks/*.qmd`, `examples/tools/` (dataset build scripts +
+   Python dumper), `examples/data/` (gitignored build output). Confirm or adjust.
