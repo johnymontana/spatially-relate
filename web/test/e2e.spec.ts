@@ -236,3 +236,71 @@ test("the shell: the status bar follows a pan and the layer list toggles a label
   await shellMap(page).panBy(120, 60);
   await expect(page.locator("#statusbar")).not.toHaveText(before);
 });
+
+// The basemap checks: the pinned pmtiles source ships in the style, and
+// the layer panel's basemap control falls back to the blank background
+// when its archive cannot be reached.
+
+/** The page's map style, through the `window.__app` debug handle. */
+function styleInfo(page: import("@playwright/test").Page) {
+  return page.evaluate(() =>
+    (
+      window as unknown as {
+        __app: {
+          map: {
+            getStyle: () => {
+              sources: Record<string, { url?: string }>;
+              layers: { id: string }[];
+            };
+          };
+        };
+      }
+    ).__app.map.getStyle(),
+  );
+}
+
+test("the basemap: the pmtiles source ships by default and a dead URL falls back to blank", async ({
+  page,
+}) => {
+  await waitReady(page);
+
+  // On load the style carries a vector source over the pmtiles://
+  // protocol (the pinned default archive), with the basemap's layers
+  // beneath the imported-features layers. No tile needs to load for any
+  // of this to hold.
+  await expect
+    .poll(async () => (await styleInfo(page)).sources["protomaps"]?.url, {
+      timeout: 30_000,
+    })
+    .toMatch(/^pmtiles:\/\//);
+  const style = await styleInfo(page);
+  const ids = style.layers.map((l) => l.id);
+  const basemapLayer = ids.findIndex((id) => id.startsWith("basemap-"));
+  expect(basemapLayer).toBeGreaterThanOrEqual(0);
+  expect(ids.indexOf("features-fill")).toBeGreaterThan(basemapLayer);
+
+  // The layer panel's basemap control: a pmtiles:// URL input and a
+  // local .pmtiles file picker.
+  await expect(page.locator("#basemap-url")).toBeVisible();
+  await expect(page.locator("#basemap-file")).toHaveCount(1);
+
+  // Pointing it at an unreachable archive falls back to the blank
+  // background: the status line reports the failure, the basemap source
+  // is gone from the style, and the app keeps working.
+  await page
+    .locator("#basemap-url")
+    .fill("https://invalid.invalid/basemap.pmtiles");
+  await page.locator("#basemap-url-apply").click();
+  await expect(page.locator("#status")).toContainText("basemap failed", {
+    timeout: 30_000,
+  });
+  const fallback = await styleInfo(page);
+  expect(fallback.sources["protomaps"]).toBeUndefined();
+  for (const layer of fallback.layers) {
+    expect(layer.id.startsWith("basemap-")).toBe(false);
+  }
+
+  await page.locator("#console-input").fill("MATCH (n) RETURN count(n) AS nodes");
+  await page.locator("#console-run").click();
+  await expect(page.locator("#console-results")).toContainText("nodes");
+});
