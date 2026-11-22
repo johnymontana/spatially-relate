@@ -1,11 +1,119 @@
-/** The MapLibre map: a self-contained blank base style (no external
- * tiles, so the app works offline) and one GeoJSON source with a layer
- * per geometry kind for the imported features. */
+/** The MapLibre map: a PMTiles basemap (a vector source over the
+ * `pmtiles://` protocol; falls back to the blank background when its
+ * archive is unreachable) and one GeoJSON source with a layer per
+ * geometry kind for the imported features. */
 
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { FileSource, PMTiles, Protocol } from "pmtiles";
+import { layers, namedFlavor } from "@protomaps/basemaps";
 
 export const SOURCE_ID = "imported-features";
+
+/** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
+ * build on Source Cooperative (CORS-open, range-request friendly —
+ * `build.protomaps.com` archives ship no `access-control-allow-origin`
+ * header, so the browser cannot read them). */
+export const DEFAULT_BASEMAP_URL =
+  "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles";
+
+/** The style source the basemap's vector tiles come from. */
+const BASEMAP_SOURCE = "protomaps";
+
+const GLYPHS = "https://cdn.protomaps.com/fonts/pbf/{fontstack}/{range}.pbf";
+
+const ATTRIBUTION =
+  '<a href="https://github.com/protomaps/basemaps">Protomaps</a> © ' +
+  '<a href="https://osm.org/copyright">OpenStreetMap</a>';
+
+// The pmtiles:// protocol: MapLibre hands every pmtiles:// URL to the
+// protocol handler, which byte-serves the archive — remote ones over
+// fetch, a picked local file through its FileSource.
+const protocol = new Protocol();
+maplibregl.addProtocol("pmtiles", protocol.tile);
+
+/** The Protomaps style's layers for the light flavor — `lang` so the
+ * label layers (roads, places, water) ship too — their ids prefixed
+ * `basemap-` so they can be told apart from the app's own layers (the
+ * style ships its own `background`). */
+const BASEMAP_LAYERS = layers(BASEMAP_SOURCE, namedFlavor("light"), {
+  lang: "en",
+}).map((layer) => ({
+  ...layer,
+  id: `basemap-${layer.id}`,
+}));
+
+/** The archive's magic number, as pmtiles' own header reader checks it. */
+const PMTILES_MAGIC = 19792;
+
+/** Probe a remote archive's header with one range request: a basemap
+ * that cannot be reached never becomes the map's style. */
+async function reachable(url: string): Promise<void> {
+  const reply = await fetch(url, { headers: { range: "bytes=0-16383" } });
+  if (!reply.ok && reply.status !== 206) {
+    throw new Error(`HTTP ${reply.status}`);
+  }
+}
+
+/** Swap the basemap for a remote pmtiles archive. Throws (after falling
+ * back to the blank background) when the archive is unreachable. */
+export async function setBasemapUrl(
+  map: maplibregl.Map,
+  raw: string,
+): Promise<void> {
+  const url = raw.startsWith("pmtiles://") ? raw.slice("pmtiles://".length) : raw;
+  try {
+    await reachable(url);
+  } catch (e) {
+    clearBasemap(map);
+    throw new Error(`basemap ${url} unreachable: ${e instanceof Error ? e.message : e}`);
+  }
+  applyBasemap(map, `pmtiles://${url}`);
+}
+
+/** Swap the basemap for a picked local .pmtiles file. Throws (after
+ * falling back to the blank background) when it is not an archive. */
+export async function setBasemapFile(
+  map: maplibregl.Map,
+  file: File,
+): Promise<void> {
+  const magic = await file.slice(0, 2).arrayBuffer();
+  if (new DataView(magic).getUint16(0, true) !== PMTILES_MAGIC) {
+    clearBasemap(map);
+    throw new Error(`basemap ${file.name} is not a PMTiles archive`);
+  }
+  protocol.add(new PMTiles(new FileSource(file)));
+  applyBasemap(map, `pmtiles://${file.name}`);
+}
+
+/** Drop the basemap: the blank background is what remains. */
+export function clearBasemap(map: maplibregl.Map): void {
+  for (const layer of map.getStyle().layers) {
+    if (layer.id.startsWith("basemap-") && map.getLayer(layer.id)) {
+      map.removeLayer(layer.id);
+    }
+  }
+  if (map.getSource(BASEMAP_SOURCE)) map.removeSource(BASEMAP_SOURCE);
+}
+
+/** Add the basemap source and its layers, beneath the imported-features
+ * layers (and the sketch's). */
+function applyBasemap(map: maplibregl.Map, url: string): void {
+  clearBasemap(map);
+  map.addSource(BASEMAP_SOURCE, {
+    type: "vector",
+    url,
+    attribution: ATTRIBUTION,
+  });
+  const beforeId = map.getLayer("features-fill")
+    ? "features-fill"
+    : map.getLayer("sketch-fill")
+      ? "sketch-fill"
+      : undefined;
+  for (const layer of BASEMAP_LAYERS) {
+    map.addLayer(layer as maplibregl.LayerSpecification, beforeId);
+  }
+}
 
 const EMPTY: GeoJSON.FeatureCollection = {
   type: "FeatureCollection",
@@ -17,6 +125,7 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     container,
     style: {
       version: 8,
+      glyphs: GLYPHS,
       sources: {},
       layers: [
         {
@@ -28,10 +137,15 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     },
     center: [-122.677, 45.518],
     zoom: 13,
-    attributionControl: false,
+    attributionControl: { compact: true },
   });
   map.addControl(new maplibregl.NavigationControl(), "top-left");
   map.on("load", () => {
+    // The basemap first (its layers must sit beneath the features'), then
+    // the imported-features source with a layer per geometry kind. The
+    // basemap's own tile fetches may fail (an unreachable archive is no
+    // fault of the app); the source stays in the style regardless.
+    applyBasemap(map, `pmtiles://${DEFAULT_BASEMAP_URL}`);
     map.addSource(SOURCE_ID, { type: "geojson", data: EMPTY });
     map.addLayer({
       id: "features-fill",
@@ -54,8 +168,62 @@ export function createMap(container: HTMLElement): maplibregl.Map {
       filter: ["==", ["geometry-type"], "Point"],
       paint: { "circle-radius": 5, "circle-color": "#ffd43b" },
     });
+    // The selected feature's highlight: the same source, filtered on the
+    // one `key` (no selection matches the empty filter). Two layers, so a
+    // point gets a ring and a polygon or line a heavier outline.
+    map.addLayer({
+      id: "features-selected-line",
+      type: "line",
+      source: SOURCE_ID,
+      filter: NO_SELECTION,
+      paint: { "line-color": "#ffd43b", "line-width": 4 },
+    });
+    map.addLayer({
+      id: "features-selected-circle",
+      type: "circle",
+      source: SOURCE_ID,
+      filter: NO_SELECTION,
+      paint: {
+        "circle-radius": 9,
+        "circle-color": "rgba(0,0,0,0)",
+        "circle-stroke-color": "#ffd43b",
+        "circle-stroke-width": 3,
+      },
+    });
   });
   return map;
+}
+
+/** The selection filter with nothing selected: no feature has an empty
+ * `key`. */
+const NO_SELECTION = [
+  "==",
+  ["get", "key"],
+  ["literal", ""],
+] as unknown as maplibregl.FilterSpecification;
+
+/** Highlight the feature with `key` on the map until deselected (the
+ * inspector's close button passes null). */
+export function setSelectedFeature(
+  map: maplibregl.Map,
+  key: string | null,
+): void {
+  const filter = key
+    ? (["==", ["get", "key"], ["literal", key]] as unknown as maplibregl.FilterSpecification)
+    : NO_SELECTION;
+  for (const id of ["features-selected-line", "features-selected-circle"]) {
+    if (map.getLayer(id)) map.setFilter(id, filter);
+  }
+}
+
+/** The top rendered feature under a pixel point (any of the three
+ * feature layers), or null when the point is over bare map. */
+export function featureAt(
+  map: maplibregl.Map,
+  point: maplibregl.PointLike,
+): { properties: Record<string, unknown> } | null {
+  const hits = map.queryRenderedFeatures(point, { layers: FEATURE_LAYERS });
+  return hits.length > 0 ? hits[0] : null;
 }
 
 export function setFeatures(
@@ -64,6 +232,23 @@ export function setFeatures(
 ): void {
   const source = map.getSource(SOURCE_ID) as maplibregl.GeoJSONSource;
   source?.setData(fc);
+}
+
+/** The three style layers that draw the imported features, one per
+ * geometry kind. */
+const FEATURE_LAYERS = ["features-fill", "features-line", "features-circle"];
+
+/** Show only the features whose `label` property is in `visible`
+ * (features of every label when `visible` is null). The layer panel's
+ * checkboxes drive this. */
+export function setVisibleLabels(
+  map: maplibregl.Map,
+  visible: string[] | null,
+): void {
+  const filter = ["in", ["get", "label"], ["literal", visible ?? []]];
+  for (const id of FEATURE_LAYERS) {
+    if (map.getLayer(id)) map.setFilter(id, filter as unknown as maplibregl.FilterSpecification);
+  }
 }
 
 /** Fit the map to the features' bounding box (once, after first data). */

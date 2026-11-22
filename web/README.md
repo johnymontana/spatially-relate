@@ -42,6 +42,17 @@ AGENTS.md).
 - **Map** — imported features render as one GeoJSON layer, re-read from
   the store through the bridge's `exportStore` (fill / line / circle by
   geometry kind), including after a reload.
+- **Graph view** — the store's nodes and relationships on an NVL canvas
+  (`@neo4j-nvl/base` + `@neo4j-nvl/interaction-handlers`), over the map
+  (the **Graph view** toolbar button toggles it). Clicking a node opens
+  the same inspector as a map click; leaving the view destroys the NVL
+  instance and its interaction handlers.
+- **Basemap** — a PMTiles vector basemap under the features, over the
+  `pmtiles://` protocol (built with `@protomaps/basemaps`, light flavor,
+  with the English label layers). The Layers panel points it at another
+  archive: a `pmtiles://` (or plain `https://`) URL, or a local
+  `.pmtiles` file. An unreachable archive falls back to the blank
+  background — the status line reports it and the app keeps working.
 - **Console** — run any Cypher against the store; results render as a
   table with the engine's write stats underneath.
 - **Export** — buttons download the store as GeoJSON (one merged
@@ -67,8 +78,28 @@ area's bbox as geo-import's `--bbox`. A remote read without a bbox is
 refused — the CLI's own rule, surfaced as the status line ("a remote
 read needs --bbox").
 
-The base map is a blank background style — no tile server is needed, so
-the app works fully offline.
+The base map starts from the pinned Protomaps v4 OpenStreetMap archive
+on Source Cooperative (`DEFAULT_BASEMAP_URL` in `src/map.ts`), with
+glyphs from `https://cdn.protomaps.com/fonts/pbf/…` — both send
+`access-control-allow-origin: *` and answer range requests (the
+`build.protomaps.com` daily archives do not, so the browser cannot read
+them). It falls back to a blank background when the archive is
+unreachable — no tile server is needed for the rest of the app, which
+works fully offline.
+
+## One store, one tab
+
+The OPFS store's sync access handles are exclusive, so only one tab of
+the app can hold the store at a time. Ownership is coordinated with the
+Web Locks API (`src/store.ts`): the owning tab holds the
+`spatial-web-import-store` lock for as long as it uses the store. A
+second tab that finds the lock held does not touch the store — it shows
+a "store held by another tab" overlay with a **take over** button.
+Taking over asks the owner over a BroadcastChannel to release the store
+(the owner terminates its worker — its OPFS handles go with it — and
+answers), then steals the lock (`steal: true`, so a hung owner cannot
+block it after a 2 s wait). The previous owner shows "store lost" in
+its status bar; reload it to use the app there again.
 
 ## Browser checks (headless e2e)
 
@@ -97,5 +128,21 @@ Chrome; if Chrome is absent, `npx playwright install chromium` and drop
 - **export** — clicks Download GeoJSON and parses the downloaded
   FeatureCollection.
 
+- **export** — clicks Download GeoJSON and parses the downloaded
+  FeatureCollection.
+- **shell** — the status bar's viewport readout follows a pan; the layer
+  list toggles an imported label on and off.
+- **basemap** — the style carries the pinned `pmtiles://` source on
+  load, at least one tile request to the default archive succeeds and no
+  console error names its origin, and an unreachable basemap URL falls
+  back to the blank background with the failure in the status line.
+- **graph view** — after the fixture import, the graph view renders the
+  store's nodes (the 4 `:Feature` nodes plus the run record) and
+  leaving it destroys the NVL instance.
+- **store lock** — a second tab shows the held-by-another-tab overlay;
+  its take-over makes the second tab ready while the first reports it
+  lost the store.
+
 The page exposes a small `window.__app` handle (`featureCount`,
-`lastSummary`, `query`, `setArea`) for the assertions.
+`lastSummary`, `query`, `setArea`, the `map`, `graphNodeCount`,
+`graphNodeLabels`) for the assertions.

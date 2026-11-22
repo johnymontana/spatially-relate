@@ -7,10 +7,17 @@ import {
   createMap,
   setFeatures,
   fitToFeatures,
+  setVisibleLabels,
   showArea,
+  setBasemapUrl,
+  setBasemapFile,
+  featureAt,
+  setSelectedFeature,
   Sketch,
   type Area,
 } from "./map";
+import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
+import { acquireStore, takeOverStore } from "./store";
 
 /** The eight local input kinds, by file extension (the bridge's
  * `format` names). `.shx`/`.dbf`/`.prj` travel as shapefile sidecars. */
@@ -29,6 +36,8 @@ const SIDECAR_EXTS = new Set(["shx", "dbf", "prj", "cpg"]);
 
 const statusEl = document.getElementById("status")!;
 const summaryEl = document.getElementById("summary")!;
+const layerListEl = document.getElementById("layer-list")!;
+const mapCoordsEl = document.getElementById("map-coords")!;
 const dropzoneEl = document.getElementById("dropzone")!;
 const fileInput = document.getElementById("file-input") as HTMLInputElement;
 const consoleInput = document.getElementById(
@@ -47,24 +56,39 @@ const drawBboxEl = document.getElementById("draw-bbox")!;
 const drawPolygonEl = document.getElementById("draw-polygon")!;
 const clearAreaEl = document.getElementById("clear-area")!;
 const areaLabelEl = document.getElementById("area-label")!;
+const inspectorEl = document.getElementById("inspector")!;
 const searchInputEl = document.getElementById(
   "search-input",
 ) as HTMLInputElement;
 const searchGoEl = document.getElementById("search-go")!;
 const urlInputEl = document.getElementById("url-input") as HTMLInputElement;
 const urlImportEl = document.getElementById("url-import")!;
+const basemapUrlEl = document.getElementById("basemap-url") as HTMLInputElement;
+const basemapUrlApplyEl = document.getElementById("basemap-url-apply")!;
+const basemapFileEl = document.getElementById("basemap-file") as HTMLInputElement;
+const basemapFileButtonEl = document.getElementById("basemap-file-button")!;
+const graphToggleEl = document.getElementById("graph-toggle")!;
+const graphViewEl = document.getElementById("graph-view")!;
+const storeLockEl = document.getElementById("store-lock")!;
+const storeTakeOverEl = document.getElementById(
+  "store-take-over",
+) as HTMLButtonElement;
 
 const bridge = new Bridge();
 const map = createMap(document.getElementById("map")!);
 
 /** Small debug handle the browser tests (test/*.spec.ts) assert on:
- * the feature count, the last run summary, a raw Cypher query and the
- * import-area setter (the drawn area, without drawing it on the map). */
+ * the map, the feature count, the last run summary, a raw Cypher query
+ * and the import-area setter (the drawn area, without drawing it on the
+ * map). */
 const app = {
+  map,
   featureCount: 0,
   lastSummary: null as unknown,
   query: (cypher: string) => bridge.query(cypher),
   setArea: (next: Area | null) => setArea(next),
+  graphNodeCount: 0,
+  graphNodeLabels: [] as string[],
 };
 (window as unknown as { __app: typeof app }).__app = app;
 
@@ -72,6 +96,15 @@ function setStatus(text: string, kind: "" | "ready" | "error" = ""): void {
   statusEl.textContent = text;
   statusEl.className = kind;
 }
+
+/** The status bar's viewport readout: the map center and zoom, updated
+ * as the map pans. */
+function updateMapCoords(): void {
+  const c = map.getCenter();
+  mapCoordsEl.textContent = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)} · z ${map.getZoom().toFixed(2)}`;
+}
+map.on("move", updateMapCoords);
+updateMapCoords();
 
 function showSummary(summary: RunSummary): void {
   app.lastSummary = summary;
@@ -123,6 +156,179 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") sketch.cancel();
 });
 
+// --- The feature inspector -------------------------------------------------
+//
+// A click on a rendered feature opens the panel's Inspector section: it
+// highlights the feature on the map and reads the full stored node back
+// through the store on its `key` — the map feature only carries the
+// GeoJSON export's properties, the stored node has every column of the
+// convention (geom, loc, bbox, …).
+
+const INSPECTOR_EMPTY = "click a feature on the map to inspect it";
+
+function closeInspector(): void {
+  setSelectedFeature(map, null);
+  inspectorEl.textContent = "";
+  const empty = document.createElement("p");
+  empty.className = "inspector-empty";
+  empty.textContent = INSPECTOR_EMPTY;
+  inspectorEl.appendChild(empty);
+}
+
+async function openInspector(label: string, key: string): Promise<void> {
+  setSelectedFeature(map, key);
+  inspectorEl.textContent = "";
+  const head = document.createElement("div");
+  head.className = "inspector-head";
+  const name = document.createElement("span");
+  name.className = "inspector-label";
+  name.textContent = `:${label}`;
+  const close = document.createElement("button");
+  close.id = "inspector-close";
+  close.title = "close the inspector";
+  close.textContent = "✕";
+  close.addEventListener("click", closeInspector);
+  head.append(name, close);
+  inspectorEl.appendChild(head);
+
+  // The full stored node, matched on the convention's stable `key`
+  // (identifiers backtick-quoted, the value a string literal).
+  const env = await bridge.query(
+    `MATCH (n:\`${label.replace(/`/g, "``")}\` {key: ${JSON.stringify(key)}}) ` +
+      "RETURN labels(n) AS labels, properties(n) AS props LIMIT 1",
+  );
+  if (env.error) {
+    const div = document.createElement("div");
+    div.className = "error";
+    div.textContent = env.error;
+    inspectorEl.appendChild(div);
+    return;
+  }
+  const props = env.rows[0]?.props as Record<string, unknown> | undefined;
+  if (!props) {
+    const div = document.createElement("div");
+    div.className = "inspector-empty";
+    div.textContent = "no stored node for this feature";
+    inspectorEl.appendChild(div);
+    return;
+  }
+  const table = document.createElement("table");
+  for (const [prop, value] of Object.entries(props)) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.textContent = prop;
+    const tdValue = document.createElement("td");
+    tdValue.textContent =
+      value === null || value === undefined
+        ? "null"
+        : typeof value === "object"
+          ? JSON.stringify(value)
+          : String(value);
+    tdValue.title = tdValue.textContent;
+    tr.append(td, tdValue);
+    table.appendChild(tr);
+  }
+  inspectorEl.appendChild(table);
+}
+
+// Hover: a pointer over a feature (the Sketch owns the cursor while a
+// draw is active). Click: open the inspector for that feature.
+map.on("mousemove", (e) => {
+  if (sketch.active()) return;
+  map.getCanvas().style.cursor = featureAt(map, e.point) ? "pointer" : "";
+});
+map.on("click", (e) => {
+  if (sketch.active()) return;
+  const hit = featureAt(map, e.point);
+  const key = hit?.properties.key;
+  const label = hit?.properties.label;
+  if (typeof key === "string" && key && typeof label === "string") {
+    openInspector(label, key).catch((err: unknown) =>
+      importError("inspect", err),
+    );
+  }
+});
+
+// --- The graph view --------------------------------------------------------
+//
+// The store's nodes and relationships on an NVL canvas, over the map.
+// A node click opens the same inspector as a map click (matched on the
+// node's label + key); leaving the view destroys the NVL instance and
+// its interaction handlers.
+
+let graphView: GraphView | null = null;
+
+async function openGraphView(): Promise<void> {
+  // The nodes (label, key, a caption from the name when there is one)
+  // and the relationships between them, as reads over the store.
+  const nodeEnv = await bridge.query(
+    "MATCH (n) RETURN labels(n)[0] AS label, n.key AS key, n.name AS name",
+  );
+  if (nodeEnv.error) throw new Error(nodeEnv.error);
+  const relEnv = await bridge.query(
+    "MATCH (a)-[r]->(b) RETURN labels(a)[0] AS fromLabel, a.key AS fromKey, " +
+      "labels(b)[0] AS toLabel, b.key AS toKey, type(r) AS type",
+  );
+  if (relEnv.error) throw new Error(relEnv.error);
+
+  // The id namespaces the key by its label (keys are only unique within
+  // a label).
+  const nodes: GraphNode[] = nodeEnv.rows.map((row) => {
+    const label = String(row.label ?? "");
+    const key = String(row.key ?? "");
+    const name = typeof row.name === "string" ? row.name : "";
+    return {
+      id: `${label}:${key}`,
+      label,
+      key,
+      caption: name || `:${label} ${key}`,
+    };
+  });
+  const rels: GraphRelationship[] = relEnv.rows.map((row, i) => ({
+    id: `rel-${i}`,
+    from: `${row.fromLabel}:${row.fromKey}`,
+    to: `${row.toLabel}:${row.toKey}`,
+    type: String(row.type ?? "RELATES_TO"),
+  }));
+
+  graphViewEl.hidden = false;
+  graphView = new GraphView(graphViewEl, nodes, rels, (node) =>
+    openInspector(node.label, node.key).catch((err: unknown) =>
+      importError("inspect", err),
+    ),
+  );
+  app.graphNodeCount = nodes.length;
+  app.graphNodeLabels = nodes.map((n) => n.label);
+  graphToggleEl.textContent = "Close graph view";
+  setStatus(
+    `graph view: ${nodes.length} nodes, ${rels.length} relationships`,
+    "ready",
+  );
+}
+
+function closeGraphView(): void {
+  // The handlers first, then the NVL instance (see GraphView.destroy).
+  graphView?.destroy();
+  graphView = null;
+  graphViewEl.hidden = true;
+  graphViewEl.textContent = "";
+  app.graphNodeCount = 0;
+  app.graphNodeLabels = [];
+  graphToggleEl.textContent = "Graph view";
+}
+
+graphToggleEl.addEventListener("click", () => {
+  if (graphView) {
+    closeGraphView();
+    setStatus("graph view closed");
+    return;
+  }
+  openGraphView().catch((e: unknown) => {
+    closeGraphView();
+    importError("graph view", e);
+  });
+});
+
 /** The Nominatim hit as it comes back. */
 interface Place {
   display_name: string;
@@ -164,6 +370,31 @@ async function searchPlace(): Promise<void> {
 searchGoEl.addEventListener("click", () => void searchPlace());
 searchInputEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") void searchPlace();
+});
+
+// --- The basemap control --------------------------------------------------
+
+basemapUrlApplyEl.addEventListener("click", () => {
+  const raw = basemapUrlEl.value.trim();
+  if (!raw) {
+    setStatus("enter a pmtiles:// URL for the basemap", "error");
+    return;
+  }
+  setStatus(`setting basemap ${raw}…`);
+  setBasemapUrl(map, raw)
+    .then(() => setStatus(`basemap set: ${raw}`, "ready"))
+    .catch((e) => importError("basemap", e));
+});
+
+basemapFileButtonEl.addEventListener("click", () => basemapFileEl.click());
+basemapFileEl.addEventListener("change", () => {
+  const file = (basemapFileEl.files ?? [])[0];
+  basemapFileEl.value = "";
+  if (!file) return;
+  setStatus(`setting basemap ${file.name}…`);
+  setBasemapFile(map, file)
+    .then(() => setStatus(`basemap set: ${file.name}`, "ready"))
+    .catch((e) => importError("basemap", e));
 });
 
 // --- The remote imports ---------------------------------------------------
@@ -228,16 +459,58 @@ async function geometryLabels(): Promise<string[]> {
 
 let fitted = false;
 
+/** The labels currently shown on the map (the layer panel's checked
+ * boxes); `setVisibleLabels` applies it as the feature layers' filter. */
+const visibleLabels = new Set<string>();
+
+/** The layer panel: one checkbox per imported geometry label; unchecking
+ * one hides that label's features on the map. */
+function renderLayerList(
+  labels: string[],
+  counts: Map<string, number>,
+): void {
+  layerListEl.textContent = "";
+  if (labels.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "layer-empty";
+    empty.textContent = "no layers imported yet";
+    layerListEl.appendChild(empty);
+    return;
+  }
+  for (const label of labels) {
+    const item = document.createElement("label");
+    item.className = "layer-item";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = visibleLabels.has(label);
+    box.addEventListener("change", () => {
+      if (box.checked) visibleLabels.add(label);
+      else visibleLabels.delete(label);
+      setVisibleLabels(map, [...visibleLabels]);
+    });
+    const name = document.createElement("span");
+    name.className = "layer-name";
+    name.textContent = label;
+    const count = document.createElement("span");
+    count.className = "layer-count";
+    count.textContent = String(counts.get(label) ?? 0);
+    item.append(box, name, count);
+    layerListEl.appendChild(item);
+  }
+}
+
 /** Re-export every geometry-bearing label through the bridge and put the
- * merged FeatureCollection on the map. */
+ * merged FeatureCollection on the map, then refresh the layer panel. */
 async function refreshMap(): Promise<void> {
   const labels = await geometryLabels();
   const features: GeoJSON.Feature[] = [];
+  const counts = new Map<string, number>();
   for (const label of labels) {
     const text = await bridge.exportStore(
       JSON.stringify({ label, format: "geojson" }),
     );
     const fc = JSON.parse(text) as GeoJSON.FeatureCollection;
+    counts.set(label, (fc.features ?? []).length);
     for (const f of fc.features ?? []) {
       f.properties = { ...f.properties, label };
       features.push(f);
@@ -249,6 +522,16 @@ async function refreshMap(): Promise<void> {
   };
   setFeatures(map, merged);
   app.featureCount = features.length;
+
+  // The layer panel: track the labels that exist now (new ones shown,
+  // gone ones dropped) and re-apply the visibility filter.
+  for (const label of labels) visibleLabels.add(label);
+  for (const label of [...visibleLabels]) {
+    if (!labels.includes(label)) visibleLabels.delete(label);
+  }
+  setVisibleLabels(map, [...visibleLabels]);
+  renderLayerList(labels, counts);
+
   if (features.length > 0 && !fitted) {
     fitted = true;
     fitToFeatures(map, merged);
@@ -428,16 +711,55 @@ document.getElementById("export-csv")!.addEventListener("click", async () => {
   }
 });
 
-// Start: the worker opens the OPFS store, then the map shows whatever a
-// previous session imported.
+// --- The store's cross-tab ownership ---------------------------------------
+//
+// The OPFS store is exclusive: one tab of this app holds it at a time
+// (see store.ts). The owner starts the app; a second tab shows the
+// held-by-another-tab overlay, whose take-over button makes it the owner
+// — the previous owner's worker is terminated and it reports the loss.
+
+// Tracked from module scope so the flag never misses the event (the
+// lock's grant callback runs after it may already have fired, and
+// map.loaded() goes false again while basemap tiles stream).
+let mapLoaded = false;
 map.on("load", () => {
-  bridge
-    .ready()
-    .then(() => {
-      setStatus("ready — store: opfs://spatial-web-import", "ready");
-      return refreshMap();
-    })
-    .catch((e) =>
-      setStatus(`worker failed: ${e instanceof Error ? e.message : e}`, "error"),
-    );
+  mapLoaded = true;
 });
+
+/** Open the store and load the map, once the map's own load has fired. */
+function startApp(): void {
+  storeLockEl.hidden = true;
+  const open = () =>
+    bridge
+      .ready()
+      .then(() => {
+        setStatus("ready — store: opfs://spatial-web-import", "ready");
+        return refreshMap();
+      })
+      .catch((e) =>
+        setStatus(`worker failed: ${e instanceof Error ? e.message : e}`, "error"),
+      );
+  if (mapLoaded) void open();
+  else map.once("load", () => void open());
+}
+
+const ownership = {
+  onReady: startApp,
+  onHeld: () => {
+    storeLockEl.hidden = false;
+    setStatus("store held by another tab", "error");
+  },
+  onRelease: () => bridge.terminate(),
+  onLost: () => {
+    storeLockEl.hidden = true;
+    setStatus("store lost — another tab took over; reload to use the app here", "error");
+  },
+};
+
+storeTakeOverEl.addEventListener("click", () => {
+  storeTakeOverEl.disabled = true;
+  setStatus("taking over the store…");
+  takeOverStore(ownership);
+});
+
+acquireStore(ownership);

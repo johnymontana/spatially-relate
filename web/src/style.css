@@ -1,3 +1,6 @@
+/* The GIS shell: a toolbar on top, the map filling the workspace with
+ * the panel docked right, and a status bar along the bottom. */
+
 html,
 body {
   margin: 0;
@@ -7,27 +10,95 @@ body {
   color: #e6edf3;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* --- The toolbar ------------------------------------------------------ */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #010409;
+  border-bottom: 1px solid #30363d;
+  flex: none;
+}
+
+.toolbar .brand {
+  font-weight: 600;
+  font-size: 14px;
+  margin-right: 10px;
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
+
+.toolbar select {
+  background: #161b22;
+  color: #e6edf3;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+/* --- The workspace: map + panel --------------------------------------- */
+
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The map fills the viewport; the graph view overlays it. */
+#viewport {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
+
 #map {
-  position: fixed;
+  flex: 1;
+  min-width: 0;
+}
+
+#graph-view {
+  position: absolute;
   inset: 0;
+  background: #0d1117;
+}
+
+/* The held-by-another-tab overlay, over the map. */
+#store-lock {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(13, 17, 23, 0.92);
+  font-size: 13px;
+}
+
+#store-lock[hidden] {
+  display: none;
 }
 
 #panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 380px;
+  width: 360px;
   box-sizing: border-box;
-  padding: 16px;
+  padding: 14px 16px;
   overflow-y: auto;
-  background: rgba(13, 17, 23, 0.92);
+  background: rgba(13, 17, 23, 0.97);
   border-left: 1px solid #30363d;
-}
-
-#panel h1 {
-  font-size: 18px;
-  margin: 0 0 8px;
+  flex: none;
 }
 
 #panel h2 {
@@ -38,6 +109,127 @@ body {
   margin: 16px 0 6px;
 }
 
+#panel section:first-child h2 {
+  margin-top: 0;
+}
+
+/* --- The layer panel --------------------------------------------------- */
+
+#layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.layer-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.layer-item:hover {
+  background: #161b22;
+}
+
+.layer-item .layer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-item .layer-count {
+  color: #8b949e;
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+}
+
+.layer-item input[type="checkbox"] {
+  accent-color: #4dabf7;
+  margin: 0;
+}
+
+.layer-empty {
+  color: #8b949e;
+  font-size: 12px;
+  padding: 4px 6px;
+}
+
+/* --- The feature inspector ---------------------------------------------- */
+
+#inspector .inspector-empty {
+  color: #8b949e;
+  font-size: 12px;
+  padding: 4px 6px;
+  margin: 0;
+}
+
+#inspector .inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#inspector .inspector-label {
+  font-weight: 600;
+  font-size: 13px;
+  color: #4dabf7;
+}
+
+#inspector .inspector-head button {
+  margin: 0;
+  padding: 2px 8px;
+}
+
+#inspector table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+  width: 100%;
+  margin-top: 6px;
+}
+
+#inspector th,
+#inspector td {
+  border: 1px solid #30363d;
+  padding: 4px 8px;
+  text-align: left;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#inspector td:first-child {
+  background: #161b22;
+  color: #8b949e;
+}
+
+#inspector .error {
+  color: #f85149;
+  white-space: pre-wrap;
+}
+
+/* --- The status bar ----------------------------------------------------- */
+
+#statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 10px;
+  background: #010409;
+  border-top: 1px solid #30363d;
+  font-size: 12px;
+  flex: none;
+}
+
 #status.ready {
   color: #3fb950;
 }
@@ -45,6 +237,14 @@ body {
 #status.error {
   color: #f85149;
 }
+
+#map-coords {
+  color: #8b949e;
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+/* --- The panel's controls ------------------------------------------------ */
 
 #dropzone {
   border: 2px dashed #30363d;
@@ -70,8 +270,7 @@ body {
   margin-top: 6px;
 }
 
-.row input,
-.row select {
+.row input {
   flex: 1;
   min-width: 0;
   background: #161b22;
@@ -80,11 +279,6 @@ body {
   border-radius: 6px;
   padding: 6px 8px;
   font-size: 12px;
-}
-
-.row button {
-  margin: 0;
-  white-space: nowrap;
 }
 
 #area-label {
@@ -125,6 +319,10 @@ button {
   border-radius: 6px;
   padding: 6px 12px;
   cursor: pointer;
+}
+
+.toolbar button {
+  margin: 0;
 }
 
 button:hover {
