@@ -74,6 +74,45 @@ fn write_dir(dir: &Path, name: &str, files: &[(&str, &str)]) -> PathBuf {
     path
 }
 
+/// A feed's zip as one in-memory buffer.
+fn zip_bytes(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, content) in files {
+        zw.start_file(*name, options).unwrap();
+        zw.write_all(content.as_bytes()).unwrap();
+    }
+    zw.finish().unwrap().into_inner()
+}
+
+/// The whole pipeline over a feed zip held in memory computes what the
+/// same zip on disk computes.
+#[test]
+fn a_feed_in_memory_computes_the_same_day_as_the_zip_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_zip(dir.path(), "feed.zip", &FILES);
+    let bytes = zip_bytes(&FILES);
+    let on_disk = compute(&path, Some(monday()), 200.0, 1000);
+    let in_memory = compute_feed(
+        Feed::from_bytes(bytes).unwrap(),
+        Some(monday()),
+        200.0,
+        1000,
+    );
+    assert_eq!(on_disk.stops, in_memory.stops);
+    assert_eq!(on_disk.trip_keys, in_memory.trip_keys);
+    assert_eq!(on_disk.next, in_memory.next);
+    assert_eq!(on_disk.transfers, in_memory.transfers);
+    assert_eq!(on_disk.waits, in_memory.waits);
+    assert_eq!(on_disk.skipped, in_memory.skipped);
+    assert_eq!(on_disk.reasons, in_memory.reasons);
+    assert_eq!(on_disk.warnings, in_memory.warnings);
+    assert_eq!(on_disk.ungrouped, in_memory.ungrouped);
+    assert!(Feed::from_bytes(b"not a zip".to_vec())
+        .unwrap_err()
+        .contains("not a GTFS zip"));
+}
+
 fn monday() -> ServiceDate {
     parse_service_date("20260112").unwrap()
 }
@@ -96,7 +135,16 @@ struct Computed {
 }
 
 fn compute(path: &Path, date: Option<ServiceDate>, transfer_m: f64, run_rows: usize) -> Computed {
-    let mut feed = Feed::open(path).unwrap();
+    compute_feed(Feed::open(path).unwrap(), date, transfer_m, run_rows)
+}
+
+fn compute_feed(
+    feed: Feed,
+    date: Option<ServiceDate>,
+    transfer_m: f64,
+    run_rows: usize,
+) -> Computed {
+    let mut feed = feed;
     let mut notes = std::mem::take(&mut feed.notes);
     let plan = Plan::new(&feed, date, &mut notes);
     let lookup = plan.lookup();

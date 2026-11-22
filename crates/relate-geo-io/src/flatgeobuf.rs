@@ -13,33 +13,39 @@ use geo_traits::to_geo::ToGeoGeometry;
 use relate_geo::crs::Crs;
 use relate_geo::model::Feature;
 use serde_json::{Map, Value};
-use std::fs::File;
-use std::io::{self, BufReader};
-use std::path::PathBuf;
+use std::io;
 
 use crate::{
-    bad_record, fatal, Column, ColumnType, FeatureIter, FeatureSource, ReadOptions, ReadStats,
-    Schema,
+    bad_record, fatal, Column, ColumnType, FeatureIter, FeatureSource, Input, ReadOptions,
+    ReadSeek, ReadStats, Schema,
 };
 
 pub struct FlatgeobufSource {
-    path: PathBuf,
+    input: Input,
     opts: ReadOptions,
     stats: ReadStats,
 }
 
 impl FlatgeobufSource {
-    pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
+    pub fn new(path: impl Into<std::path::PathBuf>, opts: &ReadOptions) -> Self {
         Self {
-            path: path.into(),
+            input: Input::Path(path.into()),
             opts: opts.clone(),
             stats: ReadStats::default(),
         }
     }
 
-    fn open(&self) -> io::Result<FgbReader<BufReader<File>>> {
-        let f = File::open(&self.path)?;
-        FgbReader::open(BufReader::new(f)).map_err(fgb_err)
+    /// A FlatGeobuf file held in memory (see [`crate::open_bytes`]).
+    pub fn from_bytes(bytes: Vec<u8>, opts: &ReadOptions) -> Self {
+        Self {
+            input: Input::Bytes(bytes.into()),
+            opts: opts.clone(),
+            stats: ReadStats::default(),
+        }
+    }
+
+    fn open(&self) -> io::Result<FgbReader<Box<dyn ReadSeek>>> {
+        FgbReader::open(self.input.cursor()?).map_err(fgb_err)
     }
 }
 
@@ -279,7 +285,9 @@ mod tests {
     use flatgeobuf::geozero::{FeatureProcessor, GeozeroDatasource};
     use flatgeobuf::{ColumnType as FgbColumn, FgbCrs, FgbWriter, FgbWriterOptions, GeometryType};
     use geo::Geometry;
+    use std::fs::File;
     use std::io::BufWriter;
+    use std::path::PathBuf;
 
     /// Streams one named point through the geozero processor API;
     /// `FgbWriter::add_feature` writes one feature per call.

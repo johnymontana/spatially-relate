@@ -13,12 +13,11 @@ use geo::{Coord, Geometry, Point, Rect};
 use relate_geo::model::Feature;
 use relate_geo::wkt_io;
 use serde_json::{Map, Value};
-use std::fs::File;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, BufRead};
 
 use crate::{
-    bad_record, Column, ColumnType, FeatureIter, FeatureSource, ReadOptions, ReadStats, Schema,
+    bad_record, Column, ColumnType, FeatureIter, FeatureSource, Input, ReadOptions, ReadStats,
+    Schema,
 };
 
 const WKT_NAMES: &[&str] = &["wkt", "geom", "geometry", "the_geom"];
@@ -33,22 +32,34 @@ pub enum GeomColumns {
 }
 
 pub struct CsvSource {
-    path: PathBuf,
+    input: Input,
     opts: ReadOptions,
     stats: ReadStats,
 }
 
+/// The csv reader over a boxed input (file or in-memory buffer).
+type CsvReader = csv::Reader<Box<dyn BufRead>>;
+
 impl CsvSource {
-    pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
+    pub fn new(path: impl Into<std::path::PathBuf>, opts: &ReadOptions) -> Self {
         Self {
-            path: path.into(),
+            input: Input::Path(path.into()),
             opts: opts.clone(),
             stats: ReadStats::default(),
         }
     }
 
-    fn reader(&self) -> io::Result<(csv::Reader<File>, Vec<String>)> {
-        let mut rdr = csv::Reader::from_reader(File::open(&self.path)?);
+    /// A CSV document held in memory (see [`crate::open_bytes`]).
+    pub fn from_bytes(bytes: Vec<u8>, opts: &ReadOptions) -> Self {
+        Self {
+            input: Input::Bytes(bytes.into()),
+            opts: opts.clone(),
+            stats: ReadStats::default(),
+        }
+    }
+
+    fn reader(&self) -> io::Result<(CsvReader, Vec<String>)> {
+        let mut rdr = csv::Reader::from_reader(self.input.reader()?);
         let mut headers: Vec<String> = rdr
             .headers()
             .map_err(csv_err)?

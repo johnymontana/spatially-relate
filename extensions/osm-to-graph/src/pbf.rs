@@ -8,7 +8,9 @@
 //! of the file.
 
 use osmpbf::{BlobDecode, BlobReader, ByteOffset, PrimitiveBlock};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Element kinds, as a bit set.
 pub const NODES: u8 = 1;
@@ -22,9 +24,35 @@ pub enum Flow {
     Stop,
 }
 
+/// What a run reads: an `.osm.pbf` extract as a file on disk, or its
+/// bytes held in memory (a browser upload).
+#[derive(Debug, Clone)]
+pub enum Input {
+    Path(PathBuf),
+    Bytes(Vec<u8>),
+}
+
+impl Input {
+    /// How the input is named in messages and the run record.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Path(p) => p.display().to_string(),
+            Self::Bytes(b) => format!("an in-memory extract of {} bytes", b.len()),
+        }
+    }
+}
+
+/// The input as the scans hold it (the bytes behind a refcount, so a
+/// pass cursors over them without a copy).
+#[derive(Clone)]
+enum Store {
+    Path(PathBuf),
+    Bytes(Arc<[u8]>),
+}
+
 /// A PBF file that can be scanned repeatedly.
 pub struct Pbf {
-    path: PathBuf,
+    store: Store,
     /// `(byte offset, kinds)` of every data blob, once a whole pass has
     /// seen them all.
     index: Option<Vec<(u64, u8)>>,
@@ -52,13 +80,24 @@ impl Pbf {
             return Err(format!("not a file: {}", path.display()));
         }
         Ok(Self {
-            path: path.to_path_buf(),
+            store: Store::Path(path.to_path_buf()),
             index: None,
         })
     }
 
+    /// An extract held in memory: the whole `.osm.pbf` as one buffer.
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            store: Store::Bytes(bytes.into()),
+            index: None,
+        }
+    }
+
     fn err(&self, e: impl std::fmt::Display) -> String {
-        format!("cannot read {}: {e}", self.path.display())
+        match &self.store {
+            Store::Path(p) => format!("cannot read {}: {e}", p.display()),
+            Store::Bytes(_) => format!("cannot read the in-memory extract: {e}"),
+        }
     }
 
     /// Visit every block holding any of `wanted`, in file order, until
@@ -70,24 +109,33 @@ impl Pbf {
     ) -> Result<(), String> {
         match &self.index {
             Some(index) => {
-                let mut reader =
-                    BlobReader::seekable_from_path(&self.path).map_err(|e| self.err(e))?;
-                for (offset, k) in index {
-                    if k & wanted == 0 {
-                        continue;
+                // A seekable reader over the input jumps to the blobs.
+                match &self.store {
+                    Store::Path(path) => {
+                        let reader =
+                            BlobReader::seekable_from_path(path).map_err(|e| self.err(e))?;
+                        self.scan_indexed(index, reader, wanted, &mut visit)
                     }
-                    let block = reader
-                        .blob_from_offset(ByteOffset(*offset))
-                        .and_then(|blob| blob.to_primitiveblock())
-                        .map_err(|e| self.err(e))?;
-                    if visit(&block)? == Flow::Stop {
-                        break;
+                    Store::Bytes(bytes) => {
+                        let reader = BlobReader::new_seekable(Cursor::new(bytes.clone()))
+                            .map_err(|e| self.err(e))?;
+                        self.scan_indexed(index, reader, wanted, &mut visit)
                     }
                 }
-                Ok(())
             }
             None => {
-                let reader = BlobReader::from_path(&self.path).map_err(|e| self.err(e))?;
+                // The first pass streams every blob; a seekable input
+                // (both kinds are) reports offsets, so the index lands.
+                let reader: Box<dyn Iterator<Item = osmpbf::Result<osmpbf::Blob>>> =
+                    match &self.store {
+                        Store::Path(path) => {
+                            Box::new(BlobReader::from_path(path).map_err(|e| self.err(e))?)
+                        }
+                        Store::Bytes(bytes) => Box::new(
+                            BlobReader::new_seekable(Cursor::new(bytes.clone()))
+                                .map_err(|e| self.err(e))?,
+                        ),
+                    };
                 let mut index = Vec::new();
                 let mut complete = true;
                 let mut data_blobs = 0u64;
@@ -117,5 +165,28 @@ impl Pbf {
                 Ok(())
             }
         }
+    }
+
+    /// The indexed pass: seek to each blob that holds `wanted` kinds.
+    fn scan_indexed<R: std::io::Read + std::io::Seek + Send>(
+        &self,
+        index: &[(u64, u8)],
+        mut reader: BlobReader<R>,
+        wanted: u8,
+        visit: &mut dyn FnMut(&PrimitiveBlock) -> Result<Flow, String>,
+    ) -> Result<(), String> {
+        for (offset, k) in index {
+            if k & wanted == 0 {
+                continue;
+            }
+            let block = reader
+                .blob_from_offset(ByteOffset(*offset))
+                .and_then(|blob| blob.to_primitiveblock())
+                .map_err(|e| self.err(e))?;
+            if visit(&block)? == Flow::Stop {
+                break;
+            }
+        }
+        Ok(())
     }
 }

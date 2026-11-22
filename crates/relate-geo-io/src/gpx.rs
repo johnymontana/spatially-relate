@@ -12,24 +12,31 @@ use geo::{Coord, Geometry, LineString, MultiLineString, Point, Rect};
 use relate_geo::crs::Crs;
 use relate_geo::model::Feature;
 use serde_json::{Map, Value};
-use std::fs::File;
-use std::io::{self, BufReader};
-use std::path::PathBuf;
+use std::io;
 
 use crate::{
-    fatal, Column, ColumnType, FeatureIter, FeatureSource, ReadOptions, ReadStats, Schema,
+    fatal, Column, ColumnType, FeatureIter, FeatureSource, Input, ReadOptions, ReadStats, Schema,
 };
 
 pub struct GpxSource {
-    path: PathBuf,
+    input: Input,
     opts: ReadOptions,
     stats: ReadStats,
 }
 
 impl GpxSource {
-    pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
+    pub fn new(path: impl Into<std::path::PathBuf>, opts: &ReadOptions) -> Self {
         Self {
-            path: path.into(),
+            input: Input::Path(path.into()),
+            opts: opts.clone(),
+            stats: ReadStats::default(),
+        }
+    }
+
+    /// A GPX document held in memory (see [`crate::open_bytes`]).
+    pub fn from_bytes(bytes: Vec<u8>, opts: &ReadOptions) -> Self {
+        Self {
+            input: Input::Bytes(bytes.into()),
             opts: opts.clone(),
             stats: ReadStats::default(),
         }
@@ -96,8 +103,7 @@ impl FeatureSource for GpxSource {
     }
 
     fn features(&mut self) -> io::Result<FeatureIter<'_>> {
-        let doc = gpx::read(BufReader::new(File::open(&self.path)?))
-            .map_err(|e| fatal(format!("not GPX: {e}")))?;
+        let doc = gpx::read(self.input.reader()?).map_err(|e| fatal(format!("not GPX: {e}")))?;
         self.stats = ReadStats {
             files: 1,
             ..ReadStats::default()

@@ -109,6 +109,16 @@ impl GeoparquetSource<File> {
     }
 }
 
+impl GeoparquetSource<bytes::Bytes> {
+    /// An in-memory file (see [`crate::open_bytes`]): the whole GeoParquet
+    /// as one buffer. `Bytes` is a `ChunkReader`, so the decoder still
+    /// fetches only what the pruning and the projection ask for.
+    pub fn from_bytes(label: impl Into<String>, bytes: Vec<u8>, opts: &ReadOptions) -> Self {
+        let bytes = bytes::Bytes::from(bytes);
+        Self::from_opener(label, move || Ok(bytes.clone()), opts)
+    }
+}
+
 impl<R: ChunkReader + 'static> GeoparquetSource<R> {
     /// A source over any [`ChunkReader`]. `opener` is called once per
     /// pass over the data (the footer is read once and cached); `label`
