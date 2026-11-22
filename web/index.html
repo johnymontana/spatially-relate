@@ -16,6 +16,9 @@
         Draw polygon
       </button>
       <button id="clear-area">Clear area</button>
+      <button id="graph-toggle" title="the store's nodes and relationships as a graph">
+        Graph view
+      </button>
       <span class="toolbar-spacer"></span>
       <select id="overture-theme" aria-label="Overture theme">
         <option value="places">places</option>
@@ -31,7 +34,12 @@
     <!-- The workspace: the map fills the shell, the panel docks right.
          Layout container, styled as .workspace. -->
     <main class="workspace">
-      <div id="map"></div>
+      <div id="viewport">
+        <div id="map"></div>
+        <!-- The graph view: the store's nodes and relationships on an NVL
+             canvas, over the map (the panel stays docked beside it). -->
+        <div id="graph-view" hidden></div>
+      </div>
 
       <aside id="panel">
         <section>
