@@ -1,0 +1,166 @@
+#!/usr/bin/env sh
+# Build the example stores into examples/data/{pdx,h3-fusion,fixtures}.
+#
+# Usage: examples/tools/build_data.sh [pdx|h3-fusion|fixtures]
+#
+# - `fixtures` is fully offline: it imports the committed fixtures/ data.
+# - `pdx` and `h3-fusion` fetch their sources over the network (Overture,
+#   TriMet GTFS, RLIS taxlots) and are windowed to the downtown-Portland
+#   bbox. Downloads are cached in examples/data/downloads/.
+#
+# The extension packages are built from this repo and installed into a
+# data-local relate config (examples/data/xdg); nothing outside
+# examples/data is written. See examples/tools/README.md.
+set -eu
+
+# Pinned sources (see examples/tools/README.md); override via the environment.
+OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-11-18.0}"
+TRIMET_GTFS_URL="${TRIMET_GTFS_URL:-https://developer.trimet.org/schedule/gtfs.zip}"
+GTFS_DATE="${GTFS_DATE:-20261118}"
+PARCELS_URL="${PARCELS_URL:-https://www.arcgis.com/sharing/rest/content/items/9d3c396ffad44649bc7451465aa300f0/data}"
+PDX_BBOX="${PDX_BBOX:--122.7000000,45.5000000,-122.6400000,45.5400000}"
+
+# The packages the builds use, all shipped by this repo.
+PKGS="geo-import geo-enrich overture-to-graph gtfs-to-graph"
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+DATA="$ROOT/examples/data"
+XDG="$DATA/xdg"
+DIST="$ROOT/dist"
+DOWNLOADS="$DATA/downloads"
+
+usage() {
+  echo "usage: $0 [pdx|h3-fusion|fixtures]" >&2
+  echo "  (no argument builds all three)" >&2
+}
+
+die() { echo "build_data: $1" >&2; exit 1; }
+
+# --- environment -------------------------------------------------------------
+
+for tool in relate cargo curl unzip; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
+done
+
+# The packages use the relate >= 1.2.0 host surface (per-batch sessions).
+RELATE_VERSION=$(relate --version)
+RELATE_MAJOR=$(echo "$RELATE_VERSION" | sed -n 's/^Relate v\([0-9]*\)\..*/\1/p')
+RELATE_MINOR=$(echo "$RELATE_VERSION" | sed -n 's/^Relate v[0-9]*\.\([0-9]*\)\..*/\1/p')
+[ -n "$RELATE_MAJOR" ] || die "cannot parse a version from: $RELATE_VERSION"
+[ "$RELATE_MAJOR" -gt 1 ] || { [ "$RELATE_MAJOR" -eq 1 ] && [ "$RELATE_MINOR" -ge 2 ]; } || \
+  die "relate >= 1.2.0 is required (found $RELATE_VERSION)"
+
+# Assemble dist/<pkg> (extension.json + executable) for anything not built yet.
+ensure_dist() {
+  for pkg in $PKGS; do
+    if [ -x "$DIST/$pkg/$pkg" ]; then continue; fi
+    echo "== building $pkg (cargo build --release -p $pkg)"
+    cargo build --release -p "$pkg" --manifest-path "$ROOT/Cargo.toml"
+    mkdir -p "$DIST/$pkg"
+    cp "$ROOT/extensions/$pkg/package/extension.json" "$DIST/$pkg/"
+    cp "$ROOT/target/release/$pkg" "$DIST/$pkg/"
+  done
+}
+
+# Install into the data-local config; re-installed only when missing.
+run_rel() { XDG_CONFIG_HOME="$XDG" relate "$@"; }
+
+ensure_installed() {
+  mkdir -p "$XDG"
+  for pkg in $PKGS; do
+    if run_rel extension list | grep -q "^$pkg "; then continue; fi
+    echo "== installing $pkg (from $DIST/$pkg)"
+    run_rel extension install "$pkg" --from "$DIST/$pkg"
+  done
+}
+
+run_ext() { XDG_CONFIG_HOME="$XDG" relate run "$@"; }
+
+# Fresh target store: everything in examples/data is a generated artifact.
+fresh_store() {
+  rm -rf "$1"
+  mkdir -p "$1"
+}
+
+# --- stores ------------------------------------------------------------------
+
+build_fixtures() {
+  echo "== building fixtures (offline, from fixtures/)"
+  fresh_store "$DATA/fixtures"
+  run_ext overture-to-graph "$ROOT/fixtures/overture/places" \
+    --theme places -d "$DATA/fixtures"
+  run_ext overture-to-graph "$ROOT/fixtures/overture/buildings.parquet" \
+    --theme buildings -d "$DATA/fixtures"
+  run_ext overture-to-graph "$ROOT/fixtures/overture/divisions" \
+    --theme divisions -d "$DATA/fixtures"
+  run_ext overture-to-graph "$ROOT/fixtures/overture/transportation" \
+    --theme transportation -d "$DATA/fixtures"
+  run_ext geo-import "$ROOT/fixtures/downtown-buildings.geojson" -d "$DATA/fixtures"
+  run_ext geo-import "$ROOT/fixtures/downtown-zoning.geojson" -d "$DATA/fixtures"
+  run_ext geo-import "$ROOT/fixtures/downtown-pois.csv" -d "$DATA/fixtures"
+}
+
+build_pdx() {
+  echo "== building pdx (bbox $PDX_BBOX)"
+  fresh_store "$DATA/pdx"
+
+  run_ext overture-to-graph --theme places \
+    --release "$OVERTURE_RELEASE" --bbox "$PDX_BBOX" -d "$DATA/pdx"
+  run_ext overture-to-graph --theme buildings \
+    --release "$OVERTURE_RELEASE" --bbox "$PDX_BBOX" -d "$DATA/pdx"
+  run_ext overture-to-graph --theme transportation \
+    --release "$OVERTURE_RELEASE" --bbox "$PDX_BBOX" -d "$DATA/pdx"
+  run_ext overture-to-graph --theme divisions \
+    --release "$OVERTURE_RELEASE" --bbox "$PDX_BBOX" -d "$DATA/pdx"
+
+  # One TriMet service day, with its time-expanded timetable, joined to the
+  # street network by WALK relationships.
+  mkdir -p "$DOWNLOADS"
+  if [ ! -f "$DOWNLOADS/trimet.zip" ]; then
+    echo "== downloading TriMet GTFS ($TRIMET_GTFS_URL)"
+    curl -fSL --retry 3 -o "$DOWNLOADS/trimet.zip" "$TRIMET_GTFS_URL"
+  fi
+  run_ext gtfs-to-graph "$DOWNLOADS/trimet.zip" --date "$GTFS_DATE" \
+    --walk-to Junction --time-expanded -d "$DATA/pdx"
+
+  # Metro RLIS taxlots: an Esri shapefile in EPSG:2913 (NAD83 Oregon
+  # Statewide Lambert); geo-import reprojects from its .prj and clips to
+  # the bbox in WGS 84. Licensed under the RLIS Open Database End User
+  # License Agreement (https://rlisdiscovery.oregonmetro.gov/pages/open-database-license).
+  if [ ! -f "$DOWNLOADS/taxlots_public.zip" ]; then
+    echo "== downloading RLIS taxlots ($PARCELS_URL)"
+    curl -fSL --retry 3 -o "$DOWNLOADS/taxlots_public.zip" "$PARCELS_URL"
+  fi
+  if [ ! -d "$DOWNLOADS/taxlots" ]; then
+    mkdir -p "$DOWNLOADS/taxlots"
+    unzip -q -o "$DOWNLOADS/taxlots_public.zip" -d "$DOWNLOADS/taxlots"
+  fi
+  SHP=$(find "$DOWNLOADS/taxlots" -name '*.shp' | grep -i taxlot | head -n 1)
+  [ -n "$SHP" ] || die "no taxlot .shp found in $DOWNLOADS/taxlots"
+  run_ext geo-import "$SHP" --label Parcel --key TLID \
+    --bbox "$PDX_BBOX" -d "$DATA/pdx"
+}
+
+build_h3_fusion() {
+  echo "== building h3-fusion (bbox $PDX_BBOX)"
+  fresh_store "$DATA/h3-fusion"
+  run_ext overture-to-graph --theme places \
+    --release "$OVERTURE_RELEASE" --bbox "$PDX_BBOX" -d "$DATA/h3-fusion"
+  run_ext overture-to-graph --theme buildings \
+    --release "$OVERTURE_RELEASE" --bbox "$PDX_BBOX" -d "$DATA/h3-fusion"
+  # Both labels hang off the same :H3Cell lattice, with ADJACENT joins.
+  run_ext geo-enrich --from Place --predicate h3 --res 9 -d "$DATA/h3-fusion"
+  run_ext geo-enrich --from Building --predicate h3 --res 9 -d "$DATA/h3-fusion"
+}
+
+# --- main --------------------------------------------------------------------
+
+case "${1:-}" in
+  pdx) ensure_dist; ensure_installed; build_pdx ;;
+  h3-fusion) ensure_dist; ensure_installed; build_h3_fusion ;;
+  fixtures) ensure_dist; ensure_installed; build_fixtures ;;
+  "") ensure_dist; ensure_installed; build_fixtures; build_h3_fusion; build_pdx ;;
+  *) usage; exit 2 ;;
+esac
+
+echo "== done"
