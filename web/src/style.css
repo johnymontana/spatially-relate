@@ -74,6 +74,23 @@ body {
   background: #0d1117;
 }
 
+/* The held-by-another-tab overlay, over the map. */
+#store-lock {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(13, 17, 23, 0.92);
+  font-size: 13px;
+}
+
+#store-lock[hidden] {
+  display: none;
+}
+
 #panel {
   width: 360px;
   box-sizing: border-box;

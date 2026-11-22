@@ -461,3 +461,62 @@ test("the graph view: the imported nodes render and leaving it destroys the inst
   await expect.poll(() => graph(page).nodeCount()).toBe(0);
   await expect(graph(page).nodeLabels()).resolves.toEqual([]);
 });
+
+// The basemap render check: the default archive is actually read — at
+// least one tile request succeeds — and nothing from its origin lands in
+// the console as an error.
+
+/** The default archive's origin (DEFAULT_BASEMAP_URL in src/map.ts). */
+const BASEMAP_ORIGIN = "https://data.source.coop";
+
+test("the basemap renders: tiles load from the default archive, no console errors from its origin", async ({
+  page,
+}) => {
+  const tileStatuses: number[] = [];
+  page.on("response", (r) => {
+    if (r.url().startsWith(`${BASEMAP_ORIGIN}/`)) tileStatuses.push(r.status());
+  });
+  const consoleErrors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error" && m.text().includes(BASEMAP_ORIGIN)) {
+      consoleErrors.push(m.text());
+    }
+  });
+
+  await waitReady(page);
+  await expect
+    .poll(() => tileStatuses.filter((s) => s === 200 || s === 206).length, {
+      timeout: 60_000,
+    })
+    .toBeGreaterThan(0);
+  expect(consoleErrors).toEqual([]);
+});
+
+// The multi-tab store lock: one tab owns the OPFS store; a second shows
+// the held state, and its take-over makes it the owner while the first
+// reports the loss.
+
+test("the store lock: a second tab takes the store over from the first", async ({
+  context,
+}) => {
+  const one = await context.newPage();
+  await waitReady(one);
+
+  // The second tab finds the store held and offers the take-over.
+  const two = await context.newPage();
+  await two.goto("/");
+  await expect(two.locator("#store-lock")).toBeVisible();
+  await expect(two.locator("#status")).toContainText("held by another tab");
+
+  // Taking over: the second tab becomes ready…
+  await two.locator("#store-take-over").click();
+  await expect(two.locator("#store-lock")).toBeHidden();
+  await expect(two.locator("#status")).toContainText("ready", {
+    timeout: 60_000,
+  });
+
+  // …and the first reports it lost the store.
+  await expect(one.locator("#status")).toContainText("lost", {
+    timeout: 30_000,
+  });
+});

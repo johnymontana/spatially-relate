@@ -17,6 +17,7 @@ import {
   type Area,
 } from "./map";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
+import { acquireStore, takeOverStore } from "./store";
 
 /** The eight local input kinds, by file extension (the bridge's
  * `format` names). `.shx`/`.dbf`/`.prj` travel as shapefile sidecars. */
@@ -68,6 +69,10 @@ const basemapFileEl = document.getElementById("basemap-file") as HTMLInputElemen
 const basemapFileButtonEl = document.getElementById("basemap-file-button")!;
 const graphToggleEl = document.getElementById("graph-toggle")!;
 const graphViewEl = document.getElementById("graph-view")!;
+const storeLockEl = document.getElementById("store-lock")!;
+const storeTakeOverEl = document.getElementById(
+  "store-take-over",
+) as HTMLButtonElement;
 
 const bridge = new Bridge();
 const map = createMap(document.getElementById("map")!);
@@ -706,16 +711,55 @@ document.getElementById("export-csv")!.addEventListener("click", async () => {
   }
 });
 
-// Start: the worker opens the OPFS store, then the map shows whatever a
-// previous session imported.
+// --- The store's cross-tab ownership ---------------------------------------
+//
+// The OPFS store is exclusive: one tab of this app holds it at a time
+// (see store.ts). The owner starts the app; a second tab shows the
+// held-by-another-tab overlay, whose take-over button makes it the owner
+// — the previous owner's worker is terminated and it reports the loss.
+
+// Tracked from module scope so the flag never misses the event (the
+// lock's grant callback runs after it may already have fired, and
+// map.loaded() goes false again while basemap tiles stream).
+let mapLoaded = false;
 map.on("load", () => {
-  bridge
-    .ready()
-    .then(() => {
-      setStatus("ready — store: opfs://spatial-web-import", "ready");
-      return refreshMap();
-    })
-    .catch((e) =>
-      setStatus(`worker failed: ${e instanceof Error ? e.message : e}`, "error"),
-    );
+  mapLoaded = true;
 });
+
+/** Open the store and load the map, once the map's own load has fired. */
+function startApp(): void {
+  storeLockEl.hidden = true;
+  const open = () =>
+    bridge
+      .ready()
+      .then(() => {
+        setStatus("ready — store: opfs://spatial-web-import", "ready");
+        return refreshMap();
+      })
+      .catch((e) =>
+        setStatus(`worker failed: ${e instanceof Error ? e.message : e}`, "error"),
+      );
+  if (mapLoaded) void open();
+  else map.once("load", () => void open());
+}
+
+const ownership = {
+  onReady: startApp,
+  onHeld: () => {
+    storeLockEl.hidden = false;
+    setStatus("store held by another tab", "error");
+  },
+  onRelease: () => bridge.terminate(),
+  onLost: () => {
+    storeLockEl.hidden = true;
+    setStatus("store lost — another tab took over; reload to use the app here", "error");
+  },
+};
+
+storeTakeOverEl.addEventListener("click", () => {
+  storeTakeOverEl.disabled = true;
+  setStatus("taking over the store…");
+  takeOverStore(ownership);
+});
+
+acquireStore(ownership);

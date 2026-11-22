@@ -56,6 +56,16 @@ export class Bridge {
     return this.call<string>("ping");
   }
 
+  /** Terminate the worker — its OPFS handles go with it — and reject
+   * every pending call (the take-over path's release). */
+  terminate(): void {
+    this.worker.terminate();
+    for (const p of this.pending.values()) {
+      p.reject(new Error("store lost: the worker was terminated"));
+    }
+    this.pending.clear();
+  }
+
   importFile(
     format: string,
     bytes: Uint8Array,
