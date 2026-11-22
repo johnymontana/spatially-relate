@@ -1,0 +1,56 @@
+project:
+  type: website
+  output-dir: _site
+  # Copy the notebooks in before render and the built app in after it
+  # (D10): `quarto render examples/site` is self-sufficient.
+  pre-render: _notebooks.py
+  post-render: _app.py
+  # The notebooks' store paths (`../data/…`) are relative to the project
+  # root either way — `examples/site/../data` is the same `examples/data/`
+  # the notebooks' own directory resolves to.
+  execute-dir: project
+
+# Notebooks render unexecuted by default: their stores under examples/data/
+# are generated artifacts, and a plain render only proves the site builds.
+# The deploy workflow (.github/workflows/site.yml) re-renders with
+# `--execute` after building the datasets.
+execute:
+  enabled: false
+
+website:
+  title: "spatially-relate showcase"
+  description: "Prebuilt spatial knowledge-graph stores, explored in the browser and in Python notebooks."
+  page-navigation: true
+  navbar:
+    left:
+      - href: index.qmd
+        text: Overview
+      - text: Notebooks
+        menu:
+          - href: notebooks/01-first-queries.qmd
+            text: "01 — First queries: relate-db basics"
+          - href: notebooks/02-geopandas-shapely-round-trip.qmd
+            text: "02 — GeoPandas/Shapely round-trip"
+          - href: notebooks/03-lonboard-deckgl-maps.qmd
+            text: "03 — lonboard/deck.gl maps"
+          - href: notebooks/04-folium-contextily-basemaps.qmd
+            text: "04 — folium + contextily basemaps"
+          - href: notebooks/05-h3-networkx-osmnx-analytics.qmd
+            text: "05 — H3 + networkx/osmnx analytics"
+          - href: notebooks/06-duckdb-geoparquet-interchange.qmd
+            text: "06 — DuckDB/GeoParquet interchange"
+          - href: notebooks/07-cross-domain-pdx.qmd
+            text: "07 — Cross-domain PDX"
+          - href: notebooks/08-rebuild-a-dataset.qmd
+            text: "08 — Rebuild a dataset yourself"
+      - href: app/index.html
+        text: Explorer app
+    right:
+      - href: https://github.com/johnymontana/spatially-relate
+        icon: github
+        aria-label: "Source repository"
+
+format:
+  html:
+    theme: cosmo
+    toc: true
