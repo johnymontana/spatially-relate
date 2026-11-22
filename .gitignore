@@ -47,3 +47,7 @@ examples/app/public/stores/*.cypher
 
 # The showcase app's build output (vite)
 examples/app/dist/
+
+# The showcase app's Playwright artifacts (smoke suite)
+examples/app/test-results/
+examples/app/playwright-report/
