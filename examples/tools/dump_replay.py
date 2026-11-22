@@ -37,6 +37,10 @@ import relate
 # outside this shape is refused instead of mis-dumped.
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
+# Rows per paged read; one page stays far below the engine's
+# expression-memory limit even for wide timetable nodes.
+_PAGE = 10000
+
 
 class DumpError(ValueError):
     """A store this dumper cannot faithfully represent as a replay script."""
@@ -83,43 +87,84 @@ def dump(store_dir, out_path):
 
 
 def _read_nodes(conn):
-    """Return ``{element_id: (sorted_labels, properties)}`` for every node."""
+    """Return ``{element_id: (sorted_labels, properties)}`` for every node.
+
+    Paged per label: one unwindowed ``MATCH (n) RETURN n`` — or a global
+    ``ORDER BY``, which materializes the whole sorted result as one value —
+    blows the engine's expression-memory limit on a large store. Within one
+    label ``key`` is unique, so ``ORDER BY n.key`` gives stable SKIP/LIMIT
+    pages over a bounded sort. (Output order is fixed at write time, so read
+    order only has to be complete; a multi-label node is seen once per label
+    and deduped by element id.)
+    """
     nodes = {}
-    for row in conn.execute("MATCH (n) RETURN n AS n").fetchall():
-        node = row["n"]
-        labels = sorted(node.labels)
-        props = dict(node.properties)
-        if not isinstance(props.get("key"), str):
-            raise DumpError(
-                "node {} has no string `key` property; the convention (docs/conventions.md) "
-                "requires one".format(node.element_id)
-            )
-        nodes[node.element_id] = (labels, props)
+    label_sets = conn.execute("MATCH (n) RETURN DISTINCT labels(n) AS l").fetchall()
+    labels = sorted({l for row in label_sets for l in row["l"]})
+    for label in labels:
+        _ident(label, "label")
+        skip = 0
+        while True:
+            rows = conn.execute(
+                "MATCH (n:{}) RETURN n AS n ORDER BY n.key SKIP {} LIMIT {}".format(
+                    label, skip, _PAGE
+                )
+            ).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                node = row["n"]
+                node_labels = sorted(node.labels)
+                props = dict(node.properties)
+                if not isinstance(props.get("key"), str):
+                    raise DumpError(
+                        "node {} has no string `key` property; the convention (docs/conventions.md) "
+                        "requires one".format(node.element_id)
+                    )
+                nodes[node.element_id] = (node_labels, props)
+            skip += len(rows)
     return nodes
 
 
 def _read_relationships(conn, nodes):
-    """Return sorted ``[(type, start_key, end_key, properties)]``."""
+    """Return sorted ``[(type, start_key, end_key, properties)]``.
+
+    Paged per relationship type, same reasoning as ``_read_nodes``.
+    """
     rels = []
-    for row in conn.execute(
-        "MATCH (a)-[r]->(b) RETURN elementId(a) AS a, elementId(b) AS b, r AS r"
-    ).fetchall():
-        rel = row["r"]
-        for end, eid in (("start", row["a"]), ("end", row["b"])):
-            if eid not in nodes:
-                raise DumpError(
-                    "relationship {} references unknown node {}".format(rel.element_id, eid)
+    types = sorted(
+        row["t"]
+        for row in conn.execute("MATCH ()-[r]->() RETURN DISTINCT type(r) AS t").fetchall()
+    )
+    for rel_type in types:
+        _ident(rel_type, "relationship type")
+        skip = 0
+        while True:
+            rows = conn.execute(
+                "MATCH (a)-[r:{}]->(b) RETURN elementId(a) AS aid, elementId(b) AS bid, r AS r "
+                "ORDER BY a.key, b.key, elementId(r) SKIP {} LIMIT {}".format(
+                    rel_type, skip, _PAGE
                 )
-        props = dict(rel.properties)
-        _check_encodable(props, "relationship {} ({})".format(rel.element_id, rel.type))
-        rels.append(
-            (
-                rel.type,
-                nodes[row["a"]][1]["key"],
-                nodes[row["b"]][1]["key"],
-                props,
-            )
-        )
+            ).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                rel = row["r"]
+                for end, eid in (("start", row["aid"]), ("end", row["bid"])):
+                    if eid not in nodes:
+                        raise DumpError(
+                            "relationship {} references unknown node {}".format(rel.element_id, eid)
+                        )
+                props = dict(rel.properties)
+                _check_encodable(props, "relationship {} ({})".format(rel.element_id, rel.type))
+                rels.append(
+                    (
+                        rel.type,
+                        nodes[row["aid"]][1]["key"],
+                        nodes[row["bid"]][1]["key"],
+                        props,
+                    )
+                )
+            skip += len(rows)
     return sorted(rels, key=lambda r: (r[0], r[1], r[2], repr(r[3])))
 
 

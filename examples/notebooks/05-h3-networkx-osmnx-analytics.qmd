@@ -118,7 +118,7 @@ Snap an arbitrary point onto the network with `nearest_nodes` — the same job
 
 ```{python}
 square = conn.execute(
-    "MATCH (p:Feature {name: 'Pioneer Square'}) RETURN p.loc AS loc"
+    "MATCH (p:Poi {name: 'Pioneer Square'}) RETURN p.loc AS loc"
 ).single()
 nearest = ox.distance.nearest_nodes(G, X=[square["loc"].x], Y=[square["loc"].y])[0]
 nearest

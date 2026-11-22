@@ -18,6 +18,10 @@ set -eu
 OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-11-18.0}"
 TRIMET_GTFS_URL="${TRIMET_GTFS_URL:-https://developer.trimet.org/schedule/gtfs.zip}"
 GTFS_DATE="${GTFS_DATE:-20261118}"
+# Window of the time-expanded timetable (design D12): the full day is ~302k
+# StopTime nodes, which no browser replay survives; 1000 trips keeps the
+# earliest-arrival demos on a browser-sized slice.
+MAX_TRIPS="${MAX_TRIPS:-1000}"
 PARCELS_URL="${PARCELS_URL:-https://www.arcgis.com/sharing/rest/content/items/9d3c396ffad44649bc7451465aa300f0/data}"
 PDX_BBOX="${PDX_BBOX:--122.7000000,45.5000000,-122.6400000,45.5400000}"
 
@@ -129,7 +133,7 @@ build_pdx() {
     curl -fSL --retry 3 -o "$DOWNLOADS/trimet.zip" "$TRIMET_GTFS_URL"
   fi
   run_ext gtfs-to-graph "$DOWNLOADS/trimet.zip" --date "$GTFS_DATE" \
-    --walk-to Junction --time-expanded -d "$DATA/pdx"
+    --walk-to Junction --time-expanded --max-trips "$MAX_TRIPS" -d "$DATA/pdx"
 
   # Metro RLIS taxlots: an Esri shapefile in EPSG:2913 (NAD83 Oregon
   # Statewide Lambert); geo-import reprojects from its .prj and clips to
@@ -146,7 +150,7 @@ build_pdx() {
   SHP=$(find "$DOWNLOADS/taxlots" -name '*.shp' | grep -i taxlot | head -n 1)
   [ -n "$SHP" ] || die "no taxlot .shp found in $DOWNLOADS/taxlots"
   run_ext geo-import "$SHP" --label Parcel --key TLID \
-    --bbox "$PDX_BBOX" -d "$DATA/pdx"
+    --srid 2913 --bbox "$PDX_BBOX" -d "$DATA/pdx"
 
   # The flagship walk-shed (docs/recipes/walkshed.md): Pioneer Courthouse
   # Square, ten- and fifteen-minute bands, with the reached junctions linked
