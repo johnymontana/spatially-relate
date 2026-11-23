@@ -2,8 +2,10 @@
 
 *This is the contract users write their own Cypher against. Every package in this repository
 writes it, reads it, and refuses to guess about it (plan §3.1). Changing it is a major
-version of every package. This is the 0.2 convention: stores written by 0.1 packages should
-be re-imported (ring orientation, areas, network keys and run records all changed).*
+version of every package. This is the 0.3 convention. It adds local frames (below) to 0.2
+and changes nothing else: a store written by the 0.2 packages is a valid 0.3 store. Stores
+written by 0.1 packages should be re-imported (ring orientation, areas, network keys and run
+records all changed).*
 
 ## Node properties
 
@@ -26,10 +28,12 @@ is enough (radius and nearest-neighbour joins, snapping, export as a point).
 
 Rules:
 
-- **WGS 84 only.** The importer reprojects on the way in (`proj4rs` + `crs-definitions`;
-  no datum grid shifts) and records a non-4326 source CRS in `sourceSrid`. `point.distance`
-  returns metres because everything is 4326. A coordinate outside lon ±180 / lat ±90 after
-  reprojection is refused, never stored.
+- **WGS 84, or a local frame.** A feature is in WGS 84 unless it names a frame (see
+  [Local frames](#local-frames)); everything in this section describes the WGS 84 case. The
+  importer reprojects on the way in (`proj4rs` + `crs-definitions`; no datum grid shifts)
+  and records a non-4326 source CRS in `sourceSrid`. `point.distance` returns metres because
+  everything is 4326. A coordinate outside lon ±180 / lat ±90 after reprojection is refused,
+  never stored.
 - **WKT only.** One encoding, a third the size of GeoJSON on the wire. Use `geo-export` when
   a web map needs GeoJSON.
 - **One winding.** Polygon rings are stored oriented per RFC 7946 (exterior
@@ -79,6 +83,58 @@ run instead.
 - The content hash covers the geometry and all source properties, before any `--props`
   filter. Two features that are identical in both keep separate nodes: the later ones get
   `<hash>#2`, `#3`, … and the run warns.
+
+## Local frames
+
+Indoor and robotics data is surveyed in metres from an origin of its own: a floor plan, a
+navigation graph, the objects in a room. Such a feature lives in a **local frame** in place
+of WGS 84 (ADR 0019). A feature with no `frame` property is WGS 84, exactly as above.
+
+| Shape | Meaning |
+| --- | --- |
+| `(:Frame {key, name, unit: 'm'})` | One local frame. `origin` (a WGS 84 point) and `bearingDeg` (the direction of its +y axis, clockwise from north) are present when the frame is georeferenced; neither is required |
+| `frame` on a feature | The key of the frame the feature is in |
+| `floor` on a feature | Its storey, when the source or `--floor` says. Geometry is 2D: a lift or a stair is a relationship between floors |
+
+In a frame, the node properties mean:
+
+| Property | In a frame |
+| --- | --- |
+| `loc` | A Cartesian `POINT` (`point({x, y})`, SRID 7203) in the frame's metres. `point.distance` is then the straight line, in metres |
+| `geom` | WKT in the frame's coordinates, rounded to 3 decimals (a millimetre) |
+| `bbox` | `[minX, minY, maxX, maxY]` in metres |
+| `srid`, `sourceSrid` | Absent |
+| `lengthM`, `areaM2`, `perimeterM` | Planar, in the frame's unit |
+| `h3r<res>` | Never: H3 cells are on the globe |
+
+Rules:
+
+- **One space per label.** Every node of a label is in WGS 84, or every one is in the same
+  frame. `geo-import` refuses an import that would mix them.
+- **Spaces never mix in a spatial operation.** A network is routed in one space;
+  `geo-route` refuses a network whose nodes are in more than one, and a label of features in
+  another space than the network's. Relationships that are not spatial may join anything.
+- **Nothing is reprojected.** `geo-import --frame <key>` stores the source's coordinates as
+  they are. `--srid` and `--h3` do not go with it.
+- **A network in a frame has the network shape** below: nodes with `loc`, one relationship
+  per direction with `lengthM`. Results written by `geo-route` on it (`RoutePath`,
+  `Isochrone`) are in the same frame and name it. An `--origin` or a pairs file given as
+  coordinates is read in the frame's metres.
+- **Not every package knows frames yet.** `geo-import`, `geo-route` and `geo-describe` do.
+  `geo-enrich`, `geo-export` and `geo-inspect` assume WGS 84 and must not be run on a framed
+  label; the dataset importers (OSM, GTFS, Overture) only write WGS 84.
+
+```cypher
+// Shelves within 5 m of a dock, straight-line (loc is Cartesian: metres).
+MATCH (d:Dock {key: 'd1'}), (s:Shelf)
+WHERE point.distance(d.loc, s.loc) < 5
+RETURN s.key, round(point.distance(d.loc, s.loc), 2) AS metres
+
+// What is in each room of the frame.
+MATCH (f:Frame {key: 'warehouse'})
+MATCH (r:Room {frame: f.key})<-[:WITHIN]-(w:Waypoint)
+RETURN r.name, count(w) AS waypoints
+```
 
 ## Property values
 

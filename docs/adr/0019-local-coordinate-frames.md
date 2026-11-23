@@ -2,10 +2,10 @@
 
 - **Status:** Proposed
 - **Date:** 2026-11-23
-- **Implemented:** partly. The shape below is defined and used by a synthetic warehouse
-  (`examples/tools/make_warehouse.py`, notebook 12), written with plain Cypher. **No
-  package reads or writes it yet**: `geo-import`, `geo-enrich`, `geo-route` and the browser
-  app's map all assume WGS 84. The convention document is not changed by this record.
+- **Implemented:** partly. The kernel, `geo-import`, `geo-route` and `geo-describe`
+  implement it, the browser bridge with them, and `docs/conventions.md` (0.3) states it.
+  `geo-enrich`, `geo-export`, `geo-inspect` and the browser app's map do not know frames
+  yet; they are the second series.
 
 ## Context
 
@@ -82,18 +82,34 @@ correct results on Cartesian points, and `point.distance` between a Cartesian an
 point is not refused — so keeping frames apart is the packages' job, not the engine's.
 Whether a point index is used for a Cartesian seek was not confirmed from the plan.
 
+## As built (2026-11-23)
+
+The seven steps above are done, with these points settled while building them:
+
+- A framed feature carries no `srid` and no `sourceSrid`; its `loc` is SRID 7203.
+- **One space per label.** `geo-import` reads one node of the label before it writes and
+  refuses an import that would mix WGS 84 with a frame, or two frames. This is stricter
+  than the decision above (which only kept spaces apart in spatial operations) and is what
+  keeps a label's point index and extent meaningful.
+- `geo-route` takes the network's frame from its nodes. An `--origin` or a pairs file given
+  as coordinates is read in the frame's metres: the two cannot be told apart by their
+  numbers, so a WGS 84 origin on a framed network is not detected, only documented.
+- `--simplify-m` is refused with `--frame` for now; `--bbox` works and is read in metres.
+- A degenerate reach band (a single lane) is widened by half a metre in a frame, where
+  WGS 84 uses about twenty.
+- H3 is refused at the package (`geo-import --h3` with `--frame`), not in the kernel.
+- The proof: `fixtures/warehouse/`, `tests/e2e/tests/frames.rs` (four tests against the
+  real `relate` binary), a wasm bridge test, kernel unit tests, and notebook 12 on a store
+  that `examples/tools/build_data.sh warehouse` builds with the packages.
+
 ## Consequences
 
-- This changes the contract, so it is a **major version** of the convention once
-  `docs/conventions.md` adopts it. Until a package implements it, the convention document
-  stays as it is and this record describes an extension used only by the example.
-- What implementing it takes, package by package: `geo-import --frame <key>` (no
-  reprojection, Cartesian `loc`, planar measures); `geo-enrich` and `geo-route` choosing
-  planar predicates, distances and snapping when both sides share a frame, and refusing
-  mixed inputs; `geo-export` writing local coordinates with the frame named;
-  `geo-describe` reporting frames. The kernel's measures, indexes and arc builder each need
-  a planar path beside the geodesic one.
-- The browser app cannot draw a framed layer on its map today. A georeferenced frame can be
+- This changes the contract, so it is a **major version**: the convention is 0.3. It adds
+  to 0.2 and changes nothing else, so a 0.2 store is a valid 0.3 store.
+- Until the second series, `geo-enrich`, `geo-export` and `geo-inspect` must not be run on
+  a framed label: they would read metres as degrees. The convention says so; nothing yet
+  refuses it in those packages.
+- The browser app cannot draw a framed layer on its map. A georeferenced frame can be
   placed through `origin` and `bearingDeg`; an unreferenced one needs a plain Cartesian
   view. Neither is built.
 - Engine support is already there: Relate stores Cartesian points and `point.distance` is

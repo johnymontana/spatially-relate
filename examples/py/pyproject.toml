@@ -1,6 +1,6 @@
 [project]
 name = "spatially-relate"
-version = "0.2.0"
+version = "0.3.0"
 description = "Notebook helpers for spatially-relate stores: GeoDataFrames, networks and timetables from a Relate store"
 requires-python = ">=3.10"
 dependencies = ["relate-db>=1.2.0"]

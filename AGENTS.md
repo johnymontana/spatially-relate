@@ -4,7 +4,7 @@ Spatial extensions for Relate on the shipped T3 command-extension mechanism.
 
 Three documents bind the work, in this order when they disagree:
 
-1. `docs/conventions.md` — the contract users write Cypher against (the 0.2 convention).
+1. `docs/conventions.md` — the contract users write Cypher against (the 0.3 convention).
 2. `relate-spatial-remediation-plan.md` — the plan that followed the adversarial review
    (`relate-spatial-adversarial-review.md`); its §3 decisions are settled and recorded as
    ADRs 0002 to 0009.
@@ -42,7 +42,8 @@ the owner's to accept or reject; do not treat it as settled.
 ## Hard rules
 
 - **The convention is the contract** (`docs/conventions.md`): `loc`/`geom`/`geomType`/`bbox`/
-  measures, WGS 84 only, WKT only, 7-decimal coordinates, RFC 7946 ring orientation, the
+  measures, WGS 84 or one local frame per label (never mixed in a spatial operation), WKT
+  only, 7-decimal degrees or millimetres in a frame, RFC 7946 ring orientation, the
   network and transit shapes, the run record. Every package writes and reads it. Changing it
   is a major version and needs an ADR.
 - **Summaries are the host's counts.** Every write goes through `Session::write`, whose
@@ -132,6 +133,7 @@ Release automation exists but is untested until the first tag.
 
 `relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent
 and robotics work, and says what of it is not built. Two things to know before relying on
-it: local coordinate frames (ADR 0019) are defined and used by one example only — no
-package implements them and `docs/conventions.md` is unchanged; and the changes to
+it: local coordinate frames (ADR 0019, the 0.3 convention) are implemented in the kernel,
+`geo-import`, `geo-route` and `geo-describe` only — `geo-enrich`, `geo-export`,
+`geo-inspect` and the browser app's map still assume WGS 84; and the changes to
 `ci.yml` and `site.yml` that build the wasm bridge in CI have not run on GitHub yet.

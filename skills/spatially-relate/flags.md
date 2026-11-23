@@ -29,6 +29,9 @@ glob, `s3://`/`https://` GeoParquet) to nodes of one label.
 | `--key` | The property to use as each node's stable key. Without it: the format's own feature id, else a content hash |
 | `--props` | Repeatable: keep only these properties (default: all) |
 | `--srid` | The source's EPSG code, when the file does not declare it or declares it wrongly |
+| `--frame` | Import into the local frame of this key: the coordinates are metres and are stored as they are, not reprojected (indoor and robotics data). Not with `--srid` or `--h3` |
+| `--floor` | With `--frame`: the storey every feature of the file is on |
+| `--frame-origin`, `--frame-bearing` | With `--frame`: where the frame's origin is (`lon,lat`) and which way its +y axis points (degrees clockwise from north), when it is georeferenced |
 | `--layer` | GeoPackage layer |
 | `--wkt-column` / `--lon-column`, `--lat-column` | CSV: where the geometry is, when not obvious from the header |
 | `--types` | CSV: force column types, `zip:string,pop:int` |
@@ -115,6 +118,7 @@ Routing over a street network already in the store. Needs `--mode`.
 | `--mode` | `isochrone`, `pairs`, `snap`, `matrix`, `nearest-facility`, `transit` |
 | `--profile` | `walk` (default), `bike`, `drive`: which streets may be used and how fast. `drive` respects one-way streets |
 | `--weight` | `distance` (metres, default), `time` (seconds), or a numeric relationship property |
+| `--speed-mps` | With `--weight time`: one constant speed in metres per second, in place of the profile's (a robot, a cart) |
 | `--origin` | Isochrone origin: `lon,lat` (snapped to the network) or a junction key |
 | `--origins-from`, `--origins-where` | Isochrones around every feature of a label, optionally filtered by a predicate over `n` |
 | `--origins-limit`, `--origins-cursor` | A window of those origins |
