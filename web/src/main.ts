@@ -51,7 +51,7 @@ import { buildScale, legend, styleProps } from "./scale";
 import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
-import { TOURS, tourById, type Tour } from "./tours";
+import { TOURS, tourById, type Tour, type TourStep } from "./tours";
 
 /** The eight local input kinds, by file extension (the bridge's
  * `format` names). `.shx`/`.dbf`/`.prj` travel as shapefile sidecars. */
@@ -404,13 +404,15 @@ async function selectStore(id: string): Promise<void> {
     }
     if (mine !== generation) return;
     currentStore = id;
-    app.currentStore = id;
     localStorage.setItem(LAST_STORE_KEY, id);
     consoleRunEl.disabled = false;
     updateStoreMeta(nodes);
     // The workspace has no home view: fit to whatever it holds.
     await refreshLayers(spec.kind === "workspace");
-    if (mine === generation) setStatus(`ready — ${how}`, "ready");
+    if (mine !== generation) return;
+    // The tests' handle says the store is open once its layers are listed.
+    app.currentStore = id;
+    setStatus(`ready — ${how}`, "ready");
   } catch (e) {
     loadRowEl.hidden = true;
     fail(`opening ${id}`, e);
@@ -714,14 +716,14 @@ async function runQuery(cypher: string): Promise<QueryResult> {
 
 /** Put a query result's geometry-bearing rows on the map and fit to
  * them; null (or an error envelope) clears the results layer. */
-function paintResults(envelope: Envelope | null): void {
+function paintResults(envelope: Envelope | null, fit = true): void {
   const fc: GeoJSON.FeatureCollection =
     envelope && !envelope.error
       ? envelopeToFeatures(envelope)
       : { type: "FeatureCollection", features: [] };
   setResults(map, fc);
   app.resultCount = fc.features.length;
-  if (fc.features.length > 0) fitToFeatures(map, fc.features);
+  if (fit && fc.features.length > 0) fitToFeatures(map, fc.features);
 }
 
 // --- The stories -------------------------------------------------------------
@@ -801,14 +803,75 @@ async function runTourStep(tourId: string, step: number): Promise<Envelope | nul
   for (const [i, li] of Array.from(tourStepsEl.children).entries()) {
     li.classList.toggle("active", i === step);
   }
+  await directView(s);
   const { envelope, elapsedMs } = await runQuery(s.query);
-  paintResults(envelope);
+  // What goes on the map: the highlight's rows when the step has one
+  // (its own query often returns counts, which draw nothing).
+  const drawn = s.highlight ? (await runQuery(s.highlight)).envelope : envelope;
+  paintResults(drawn, !s.view);
   renderEnvelope(envelope, elapsedMs);
+  await runTool(s);
   setStatus(`${tour.title}: step ${step + 1} of ${tour.steps.length}`, "ready");
   return envelope;
 }
 
+/** A step's view directives: close the previous step's tool, move the
+ * camera, switch layers on (reading them) and off, and style them. */
+async function directView(s: TourStep): Promise<void> {
+  closeMorph();
+  timeView.hide();
+  build.clear();
+  if (s.view) {
+    map.easeTo({
+      center: s.view.center,
+      zoom: s.view.zoom,
+      pitch: s.view.pitch ?? 0,
+      bearing: s.view.bearing ?? 0,
+      duration: 1200,
+    });
+  }
+  for (const id of s.hide ?? []) layers.setVisible(id, false);
+  for (const id of s.show ?? []) {
+    const layer = layers.get(id);
+    if (!layer) continue;
+    layers.setVisible(id, true);
+    if (layer.count === 0) await loadLayer(layer);
+  }
+  for (const [id, style] of Object.entries(s.style ?? {})) {
+    const features = layers.features(id);
+    if (style.colorBy !== undefined) {
+      layers.setStyle(id, { scale: style.colorBy ? buildScale(features, style.colorBy) : null });
+    }
+    if (style.heightBy !== undefined) {
+      const prop = style.heightBy;
+      layers.setStyle(id, {
+        height: prop ? { prop, factor: storeys(prop) ? 3 : 1 } : null,
+      });
+    }
+  }
+  if (s.show || s.hide || s.style) renderLayerLists();
+}
+
+/** A step's tool, once its layers and results are on the map. */
+async function runTool(s: TourStep): Promise<void> {
+  const tool = s.tool;
+  if (!tool) return;
+  if (tool.kind === "morph") {
+    // Lay the graph out where the camera settles, then play it there and back.
+    if (s.view) await new Promise((resolve) => map.once("moveend", resolve));
+    await openMorph();
+    if (!morphEl.hidden) el("morph-play").click();
+  } else if (tool.kind === "reach") {
+    await build.reachAt(tool.at, tool);
+  } else {
+    await timeView.show(tool.at, tool.kind === "cube");
+  }
+}
+
 el("tour-back").addEventListener("click", () => {
+  closeMorph();
+  timeView.hide();
+  build.clear();
   if (currentStore) renderTours(currentStore);
 });
 stepPrevEl.addEventListener("click", () => {

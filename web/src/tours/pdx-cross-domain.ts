@@ -24,6 +24,9 @@ export const pdxCrossDomainTour: Tour = {
       query:
         "MATCH (n) WHERE n:Parcel OR n:Isochrone OR n:Stop OR n:Division " +
         "RETURN labels(n)[0] AS layer, count(*) AS nodes ORDER BY nodes DESC",
+      view: { center: [-122.6794, 45.5189], zoom: 14 },
+      show: ["n:Isochrone", "n:Stop"],
+      hide: ["n:Building", "n:Place"],
     },
     {
       title: "Parcel × walk-shed × stop × county",

@@ -26,6 +26,7 @@ export const fixturesTour: Tour = {
         "Residential). Zones are polygons; their centroids are the loc points " +
         "spatial predicates operate on.",
       query: "MATCH (z:Zone) RETURN z",
+      show: ["n:Zone", "n:Building"],
     },
     {
       title: "Buildings in the CX zone",
@@ -34,6 +35,8 @@ export const fixturesTour: Tour = {
         "store: each building points at the zone containing it. Containment " +
         "is a traversal, not a spatial recomputation.",
       query: "MATCH (b:Building)-[:WITHIN]->(z:Zone {zone: 'CX'}) RETURN b",
+      show: ["r:WITHIN"],
+      style: { "n:Building": { colorBy: "floors", heightBy: "floors" } },
     },
     {
       title: "The store at a glance",
@@ -42,6 +45,9 @@ export const fixturesTour: Tour = {
         "store holds. The console's stats line shows what the engine did.",
       query:
         "MATCH (n) RETURN labels(n) AS label, count(n) AS nodes ORDER BY nodes DESC",
+      hide: ["r:WITHIN"],
+      style: { "n:Building": { colorBy: "", heightBy: "" } },
+      tool: { kind: "morph" },
     },
   ],
 };

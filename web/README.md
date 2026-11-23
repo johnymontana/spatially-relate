@@ -102,9 +102,12 @@ statement the app itself issues).
   are and where a force layout puts them: geography to topology, on one
   slider.
 - **Stories** — tours are committed data (`src/tours/`): ordered steps of
-  prose and one Cypher query each. Running a step puts the query's rows in
-  the console table and its geometry on the map, in orange above the
-  store's own layers.
+  prose and one Cypher query each, whose rows fill the console table. A
+  step can also direct the view (`TourStep` in `src/tours.ts`): where the
+  camera goes, which layers show and how they are styled, a second query
+  whose geometry is drawn in orange above the store's layers, and a tool
+  to run — the morph, the service day, the space-time cube, or a live
+  walk-shed. Leaving a step closes its tool.
 - **Inspector** — click a feature: the full stored node is read back on its
   `key` (the map feature carries only scalars), or a relationship's
   endpoints and properties.
@@ -142,7 +145,8 @@ npm run test:smoke   # the browser suite (Playwright, the installed Chrome)
 ```
 
 `test:tours` loads the `public/stores/fixtures/` pack into an in-memory
-engine with the worker's own loader and runs every committed tour query: none may error, and the
+engine with the worker's own loader, checks every step's view directives
+(layer ids, tools, views) and runs every committed tour query: none may error, and the
 fixtures tours must return rows.
 
 `test:smoke` drives the app in a real browser (if Chrome is absent,

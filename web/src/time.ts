@@ -152,13 +152,34 @@ export class TimeView {
     el("time-play").textContent = "▶ Play";
   }
 
-  /** Flat and animated, or tilted with time as height. */
-  private setCube(on: boolean): void {
+  /** Flat and animated, or tilted with time as height. `tilt` moves the
+   * camera to suit (a tour step sets its own view). */
+  private setCube(on: boolean, tilt = true): void {
     this.cube = on;
     el("time-cube").setAttribute("aria-pressed", String(on));
     el("time-window").hidden = !on;
-    this.ctx.map.easeTo(on ? { pitch: 62, bearing: -24 } : { pitch: 0, bearing: 0 });
+    if (tilt) this.ctx.map.easeTo(on ? { pitch: 62, bearing: -24 } : { pitch: 0, bearing: 0 });
     this.draw();
+  }
+
+  /** Show the timetable at a clock time, as the moving day or as the cube
+   * (a tour step): reads it first if needed, and runs the day's clock. */
+  async show(at: number, cube: boolean): Promise<void> {
+    if (!this.table) await this.load();
+    if (!this.table) return;
+    this.pause();
+    this.now = Math.min(Math.max(at, this.table.first), this.table.last);
+    this.setCube(cube, false);
+    if (!cube) this.play();
+  }
+
+  /** Take the timetable off the map; what was read stays read. */
+  hide(): void {
+    this.pause();
+    this.ctx.deck()?.clear("time:");
+    this.cube = false;
+    el("time-cube").setAttribute("aria-pressed", "false");
+    el("time-window").hidden = true;
   }
 
   private draw(): void {

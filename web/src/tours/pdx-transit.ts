@@ -23,6 +23,9 @@ export const pdxTransitTour: Tour = {
         "MATCH (s:Stop)-[n:NEXT_STOP]->() " +
         "RETURN n.routeKey AS route, sum(n.trips) AS departures " +
         "ORDER BY departures DESC LIMIT 8",
+      view: { center: [-122.66, 45.52], zoom: 11.2 },
+      show: ["n:Stop", "r:NEXT_STOP"],
+      hide: ["n:Building", "n:Isochrone", "n:Place"],
     },
     {
       title: "Headways, not schedules",
@@ -36,6 +39,9 @@ export const pdxTransitTour: Tour = {
         "RETURN a.name AS from, b.name AS to, n.routeKey AS route, " +
         "n.trips AS trips, n.headwaySeconds AS headwayS " +
         "ORDER BY trips DESC LIMIT 8",
+      view: { center: [-122.675, 45.52], zoom: 12.6 },
+      show: ["r:NEXT_STOP"],
+      style: { "r:NEXT_STOP": { colorBy: "trips" } },
     },
     {
       title: "Interchanges are edges",
@@ -47,6 +53,9 @@ export const pdxTransitTour: Tour = {
         "MATCH (a:Stop)-[t:TRANSFER]->(b:Stop) WHERE a.key < b.key " +
         "RETURN a.name AS from, b.name AS to, round(t.distanceM) AS distanceM " +
         "ORDER BY distanceM DESC LIMIT 8",
+      view: { center: [-122.677, 45.519], zoom: 14.2 },
+      show: ["r:TRANSFER", "n:Stop"],
+      hide: ["r:NEXT_STOP"],
     },
     {
       title: "The timetable itself",
@@ -58,6 +67,9 @@ export const pdxTransitTour: Tour = {
         "MATCH (st:StopTime)-[:AT]->(s:Stop) " +
         "RETURN s.name AS stop, count(st) AS calls " +
         "ORDER BY calls DESC LIMIT 8",
+      view: { center: [-122.675, 45.52], zoom: 13 },
+      hide: ["r:TRANSFER", "r:NEXT_STOP"],
+      tool: { kind: "day", at: 29400 },
     },
     {
       title: "Boarding from the walk-shed",
@@ -70,6 +82,9 @@ export const pdxTransitTour: Tour = {
         "MATCH (s)-[n:NEXT_STOP]->() " +
         "RETURN n.routeKey AS route, sum(n.trips) AS departures " +
         "ORDER BY departures DESC LIMIT 8",
+      view: { center: [-122.675, 45.52], zoom: 13, pitch: 62, bearing: -24 },
+      hide: ["n:Stop"],
+      tool: { kind: "cube", at: 29400 },
     },
   ],
 };

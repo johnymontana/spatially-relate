@@ -106,3 +106,21 @@ export function legend(scale: Scale): Array<{ color: string; label: string }> {
           : `${compact(scale.breaks[i - 1])} to ${compact(scale.breaks[i])}`,
   }));
 }
+
+/** The class a value falls in (its index into the scale's colours), or
+ * -1 when the scale has no class for it. */
+export function scaleClass(scale: Scale, value: unknown): number {
+  if (scale.kind === "numeric") {
+    if (typeof value !== "number") return -1;
+    let i = 0;
+    while (i < scale.breaks.length && value >= scale.breaks[i]) i += 1;
+    return i;
+  }
+  return scale.values.indexOf(String(value));
+}
+
+/** The colour a value takes on the scale. */
+export function scaleColor(scale: Scale, value: unknown): string {
+  const i = scaleClass(scale, value);
+  return i < 0 ? MISSING : scale.colors[i];
+}

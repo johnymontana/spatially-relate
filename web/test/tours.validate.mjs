@@ -75,10 +75,54 @@ for (const tour of TOURS.filter((t) => t.store === "fixtures")) {
   }
 }
 
+// A step's view directives: layer ids have the app's shape, and on the
+// fixtures store every one names something the pack can draw.
+const LAYER_ID = /^[nr]:[A-Za-z_][A-Za-z0-9_]*$/;
+const TOOLS = new Set(["morph", "day", "cube", "reach"]);
+const drawable = new Set();
+for (const part of manifest.parts) {
+  if (part.kind === "node") for (const label of part.labels) drawable.add(`n:${label}`);
+  else if (part.drawable) drawable.add(`r:${part.type}`);
+}
+let directed = 0;
+for (const tour of TOURS) {
+  for (const step of tour.steps) {
+    const ids = [...(step.show ?? []), ...(step.hide ?? []), ...Object.keys(step.style ?? {})];
+    for (const id of ids) {
+      directed += 1;
+      if (!LAYER_ID.test(id)) {
+        console.error(`FAIL ${tour.id} (${step.title}): '${id}' is not a layer id (n:Label, r:TYPE)`);
+        process.exit(1);
+      }
+      if (tour.store === "fixtures" && !drawable.has(id)) {
+        console.error(`FAIL ${tour.id} (${step.title}): the fixtures pack draws no layer '${id}'`);
+        process.exit(1);
+      }
+    }
+    if (step.tool && !TOOLS.has(step.tool.kind)) {
+      console.error(`FAIL ${tour.id} (${step.title}): unknown tool '${step.tool.kind}'`);
+      process.exit(1);
+    }
+    if (step.view && !(step.view.center?.length === 2 && Number.isFinite(step.view.zoom))) {
+      console.error(`FAIL ${tour.id} (${step.title}): a view needs a center and a zoom`);
+      process.exit(1);
+    }
+  }
+}
+console.log(`${directed} layer directives checked`);
+
 let failures = 0;
 let checked = 0;
 for (const tour of TOURS) {
   for (const [i, step] of tour.steps.entries()) {
+    if (step.highlight) {
+      checked += 1;
+      const drawn = JSON.parse(db.execute(step.highlight, null));
+      if (drawn.error) {
+        failures += 1;
+        console.error(`FAIL ${tour.id} step ${i} highlight: ${drawn.error}`);
+      }
+    }
     checked += 1;
     const env = JSON.parse(db.execute(step.query, null));
     if (env.error) {

@@ -12,7 +12,7 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import { FileSource, PMTiles, Protocol } from "pmtiles";
 import { layers, namedFlavor } from "@protomaps/basemaps";
 import { arcLayer, type DeckLayers } from "./deck";
-import { scaleExpression, type Scale } from "./scale";
+import { scaleClass, scaleColor, scaleExpression, type Scale } from "./scale";
 
 /** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
  * build on Source Cooperative (CORS-open, range-request friendly —
@@ -318,6 +318,7 @@ export class StoreLayers {
     const layer = this.layers.get(id);
     if (!this.deck || !layer || layer.kind !== "rel") return;
     const arcs = this.straight(id);
+    const scale = layer.scale;
     this.deck.set(
       `arcs:${id}`,
       arcs.length > 0
@@ -328,6 +329,17 @@ export class StoreLayers {
             layer.visible,
             TOP_ANCHOR,
             this.muted ? 0.08 : 1,
+            scale
+              ? {
+                  color: (f) => scaleColor(scale, f.properties?.[scale.prop]),
+                  // A numeric scale also weights the arc: a flow map.
+                  width: (f) =>
+                    scale.kind === "numeric"
+                      ? 1 + Math.max(0, scaleClass(scale, f.properties?.[scale.prop]))
+                      : 1.5,
+                  key: `${scale.prop}:${scale.colors.join()}:${scale.kind === "numeric" ? scale.breaks.join() : ""}`,
+                }
+              : undefined,
           )
         : null,
     );

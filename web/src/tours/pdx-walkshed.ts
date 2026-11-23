@@ -23,6 +23,9 @@ export const pdxWalkshedTour: Tour = {
       query:
         "MATCH (i:Isochrone) RETURN i.band / 60 AS minutes, i.nodes AS junctions, " +
         "round(i.areaM2) AS areaM2 ORDER BY minutes",
+      view: { center: [-122.6794, 45.5189], zoom: 14.2 },
+      show: ["n:Isochrone"],
+      hide: ["n:Building", "n:Place", "n:Stop"],
     },
     {
       title: "What is in a fifteen-minute walk",
@@ -34,6 +37,11 @@ export const pdxWalkshedTour: Tour = {
         "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) " +
         "RETURN p.category AS category, count(*) AS places " +
         "ORDER BY places DESC LIMIT 8",
+      view: { center: [-122.6794, 45.5189], zoom: 14.4 },
+      show: ["n:Isochrone", "n:Place"],
+      style: { "n:Place": { colorBy: "category" } },
+      highlight:
+        "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) RETURN p LIMIT 400",
     },
     {
       title: "Coffee within reach",
@@ -45,6 +53,10 @@ export const pdxWalkshedTour: Tour = {
         "MATCH (p:Place {category: 'coffee_shop'})-[:IN_WALKSHED]->" +
         "(:Isochrone {band: 900}) " +
         "RETURN p.name AS name, p.address AS address ORDER BY name LIMIT 8",
+      hide: ["n:Place"],
+      highlight:
+        "MATCH (p:Place {category: 'coffee_shop'})-[:IN_WALKSHED]->" +
+        "(:Isochrone {band: 900}) RETURN p",
     },
     {
       title: "The buildings under the band",
@@ -56,6 +68,9 @@ export const pdxWalkshedTour: Tour = {
         "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) " +
         "RETURN count(b) AS buildings, count(b.height) AS withHeight, " +
         "round(avg(b.height)) AS meanHeight, max(b.height) AS tallest",
+      view: { center: [-122.6794, 45.5189], zoom: 15, pitch: 58, bearing: -20 },
+      show: ["n:Building", "n:Isochrone"],
+      style: { "n:Building": { colorBy: "height", heightBy: "height" } },
     },
     {
       title: "The walk itself",
@@ -66,6 +81,10 @@ export const pdxWalkshedTour: Tour = {
       query:
         "MATCH (j:Junction)-[r:REACHABLE]->(:Isochrone {band: 900}) " +
         "RETURN count(j) AS junctions, round(avg(r.cost) / 60.0) AS meanMinutes",
+      view: { center: [-122.6794, 45.5189], zoom: 14.2, pitch: 0, bearing: 0 },
+      hide: ["n:Building"],
+      style: { "n:Building": { colorBy: "", heightBy: "" } },
+      tool: { kind: "reach", at: [-122.6794, 45.5189], bands: "5, 10, 15", weight: "time" },
     },
   ],
 };

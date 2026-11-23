@@ -240,3 +240,43 @@ test("a layer is coloured by a property with a legend, and stands up by another"
   await building.locator('select[data-role="height-by"]').selectOption("");
   await expect.poll(extruded).toBe(false);
 });
+
+test("a tour step directs the view: layers, styling, and a tool", async ({ page }) => {
+  await loadApp(page);
+  const layer = (id: string) =>
+    page.evaluate((i) => window.__app.layers().find((l) => l.id === i)!, id);
+  const extruded = () =>
+    page.evaluate(() =>
+      (
+        window.__app as unknown as { map: { getLayer(id: string): unknown } }
+      ).map.getLayer("store:n:Building:extrude") !== undefined,
+    );
+  const run = (step: number) =>
+    page.evaluate(
+      (s) =>
+        (
+          window.__app as unknown as { runTourStep(t: string, s: number): Promise<unknown> }
+        ).runTourStep("fixtures-intro", s),
+      step,
+    );
+
+  // "Buildings in the CX zone": the WITHIN layer is switched on (and read),
+  // and the buildings stand up by their floors.
+  expect((await layer("r:WITHIN")).visible).toBe(false);
+  await run(2);
+  expect((await layer("r:WITHIN")).visible).toBe(true);
+  expect((await layer("r:WITHIN")).count).toBe(6);
+  await expect.poll(extruded).toBe(true);
+
+  // "The store at a glance": WITHIN goes off, the buildings lie flat, and
+  // the morph opens on the street segments.
+  await run(3);
+  expect((await layer("r:WITHIN")).visible).toBe(false);
+  await expect.poll(extruded).toBe(false);
+  await expect(page.locator("#morph")).toBeVisible();
+  expect((await page.evaluate(() => window.__app.morph())).edges).toBeGreaterThan(0);
+
+  // Going back to an earlier step closes the tool.
+  await run(1);
+  await expect(page.locator("#morph")).toBeHidden();
+});

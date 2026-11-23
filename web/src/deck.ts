@@ -59,7 +59,8 @@ export class DeckLayers {
 /** One relationship type as arcs between its endpoints: faint at the
  * start node and full at the end node, so direction reads without an
  * arrowhead. The arcs lean over (`getTilt`) so they curve in a top-down
- * view too, not only at a pitch. */
+ * view too, not only at a pitch. `paint` colours and weights each arc
+ * (a layer styled by a property); without it they share `color`. */
 export function arcLayer(
   id: string,
   features: GeoJSON.Feature[],
@@ -67,8 +68,10 @@ export function arcLayer(
   visible: boolean,
   beforeId: string,
   opacity = 1,
+  paint?: { color: (f: GeoJSON.Feature) => string; width: (f: GeoJSON.Feature) => number; key: string },
 ): Layer {
-  const [r, g, b] = rgb(color);
+  const one = rgb(color);
+  const of = (f: GeoJSON.Feature): RGB => (paint ? rgb(paint.color(f)) : one);
   return new ArcLayer<GeoJSON.Feature>({
     id,
     data: features,
@@ -79,12 +82,17 @@ export function arcLayer(
     highlightColor: [255, 255, 255, 220],
     getSourcePosition: (f) => (f.geometry as GeoJSON.LineString).coordinates[0] as [number, number],
     getTargetPosition: (f) => (f.geometry as GeoJSON.LineString).coordinates[1] as [number, number],
-    getSourceColor: [r, g, b, 70],
-    getTargetColor: [r, g, b, 230],
-    getWidth: 1.5,
+    getSourceColor: (f) => [...of(f), 70] as [number, number, number, number],
+    getTargetColor: (f) => [...of(f), 230] as [number, number, number, number],
+    getWidth: (f) => (paint ? paint.width(f) : 1.5),
     widthMinPixels: 1,
     getHeight: 0.35,
     getTilt: 70,
+    updateTriggers: {
+      getSourceColor: [color, paint?.key],
+      getTargetColor: [color, paint?.key],
+      getWidth: paint?.key,
+    },
     // Interleaved: where the layer sits in the map style's order.
     // @ts-expect-error `beforeId` is read by the MapLibre overlay, not typed on the layer.
     beforeId,

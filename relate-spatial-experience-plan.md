@@ -31,6 +31,7 @@ below still describes the earlier recommendation, this list wins.
 | M0 one app: `examples/app` folded into `web/`, served statically from a sub-path | Done; 15 browser tests and the tour validator pass |
 | M0 store packs: curated stores load part by part (ADR 0016) | Done; spike 4 answered: the script format could not ship `pdx` at all (150 MB, unanchored matches). The pack is 23 MB, opens in 9 s, reopens in 4 s |
 | M0 render path: MapLibre 6 with an interleaved deck.gl overlay | Done; relationships without geometry draw as arcs; spike 3 (globe) still to check |
+| M4 tours direct the view (camera, layers, styling, a highlight query, a tool); walk-shed, transit and fixtures tours rebuilt on it; A4 flow map | Done. Scroll layout, embed mode, the gallery and the new real-data stories are not |
 | M3 Time tab: D1 the service day, D2 the space-time cube | Done (D3, the hourly transit isochrone, is not) |
 | M2 Build tab: C1 live reach, C2 the search played back, route, enrich with a dry run | Done. The router lives in the store worker (a band query is tens of ms), not a separate compute worker |
 | M1 layer styling: colour by property with a legend, E1 extrusion, E3 globe | Done. Spike 3: the deck.gl overlay renders on the globe projection (checked without world-scale data) |

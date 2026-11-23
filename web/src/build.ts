@@ -208,6 +208,31 @@ export class Build {
     };
   }
 
+  /** Drop the origin at a point with these settings, compute, and play
+   * the search (a tour step). */
+  async reachAt(
+    at: [number, number],
+    opts: { bands: string; weight: "time" | "distance"; profile?: string },
+  ): Promise<void> {
+    el<HTMLSelectElement>("reach-weight").value = opts.weight;
+    el<HTMLSelectElement>("reach-profile").value = opts.profile ?? "walk";
+    el<HTMLInputElement>("reach-bands").value = opts.bands;
+    this.origin?.remove();
+    this.origin = new maplibregl.Marker({ draggable: true, color: RAMP[0] })
+      .setLngLat(at)
+      .addTo(this.ctx.map);
+    this.origin.on("drag", () => void this.compute(this.origin!.getLngLat()));
+    await this.compute(this.origin.getLngLat());
+    this.play();
+  }
+
+  /** Take the tab's drawings off the map. */
+  clear(): void {
+    this.pick = null;
+    this.clearReach();
+    this.clearRoute();
+  }
+
   /** Forget a pending pick (Esc). */
   cancelPick(): void {
     if (!this.pick) return;

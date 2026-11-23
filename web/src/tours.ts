@@ -1,9 +1,10 @@
-/** Tour definitions: the showcase's guided narratives (design D7).
+/** Tour definitions: the app's guided narratives.
  *
- * A tour is committed data, not code: an ordered list of steps, each a block
- * of prose and one prebuilt Cypher query the app runs against the tour's
- * store when the step is selected (results render in the console table and,
- * when they carry geometry, on the map). One file per tour under
+ * A tour is committed data, not code: an ordered list of steps. Each has
+ * prose and one prebuilt Cypher query, and may direct the view: where the
+ * camera goes, which layers show and how they are styled, a second query
+ * to draw, and a tool to run (the morph, the service day, the space-time
+ * cube, a live walk-shed). `test/tours.validate.mjs` checks all of it. One file per tour under
  * `src/tours/<id>.ts`, default-exporting a `Tour`, registered by an import
  * below. */
 
@@ -15,13 +16,46 @@ import { pdxContainmentTour } from "./tours/pdx-containment";
 import { pdxParcelsTour } from "./tours/pdx-parcels";
 import { pdxCrossDomainTour } from "./tours/pdx-cross-domain";
 
+/** Where the camera goes for a step. */
+export interface StepView {
+  center: [number, number];
+  zoom: number;
+  pitch?: number;
+  bearing?: number;
+}
+
 export interface TourStep {
   /** Short step heading in the steps list. */
   title: string;
   /** The narrative: a paragraph of prose shown when the step is active. */
   prose: string;
-  /** The prebuilt Cypher query, run against the tour's store. */
+  /** The prebuilt Cypher query, run against the tour's store: its rows
+   * fill the console table. */
   query: string;
+  /** A second query whose geometry-bearing rows go on the map (the
+   * step's own query often returns counts, which draw nothing). */
+  highlight?: string;
+  /** The camera for this step; without it the map fits what was drawn. */
+  view?: StepView;
+  /** Layers to switch on (`n:<Label>`, `r:<TYPE>`), loading them first. */
+  show?: string[];
+  /** Layers to switch off. */
+  hide?: string[];
+  /** How to style a layer for this step: colour by one property, stand
+   * polygons up by another. An omitted key leaves that style as it is; an
+   * empty string clears it. */
+  style?: Record<string, { colorBy?: string; heightBy?: string }>;
+  /** A tool to run on the map for this step; leaving the step closes it. */
+  tool?:
+    | { kind: "morph" }
+    | { kind: "day" | "cube"; at: number }
+    | {
+        kind: "reach";
+        at: [number, number];
+        bands: string;
+        weight: "time" | "distance";
+        profile?: "walk" | "bike" | "drive";
+      };
 }
 
 export interface Tour {
