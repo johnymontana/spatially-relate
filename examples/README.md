@@ -68,6 +68,15 @@ using `relate-db` against the built stores, in reading order:
 6. [`06-duckdb-geoparquet-interchange.qmd`](notebooks/06-duckdb-geoparquet-interchange.qmd) — the store's Parquet shards in SQL
 7. [`07-cross-domain-pdx.qmd`](notebooks/07-cross-domain-pdx.qmd) — parcel, walk-shed, stop and county in one Cypher query
 8. [`08-rebuild-a-dataset.qmd`](notebooks/08-rebuild-a-dataset.qmd) — the CLI loop the build scripts automate
+9. [`09-the-graph-on-the-map.qmd`](notebooks/09-the-graph-on-the-map.qmd) — relationships as arcs and flow maps, one node fanned out
+10. [`10-a-day-of-transit.qmd`](notebooks/10-a-day-of-transit.qmd) — the timetable as moving vehicles, then as a space-time cube
+11. [`11-network-science-on-streets.qmd`](notebooks/11-network-science-on-streets.qmd) — betweenness and articulation points, written back as properties
+
+Notebooks 09 onward use [`py/spatially_relate`](py/), a small helper package
+that turns a store's layers, relationships, street network and timetable
+into GeoDataFrames, a networkx graph and trip tables (`pip install -e
+examples/py`). `python examples/tools/run_notebook.py <notebook.qmd>` executes
+a notebook's code cells in order without Quarto: a quick check that it runs.
 
 Build the stores first (above); each notebook's header names its Python
 dependencies (`relate-db`, `geopandas`, `lonboard`, …).

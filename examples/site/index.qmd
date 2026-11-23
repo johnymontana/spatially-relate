@@ -46,6 +46,12 @@ Three stores, all built by `examples/tools/build_data.sh` into
     walk-shed, the stop inside it, the county it sits in: one Cypher query.
 08. [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) — the
     CLI loop the build scripts automate.
+09. [The graph on the map](notebooks/09-the-graph-on-the-map.qmd) —
+    relationships drawn as arcs and flow maps, and one node fanned out.
+10. [A day of transit](notebooks/10-a-day-of-transit.qmd) — the timetable
+    as moving vehicles, then as a space-time cube.
+11. [Network science on streets](notebooks/11-network-science-on-streets.qmd) —
+    betweenness and articulation points, written back as properties.
 
 ## Run it yourself
 

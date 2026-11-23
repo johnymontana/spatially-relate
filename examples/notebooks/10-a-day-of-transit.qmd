@@ -1,0 +1,165 @@
+---
+title: "10 — A day of transit, and the space-time cube"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+`gtfs-to-graph --time-expanded` puts the timetable itself in the graph: one `(:StopTime)`
+per scheduled call, `RIDE` to the vehicle's next call, `WAIT` to the next departure at the
+same stop. Routing over it is a plain shortest-path search, which is why `geo-route --mode
+transit` needs no special machinery.
+
+This notebook reads that timetable and draws it twice: as vehicles at a moment of the day,
+and as the graph it is, with time as height. Store: `pdx`. Dependencies: `relate-db`,
+`pandas`, `pydeck`, and the `spatially_relate` helper (`pip install -e examples/py`).
+
+```{python}
+import relate
+import spatially_relate as sr
+
+conn = relate.connect("../data/pdx", read_only=True)
+day = sr.trips(conn)
+len(day), day.iloc[0]["route"], len(day.iloc[0]["path"])
+```
+
+One row per trip: the stops it calls at, in order, and when it leaves each, in seconds
+since the service day's midnight (a late trip runs past 86,400).
+
+```{python}
+def clock(seconds):
+    return f"{int(seconds // 3600):02d}:{int(seconds % 3600 // 60):02d}"
+
+first = min(t[0] for t in day["times"])
+last = max(t[-1] for t in day["times"])
+clock(first), clock(last)
+```
+
+## The service day at 08:20
+
+A trips layer draws each trip up to a moment, with a fading trail behind the vehicle.
+
+```{python}
+import pydeck as pdk
+
+palette = [[77, 171, 247], [255, 212, 59], [105, 219, 124], [247, 131, 172], [177, 151, 252],
+           [59, 201, 219], [255, 135, 135], [169, 227, 75]]
+routes = {r: palette[i % len(palette)] for i, r in enumerate(sorted(day["route"].unique()))}
+day["color"] = day["route"].map(routes)
+
+now = 8 * 3600 + 20 * 60
+moving = day[day["times"].apply(lambda t: t[0] <= now <= t[-1])]
+len(moving)
+```
+
+```{python}
+vehicles = pdk.Layer(
+    "TripsLayer",
+    data=day[["path", "times", "color"]],
+    get_path="path",
+    get_timestamps="times",
+    get_color="color",
+    current_time=now,
+    trail_length=420,
+    width_min_pixels=3,
+    cap_rounded=True,
+)
+pdk.Deck(
+    layers=[vehicles],
+    initial_view_state=pdk.ViewState(longitude=-122.675, latitude=45.52, zoom=12.5),
+    map_style="dark",
+)
+```
+
+The browser app plays this under a clock you can scrub (its **Time** tab).
+
+## The space-time cube
+
+Now the same graph, drawn literally. Give every call a height proportional to its time,
+and a trip becomes a line that climbs as it moves: that is a chain of `RIDE`
+relationships. A stop becomes a vertical column: the chain of `WAIT`s between successive
+departures there.
+
+```{python}
+window = (now, now + 3600)   # one hour from 08:20
+metres_per_second = 0.5      # an hour stands 1.8 km tall
+
+def lifted(row):
+    return [
+        [lon, lat, (t - window[0]) * metres_per_second]
+        for (lon, lat), t in zip(row["path"], row["times"])
+        if window[0] <= t <= window[1]
+    ]
+
+cube = day.assign(path3d=day.apply(lifted, axis=1))
+cube = cube[cube["path3d"].apply(len) >= 2]
+len(cube)
+```
+
+```{python}
+import pandas as pd
+
+calls = pd.DataFrame(
+    [
+        {"stop": stop, "lon": lon, "lat": lat, "t": t}
+        for path, times, stops in zip(day["path"], day["times"], day["stops"])
+        for (lon, lat), t, stop in zip(path, times, stops)
+        if window[0] <= t <= window[1]
+    ]
+)
+columns = calls.groupby("stop").agg(lon=("lon", "first"), lat=("lat", "first"), lo=("t", "min"), hi=("t", "max"))
+columns["foot"] = columns.apply(lambda r: [r.lon, r.lat, (r.lo - window[0]) * metres_per_second], axis=1)
+columns["head"] = columns.apply(lambda r: [r.lon, r.lat, (r.hi - window[0]) * metres_per_second], axis=1)
+len(columns)
+```
+
+```{python}
+rides = pdk.Layer(
+    "PathLayer",
+    data=cube[["path3d", "color"]],
+    get_path="path3d",
+    get_color="color",
+    width_min_pixels=2,
+    billboard=True,
+)
+waits = pdk.Layer(
+    "LineLayer",
+    data=columns[["foot", "head"]],
+    get_source_position="foot",
+    get_target_position="head",
+    get_color=[230, 237, 243, 110],
+    get_width=1,
+)
+pdk.Deck(
+    layers=[waits, rides],
+    initial_view_state=pdk.ViewState(longitude=-122.675, latitude=45.52, zoom=12.5, pitch=62, bearing=-24),
+    map_style="dark",
+)
+```
+
+A journey through this picture is a path that only ever climbs: ride a slanted line, step
+up a column while you wait, ride another. Earliest arrival is the lowest point at which
+any such path reaches the destination's column.
+
+## The same thing as a query
+
+The cube is not a metaphor. Two hops of it, from the store:
+
+```{python}
+conn.execute(
+    "MATCH (a:StopTime)-[r:RIDE]->(b:StopTime)-[w:WAIT]->(c:StopTime) "
+    "WHERE a.departsS >= $from AND a.departsS < $from + 300 "
+    "RETURN a.stopKey AS board, b.stopKey AS alight, r.seconds AS rideS, "
+    "w.seconds AS waitS, c.tripKey AS next_trip LIMIT 5",
+    {"from": now},
+).to_df()
+```
+
+```{python}
+conn.close()
+```
+
+Next: [11 — Network science on streets](11-network-science-on-streets.qmd).

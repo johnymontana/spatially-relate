@@ -1,0 +1,121 @@
+---
+title: "11 — Network science on streets"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+The street network in a store is already a graph, so graph algorithms apply to it
+directly. This notebook lifts it into [networkx](https://networkx.org), asks two
+structural questions — which streets carry the shortest paths, and which junctions are the
+only way through — and writes the answers back to the graph as properties.
+
+It runs on the offline `fixtures` store so it needs no network. Dependencies: `relate-db`,
+`geopandas`, `networkx`, and the `spatially_relate` helper (`pip install -e examples/py`).
+
+```{python}
+import relate
+import spatially_relate as sr
+
+conn = relate.connect("../data/fixtures", read_only=True)
+G = sr.to_networkx(conn)
+G.number_of_nodes(), G.number_of_edges()
+```
+
+`to_networkx` reads `(:Junction)` nodes and `SEGMENT` relationships: a directed multigraph,
+one edge per direction of travel (ADR 0004), with `length` in metres and each edge's line
+as `geometry`. That is the shape OSMnx expects, so its tools work on it too.
+
+## Which streets carry the shortest paths
+
+Edge betweenness: the share of all shortest paths that use an edge.
+
+```{python}
+import networkx as nx
+
+betweenness = nx.edge_betweenness_centrality(G, weight="length")
+top = sorted(betweenness.items(), key=lambda kv: -kv[1])[:5]
+[(G.edges[e].get("name"), round(score, 3)) for e, score in top]
+```
+
+Joined back to the segments' geometry, it is a map:
+
+```{python}
+segments = sr.relationships(conn, "SEGMENT")
+segments["betweenness"] = [
+    betweenness.get((row.source, row.target, row.key), 0.0) for row in segments.itertuples()
+]
+ax = segments.plot(column="betweenness", cmap="viridis", linewidth=3, legend=True, figsize=(7, 6))
+ax.set_axis_off()
+```
+
+## The only way through
+
+An articulation point is a junction whose removal disconnects the network: the structure
+behind a neighbourhood with one way out (the *single-egress* pattern in `docs/recipes/`).
+The question is about connectivity, not direction, so it is asked of the undirected graph.
+
+```{python}
+cut = sorted(nx.articulation_points(nx.Graph(G)))
+len(cut), cut[:5]
+```
+
+```{python}
+junctions = sr.layer(conn, "Junction")
+junctions["cut"] = junctions["key"].isin(cut)
+ax = segments.plot(color="#888", linewidth=1.5, figsize=(7, 6))
+junctions[~junctions.cut].plot(ax=ax, color="#4dabf7", markersize=30)
+junctions[junctions.cut].plot(ax=ax, color="#ff6b6b", markersize=90)
+ax.set_axis_off()
+```
+
+## Writing the answers back
+
+A property computed in Python is worth most when the next query can use it. The example
+stores are opened read-only, so this writes into a scratch copy; on your own store, open
+it without `read_only=True`.
+
+```{python}
+import shutil, tempfile, os
+
+conn.close()
+scratch = os.path.join(tempfile.mkdtemp(), "fixtures")
+shutil.copytree("../data/fixtures", scratch)
+store = relate.connect(scratch)
+
+rows = [{"key": key, "cut": key in cut} for key in junctions["key"]]
+store.execute(
+    "UNWIND $rows AS row MATCH (j:Junction {key: row.key}) SET j.articulation = row.cut",
+    {"rows": rows},
+)
+rows = [
+    {"key": row.key, "b": row.betweenness} for row in segments.itertuples() if row.key is not None
+]
+store.execute(
+    "UNWIND $rows AS row MATCH ()-[s:SEGMENT {key: row.key}]->() SET s.betweenness = row.b",
+    {"rows": rows},
+)
+store.execute(
+    "MATCH (j:Junction) RETURN j.articulation AS articulation, count(*) AS junctions"
+).to_df()
+```
+
+Now the structure is queryable alongside everything else — and `geo-route --weight
+betweenness` would accept the new property as a routing weight, since any numeric segment
+property can be one.
+
+```{python}
+store.execute(
+    "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) WHERE s.betweenness IS NOT NULL "
+    "RETURN s.name AS street, round(s.betweenness, 3) AS betweenness, "
+    "a.articulation OR b.articulation AS at_a_cut ORDER BY betweenness DESC LIMIT 5"
+).to_df()
+```
+
+```{python}
+store.close()
+shutil.rmtree(os.path.dirname(scratch))
+```

@@ -1,0 +1,138 @@
+---
+title: "09 — The graph on the map"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A spatial knowledge graph has two kinds of thing to draw. The features are the familiar
+part. The relationships are the part a map usually leaves out — and in a store built by
+`geo-enrich` and `geo-route` they are where the answers live: `IN_WALKSHED`, `WITHIN`,
+`NEXT_STOP`, `REACHABLE`.
+
+This notebook draws both, using the `spatially_relate` helper package
+(`pip install -e examples/py`) on the `pdx` store (`sh examples/tools/build_data.sh pdx`).
+Dependencies: `relate-db`, `geopandas`, `pydeck`.
+
+```{python}
+import relate
+import spatially_relate as sr
+
+conn = relate.connect("../data/pdx", read_only=True)
+sr.labels(conn)
+```
+
+## A relationship is a geometry too
+
+`sr.relationships` returns every relationship of a type as a line. One with its own
+geometry (a street `SEGMENT`) is that line. One without is the straight line between its
+endpoints' `loc` points, flagged `straight` — which is all an arc layer needs.
+
+```{python}
+reach = sr.relationships(conn, "IN_WALKSHED")
+reach[["source", "target", "source_label", "target_label", "straight"]].head()
+```
+
+```{python}
+reach.groupby(["source_label", "target_label"]).size()
+```
+
+Three kinds of feature point at the two walk-shed bands. Here are the places, as arcs from
+each place to the band it falls in:
+
+```{python}
+import pydeck as pdk
+
+places = reach[reach.source_label == "Place"].copy()
+places["from"] = places.geometry.apply(lambda g: list(g.coords[0]))
+places["to"] = places.geometry.apply(lambda g: list(g.coords[-1]))
+
+arcs = pdk.Layer(
+    "ArcLayer",
+    data=places[["from", "to", "source"]],
+    get_source_position="from",
+    get_target_position="to",
+    get_source_color=[77, 171, 247, 60],
+    get_target_color=[255, 146, 43, 220],
+    get_width=1,
+    get_tilt=70,
+    pickable=True,
+)
+view = pdk.ViewState(longitude=-122.6794, latitude=45.5189, zoom=13.5, pitch=40)
+pdk.Deck(layers=[arcs], initial_view_state=view, map_style="dark", tooltip={"text": "{source}"})
+```
+
+Every arc ends at one of two points: the bands' representative points. The picture is the
+query plan. Asking "what is within a fifteen-minute walk" follows these arcs; no
+point-in-polygon test runs.
+
+## A flow map from one relationship type
+
+`NEXT_STOP` joins consecutive stops, one relationship per route and direction, carrying
+the day's trip count. Width by `trips` makes the service pattern visible:
+
+```{python}
+hops = sr.relationships(conn, "NEXT_STOP")
+hops["from"] = hops.geometry.apply(lambda g: list(g.coords[0]))
+hops["to"] = hops.geometry.apply(lambda g: list(g.coords[-1]))
+hops["width"] = 1 + 5 * hops["trips"] / hops["trips"].max()
+hops[["routeKey", "trips", "headwaySeconds"]].describe()
+```
+
+```{python}
+flow = pdk.Layer(
+    "ArcLayer",
+    data=hops[["from", "to", "width", "routeKey", "trips"]],
+    get_source_position="from",
+    get_target_position="to",
+    get_source_color=[105, 219, 124, 90],
+    get_target_color=[105, 219, 124, 230],
+    get_width="width",
+    get_tilt=70,
+    pickable=True,
+)
+pdk.Deck(
+    layers=[flow],
+    initial_view_state=pdk.ViewState(longitude=-122.66, latitude=45.52, zoom=11),
+    map_style="dark",
+    tooltip={"text": "route {routeKey}: {trips} trips"},
+)
+```
+
+## One node, fanned out
+
+The same idea at the scale of one node: what does Pioneer Courthouse Square's nearest
+transit stop connect to? A query returns the neighbours; the helper turns the located ones
+into a frame.
+
+```{python}
+stop = conn.execute(
+    "MATCH (s:Stop) WHERE s.loc IS NOT NULL "
+    "RETURN s.key AS key, s.name AS name, "
+    "point.distance(s.loc, point({longitude: -122.6794, latitude: 45.5189})) AS m "
+    "ORDER BY m LIMIT 1"
+).single()
+stop["name"], round(stop["m"])
+```
+
+```{python}
+around = sr.features(
+    conn,
+    "MATCH (s:Stop {key: $key})-[r]-(m) WHERE m.loc IS NOT NULL "
+    "RETURN type(r) AS type, startNode(r) = s AS out, m",
+    {"key": stop["key"]},
+)
+around.groupby(["type", "label"]).size()
+```
+
+```{python}
+conn.close()
+```
+
+The browser app does this for any feature you click: its inspector lists a node's
+relationships and fans them out on the map.
+
+Next: [10 — A day of transit](10-a-day-of-transit.qmd).

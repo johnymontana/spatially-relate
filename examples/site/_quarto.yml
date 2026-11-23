@@ -43,6 +43,12 @@ website:
             text: "07 — Cross-domain PDX"
           - href: notebooks/08-rebuild-a-dataset.qmd
             text: "08 — Rebuild a dataset yourself"
+          - href: notebooks/09-the-graph-on-the-map.qmd
+            text: "09 — The graph on the map"
+          - href: notebooks/10-a-day-of-transit.qmd
+            text: "10 — A day of transit, and the space-time cube"
+          - href: notebooks/11-network-science-on-streets.qmd
+            text: "11 — Network science on streets"
       - href: app/index.html
         text: Explorer app
     right:

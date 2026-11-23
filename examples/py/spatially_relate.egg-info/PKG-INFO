@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: spatially-relate
+Version: 0.2.0
+Summary: Notebook helpers for spatially-relate stores: GeoDataFrames, networks and timetables from a Relate store
+Requires-Python: >=3.10
+Requires-Dist: relate-db>=1.2.0
+Provides-Extra: geo
+Requires-Dist: geopandas; extra == "geo"
+Requires-Dist: shapely>=2; extra == "geo"
+Requires-Dist: pandas; extra == "geo"
+Requires-Dist: networkx; extra == "geo"

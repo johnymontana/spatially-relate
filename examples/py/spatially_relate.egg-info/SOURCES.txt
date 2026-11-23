@@ -1,0 +1,7 @@
+pyproject.toml
+spatially_relate/__init__.py
+spatially_relate.egg-info/PKG-INFO
+spatially_relate.egg-info/SOURCES.txt
+spatially_relate.egg-info/dependency_links.txt
+spatially_relate.egg-info/requires.txt
+spatially_relate.egg-info/top_level.txt
