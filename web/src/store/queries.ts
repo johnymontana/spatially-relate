@@ -76,3 +76,12 @@ export function neighbours(label: string): string {
     "m.key AS key, m.name AS name, m.loc AS loc LIMIT $limit"
   );
 }
+
+/** One page of the timetable's calls, each with where it happens (binds
+ * $after, $limit): `(:StopTime)-[:AT]->(:Stop)` of `docs/conventions.md`.
+ * Times are seconds since the service day's midnight. */
+export const STOP_TIME_PAGE =
+  "MATCH (st:StopTime)-[:AT]->(s:Stop) WHERE id(st) > $after " +
+  "RETURN id(st) AS id, st.tripKey AS trip, st.routeKey AS route, st.seq AS seq, " +
+  "st.arrivesS AS arrives, st.departsS AS departs, s.key AS stop, " +
+  "s.loc.longitude AS lon, s.loc.latitude AS lat ORDER BY id(st) LIMIT $limit";

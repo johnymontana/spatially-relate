@@ -42,6 +42,7 @@
           <button role="tab" data-tab="layers" aria-selected="false">Layers</button>
           <button role="tab" data-tab="data" aria-selected="false">Add data</button>
           <button role="tab" data-tab="build" aria-selected="false">Build</button>
+          <button role="tab" data-tab="time" aria-selected="false">Time</button>
         </nav>
 
         <section class="pane" data-pane="stories">
@@ -213,6 +214,44 @@
             <button id="enrich-run" class="primary">Write relationships</button>
           </div>
           <p id="enrich-info" class="muted"></p>
+        </section>
+        <section class="pane" data-pane="time" hidden>
+          <h2>The service day</h2>
+          <p class="muted">
+            A time-expanded timetable is in the graph call by call
+            (<code>StopTime</code>, <code>RIDE</code>, <code>WAIT</code>). Read it, and watch
+            it run.
+          </p>
+          <div class="row">
+            <button id="time-load" class="primary">Read the timetable</button>
+          </div>
+          <p id="time-info" class="muted"></p>
+          <div id="time-controls" hidden>
+            <div class="row">
+              <button id="time-play">▶ Play</button>
+              <select id="time-speed" aria-label="Playback speed">
+                <option value="60">1 min / s</option>
+                <option value="300" selected>5 min / s</option>
+                <option value="900">15 min / s</option>
+              </select>
+              <strong id="time-now" class="clock"></strong>
+            </div>
+            <input id="time-clock" type="range" step="30" aria-label="Time of day" />
+            <p id="time-moving" class="muted"></p>
+            <h2>The space-time cube</h2>
+            <p class="muted">
+              The same graph with time as height: a ride slants upward along the street, a
+              wait is a vertical step at a stop. A journey is a path that only climbs.
+            </p>
+            <div class="row">
+              <button id="time-cube" aria-pressed="false">Show the cube</button>
+              <select id="time-window" aria-label="Window of time shown" hidden>
+                <option value="30">30 minutes</option>
+                <option value="60" selected>1 hour</option>
+                <option value="120">2 hours</option>
+              </select>
+            </div>
+          </div>
         </section>
       </aside>
 

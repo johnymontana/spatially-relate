@@ -171,6 +171,7 @@ input[type="text"] {
 
 .tabs button {
   flex: 1;
+  font-size: 12px;
   border: none;
   border-radius: 0;
   border-bottom: 2px solid transparent;
@@ -218,6 +219,16 @@ input[type="text"] {
 .pane select {
   min-width: 0;
   flex: 1;
+}
+
+#time-clock {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.clock {
+  font: 600 16px var(--mono);
+  margin-left: auto;
 }
 
 .blurb {

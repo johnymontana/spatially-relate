@@ -45,6 +45,23 @@ export interface RunSummary {
   [key: string]: unknown;
 }
 
+/** One trip of the timetable: where it calls, in order, and when it
+ * leaves each stop (seconds since the service day's midnight). */
+export interface Trip {
+  key: string;
+  route: string;
+  path: Array<[number, number]>;
+  times: number[];
+  stops: string[];
+}
+
+export interface Timetable {
+  trips: Trip[];
+  /** The first and the last departure in it. */
+  first: number;
+  last: number;
+}
+
 /** The in-memory network a routing tool reads once (bridge `Router`). */
 export interface NetworkInfo {
   nodes: number;
@@ -150,6 +167,11 @@ export class StoreClient {
 
   layers(): Promise<StoreLayers> {
     return this.call("layers");
+  }
+
+  /** The stored timetable, one polyline per trip. */
+  trips(): Promise<Timetable> {
+    return this.call("trips");
   }
 
   nodeLayer(label: string): Promise<LayerRead> {

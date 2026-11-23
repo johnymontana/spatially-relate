@@ -46,6 +46,7 @@ import { setCursor } from "./cursor";
 import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
 import { Morph, type MorphInput } from "./morph";
 import { Build } from "./build";
+import { TimeView } from "./time";
 import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
@@ -116,6 +117,14 @@ const client = new StoreClient();
 const map = createMap(el("map"));
 const layers = new StoreLayers(map);
 const sketch = new Sketch(map);
+const timeView = new TimeView({
+  client,
+  map,
+  deck: () => deck,
+  status: (text, kind) => setStatus(text, kind),
+  fail: (what, e) => fail(what, e),
+  ensureLoaded: (names) => ensureLoaded(names),
+});
 const build = new Build({
   client,
   map,
@@ -167,6 +176,8 @@ const app = {
   showTab: (name: string) => showTab(name),
   inspect: (label: string, key: string) => openInspector(label, key),
   client,
+  /** Trips in the timetable the Time tab has read. */
+  tripCount: () => timeView.tripCount,
 };
 (window as unknown as { __app: typeof app }).__app = app;
 
@@ -332,6 +343,7 @@ async function selectStore(id: string): Promise<void> {
   closeMorph();
   layers.clear();
   build.reset();
+  timeView.reset();
   renderLayerLists();
   paintResults(null);
   app.featureCount = 0;

@@ -9,7 +9,7 @@
 import relateInit, { RelateDb } from "@relate/relate-wasm";
 import relateWasmUrl from "@relate/relate-wasm/relate_bg.wasm?url";
 import { readNodeLayer, readRelLayer } from "./layers";
-import { COUNT_NODES, NODE_LAYERS, REL_LAYERS } from "./queries";
+import { COUNT_NODES, NODE_LAYERS, REL_LAYERS, STOP_TIME_PAGE } from "./queries";
 import { ensurePart, type PackPart } from "./pack";
 
 /** One relate-wasm wire envelope (see the @relate/relate-wasm README). */
@@ -191,6 +191,51 @@ function layers() {
   };
 }
 
+/** The timetable as one polyline per trip: the stops it calls at, in
+ * order, with when it leaves each (seconds since the day's midnight). */
+function trips() {
+  const byTrip = new Map<
+    string,
+    { route: string; calls: Array<[number, number, number, number, string]> }
+  >();
+  let after = -1;
+  const PAGE = 10_000;
+  for (;;) {
+    const page = rows(STOP_TIME_PAGE, { after, limit: PAGE });
+    for (const r of page) {
+      if (typeof r.lon !== "number" || typeof r.lat !== "number") continue;
+      const id = String(r.trip);
+      let trip = byTrip.get(id);
+      if (!trip) {
+        trip = { route: String(r.route ?? ""), calls: [] };
+        byTrip.set(id, trip);
+      }
+      trip.calls.push([
+        Number(r.seq),
+        r.lon,
+        r.lat,
+        Number(r.departs ?? r.arrives ?? 0),
+        String(r.stop ?? ""),
+      ]);
+    }
+    if (page.length < PAGE) break;
+    after = Number(page[page.length - 1].id);
+  }
+  let first = Infinity;
+  let last = -Infinity;
+  const out = [];
+  for (const [key, trip] of byTrip) {
+    if (trip.calls.length < 2) continue;
+    trip.calls.sort((a, b) => a[0] - b[0]);
+    const path = trip.calls.map((c) => [c[1], c[2]] as [number, number]);
+    const times = trip.calls.map((c) => c[3]);
+    first = Math.min(first, times[0]);
+    last = Math.max(last, times[times.length - 1]);
+    out.push({ key, route: trip.route, path, times, stops: trip.calls.map((c) => c[4]) });
+  }
+  return { trips: out, first: Number.isFinite(first) ? first : 0, last: Number.isFinite(last) ? last : 0 };
+}
+
 ctx.onmessage = async (ev: MessageEvent<Request>) => {
   const m = ev.data;
   try {
@@ -220,6 +265,9 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
       }
       case "layers":
         result = layers();
+        break;
+      case "trips":
+        result = trips();
         break;
       case "node-layer":
         result = readNodeLayer(rows, m.label as string);

@@ -170,6 +170,8 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     },
     center: [-122.677, 45.518],
     zoom: 13,
+    // Room to look across the space-time cube.
+    maxPitch: 80,
     attributionControl: { compact: true },
   });
   map.addControl(new maplibregl.NavigationControl(), "top-left");

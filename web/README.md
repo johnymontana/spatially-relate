@@ -85,6 +85,12 @@ statement the app itself issues).
   cheapest path between two draggable points. *Relate*: `geo-enrich`
   between two labels, with a dry-run preview that counts before anything
   is written.
+- **Time** — a time-expanded timetable (`StopTime`, `RIDE`, `WAIT`) read
+  once into one polyline per trip. *The service day* moves every trip as a
+  vehicle with a fading trail under a clock you can scrub and play. *The
+  space-time cube* draws the same graph with time as height: rides slant
+  upward along the streets, a column stands at every stop the window
+  touches, and a journey is a path that only climbs.
 - **Graph on the map** — the inspector lists a node's relationships by
   direction, type and the label at the other end, each neighbour a click
   away, and fans them out as arcs. **Morph** takes the relationship layers
@@ -146,7 +152,8 @@ fixtures tours must return rows.
   out and closes, reach is computed in the tab and stored, and an enrich
   dry run counts before it writes. Hermetic.
 - `test/smoke.spec.ts` — a fixture GeoJSON import into the workspace
-  persists across a reload. Hermetic.
+  persists across a reload; a timetable written in the convention's shape
+  is read into trips and the space-time cube. Hermetic.
 - `test/e2e.spec.ts` — the convention's node shape after an import, a
   one-block Overture `places` import from the real bucket, the GeoJSON
   export, the layer list, the basemap (default archive and a dead URL), the
