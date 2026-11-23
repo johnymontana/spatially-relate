@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::measure;
+use crate::space::Space;
 use crate::wkt_io;
 
 /// Property names the convention owns (`docs/conventions.md`). A source
@@ -211,12 +211,18 @@ impl Feature {
 /// polygons. Stored `geom` and the measures are computed from this form,
 /// so a file's winding convention never changes what is stored.
 pub fn normalize(geom: &Geometry<f64>) -> Result<Geometry<f64>> {
+    normalize_in(geom, Space::Geographic)
+}
+
+/// [`normalize`] in a space: a local frame has no longitude and latitude
+/// range to be outside of, so only finiteness is checked there.
+pub fn normalize_in(geom: &Geometry<f64>, space: Space) -> Result<Geometry<f64>> {
     use geo::CoordsIter;
     for c in geom.coords_iter() {
         if !c.x.is_finite() || !c.y.is_finite() {
             return Err(Error::msg("geometry has a non-finite coordinate"));
         }
-        if c.y.abs() > 90.0 + 1e-9 || c.x.abs() > 180.0 + 1e-9 {
+        if space == Space::Geographic && (c.y.abs() > 90.0 + 1e-9 || c.x.abs() > 180.0 + 1e-9) {
             return Err(Error::msg(format!(
                 "coordinate ({}, {}) is outside lon ±180 / lat ±90 — is the source in another \
                  CRS? pass --srid",
@@ -352,8 +358,16 @@ impl StoredGeometry {
     /// Encode `geom` (already WGS 84) at the stored precision, after
     /// [`normalize`]: out-of-range coordinates refuse, rings are oriented.
     pub fn encode(geom: &Geometry<f64>) -> Result<Self> {
+        Self::encode_in(geom, Space::Geographic)
+    }
+
+    /// Encode `geom` in a space. In a local frame the coordinates are
+    /// metres: there is no range to check and no antimeridian, the
+    /// measures are planar, and the stored precision is a millimetre.
+    /// `lon`/`lat` then hold the representative point's x and y.
+    pub fn encode_in(geom: &Geometry<f64>, space: Space) -> Result<Self> {
         use geo::BoundingRect;
-        let geom = &normalize(geom)?;
+        let geom = &normalize_in(geom, space)?;
         let mut rep = representative_point(geom)?;
         let mut rect = geom
             .bounding_rect()
@@ -365,7 +379,7 @@ impl StoredGeometry {
         // narrower one, and store the bbox the RFC 7946 way: west edge
         // greater than east edge.
         let mut east_wrap = 0.0;
-        if rect.max().x - rect.min().x > 180.0 {
+        if space == Space::Geographic && rect.max().x - rect.min().x > 180.0 {
             let mut shifted = geom.clone();
             crate::crs::map_coords(&mut shifted, &mut |c| {
                 Ok(Coord {
@@ -382,17 +396,17 @@ impl StoredGeometry {
                 }
             }
         }
-        let m = measure::measures(geom);
+        let m = space.measures(geom);
         Ok(Self {
-            lon: wkt_io::round(rep.x()),
-            lat: wkt_io::round(rep.y()),
-            geom: wkt_io::to_wkt(geom),
+            lon: space.round(rep.x()),
+            lat: space.round(rep.y()),
+            geom: space.to_wkt(geom),
             geom_type: wkt_io::geom_type_name(geom),
             bbox: [
-                wkt_io::round(rect.min().x),
-                wkt_io::round(rect.min().y),
-                wkt_io::round(rect.max().x - east_wrap),
-                wkt_io::round(rect.max().y),
+                space.round(rect.min().x),
+                space.round(rect.min().y),
+                space.round(rect.max().x - east_wrap),
+                space.round(rect.max().y),
             ],
             length_m: m.length_m,
             area_m2: m.area_m2,
@@ -602,5 +616,28 @@ mod tests {
         assert_eq!(Feature::content_key(&g), Feature::content_key(&g));
         let h = parse("POINT(1 3)").unwrap();
         assert_ne!(Feature::content_key(&g), Feature::content_key(&h));
+    }
+
+    #[test]
+    fn a_geometry_in_a_local_frame_is_stored_in_metres() {
+        // A 20 m by 8 m room, well outside any longitude and latitude.
+        let room = wkt_io::parse("POLYGON((200 100,220 100,220 108,200 108,200 100))").unwrap();
+        assert!(StoredGeometry::encode(&room).is_err(), "not WGS 84");
+        let s = StoredGeometry::encode_in(&room, Space::Planar).unwrap();
+        assert_eq!((s.lon, s.lat), (210.0, 104.0));
+        assert_eq!(s.bbox, [200.0, 100.0, 220.0, 108.0]);
+        assert_eq!(s.area_m2, Some(160.0));
+        assert_eq!(s.perimeter_m, Some(56.0));
+        assert_eq!(s.geom, "POLYGON((200 100,220 100,220 108,200 108,200 100))");
+        // Millimetres are kept; anything finer is rounded away.
+        let p = wkt_io::parse("POINT(12.34567 -3.00049)").unwrap();
+        let s = StoredGeometry::encode_in(&p, Space::Planar).unwrap();
+        assert_eq!((s.lon, s.lat), (12.346, -3.0));
+        assert_eq!(s.geom, "POINT(12.346 -3)");
+        // A clockwise ring is still reoriented, and still measures its inside.
+        let cw = wkt_io::parse("POLYGON((0 0,0 4,10 4,10 0,0 0))").unwrap();
+        let s = StoredGeometry::encode_in(&cw, Space::Planar).unwrap();
+        assert_eq!(s.area_m2, Some(40.0));
+        assert!(s.geom.starts_with("POLYGON((0 0,10 0"), "{}", s.geom);
     }
 }

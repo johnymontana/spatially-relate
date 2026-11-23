@@ -125,27 +125,71 @@ pub struct Measures {
 }
 
 pub fn measures(geom: &Geometry<f64>) -> Measures {
+    measures_in(geom, crate::space::Space::Geographic)
+}
+
+/// The stored measures of a geometry in a space: geodesic for WGS 84,
+/// planar for a local frame.
+pub fn measures_in(geom: &Geometry<f64>, space: crate::space::Space) -> Measures {
     let mut m = Measures {
         length_m: None,
         area_m2: None,
         perimeter_m: None,
     };
     match geom {
-        Geometry::LineString(ls) => m.length_m = Some(geodesic_length_m(ls)),
+        Geometry::LineString(ls) => m.length_m = Some(space.length_m(ls)),
         Geometry::MultiLineString(mls) => {
-            m.length_m = Some(mls.0.iter().map(geodesic_length_m).sum())
+            m.length_m = Some(mls.0.iter().map(|l| space.length_m(l)).sum())
         }
         Geometry::Polygon(p) => {
-            m.area_m2 = Some(geodesic_area_m2(p));
-            m.perimeter_m = Some(geodesic_perimeter_m(p));
+            m.area_m2 = Some(space.area_m2(p));
+            m.perimeter_m = Some(space.perimeter_m(p));
         }
         Geometry::MultiPolygon(mp) => {
-            m.area_m2 = Some(mp.0.iter().map(geodesic_area_m2).sum());
-            m.perimeter_m = Some(mp.0.iter().map(geodesic_perimeter_m).sum());
+            m.area_m2 = Some(mp.0.iter().map(|p| space.area_m2(p)).sum());
+            m.perimeter_m = Some(mp.0.iter().map(|p| space.perimeter_m(p)).sum());
         }
         _ => {}
     }
     m
+}
+
+/// The straight-line distance between two positions in a local frame.
+pub fn planar_distance_m(a: Coord<f64>, b: Coord<f64>) -> f64 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// The length of a line in a local frame.
+pub fn planar_length_m(ls: &LineString<f64>) -> f64 {
+    ls.lines().map(|l| planar_distance_m(l.start, l.end)).sum()
+}
+
+/// A ring's unsigned area (the shoelace formula; the winding does not
+/// matter) and its perimeter, closing edge included.
+fn planar_ring(ring: &LineString<f64>) -> (f64, f64) {
+    let pts = &ring.0;
+    if pts.len() < 3 {
+        return (0.0, 0.0);
+    }
+    let (mut twice, mut perimeter) = (0.0, 0.0);
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        twice += a.x * b.y - b.x * a.y;
+        perimeter += planar_distance_m(a, b);
+    }
+    (twice.abs() / 2.0, perimeter)
+}
+
+/// The area of a polygon in a local frame (holes subtract).
+pub fn planar_area_m2(poly: &Polygon<f64>) -> f64 {
+    let holes: f64 = poly.interiors().iter().map(|r| planar_ring(r).0).sum();
+    (planar_ring(poly.exterior()).0 - holes).max(0.0)
+}
+
+/// The perimeter of a polygon in a local frame (exterior plus holes).
+pub fn planar_perimeter_m(poly: &Polygon<f64>) -> f64 {
+    let holes: f64 = poly.interiors().iter().map(|r| planar_ring(r).1).sum();
+    planar_ring(poly.exterior()).1 + holes
 }
 
 #[cfg(test)]

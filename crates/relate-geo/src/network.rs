@@ -23,8 +23,10 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::index::{PointIndex, SpatialIndex};
+#[cfg(test)]
 use crate::measure;
 use crate::simplify::LocalFrame;
+use crate::space::Space;
 
 /// One arc as read from the store.
 #[derive(Debug, Clone)]
@@ -162,6 +164,8 @@ pub struct Network {
     /// Arc ids entering each node.
     inc: Vec<Vec<u32>>,
     dropped: usize,
+    /// What the junctions' coordinates are: degrees, or a frame's metres.
+    space: Space,
 }
 
 impl Network {
@@ -193,6 +197,7 @@ impl Network {
             by_key,
             arcs: Vec::new(),
             dropped: 0,
+            space: Space::Geographic,
         };
         for a in arcs {
             let (Some(&from), Some(&to)) = (net.by_key.get(&a.from), net.by_key.get(&a.to)) else {
@@ -216,6 +221,18 @@ impl Network {
             });
         }
         net
+    }
+
+    /// Say the junctions' coordinates are in `space` (a network read from
+    /// a local frame is planar): the A* bound and snapping measure in it.
+    pub fn in_space(mut self, space: Space) -> Self {
+        self.space = space;
+        self
+    }
+
+    /// The space the junctions' coordinates are in.
+    pub fn space(&self) -> Space {
+        self.space
     }
 
     pub fn node_count(&self) -> usize {
@@ -273,10 +290,13 @@ impl Network {
     /// metres per unit at best: `1.0` when costs are metres, the fastest
     /// speed in m/s when costs are seconds. See [`Heuristic`].
     pub fn heuristic(&self, metres_per_cost_unit: f64) -> Heuristic {
-        let scale = HAVERSINE_LOWER_BOUND / metres_per_cost_unit;
+        let scale = self.space.fast_lower_bound() / metres_per_cost_unit;
         let mut slack = 0.0;
         for a in &self.arcs {
-            let bound = scale * measure::haversine_m(self.coords[a.from], self.coords[a.to]);
+            let bound = scale
+                * self
+                    .space
+                    .fast_distance_m(self.coords[a.from], self.coords[a.to]);
             if bound > a.cost {
                 slack += bound - a.cost;
             }
@@ -298,9 +318,9 @@ impl Network {
     ) -> Option<Path> {
         let target = self.coords[to];
         let h = |n: u32| match heuristic {
-            Some(h) => {
-                (h.scale * measure::haversine_m(self.coords[n as usize], target) - h.slack).max(0.0)
-            }
+            Some(h) => (h.scale * self.space.fast_distance_m(self.coords[n as usize], target)
+                - h.slack)
+                .max(0.0),
             None => 0.0,
         };
         let mut dist = vec![f64::INFINITY; self.keys.len()];
@@ -627,25 +647,41 @@ impl<'a> Snapper<'a> {
         if !at.x.is_finite() || !at.y.is_finite() || self.arcs.is_empty() {
             return None;
         }
+        let space = self.net.space;
         // The nearest junction bounds the search: the nearest place on an
-        // arc is never farther than the nearest arc end.
+        // arc is never farther than the nearest arc end. (The point index
+        // ranks by geodesic distance, so a local frame searches the whole
+        // snap radius instead.)
         let mut radius = self.max_snap_m;
-        if let Some((_, d)) = self.nodes.nearest(at, 1, |_| false).first() {
-            radius = radius.min(*d * 1.01 + 0.5);
+        if space == Space::Geographic {
+            if let Some((_, d)) = self.nodes.nearest(at, 1, |_| false).first() {
+                radius = radius.min(*d * 1.01 + 0.5);
+            }
         }
         let here = geo::Rect::new(at, at);
-        let (w, s, e, n) = measure::expand_rect_m(&here, radius);
+        let (w, s, e, n) = space.expand_rect_m(&here, radius);
+        // Work in metres around the point: a tangent plane on the globe,
+        // a plain shift in a local frame (which is metres already).
         let frame = LocalFrame::at(at.x, at.y);
+        let forward = |c: Coord<f64>| match space {
+            Space::Geographic => frame.forward(c),
+            Space::Planar => Coord {
+                x: c.x - at.x,
+                y: c.y - at.y,
+            },
+        };
+        let slots: Vec<usize> = match space {
+            Space::Geographic => self.boxes.candidates_wrapping(w, s, e, n),
+            Space::Planar => self
+                .boxes
+                .candidates(&geo::Rect::new(Coord { x: w, y: s }, Coord { x: e, y: n }))
+                .collect(),
+        };
         // (planar distance, arc, fraction along, nearest planar point)
         let mut best: Option<(f64, usize, f64, Coord<f64>)> = None;
-        for slot in self.boxes.candidates_wrapping(w, s, e, n) {
+        for slot in slots {
             let arc = self.arcs[slot] as usize;
-            let line: Vec<Coord<f64>> = self
-                .net
-                .arc_line(arc)
-                .into_iter()
-                .map(|c| frame.forward(c))
-                .collect();
+            let line: Vec<Coord<f64>> = self.net.arc_line(arc).into_iter().map(forward).collect();
             let (d, fraction, p) = nearest_on_line(&line);
             let better = match &best {
                 None => true,
@@ -656,8 +692,14 @@ impl<'a> Snapper<'a> {
             }
         }
         let (_, arc, fraction, p) = best?;
-        let snapped = frame.inverse(p);
-        let offset_m = measure::geodesic_distance_m(at, snapped);
+        let snapped = match space {
+            Space::Geographic => frame.inverse(p),
+            Space::Planar => Coord {
+                x: p.x + at.x,
+                y: p.y + at.y,
+            },
+        };
+        let offset_m = space.distance_m(at, snapped);
         if offset_m > self.max_snap_m {
             return None;
         }
@@ -665,7 +707,7 @@ impl<'a> Snapper<'a> {
         let length = if a.length_m.is_finite() && a.length_m > 0.0 {
             a.length_m
         } else {
-            measure::haversine_m(self.net.coords[a.from], self.net.coords[a.to])
+            space.fast_distance_m(self.net.coords[a.from], self.net.coords[a.to])
         };
         let (node, along_m) = if fraction <= 0.5 {
             (a.from, fraction * length)
@@ -1237,5 +1279,64 @@ mod tests {
         assert_eq!(net.key(s.node), "a");
         assert!((s.offset_m - 22.1).abs() < 0.5, "{s:?}");
         assert!((s.along_m - 39.25).abs() < 0.5, "{s:?}");
+    }
+
+    /// A local frame: the same network read as metres on a plane. The
+    /// heuristic is the straight line (with no slack on honest lengths),
+    /// and a snap is measured in metres, not across the globe.
+    #[test]
+    fn a_network_in_a_local_frame_snaps_and_routes_in_metres() {
+        let c = |x: f64, y: f64| Coord { x, y };
+        let net = Network::build(
+            vec![
+                ("a".to_string(), c(0.0, 0.0)),
+                ("b".to_string(), c(10.0, 0.0)),
+                ("c".to_string(), c(10.0, 10.0)),
+                // Far beyond ±180: a frame has no antimeridian to wrap at.
+                ("d".to_string(), c(400.0, 10.0)),
+            ],
+            vec![
+                arc("a", "b", 10.0),
+                arc("b", "a", 10.0),
+                arc("b", "c", 10.0),
+                arc("c", "b", 10.0),
+                arc("c", "d", 390.0),
+                arc("d", "c", 390.0),
+            ],
+        )
+        .in_space(Space::Planar);
+        assert_eq!(net.space(), Space::Planar);
+
+        let h = net.heuristic(1.0);
+        assert!(
+            h.slack() < 1e-6,
+            "straight arcs leave no slack: {}",
+            h.slack()
+        );
+        let path = net
+            .shortest_path(net.node("a").unwrap(), net.node("d").unwrap(), Some(&h))
+            .unwrap();
+        assert_eq!(path.cost, 410.0);
+        assert_eq!(path.nodes.len(), 4);
+
+        let snapper = Snapper::new(&net, None, 5.0);
+        // One metre off the a–b lane, four metres along it.
+        let snap = snapper.snap(c(4.0, 1.0)).unwrap();
+        assert!((snap.offset_m - 1.0).abs() < 1e-9, "{snap:?}");
+        assert!((snap.at.x - 4.0).abs() < 1e-9 && snap.at.y.abs() < 1e-9);
+        assert_eq!(net.key(snap.node), "a");
+        assert!((snap.along_m - 4.0).abs() < 1e-9);
+        // Out at x = 300 the only lane is c–d, eight metres away: too far.
+        assert!(snapper.snap(c(300.0, 18.0)).is_none());
+        assert!(snapper.snap(c(300.0, 13.0)).is_some());
+        // The same numbers read as degrees would be hundreds of km away.
+        let globe = Network::build(
+            vec![
+                ("a".to_string(), c(0.0, 0.0)),
+                ("b".to_string(), c(10.0, 0.0)),
+            ],
+            vec![arc("a", "b", 10.0), arc("b", "a", 10.0)],
+        );
+        assert!(Snapper::new(&globe, None, 5.0).snap(c(4.0, 1.0)).is_none());
     }
 }
