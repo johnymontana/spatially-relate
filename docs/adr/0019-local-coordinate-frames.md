@@ -37,6 +37,51 @@ A feature may be positioned in a **local frame** in place of WGS 84:
 - A network in a frame has the street network's shape: nodes with `loc`, one relationship
   per direction with `lengthM`.
 
+## Settled with the owner (2026-11-23), before implementation
+
+- **Scope of the first series:** the kernel, `geo-import`, `geo-route` and `geo-describe`.
+  `geo-enrich`, `geo-export` and `geo-inspect` follow in a second series; the browser app's
+  view of framed data comes after that.
+- **Identity:** per feature, as above: a `frame` property naming a `(:Frame)` node. One
+  store may hold WGS 84 features and several frames.
+- **Precision:** coordinates in a frame are stored to 3 decimals (millimetres), where WGS 84
+  keeps 7 decimals of a degree.
+- **Height:** geometry stays 2D. A feature's storey is a `floor` property; a lift or a stair
+  is a relationship between floors. No `z`.
+- **Routing cost:** `geo-route` gains `--speed-mps`, one constant speed usable in place of a
+  travel profile for time-weighted routing. Distance and custom property weights are
+  unchanged.
+- **Export rule (for the second series):** a frame with `origin` and `bearingDeg` exports as
+  WGS 84 GeoJSON by conversion; a frame without them is refused for GeoJSON and written as
+  CSV with WKT in local metres.
+- **Version:** the convention, the workspace and every manifest move to 0.3.0 with the
+  first series. A feature with no `frame` means what it meant in 0.2.
+
+## The first series, commit by commit
+
+1. **Kernel: a planar path.** One `Space` value (geographic or planar) selects the maths in
+   `measure` (distance, length, area, perimeter), `network` (arc lengths, the A* heuristic,
+   snapping), `index` (search radius), `hull`, `simplify`, `arcs` and `wkt_io` (3-decimal
+   rounding). `grid` (H3) refuses a planar input. Unit tests per function, with the
+   geographic results unchanged.
+2. **Statements and the wire.** Framed writes build `point({x, y})`; reads decode either
+   point. A `(:Frame)` merge statement.
+3. **`geo-import --frame <key>`.** No reprojection, Cartesian `loc`, planar measures, the
+   `frame` and `floor` properties, the `(:Frame)` node. `--frame` with `--srid` is refused.
+4. **`geo-route` in a frame.** The loader reads the network's frame and refuses a network
+   that mixes frames or a WGS 84 origin on a framed network; `--speed-mps`.
+5. **`geo-describe`.** Frames listed with their labels and extents in metres.
+6. **The contract.** `docs/conventions.md` gains the frame rules, the hard rule in
+   `AGENTS.md` is rewritten, versions move to 0.3.0, this record is marked implemented.
+7. **Proof.** A committed synthetic warehouse fixture; an e2e test that imports it, routes
+   on it and describes it against the real `relate` binary; the same through the wasm
+   bridge; notebook 12 rebuilt on the packages in place of plain Cypher.
+
+Checked against the engine (relate-db 1.2.0): bounding-box and radius predicates return
+correct results on Cartesian points, and `point.distance` between a Cartesian and a WGS 84
+point is not refused — so keeping frames apart is the packages' job, not the engine's.
+Whether a point index is used for a Cartesian seek was not confirmed from the plan.
+
 ## Consequences
 
 - This changes the contract, so it is a **major version** of the convention once
