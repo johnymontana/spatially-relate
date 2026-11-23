@@ -9,6 +9,7 @@
     {"kind": "string", "name": "node-label", "default": "Junction"},
     {"kind": "string", "name": "profile", "default": "walk"},
     {"kind": "string", "name": "weight", "default": "distance"},
+    {"kind": "string", "name": "speed-mps", "default": ""},
     {"kind": "string", "name": "pairs", "default": ""},
     {"kind": "boolean", "name": "steps", "default": false},
     {"kind": "string", "name": "origin", "default": ""},

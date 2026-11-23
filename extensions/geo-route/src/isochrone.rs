@@ -5,10 +5,13 @@
 
 use geo::{Coord, Polygon};
 use relate_geo::hull;
-use relate_geo::model::{Feature, StoredGeometry};
+use relate_geo::model::Feature;
+#[cfg(test)]
+use relate_geo::model::StoredGeometry;
 use relate_geo::network::{band_of, Network, Snapper};
+use relate_geo::Space;
 use relate_geo_child::{statements, Session};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::load::decode_place;
 use crate::{fmt_num, write_out, Endpoint, Opts, Origins, Outcome, Street, Unsnapped, REPLACED};
@@ -42,13 +45,13 @@ pub fn compute(net: &Network, origin: usize, limits: &[f64]) -> Computed {
     let mut bands = Vec::new();
     // Position in `bands` of each limit that produced a polygon.
     let mut slot: Vec<Option<usize>> = Vec::new();
-    for (limit, polygon) in hull::bands(&points, limits, 2.0) {
+    for (limit, polygon) in hull::bands_in(&points, limits, 2.0, net.space()) {
         match polygon {
             Some(polygon) => {
                 slot.push(Some(bands.len()));
                 bands.push(Band {
                     limit,
-                    polygon: solid(polygon, &points, limit),
+                    polygon: solid(polygon, &points, limit, net.space()),
                     nodes: reached.iter().filter(|(_, c)| *c <= limit).count(),
                 });
             }
@@ -73,7 +76,12 @@ const CORRIDOR_DEG: f64 = 0.0002;
 /// one straight street have a hull that is a line (no area, and not a
 /// valid polygon); such a band becomes a narrow corridor along that
 /// street instead.
-fn solid(polygon: Polygon<f64>, reached: &[(Coord<f64>, f64)], limit: f64) -> Polygon<f64> {
+fn solid(
+    polygon: Polygon<f64>,
+    reached: &[(Coord<f64>, f64)],
+    limit: f64,
+    space: Space,
+) -> Polygon<f64> {
     use geo::Area;
     if polygon.exterior().0.len() >= 4 && polygon.unsigned_area() > 1e-14 {
         return polygon;
@@ -96,7 +104,11 @@ fn solid(polygon: Polygon<f64>, reached: &[(Coord<f64>, f64)], limit: f64) -> Po
     } else {
         (1.0, 0.0)
     };
-    let e = CORRIDOR_DEG;
+    // Half a metre either side on a floor plan; about 20 m on the globe.
+    let e = match space {
+        Space::Geographic => CORRIDOR_DEG,
+        Space::Planar => 0.5,
+    };
     let corner = |base: Coord<f64>, along: f64, across: f64| Coord {
         x: base.x + along * ux * e - across * uy * e,
         y: base.y + along * uy * e + across * ux * e,
@@ -161,7 +173,7 @@ fn add_origin(
     let mut out = features;
     for (band, key) in computed.bands.iter().zip(&keys) {
         let geometry = geo::Geometry::Polygon(band.polygon.clone());
-        let stored = StoredGeometry::encode(&geometry).map_err(|e| e.to_string())?;
+        let stored = opts.stored(&geometry)?;
         let mut props = opts.costing.props(band.limit);
         props.insert("originKey".into(), json!(origin.key));
         props.insert("junctionKey".into(), json!(net.key(origin.node)));
@@ -181,7 +193,7 @@ fn add_origin(
                 props: p,
             });
         }
-        batch.nodes.push(stored.row(key, None, props, Map::new()));
+        batch.nodes.push(opts.result_row(&stored, key, props));
         batch.of.push(json!({"iso": key, "origin": origin.key}));
         batch.keep.push(key.clone());
     }
@@ -229,8 +241,7 @@ fn flush(
             stale,
         )
         .map_err(String::from)?;
-    let stmt = statements::merge_feature(statements::route::ISOCHRONE, false)
-        .map_err(|e| e.to_string())?;
+    let stmt = opts.result_statement(statements::route::ISOCHRONE)?;
     let report = session
         .write("isochrones", &stmt, b.nodes.into_iter())
         .map_err(String::from)?;
@@ -563,7 +574,7 @@ mod tests {
             .into(),
             vec![],
         );
-        assert_eq!(solid(square.clone(), &[], 1.0), square);
+        assert_eq!(solid(square.clone(), &[], 1.0, Space::Geographic), square);
     }
 
     #[test]

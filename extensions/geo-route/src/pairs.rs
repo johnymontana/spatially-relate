@@ -1,7 +1,7 @@
 //! `--mode pairs`: one shortest path per row of a CSV, written as
 //! `(:RoutePath)` nodes (and `ROUTE_STEP` relationships with `--steps`).
 
-use relate_geo::model::{Feature, StoredGeometry};
+use relate_geo::model::Feature;
 use relate_geo::network::{Network, Path as NetPath, Snapper};
 use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
@@ -153,8 +153,7 @@ fn flush(
         &b.gone,
         &Map::new(),
     )?;
-    let stmt = statements::merge_feature(statements::route::ROUTE_PATH, false)
-        .map_err(|e| e.to_string())?;
+    let stmt = opts.result_statement(statements::route::ROUTE_PATH)?;
     let report = session
         .write("paths", &stmt, b.rows.into_iter())
         .map_err(String::from)?;
@@ -318,7 +317,7 @@ fn compute(
     opts: &Opts,
 ) -> Result<Computed, String> {
     let geometry = path_geometry(net, path);
-    let stored = StoredGeometry::encode(&geometry).map_err(|e| e.to_string())?;
+    let stored = opts.stored(&geometry)?;
     let (origin, dest) = (net.key(a.node), net.key(b.node));
     let mut props = opts.costing.props(path.cost);
     props.insert("originKey".into(), json!(origin));
@@ -342,7 +341,7 @@ fn compute(
     }
     Ok(Computed {
         key: key.to_string(),
-        row: stored.row(key, None, props, Map::new()),
+        row: opts.result_row(&stored, key, props),
         steps,
         feature: Feature {
             key: key.to_string(),

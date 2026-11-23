@@ -29,9 +29,10 @@ pub mod places;
 pub mod transit;
 
 use geo::Coord;
-use relate_geo::model::Feature;
+use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::network::{Components, Network, Snapper};
 use relate_geo::profile::Profile;
+use relate_geo::Space;
 use relate_geo_child::run::now_ms;
 use relate_geo_child::{check_fragment, ident, statements, Session};
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
@@ -55,6 +56,10 @@ pub struct Envelope {
     pub profile: String,
     #[serde(default = "d_weight")]
     pub weight: String,
+    /// One constant speed in metres per second for `--weight time`, in
+    /// place of the profile's speeds (a robot, a cart).
+    #[serde(default)]
+    pub speed_mps: String,
     #[serde(default)]
     pub pairs: String,
     #[serde(default)]
@@ -132,6 +137,8 @@ pub enum Weight {
 /// the speeds, the weight picks the unit. Every result carries both.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Costing {
+    /// A constant speed (m/s) that replaces the profile's for time costs.
+    pub speed_mps: Option<f64>,
     pub profile: Profile,
     pub weight: Weight,
 }
@@ -155,7 +162,11 @@ impl Costing {
                 Weight::Custom(other.to_string())
             }
         };
-        Ok(Self { profile, weight })
+        Ok(Self {
+            speed_mps: None,
+            profile,
+            weight,
+        })
     }
 
     /// The `weight` value results carry.
@@ -187,11 +198,14 @@ impl Costing {
     ) -> Option<f64> {
         let cost = match self.weight {
             Weight::Distance => length_m?,
-            Weight::Time => self.profile.seconds(
-                length_m?,
-                relate_geo::profile::normalize_class(class),
-                maxspeed_kph,
-            ),
+            Weight::Time => match self.speed_mps {
+                Some(speed) => length_m? / speed,
+                None => self.profile.seconds(
+                    length_m?,
+                    relate_geo::profile::normalize_class(class),
+                    maxspeed_kph,
+                ),
+            },
             Weight::Custom(_) => custom?,
         };
         (cost.is_finite() && cost > 0.0).then_some(cost)
@@ -204,7 +218,7 @@ impl Costing {
     pub fn metres_per_unit(&self) -> Option<f64> {
         match self.weight {
             Weight::Distance => Some(1.0),
-            Weight::Time => Some(self.profile.top_speed_kph() / 3.6),
+            Weight::Time => Some(self.speed_mps.unwrap_or(self.profile.top_speed_kph() / 3.6)),
             Weight::Custom(_) => None,
         }
     }
@@ -325,6 +339,48 @@ pub struct Opts {
     pub out: Option<PathBuf>,
     /// Where `--pairs` is read from and `--out` is written to.
     pub files: Files,
+    /// The local frame the network turned out to be in (set once it is
+    /// read; `None` is WGS 84). Results are written in the same space.
+    pub frame: Option<String>,
+}
+
+impl Opts {
+    /// The space the network, and so every result, is in.
+    pub fn space(&self) -> Space {
+        if self.frame.is_some() {
+            Space::Planar
+        } else {
+            Space::Geographic
+        }
+    }
+
+    /// A result's geometry at the stored precision of that space.
+    pub fn stored(&self, geometry: &geo::Geometry<f64>) -> Result<StoredGeometry, String> {
+        StoredGeometry::encode_in(geometry, self.space()).map_err(|e| e.to_string())
+    }
+
+    /// The row a result's merge statement takes: in a frame it names it.
+    pub fn result_row(
+        &self,
+        stored: &StoredGeometry,
+        key: &str,
+        props: Map<String, Value>,
+    ) -> Value {
+        let mut row = stored.row(key, None, props, Map::new());
+        if let Some(frame) = &self.frame {
+            row["frame"] = json!(frame);
+        }
+        row
+    }
+
+    /// The statement that merges result features of `label`.
+    pub fn result_statement(&self, label: &str) -> Result<String, String> {
+        match self.frame {
+            Some(_) => statements::merge_framed_feature(label),
+            None => statements::merge_feature(label, false),
+        }
+        .map_err(|e| e.to_string())
+    }
 }
 
 /// Where a run's two files live. The CLI reads `--pairs` and writes
@@ -550,12 +606,34 @@ impl Envelope {
             mode,
             edge_type: self.edge_type.clone(),
             node_label: self.node_label.clone(),
-            costing: Costing::parse(&self.profile, &self.weight)?,
+            costing: {
+                let mut costing = Costing::parse(&self.profile, &self.weight)?;
+                if !self.speed_mps.trim().is_empty() {
+                    if costing.weight != Weight::Time {
+                        return Err("--speed-mps sets a travel time: it needs --weight time".into());
+                    }
+                    let speed = self
+                        .speed_mps
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .ok_or_else(|| {
+                            format!(
+                                "--speed-mps '{}' is not a positive number of metres per second",
+                                self.speed_mps
+                            )
+                        })?;
+                    costing.speed_mps = Some(speed);
+                }
+                costing
+            },
             max_snap_m: self.max_snap_m as f64,
             any_component: self.any_component,
             write: !self.no_write,
             out: (!self.out.is_empty()).then(|| PathBuf::from(&self.out)),
             files: Files::Disk,
+            frame: None,
         })
     }
 
@@ -622,6 +700,8 @@ impl Envelope {
 pub struct Street {
     pub net: Network,
     pub comps: Components,
+    /// The local frame the junctions are in, if they are in one.
+    pub frame: Option<String>,
 }
 
 impl Street {
@@ -750,7 +830,7 @@ pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), Strin
 
 /// One routing run over already-validated options (a host that swaps
 /// [`Opts::files`] calls this in place of [`route`]).
-pub fn run_opts(session: &mut impl Session, opts: Opts) -> Result<(), String> {
+pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String> {
     // `--no-write` computes and writes `--out` only: nothing reaches the
     // store, not even a run record, which is what a dry run is.
     session.run().dry_run = !opts.write;
@@ -792,6 +872,26 @@ pub fn run_opts(session: &mut impl Session, opts: Opts) -> Result<(), String> {
         session
             .run()
             .detail("loadMs", now_ms().saturating_sub(started));
+        // The network's space is the run's: results are stored in it, and
+        // the features a mode reads must be in it too.
+        opts.frame = street.frame.clone();
+        if let Some(frame) = &opts.frame {
+            session.run().detail("frame", frame.clone());
+        }
+        let labels: Vec<&str> = match &opts.mode {
+            Mode::Snap { label } | Mode::Matrix { label, .. } => vec![label],
+            Mode::NearestFacility {
+                places, facilities, ..
+            } => vec![places, facilities],
+            Mode::Isochrone {
+                origins: Origins::Label { label, .. },
+                ..
+            } => vec![label],
+            _ => Vec::new(),
+        };
+        for label in labels {
+            load::same_space(session, label, &opts)?;
+        }
         match &opts.mode {
             Mode::Pairs { csv, steps } => pairs::run(session, &opts, &street, csv, *steps),
             Mode::Isochrone {

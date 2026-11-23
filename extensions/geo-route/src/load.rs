@@ -3,9 +3,11 @@
 
 use geo::Coord;
 use relate_geo::network::{ArcInput, Network};
+use relate_geo::Space;
 use relate_geo::{wire, wkt_io};
 use relate_geo_child::{statements, Session};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 use crate::{Opts, Street, Weight};
 
@@ -108,16 +110,37 @@ fn line_coords(wkt: &str) -> Option<Vec<Coord<f64>>> {
 /// what the weight needs (F-10: `--weight time` used to read a `time`
 /// property, find none and build an edgeless network).
 pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, String> {
-    let node_stmt =
-        statements::paged_read(&opts.node_label, &["loc"], None).map_err(|e| e.to_string())?;
+    let node_stmt = statements::paged_read(&opts.node_label, &["loc", "frame"], None)
+        .map_err(|e| e.to_string())?;
     let mut junctions: Vec<(String, Coord<f64>)> = Vec::new();
     let mut unusable_nodes = 0u64;
+    // The frames the junctions are in (`None`: WGS 84). One network is in
+    // one space; distances between two would mean nothing.
+    let mut frames: BTreeSet<Option<String>> = BTreeSet::new();
     read_all(session, &node_stmt, NODE_PAGE, |row| {
         match decode_place(row, &opts.node_label) {
-            Ok(p) => junctions.push((p.key, p.at)),
+            Ok(p) => {
+                junctions.push((p.key, p.at));
+                if frames.len() < 3 {
+                    frames.insert(row.get("frame").and_then(Value::as_str).map(str::to_string));
+                }
+            }
             Err(_) => unusable_nodes += 1,
         }
     })?;
+    if frames.len() > 1 {
+        let named: Vec<String> = frames
+            .iter()
+            .map(|f| f.clone().unwrap_or_else(|| "WGS 84".into()))
+            .collect();
+        return Err(format!(
+            ":{} nodes are in more than one space ({}): a network is routed in one. Give each \
+             frame's network its own --node-label",
+            opts.node_label,
+            named.join(", ")
+        ));
+    }
+    let frame = frames.into_iter().next().flatten();
     if junctions.is_empty() {
         return Err(format!(
             "no :{} nodes with a key and a loc found: import a street network first \
@@ -173,7 +196,11 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
                 .and_then(line_coords),
         });
     })?;
-    let net = Network::build(junctions, arcs);
+    let net = Network::build(junctions, arcs).in_space(if frame.is_some() {
+        Space::Planar
+    } else {
+        Space::Geographic
+    });
 
     let needs = match &opts.costing.weight {
         Weight::Distance | Weight::Time => "a positive `lengthM`".to_string(),
@@ -204,7 +231,36 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
         "largestComponentJunctions",
         comps.sizes[comps.largest as usize] as u64,
     );
-    Ok(Street { net, comps })
+    Ok(Street { net, comps, frame })
+}
+
+/// Refuse a label whose features are not in the network's space: snapping
+/// a WGS 84 feature to a network in a local frame (or the reverse) would
+/// compare degrees with metres.
+pub fn same_space(session: &mut impl Session, label: &str, opts: &Opts) -> Result<(), String> {
+    let rows = session
+        .read_rows(
+            &statements::label_frame(label).map_err(|e| e.to_string())?,
+            serde_json::json!({}),
+        )
+        .map_err(String::from)?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    let theirs = row.get("frame").and_then(Value::as_str);
+    if theirs == opts.frame.as_deref() {
+        return Ok(());
+    }
+    let say = |f: Option<&str>| match f {
+        Some(k) => format!("the local frame '{k}'"),
+        None => "WGS 84".to_string(),
+    };
+    Err(format!(
+        ":{label} features are in {} and the :{} network is in {}: they cannot be routed together",
+        say(theirs),
+        opts.node_label,
+        say(opts.frame.as_deref())
+    ))
 }
 
 /// Why the network came out with no arcs, as the error to fail with.

@@ -4,10 +4,31 @@
 
 use geo::{ConcaveHull, ConvexHull, Coord, MultiPoint, Polygon};
 
+use crate::space::Space;
+
 /// The concave hull of `points` (lon/lat); geo 0.33's concave hull picks
 /// its own parameter. Fewer than 3 distinct points yields a tiny buffer
 /// square around the points instead (hulls need area).
-pub fn band_polygon(points: &[Coord<f64>], _concavity: f64) -> Option<Polygon<f64>> {
+pub fn band_polygon(points: &[Coord<f64>], concavity: f64) -> Option<Polygon<f64>> {
+    band_polygon_in(points, concavity, Space::Geographic)
+}
+
+/// How far a band with no area of its own is widened, in the space's
+/// units: about 20 m of a degree, or half a metre of a floor plan.
+fn pad(space: Space) -> f64 {
+    match space {
+        Space::Geographic => 0.0002,
+        Space::Planar => 0.5,
+    }
+}
+
+/// [`band_polygon`] in a space: the pad around a degenerate band is in
+/// the space's own units.
+pub fn band_polygon_in(
+    points: &[Coord<f64>],
+    _concavity: f64,
+    space: Space,
+) -> Option<Polygon<f64>> {
     let distinct: Vec<Coord<f64>> = {
         let mut v = points.to_vec();
         v.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
@@ -19,7 +40,7 @@ pub fn band_polygon(points: &[Coord<f64>], _concavity: f64) -> Option<Polygon<f6
         1 | 2 => {
             // A ~20 m square pad around the segment/point so the band is
             // still a polygon.
-            let eps = 0.0002;
+            let eps = pad(space);
             let xs: Vec<f64> = distinct.iter().map(|c| c.x).collect();
             let ys: Vec<f64> = distinct.iter().map(|c| c.y).collect();
             let (minx, maxx) = (
@@ -69,7 +90,7 @@ pub fn band_polygon(points: &[Coord<f64>], _concavity: f64) -> Option<Polygon<f6
                 return Some(hull);
             }
             let line = geo::LineString(distinct.clone());
-            line.buffer(0.0002)
+            line.buffer(pad(space))
                 .0
                 .into_iter()
                 .max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))
@@ -85,6 +106,16 @@ pub fn bands(
     limits: &[f64],
     concavity: f64,
 ) -> Vec<(f64, Option<Polygon<f64>>)> {
+    bands_in(reached, limits, concavity, Space::Geographic)
+}
+
+/// [`bands`] in a space.
+pub fn bands_in(
+    reached: &[(Coord<f64>, f64)],
+    limits: &[f64],
+    concavity: f64,
+    space: Space,
+) -> Vec<(f64, Option<Polygon<f64>>)> {
     let mut sorted = limits.to_vec();
     sorted.sort_by(|a, b| a.total_cmp(b));
     sorted
@@ -95,7 +126,7 @@ pub fn bands(
                 .filter(|(_, c)| *c <= limit)
                 .map(|(p, _)| *p)
                 .collect();
-            (limit, band_polygon(&pts, concavity))
+            (limit, band_polygon_in(&pts, concavity, space))
         })
         .collect()
 }
