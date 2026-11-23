@@ -25,20 +25,42 @@ below still describes the earlier recommendation, this list wins.
 
 ## Progress
 
+State of the branch `feature/spatial-experience` on 2026-11-23. Every "done" row has tests
+that pass locally; the list after the table says what is not built.
+
 | Milestone | State |
 | --- | --- |
-| M0 bridge: `enrich`, `route`, `describe` in wasm | Done (ADR 0015); spike 1 passed |
-| M0 one app: `examples/app` folded into `web/`, served statically from a sub-path | Done; 15 browser tests and the tour validator pass |
-| M0 store packs: curated stores load part by part (ADR 0016) | Done; spike 4 answered: the script format could not ship `pdx` at all (150 MB, unanchored matches). The pack is 23 MB, opens in 9 s, reopens in 4 s |
-| M0 render path: MapLibre 6 with an interleaved deck.gl overlay | Done; relationships without geometry draw as arcs; spike 3 (globe) still to check |
-| M7 robotics: ADR 0019 (local frames), a synthetic warehouse scene graph, notebook 12 (planning on it; a fleet plan as a timetable) | Partly. The local-frame shape is defined and used by the example only: no package or map view supports it, and the convention document is unchanged |
-| M6 the Ask tab on an in-browser model (ADR 0018) | Done: WebLLM over WebGPU, a typed tool loop, a read-only guard. Run for real in headless Chrome; see the ADR's note on answer quality |
-| M5 `examples/py/spatially_relate` helper (ADR 0017) and notebooks 09 to 11 | Done; their code cells execute against the built stores (Quarto is not installed here, so the rendered pages are unchecked). The `GraphMap` widget, notebooks 12 onward and the rewrite of 01 to 08 are not |
-| M4 tours direct the view (camera, layers, styling, a highlight query, a tool); walk-shed, transit and fixtures tours rebuilt on it; A4 flow map | Done. Scroll layout, embed mode, the gallery and the new real-data stories are not |
-| M3 Time tab: D1 the service day, D2 the space-time cube | Done (D3, the hourly transit isochrone, is not) |
-| M2 Build tab: C1 live reach, C2 the search played back, route, enrich with a dry run | Done. The router lives in the store worker (a band query is tens of ms), not a separate compute worker |
-| M1 layer styling: colour by property with a legend, E1 extrusion, E3 globe | Done. Spike 3: the deck.gl overlay renders on the globe projection (checked without world-scale data) |
-| M1 A1 relationship layers, A2 expand on the map, B3 morph | Done. The morph is a deck.gl graph in map space laid out with d3-force, not NVL (spike 2 not needed) |
+| M0 bridge: `enrich`, `route`, `describe` in wasm, and an in-memory `Router` | Done (ADR 0015). Spike 1 passed |
+| M0 one app: `examples/app` folded into `web/`, static, served from a sub-path | Done. The production build was served from a GitHub-Pages-style sub-path by a plain static server and exercised: 50 MB in all, no file over 13 MB |
+| M0 store packs: curated stores load part by part | Done (ADR 0016). Spike 4: the script format could not ship `pdx` at all (150 MB, unanchored matches). The pack is 23 MB, opens in ~9 s, reopens in ~4 s |
+| M0 render path: MapLibre 6 with an interleaved deck.gl overlay | Done. Spike 3: the overlay renders on the globe projection (checked without world-scale data) |
+| M1 the graph on the map: A1 relationship layers, A2 expand from the inspector, A4 flow maps, B3 the morph, layer styling with legends, E1 extrusion, E3 globe | Done. The morph is a deck.gl graph in map space laid out with d3-force, not NVL (spike 2 not needed) |
+| M2 the Build tab: C1 live reach, C2 the search played back, routes, enrich with a dry run | Done. The router lives in the store worker (a band query takes tens of ms), not a separate compute worker |
+| M3 the Time tab: D1 the service day, D2 the space-time cube | Done |
+| M4 tours direct the view (camera, layers, styling, a highlight, a tool); deep links and embed mode | Done for the walk-shed, transit, cross-domain and fixtures tours |
+| M5 `examples/py/spatially_relate` (ADR 0017) and notebooks 09 to 12 | Done; their code cells execute against the built stores. Quarto is not installed here, so the rendered pages are unchecked |
+| M6 the Ask tab on an in-browser model | Done (ADR 0018): WebLLM over WebGPU, a typed tool loop, a read-only guard; run for real in headless Chrome |
+| M7 robotics | Partly (ADR 0019): a synthetic warehouse scene graph in a local frame, planning on it, and a fleet plan stored as a timetable, in notebook 12 |
+
+Not built, from the sections below:
+
+- **M1:** B1 lasso and shared selection with the graph view, B2 the geo-pinned NVL graph,
+  B4 the schema as a legend, B5 the containment icicle, B6 lineage, A5 dual graph, A7,
+  B7. The NVL graph view is still the store's first 1,500 nodes.
+- **M2:** C3's explored set, C4 as a drawn preview (the dry run gives a count), C5 hexagon
+  fusion, C7 what-if closures, recipes as buttons, the query workspace, sharing by URL,
+  Overture `transportation` and `divisions` in the tab (spike 7 not run).
+- **M3:** D3 the hourly transit isochrone; the earliest-arrival path drawn in the cube.
+- **M4:** scroll-driven layout, the gallery, the containment, parcels and H3 tours on the
+  new directives, and all of §7.2's new real-data stories (so the five unrecorded recipes
+  are still unrecorded).
+- **M5:** the `GraphMap` widget, notebooks 13 onward as numbered in §8.2, the rewrite of
+  01 to 08 on the helper, marimo versions, live OJS pages. Spike 6 (Pyodide) not run.
+- **M6:** the MCP recipe, the agent notebook, the spatial question benchmark, F1 search.
+- **M7:** local frames in any package or on the app's map; `docs/conventions.md` is
+  unchanged. Exploration on a lattice.
+- **Untested:** the edits to `ci.yml` and `site.yml` (they build the wasm bridge in CI)
+  have not run on GitHub.
 
 This plan expands the three places a person meets a spatially-relate store outside the CLI:
 
