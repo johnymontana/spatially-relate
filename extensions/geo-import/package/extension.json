@@ -23,6 +23,10 @@
     {"kind": "boolean", "name": "flatten", "default": false},
     {"kind": "boolean", "name": "strict", "default": false},
     {"kind": "boolean", "name": "allow-full-remote", "default": false},
+    {"kind": "string", "name": "frame", "default": ""},
+    {"kind": "string", "name": "floor", "default": ""},
+    {"kind": "string", "name": "frame-origin", "default": ""},
+    {"kind": "string", "name": "frame-bearing", "default": ""},
     {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "FILE"},

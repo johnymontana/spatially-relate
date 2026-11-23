@@ -68,6 +68,42 @@ pub fn merge_feature_labelled(
     ))
 }
 
+/// [`merge_feature`] for a feature in a local frame (`docs/conventions.md`,
+/// "Local frames"): `loc` is a Cartesian point in the frame's metres
+/// (`row.lon`/`row.lat` carry its x and y), `frame` names the frame, and
+/// there is no `srid`, since the coordinates are not WGS 84.
+pub fn merge_framed_feature(label: &str) -> Result<String, relate_geo::Error> {
+    let l = ident(label)?;
+    Ok(format!(
+        "UNWIND $rows AS row \
+         MERGE (n:{l} {{key: row.key}}) \
+         SET n += row.props, n.key = row.key, \
+             n.loc = point({{x: row.lon, y: row.lat}}), \
+             n.geom = row.geom, n.geomType = row.geomType, n.bbox = row.bbox, \
+             n.frame = row.frame, \
+             n.lengthM = row.lengthM, n.areaM2 = row.areaM2, n.perimeterM = row.perimeterM"
+    ))
+}
+
+/// The frame a label's features are in, from one of them: `frame` is
+/// null for WGS 84. A label is in one space throughout, so one node says
+/// it for all (no rows: the label is empty).
+pub fn label_frame(label: &str) -> Result<String, relate_geo::Error> {
+    let l = ident(label)?;
+    Ok(format!("MATCH (n:{l}) RETURN n.frame AS frame LIMIT 1"))
+}
+
+/// Record a local frame: `(:Frame {{key}})` with its unit, and its
+/// georeference when the caller has one (binds `$key`, `$name`,
+/// `$originLon`, `$originLat`, `$bearingDeg`; a null leaves what is stored).
+pub fn merge_frame() -> &'static str {
+    "MERGE (f:Frame {key: $key}) \
+     SET f.unit = 'm', f.name = coalesce(f.name, $name), \
+         f.origin = CASE WHEN $originLon IS NULL THEN f.origin \
+                    ELSE point({longitude: $originLon, latitude: $originLat}) END, \
+         f.bearingDeg = coalesce($bearingDeg, f.bearingDeg)"
+}
+
 /// The enrich statement (plan §6.2): match both endpoints by key, merge
 /// the relationship, set measured properties.
 pub fn merge_rel(
