@@ -33,6 +33,9 @@ export const pdxParcelsTour: Tour = {
       query:
         "MATCH (p:Parcel) RETURN round(min(p.areaM2)) AS smallestM2, " +
         "round(avg(p.areaM2)) AS meanM2, round(max(p.areaM2)) AS largestM2",
+      view: { center: [-122.6794, 45.5189], zoom: 15.2 },
+      show: ["n:Parcel"],
+      hide: ["n:Building", "n:Place", "n:Stop"],
       style: { "n:Parcel": { colorBy: "areaM2" } },
     },
     {
