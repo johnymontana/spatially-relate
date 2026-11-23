@@ -12,6 +12,7 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import { FileSource, PMTiles, Protocol } from "pmtiles";
 import { layers, namedFlavor } from "@protomaps/basemaps";
 import { arcLayer, type DeckLayers } from "./deck";
+import { scaleExpression, type Scale } from "./scale";
 
 /** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
  * build on Source Cooperative (CORS-open, range-request friendly —
@@ -278,6 +279,10 @@ export interface MapLayer {
   visible: boolean;
   /** Features on the map (0 until the layer has been read). */
   count: number;
+  /** Colour by a property, in place of the one colour. */
+  scale?: Scale | null;
+  /** Polygons stand up by this numeric property, times `factor` metres. */
+  height?: { prop: string; factor: number } | null;
 }
 
 /** A feature hit under the pointer, with the store layer it belongs to. */
@@ -380,6 +385,8 @@ export class StoreLayers {
       this.restyle(layer.id);
       return;
     }
+    // The style layers are added below; apply any scale or height after.
+    queueMicrotask(() => this.restyle(layer.id));
     map.addSource(source, { type: "geojson", data: fc });
     const visibility = layer.visible ? "visible" : "none";
     const [fill, line, circle] = this.styleIds(layer.id);
@@ -439,19 +446,58 @@ export class StoreLayers {
   private restyle(id: string): void {
     const layer = this.layers.get(id);
     if (!layer) return;
+    const { map } = this;
     const [fill, line, circle] = this.styleIds(id);
+    const extrude = `store:${id}:extrude`;
     const visibility = layer.visible ? "visible" : "none";
+    const color = layer.scale ? scaleExpression(layer.scale) : layer.color;
+    // Polygons standing up replace their flat fill.
+    if (layer.kind === "node" && layer.height) {
+      if (!map.getLayer(extrude)) {
+        map.addLayer(
+          {
+            id: extrude,
+            type: "fill-extrusion",
+            source: `store:${id}`,
+            filter: ["==", ["geometry-type"], "Polygon"],
+            paint: { "fill-extrusion-opacity": 0.85 },
+          },
+          TOP_ANCHOR,
+        );
+      }
+      map.setPaintProperty(extrude, "fill-extrusion-color", color);
+      map.setPaintProperty(extrude, "fill-extrusion-height", [
+        "*",
+        layer.height.factor,
+        ["to-number", ["get", layer.height.prop], 0],
+      ]);
+      map.setLayoutProperty(extrude, "visibility", visibility);
+    } else if (map.getLayer(extrude)) {
+      map.removeLayer(extrude);
+    }
     for (const styleId of [fill, line, circle]) {
-      if (this.map.getLayer(styleId)) {
-        this.map.setLayoutProperty(styleId, "visibility", visibility);
+      if (map.getLayer(styleId)) {
+        const flat = styleId === fill && layer.height ? "none" : visibility;
+        map.setLayoutProperty(styleId, "visibility", flat);
       }
     }
-    if (this.map.getLayer(fill)) this.map.setPaintProperty(fill, "fill-color", layer.color);
-    if (this.map.getLayer(line)) this.map.setPaintProperty(line, "line-color", layer.color);
-    if (this.map.getLayer(circle)) {
-      this.map.setPaintProperty(circle, "circle-color", layer.color);
-    }
+    if (map.getLayer(fill)) map.setPaintProperty(fill, "fill-color", color);
+    if (map.getLayer(line)) map.setPaintProperty(line, "line-color", color);
+    if (map.getLayer(circle)) map.setPaintProperty(circle, "circle-color", color);
     this.syncArcs(id);
+  }
+
+  /** Colour a layer by a property (null: its one colour) and, for
+   * polygons, stand them up by another (null: flat). */
+  setStyle(
+    id: string,
+    style: { scale?: Scale | null; height?: { prop: string; factor: number } | null },
+  ): void {
+    const layer = this.layers.get(id);
+    if (!layer) return;
+    if ("scale" in style) layer.scale = style.scale;
+    if ("height" in style) layer.height = style.height;
+    this.restyle(id);
   }
 
   setVisible(id: string, visible: boolean): void {
@@ -471,7 +517,7 @@ export class StoreLayers {
   /** Drop every layer (a store switch). */
   clear(): void {
     for (const id of this.layers.keys()) {
-      for (const styleId of this.styleIds(id)) {
+      for (const styleId of [...this.styleIds(id), `store:${id}:extrude`]) {
         if (this.map.getLayer(styleId)) this.map.removeLayer(styleId);
       }
       if (this.map.getSource(`store:${id}`)) this.map.removeSource(`store:${id}`);

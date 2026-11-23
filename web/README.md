@@ -76,7 +76,11 @@ statement the app itself issues).
   `geom` (a street `SEGMENT`) draws that, one without draws the line
   between its endpoints' `loc` points. Each has a colour, a count and a
   visibility checkbox; a layer that starts hidden is read from the store
-  the first time it is shown.
+  the first time it is shown. A layer's `⋯` opens its style: colour by a
+  property (five quantile classes for a number, the seven commonest values
+  for anything else, with the legend beside it) and, for polygons, height
+  by a numeric one, which stands them up in 3D. **Globe** in the top bar
+  switches the map to a sphere.
 - **Build** — compute over the open store, in the tab. *Reach*: drop an
   origin and drag it, and the reachability bands follow, computed from the
   street network held in memory (the bridge's `Router`); *Play the search*

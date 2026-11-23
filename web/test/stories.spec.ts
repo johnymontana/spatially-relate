@@ -215,3 +215,28 @@ test("Build: a dry run counts the relationships a predicate would write", async 
   });
   expect(await within()).toBeGreaterThan(0);
 });
+
+test("a layer is coloured by a property with a legend, and stands up by another", async ({
+  page,
+}) => {
+  await loadApp(page);
+  await page.locator('[data-tab="layers"]').click();
+  const building = page.locator("#layer-list .layer").filter({ hasText: "Building" });
+  await building.locator(".layer-style-toggle").click();
+  await building.locator('select[data-role="color-by"]').selectOption("class");
+  // A categorical property: its values, then "other".
+  await expect(building.locator(".legend li").last()).toHaveText("other");
+  expect(await building.locator(".legend li").count()).toBeGreaterThan(1);
+
+  // A numeric one stands the polygons up as a fill-extrusion layer.
+  await building.locator('select[data-role="height-by"]').selectOption("height");
+  const extruded = () =>
+    page.evaluate(() =>
+      (
+        window.__app as unknown as { map: { getLayer(id: string): unknown } }
+      ).map.getLayer("store:n:Building:extrude") !== undefined,
+    );
+  await expect.poll(extruded).toBe(true);
+  await building.locator('select[data-role="height-by"]').selectOption("");
+  await expect.poll(extruded).toBe(false);
+});

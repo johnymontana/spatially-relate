@@ -33,6 +33,7 @@ below still describes the earlier recommendation, this list wins.
 | M0 render path: MapLibre 6 with an interleaved deck.gl overlay | Done; relationships without geometry draw as arcs; spike 3 (globe) still to check |
 | M3 Time tab: D1 the service day, D2 the space-time cube | Done (D3, the hourly transit isochrone, is not) |
 | M2 Build tab: C1 live reach, C2 the search played back, route, enrich with a dry run | Done. The router lives in the store worker (a band query is tens of ms), not a separate compute worker |
+| M1 layer styling: colour by property with a legend, E1 extrusion, E3 globe | Done. Spike 3: the deck.gl overlay renders on the globe projection (checked without world-scale data) |
 | M1 A1 relationship layers, A2 expand on the map, B3 morph | Done. The morph is a deck.gl graph in map space laid out with d3-force, not NVL (spike 2 not needed) |
 
 This plan expands the three places a person meets a spatially-relate store outside the CLI:

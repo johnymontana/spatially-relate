@@ -47,6 +47,7 @@ import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
 import { Morph, type MorphInput } from "./morph";
 import { Build } from "./build";
 import { TimeView } from "./time";
+import { buildScale, legend, styleProps } from "./scale";
 import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
@@ -342,6 +343,7 @@ async function selectStore(id: string): Promise<void> {
   closeInspector();
   closeMorph();
   layers.clear();
+  openStyles.clear();
   build.reset();
   timeView.reset();
   renderLayerLists();
@@ -551,7 +553,89 @@ async function refreshLayers(fit: boolean, live = manifest === null): Promise<vo
   }
 }
 
+/** The layers whose style drawer is open. */
+const openStyles = new Set<string>();
+
+/** A property whose values are storeys, not metres. */
+function storeys(prop: string): boolean {
+  return /floor|storey|stories|level/i.test(prop);
+}
+
+/** A layer's style drawer: colour by a property (with its legend) and,
+ * for polygons, stand them up by a numeric one. */
+function styleDrawer(layer: MapLayer): HTMLElement {
+  const drawer = document.createElement("div");
+  drawer.className = "layer-style";
+  const features = layers.features(layer.id);
+  const props = styleProps(features);
+  if (props.length === 0) {
+    drawer.textContent =
+      layer.count === 0 ? "show the layer to style it" : "no properties to style by";
+    return drawer;
+  }
+  const pick = (label: string, options: string[], value: string): HTMLSelectElement => {
+    const row = document.createElement("label");
+    row.className = "row";
+    const text = document.createElement("span");
+    text.textContent = label;
+    const select = document.createElement("select");
+    for (const name of ["", ...options]) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name || "—";
+      select.appendChild(option);
+    }
+    select.value = value;
+    row.append(text, select);
+    drawer.appendChild(row);
+    return select;
+  };
+
+  const colorBy = pick("Colour by", props.map((p) => p.name), layer.scale?.prop ?? "");
+  colorBy.dataset.role = "color-by";
+  colorBy.addEventListener("change", () => {
+    layers.setStyle(layer.id, {
+      scale: colorBy.value ? buildScale(features, colorBy.value) : null,
+    });
+    renderLayerLists();
+  });
+
+  const polygons = features.some((f) => f.geometry.type.endsWith("Polygon"));
+  const numeric = props.filter((p) => p.numeric).map((p) => p.name);
+  if (layer.kind === "node" && polygons && numeric.length > 0) {
+    const heightBy = pick("Height by", numeric, layer.height?.prop ?? "");
+    heightBy.dataset.role = "height-by";
+    heightBy.addEventListener("change", () => {
+      const prop = heightBy.value;
+      layers.setStyle(layer.id, {
+        // A storey stands about three metres.
+        height: prop ? { prop, factor: storeys(prop) ? 3 : 1 } : null,
+      });
+      // Tilt the map the first time something stands up.
+      if (prop && map.getPitch() < 20) map.easeTo({ pitch: 55, bearing: -18 });
+      renderLayerLists();
+    });
+  }
+
+  if (layer.scale) {
+    const list = document.createElement("ul");
+    list.className = "legend";
+    for (const entry of legend(layer.scale)) {
+      const li = document.createElement("li");
+      const swatch = document.createElement("span");
+      swatch.className = "layer-swatch";
+      swatch.style.background = entry.color;
+      li.append(swatch, entry.label);
+      list.appendChild(li);
+    }
+    drawer.appendChild(list);
+  }
+  return drawer;
+}
+
 function layerItem(layer: MapLayer): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "layer";
   const item = document.createElement("label");
   item.className = "layer-item";
   item.dataset.kind = layer.kind;
@@ -564,21 +648,40 @@ function layerItem(layer: MapLayer): HTMLElement {
     if (box.checked && layer.count === 0 && (storeCounts.get(layer.id) ?? 0) > 0) {
       setStatus(`reading ${layer.name}…`);
       loadLayer(layer)
-        .then(() => setStatus(`${layer.name}: ${layer.count.toLocaleString()} on the map`, "ready"))
+        .then(() => {
+          setStatus(`${layer.name}: ${layer.count.toLocaleString()} on the map`, "ready");
+          if (openStyles.has(layer.id)) renderLayerLists();
+        })
         .catch((e) => fail(`reading ${layer.name}`, e));
     }
   });
   const swatch = document.createElement("span");
   swatch.className = "layer-swatch";
-  swatch.style.background = layer.color;
+  // A layer coloured by a property shows its ramp in miniature.
+  swatch.style.background = layer.scale
+    ? `linear-gradient(90deg, ${layer.scale.colors.join(", ")})`
+    : layer.color;
   const name = document.createElement("span");
   name.className = "layer-name";
   name.textContent = layer.name;
   const count = document.createElement("span");
   count.className = "layer-count";
   count.textContent = (storeCounts.get(layer.id) ?? layer.count).toLocaleString();
-  item.append(box, swatch, name, count);
-  return item;
+  const style = document.createElement("button");
+  style.className = "layer-style-toggle";
+  style.title = `style ${layer.name}`;
+  style.textContent = "⋯";
+  style.setAttribute("aria-expanded", String(openStyles.has(layer.id)));
+  style.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (openStyles.has(layer.id)) openStyles.delete(layer.id);
+    else openStyles.add(layer.id);
+    renderLayerLists();
+  });
+  item.append(box, swatch, name, count, style);
+  wrap.appendChild(item);
+  if (openStyles.has(layer.id)) wrap.appendChild(styleDrawer(layer));
+  return wrap;
 }
 
 function renderLayerLists(): void {
@@ -1227,6 +1330,15 @@ for (const f of FLAVORS) {
   flavorEl.appendChild(option);
 }
 flavorEl.addEventListener("change", () => setBasemapFlavor(map, flavorEl.value as Flavor));
+
+// The globe: the same map on a sphere (MapLibre's globe projection; the
+// deck.gl overlay follows it).
+const globeEl = el("globe-toggle");
+globeEl.addEventListener("click", () => {
+  const on = globeEl.getAttribute("aria-pressed") !== "true";
+  globeEl.setAttribute("aria-pressed", String(on));
+  map.setProjection({ type: on ? "globe" : "mercator" });
+});
 
 const basemapUrlEl = el<HTMLInputElement>("basemap-url");
 const basemapFileEl = el<HTMLInputElement>("basemap-file");
