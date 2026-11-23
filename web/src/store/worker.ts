@@ -1,16 +1,16 @@
 /// The dedicated worker: every `@relate/relate-wasm` store the app opens
-/// (OPFS needs a dedicated worker), the replay loader for the curated
+/// (OPFS needs a dedicated worker), the pack loader for the curated
 /// stores, layer reads for the map, and the `relate-geo-web` bridge —
 /// import, export, enrich, route, describe — loaded the first time one
 /// of its operations is asked for, so a visitor who only reads a story
 /// never downloads it. One request/response protocol, dispatched by
-/// `op`; replay progress travels as `{type: "progress", …}` events.
+/// `op`; pack loading progress travels as `{type: "progress", …}` events.
 
 import relateInit, { RelateDb } from "@relate/relate-wasm";
 import relateWasmUrl from "@relate/relate-wasm/relate_bg.wasm?url";
 import { readNodeLayer, readRelLayer } from "./layers";
 import { COUNT_NODES, NODE_LAYERS, REL_LAYERS } from "./queries";
-import { parseReplayScript, replayStatements } from "./replay";
+import { ensurePart, type PackPart } from "./pack";
 
 /** One relate-wasm wire envelope (see the @relate/relate-wasm README). */
 export interface Envelope {
@@ -79,9 +79,12 @@ function rows(cypher: string, params: Record<string, unknown> = {}) {
   return env.rows;
 }
 
-async function open(store: string): Promise<{ loaded: boolean; nodes: number }> {
+async function open(
+  store: string,
+): Promise<{ loaded: boolean; nodes: number; openMs: number }> {
   if (!engine) engine = relateInit(relateWasmUrl);
   await engine;
+  const started = performance.now();
   let handle = stores.get(store);
   if (!handle) {
     handle = await RelateDb.open(`opfs://${opfsName(store)}`);
@@ -89,17 +92,71 @@ async function open(store: string): Promise<{ loaded: boolean; nodes: number }> 
   }
   current = store;
   const nodes = Number(rows(COUNT_NODES)[0]?.n ?? 0);
-  return { loaded: nodes > 0, nodes };
+  return { loaded: nodes > 0, nodes, openMs: performance.now() - started };
 }
 
-function replay(store: string, script: string): { nodes: number; statements: number } {
+/** A pack part's text, as it downloads: gunzipped when the bytes are
+ * gzip (sniffed, since a static host may or may not have decoded a `.gz`
+ * file already). */
+async function* partText(url: string): AsyncGenerator<string> {
+  const reply = await fetch(url);
+  if (!reply.ok || !reply.body) throw new Error(`${url}: HTTP ${reply.status}`);
+  const reader = reply.body.getReader();
+  const first = await reader.read();
+  const gzip = !first.done && first.value[0] === 0x1f && first.value[1] === 0x8b;
+  let bytes = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (!first.done) controller.enqueue(first.value);
+    },
+    async pull(controller) {
+      const next = await reader.read();
+      if (next.done) controller.close();
+      else controller.enqueue(next.value);
+    },
+  });
+  if (gzip) {
+    bytes = bytes.pipeThrough(
+      new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>,
+    );
+  }
+  const text = bytes.pipeThrough(
+    new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>,
+  );
+  const out = text.getReader();
+  for (;;) {
+    const chunk = await out.read();
+    if (chunk.done) return;
+    yield chunk.value;
+  }
+}
+
+/** Load pack parts (in the order given: nodes before the relationships
+ * that need them) into the store, skipping what it already holds.
+ * `base` is the pack directory's URL. */
+async function loadParts(
+  store: string,
+  base: string,
+  parts: PackPart[],
+): Promise<{ nodes: number; loaded: string[] }> {
   const handle = stores.get(store);
   if (!handle || current !== store) throw new Error(`store '${store}' is not open`);
-  const statements = parseReplayScript(script);
-  const done = replayStatements(handle, statements, (n, total) =>
-    ctx.postMessage({ type: "progress", store, done: n, total }),
-  );
-  return { nodes: Number(rows(COUNT_NODES)[0]?.n ?? 0), statements: done };
+  const total = parts.reduce((n, p) => n + p.count, 0);
+  let before = 0;
+  const loaded: string[] = [];
+  for (const part of parts) {
+    const offset = before;
+    const added = await ensurePart(
+      handle,
+      part,
+      () => partText(new URL(part.file, base).href),
+      (done) =>
+        ctx.postMessage({ type: "progress", store, part: part.id, done: offset + done, total }),
+    );
+    if (added > 0) loaded.push(part.id);
+    before += part.count;
+    ctx.postMessage({ type: "progress", store, part: part.id, done: before, total });
+  }
+  return { nodes: Number(rows(COUNT_NODES)[0]?.n ?? 0), loaded };
 }
 
 /** What the store can put on the map: its geometry-bearing labels and
@@ -126,8 +183,13 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
       case "open":
         result = await open(m.store as string);
         break;
-      case "replay":
-        result = replay(m.store as string, m.script as string);
+      case "load-parts":
+        result = await loadParts(m.store as string, m.base as string, m.parts as PackPart[]);
+        break;
+      case "reset":
+        // Wipe the open store (its OPFS database is emptied and reopened).
+        db().reset();
+        result = null;
         break;
       case "query": {
         const started = performance.now();

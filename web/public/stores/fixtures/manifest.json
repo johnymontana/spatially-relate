@@ -1,0 +1,167 @@
+{
+ "bytes": 29785,
+ "format": 1,
+ "nodes": 50,
+ "parts": [
+  {
+   "bytes": 3822,
+   "count": 10,
+   "file": "n-Building.jsonl",
+   "id": "n:Building",
+   "kind": "node",
+   "labels": [
+    "Building"
+   ],
+   "located": 10,
+   "points": {
+    "loc": "wgs-84"
+   },
+   "temporals": {}
+  },
+  {
+   "bytes": 1251,
+   "count": 9,
+   "file": "n-Connector-Junction.jsonl",
+   "id": "n:Connector:Junction",
+   "kind": "node",
+   "labels": [
+    "Connector",
+    "Junction"
+   ],
+   "located": 9,
+   "points": {
+    "loc": "wgs-84"
+   },
+   "temporals": {}
+  },
+  {
+   "bytes": 2613,
+   "count": 7,
+   "file": "n-Division.jsonl",
+   "id": "n:Division",
+   "kind": "node",
+   "labels": [
+    "Division"
+   ],
+   "located": 6,
+   "points": {
+    "loc": "wgs-84"
+   },
+   "temporals": {}
+  },
+  {
+   "bytes": 9052,
+   "count": 8,
+   "file": "n-GeoImportRun.jsonl",
+   "id": "n:GeoImportRun",
+   "kind": "node",
+   "labels": [
+    "GeoImportRun"
+   ],
+   "located": 0,
+   "points": {},
+   "temporals": {
+    "finishedAt": "datetime"
+   }
+  },
+  {
+   "bytes": 5024,
+   "count": 10,
+   "file": "n-Place.jsonl",
+   "id": "n:Place",
+   "kind": "node",
+   "labels": [
+    "Place"
+   ],
+   "located": 10,
+   "points": {
+    "loc": "wgs-84"
+   },
+   "temporals": {}
+  },
+  {
+   "bytes": 820,
+   "count": 4,
+   "file": "n-Poi.jsonl",
+   "id": "n:Poi",
+   "kind": "node",
+   "labels": [
+    "Poi"
+   ],
+   "located": 4,
+   "points": {
+    "loc": "wgs-84"
+   },
+   "temporals": {}
+  },
+  {
+   "bytes": 651,
+   "count": 2,
+   "file": "n-Zone.jsonl",
+   "id": "n:Zone",
+   "kind": "node",
+   "labels": [
+    "Zone"
+   ],
+   "located": 2,
+   "points": {
+    "loc": "wgs-84"
+   },
+   "temporals": {}
+  },
+  {
+   "bytes": 246,
+   "count": 6,
+   "drawable": true,
+   "file": "r-Division-PART_OF-Division.jsonl",
+   "from": "Division",
+   "id": "r:Division-PART_OF-Division",
+   "kind": "rel",
+   "needs": [
+    "n:Division"
+   ],
+   "points": {},
+   "temporals": {},
+   "to": "Division",
+   "type": "PART_OF",
+   "withGeom": 0
+  },
+  {
+   "bytes": 6122,
+   "count": 20,
+   "drawable": true,
+   "file": "r-Connector-SEGMENT-Connector.jsonl",
+   "from": "Connector",
+   "id": "r:Connector-SEGMENT-Connector",
+   "kind": "rel",
+   "needs": [
+    "n:Connector:Junction"
+   ],
+   "points": {},
+   "temporals": {},
+   "to": "Connector",
+   "type": "SEGMENT",
+   "withGeom": 20
+  },
+  {
+   "bytes": 184,
+   "count": 6,
+   "drawable": true,
+   "file": "r-Building-WITHIN-Zone.jsonl",
+   "from": "Building",
+   "id": "r:Building-WITHIN-Zone",
+   "kind": "rel",
+   "needs": [
+    "n:Building",
+    "n:Zone"
+   ],
+   "points": {},
+   "temporals": {},
+   "to": "Zone",
+   "type": "WITHIN",
+   "withGeom": 0
+  }
+ ],
+ "relationships": 32,
+ "store": "fixtures"
+}

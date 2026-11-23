@@ -2,7 +2,7 @@
 // in-memory `@relate/relate-wasm` store: every prebuilt query in every tour
 // must execute without error (a syntax/semantic check), and queries of the
 // tours pinned to the `fixtures` store must return rows against the fixtures
-// replay script (public/stores/fixtures.cypher).
+// pack (public/stores/fixtures/), loaded the way the worker loads it.
 //
 // Run from web/: `npm run test:tours` (needs `npm ci` first).
 // Exits non-zero and lists every failing query on failure.
@@ -10,6 +10,7 @@
 import { createRequire } from "node:module";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,37 +21,59 @@ const appRoot = new URL("..", import.meta.url).pathname;
 // `init()` fetches the .wasm over HTTP, so node loads it from disk instead.
 const require = createRequire(`${appRoot}/`);
 const relate = require("@relate/relate-wasm");
-relate.initSync(
-  new WebAssembly.Module(
+relate.initSync({
+  module: new WebAssembly.Module(
     readFileSync(require.resolve("@relate/relate-wasm/relate_bg.wasm")),
   ),
-);
+});
 
-// src/tours.ts and src/store/replay.ts are TypeScript with extensionless imports;
-// bundle them with the esbuild vite already depends on, then import the
-// bundles.
+// src/tours.ts and src/store/pack.ts are TypeScript with extensionless
+// imports; bundle them with the esbuild vite already depends on, then import
+// the bundles.
 const outdir = mkdtempSync(join(tmpdir(), "tours-"));
 execFileSync(join(appRoot, "node_modules", ".bin", "esbuild"), [
   join(appRoot, "src", "tours.ts"),
-  join(appRoot, "src", "store", "replay.ts"),
+  join(appRoot, "src", "store", "pack.ts"),
   "--bundle",
   "--format=esm",
   `--outdir=${outdir}`,
 ]);
 const { TOURS } = await import(pathToFileURL(join(outdir, "tours.js")).href);
-const { parseReplayScript, replayStatements } = await import(
-  pathToFileURL(join(outdir, "store", "replay.js")).href
+const { ensurePart, namesInQuery, resolveParts } = await import(
+  pathToFileURL(join(outdir, "store", "pack.js")).href
 );
 
-// The fixtures store, replayed the way the worker does it (src/store/replay.ts).
-const script = readFileSync(
-  join(appRoot, "public", "stores", "fixtures.cypher"),
-  "utf8",
-);
+// The fixtures store, loaded from its pack by the shared loader
+// (src/store/pack.ts): the same statements the worker runs.
+const packDir = join(appRoot, "public", "stores", "fixtures");
+const manifest = JSON.parse(readFileSync(join(packDir, "manifest.json"), "utf8"));
 const db = new relate.RelateDb();
-replayStatements(db, parseReplayScript(script));
+for (const part of manifest.parts) {
+  const bytes = readFileSync(join(packDir, part.file));
+  const text = (part.file.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8");
+  await ensurePart(db, part, async function* () {
+    yield text;
+  });
+}
 const loaded = JSON.parse(db.execute("MATCH (n) RETURN count(n) AS n", null));
-console.log(`fixtures replayed: ${loaded.rows[0].n} nodes`);
+if (loaded.rows[0].n !== manifest.nodes) {
+  console.error(`the fixtures pack loaded ${loaded.rows[0].n} of ${manifest.nodes} nodes`);
+  process.exit(1);
+}
+console.log(`fixtures loaded: ${loaded.rows[0].n} nodes`);
+
+// A fixtures tour query must name only parts the pack has: the app loads
+// what a query names, and a typo would silently load nothing.
+for (const tour of TOURS.filter((t) => t.store === "fixtures")) {
+  for (const step of tour.steps) {
+    const names = namesInQuery(step.query);
+    const known = resolveParts(manifest, names);
+    if (names.length > 0 && known.length === 0) {
+      console.error(`FAIL ${tour.id} (${step.title}): names no part of the pack: ${names}`);
+      process.exit(1);
+    }
+  }
+}
 
 let failures = 0;
 let checked = 0;

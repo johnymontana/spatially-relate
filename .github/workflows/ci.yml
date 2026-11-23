@@ -121,7 +121,7 @@ jobs:
           SPATIALLY_RELATE_NETWORK_TESTS: "1"
 
   # The examples (docs/design/spatial-showcase/design.md, D14): the cheap,
-  # hermetic layers only — replay-script tests, the app smoke suite, and the
+  # hermetic layers only — store-pack tests, the app smoke suite, and the
   # site build (notebooks render unexecuted; the site workflow executes them).
   examples:
     if: github.event_name != 'schedule'
@@ -131,11 +131,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Hermetic replay tests
+      - name: Hermetic store-pack tests
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r examples/tools/requirements.txt
-          (cd examples/tools && ../../.venv/bin/python -m pytest test_dump_replay.py -q)
+          (cd examples/tools && ../../.venv/bin/python -m pytest test_dump_pack.py -q)
       - uses: actions/setup-node@v4
         with:
           node-version: 22

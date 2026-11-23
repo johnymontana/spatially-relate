@@ -4,10 +4,14 @@
  * GeoJSON source per label or relationship type (`StoreLayers`) — then
  * the last query's results and the selection highlight. */
 
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+// MapLibre 6 runs its tile work in a module worker it loads by URL; Vite
+// bundles that worker (with what it imports) and hands the URL over.
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { FileSource, PMTiles, Protocol } from "pmtiles";
 import { layers, namedFlavor } from "@protomaps/basemaps";
+import { arcLayer, type DeckLayers } from "./deck";
 
 /** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
  * build on Source Cooperative (CORS-open, range-request friendly —
@@ -28,6 +32,8 @@ const ATTRIBUTION =
 // The pmtiles:// protocol: MapLibre hands every pmtiles:// URL to the
 // protocol handler, which byte-serves the archive — remote ones over
 // fetch, a picked local file through its FileSource.
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
+
 const protocol = new Protocol();
 maplibregl.addProtocol("pmtiles", protocol.tile);
 
@@ -139,7 +145,7 @@ const EMPTY: GeoJSON.FeatureCollection = {
 // the selection highlight, the sketch. The two anchors are empty layers
 // that only mark a position to insert before.
 const STORE_ANCHOR = "anchor-store";
-const TOP_ANCHOR = "anchor-top";
+export const TOP_ANCHOR = "anchor-top";
 const RESULTS_SOURCE = "query-results";
 const SELECTION_SOURCE = "selection";
 
@@ -275,17 +281,41 @@ export interface MapLayer {
 /** A feature hit under the pointer, with the store layer it belongs to. */
 export interface Hit {
   layer: MapLayer;
-  feature: maplibregl.MapGeoJSONFeature;
+  feature: GeoJSON.Feature;
 }
 
-/** The store's layers as MapLibre sources and style layers: one GeoJSON
- * source per layer, drawn as a fill, a line and a circle layer by
- * geometry kind, inserted beneath the top anchor in the order added. */
+/** The store's layers on the map: one GeoJSON source per layer, drawn
+ * as a fill, a line and a circle layer by geometry kind, inserted beneath
+ * the top anchor in the order added. A relationship drawn as the straight
+ * line between its endpoints (it has no geometry of its own) goes to the
+ * deck.gl overlay as an arc. */
 export class StoreLayers {
   private layers = new Map<string, MapLayer>();
   private data = new Map<string, GeoJSON.FeatureCollection>();
+  private deck: DeckLayers | null = null;
 
   constructor(private map: maplibregl.Map) {}
+
+  /** Hand over the deck.gl overlay (it exists once the style has loaded). */
+  attachDeck(deck: DeckLayers): void {
+    this.deck = deck;
+    for (const id of this.layers.keys()) this.syncArcs(id);
+  }
+
+  /** The straight (geometry-less) relationships of a layer. */
+  private straight(id: string): GeoJSON.Feature[] {
+    return this.features(id).filter((f) => f.properties?.straight === true);
+  }
+
+  private syncArcs(id: string): void {
+    const layer = this.layers.get(id);
+    if (!this.deck || !layer || layer.kind !== "rel") return;
+    const arcs = this.straight(id);
+    this.deck.set(
+      `arcs:${id}`,
+      arcs.length > 0 ? arcLayer(`arcs:${id}`, arcs, layer.color, layer.visible, TOP_ANCHOR) : null,
+    );
+  }
 
   list(): MapLayer[] {
     return [...this.layers.values()];
@@ -310,6 +340,7 @@ export class StoreLayers {
     layer.count = fc.features.length;
     this.layers.set(layer.id, layer);
     this.data.set(layer.id, fc);
+    this.syncArcs(layer.id);
     const existing = map.getSource(source) as maplibregl.GeoJSONSource | undefined;
     if (existing) {
       existing.setData(fc);
@@ -337,7 +368,12 @@ export class StoreLayers {
         id: line,
         type: "line",
         source,
-        filter: ["!=", ["geometry-type"], "Point"],
+        // Straight relationships are arcs on the deck.gl overlay.
+        filter: [
+          "all",
+          ["!=", ["geometry-type"], "Point"],
+          ["!=", ["get", "straight"], true],
+        ],
         layout: { visibility, "line-cap": "round", "line-join": "round" },
         paint: {
           "line-color": layer.color,
@@ -382,6 +418,7 @@ export class StoreLayers {
     if (this.map.getLayer(circle)) {
       this.map.setPaintProperty(circle, "circle-color", layer.color);
     }
+    this.syncArcs(id);
   }
 
   setVisible(id: string, visible: boolean): void {
@@ -408,6 +445,7 @@ export class StoreLayers {
     }
     this.layers.clear();
     this.data.clear();
+    this.deck?.clear("arcs:");
   }
 
   private renderedIds(): string[] {
@@ -420,8 +458,14 @@ export class StoreLayers {
     return ids;
   }
 
-  /** The top store feature under a pixel point, or null over bare map. */
-  featureAt(point: maplibregl.PointLike): Hit | null {
+  /** The top store feature under a pixel point, or null over bare map:
+   * an arc on the deck.gl overlay first, then MapLibre's own layers. */
+  featureAt(point: maplibregl.Point): Hit | null {
+    const picked = this.deck?.pick(point.x, point.y);
+    if (picked?.object && picked.layer?.id.startsWith("arcs:")) {
+      const layer = this.layers.get(picked.layer.id.slice("arcs:".length));
+      if (layer) return { layer, feature: picked.object as GeoJSON.Feature };
+    }
     const layers = this.renderedIds();
     if (layers.length === 0) return null;
     const hits = this.map.queryRenderedFeatures(point, { layers });
@@ -434,9 +478,7 @@ export class StoreLayers {
   /** How many store features are drawn in the viewport right now. */
   renderedCount(): number {
     const layers = this.renderedIds();
-    return layers.length === 0
-      ? 0
-      : this.map.queryRenderedFeatures(undefined, { layers }).length;
+    return layers.length === 0 ? 0 : this.map.queryRenderedFeatures({ layers }).length;
   }
 
   /** Every loaded, visible feature (the first fit after a load). */

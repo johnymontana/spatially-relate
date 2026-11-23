@@ -21,8 +21,8 @@ declare global {
   }
 }
 
-/** Open the app and wait until the auto-selected fixtures store is loaded
- * (replayed from the committed script, or restored from OPFS). */
+/** Open the app and wait until the fixtures store is loaded (from the
+ * committed pack, or restored from OPFS). */
 async function loadApp(page: Page): Promise<void> {
   await page.goto("/?store=fixtures");
   await page.waitForFunction(() => window.__app?.currentStore === "fixtures", null, {
@@ -30,10 +30,10 @@ async function loadApp(page: Page): Promise<void> {
   });
 }
 
-test("the fixture replay script loads into relate-wasm", async ({ page }) => {
+test("the fixtures pack loads into relate-wasm", async ({ page }) => {
   await loadApp(page);
-  // A fresh context has an empty OPFS, so the store was replayed, not restored.
-  await expect(page.locator("#status")).toContainText(/replayed \d+ statements/);
+  // A fresh context has an empty OPFS, so the pack was loaded, not restored.
+  await expect(page.locator("#status")).toContainText(/loaded \d+ parts/);
   expect(await page.evaluate(() => window.__app.featureCount)).toBeGreaterThan(0);
 });
 
@@ -88,12 +88,12 @@ test("the console runs a count query", async ({ page }) => {
 
 test("the store persists across reload (OPFS)", async ({ page }) => {
   await loadApp(page);
-  await expect(page.locator("#status")).toContainText(/replayed/);
+  await expect(page.locator("#status")).toContainText(/loaded \d+ parts/);
   await page.reload();
   await page.waitForFunction(() => window.__app?.currentStore === "fixtures", null, {
     timeout: 30_000,
   });
-  // The second open found the persisted OPFS store: no replay needed.
+  // The second open found the persisted OPFS store: nothing to load.
   await expect(page.locator("#status")).toContainText("persisted store");
   const error = await page.evaluate(() =>
     window.__app.query("MATCH (n) RETURN count(n) AS nodes").then((r) => r.envelope.error),

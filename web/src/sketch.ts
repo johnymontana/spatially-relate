@@ -1,7 +1,8 @@
 /** The import area: drawn on the map (Sketch) or set from a place search,
  * painted by showArea. The remote imports (Overture, URLs) need one. */
 
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
+import { setCursor } from "./cursor";
 
 /** The import area, exactly as `importOverture`/`importUrl` take it. */
 export interface Area {
@@ -109,7 +110,7 @@ export class Sketch {
     this.done = done;
     this.origin = null;
     this.vertices = [];
-    this.map.getCanvas().style.cursor = "crosshair";
+    setCursor(this.map, "crosshair");
     if (mode === "bbox") this.map.dragPan.disable();
   }
 
@@ -126,7 +127,7 @@ export class Sketch {
     this.done = null;
     this.origin = null;
     this.vertices = [];
-    this.map.getCanvas().style.cursor = "";
+    setCursor(this.map, "");
     this.map.dragPan.enable();
     showArea(this.map, null);
   }

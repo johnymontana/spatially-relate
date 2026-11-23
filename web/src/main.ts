@@ -4,9 +4,28 @@
  * (store/worker.ts, through store/client.ts); the map draws the store's
  * layers and the last query's results (map.ts). */
 
-import { StoreClient, type Envelope, type RunSummary } from "./store/client";
+import {
+  StoreClient,
+  type Envelope,
+  type QueryResult,
+  type RunSummary,
+  type StoreLayers as StoreListing,
+} from "./store/client";
 import { acquireStore, takeOverStore } from "./store/lock";
-import { GRAPH_NODES, GRAPH_RELS, nodeByKey } from "./store/queries";
+import {
+  PACK_FORMAT,
+  namesInQuery,
+  partsHeld,
+  resolveParts,
+  type PackManifest,
+} from "./store/pack";
+import {
+  GRAPH_NODES,
+  GRAPH_RELS,
+  INVENTORY_NODES,
+  INVENTORY_RELS,
+  nodeByKey,
+} from "./store/queries";
 import { envelopeToFeatures } from "./geo";
 import {
   createMap,
@@ -22,6 +41,8 @@ import {
   type Flavor,
   type MapLayer,
 } from "./map";
+import { setCursor } from "./cursor";
+import { DeckLayers } from "./deck";
 import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
@@ -111,7 +132,7 @@ const app = {
   lastSummary: null as unknown,
   graphNodeCount: 0,
   graphNodeLabels: [] as string[],
-  query: (cypher: string) => client.query(cypher),
+  query: (cypher: string) => runQuery(cypher),
   selectStore: (id: string) => selectStore(id),
   runTourStep: (tourId: string, step: number) => runTourStep(tourId, step),
   setArea: (next: Area | null) => setArea(next),
@@ -130,14 +151,14 @@ function fail(what: string, e: unknown): void {
   setStatus(`${what} failed: ${e instanceof Error ? e.message : e}`, "error");
 }
 
-function setProgress(done: number, total: number): void {
+function setProgress(part: string, done: number, total: number): void {
   loadRowEl.hidden = false;
   loadProgressEl.max = total;
   loadProgressEl.value = done;
-  loadLabelEl.textContent = `${done} / ${total} statements`;
+  loadLabelEl.textContent = `${part.slice(2)} · ${done.toLocaleString()} / ${total.toLocaleString()} rows`;
 }
 
-client.onProgress = (_store, done, total) => setProgress(done, total);
+client.onProgress = (part, done, total) => setProgress(part, done, total);
 
 /** The status bar's viewport readout. */
 function updateMapCoords(): void {
@@ -162,7 +183,12 @@ for (const tab of tabEls) {
   tab.addEventListener("click", () => showTab(tab.dataset.tab!));
 }
 
-// --- The store switcher and the replay loader -------------------------------
+// --- The store switcher and the pack loader ----------------------------------
+//
+// A curated store is a pack (store/pack.ts): a manifest and one part per
+// label set and relationship pattern, loaded on demand. Opening the store
+// loads what its first view needs; a story step, a layer switched on or a
+// statement in the console loads the parts it names.
 
 for (const spec of STORES) {
   const option = document.createElement("option");
@@ -172,14 +198,92 @@ for (const spec of STORES) {
 }
 storeSelectEl.addEventListener("change", () => void selectStore(storeSelectEl.value));
 
-/** Fetch a curated store's replay script; null when it is not built.
+/** A pack this small loads whole when its store opens. */
+const SMALL_PACK_BYTES = 1_500_000;
+
+/** The open store's pack (null for the workspace), where its files are,
+ * and which of its parts this session knows the store to hold. */
+let manifest: PackManifest | null = null;
+let packBase = "";
+const loadedParts = new Set<string>();
+
+const loadAllEl = el<HTMLButtonElement>("load-all");
+
+/** Fetch a curated store's manifest; null when the pack is not built.
  * Static hosts answer a missing file with the app's own index.html
  * (200), so an HTML body means "not built" too. */
-async function fetchScript(id: string): Promise<string | null> {
-  const reply = await fetch(`stores/${id}.cypher`);
+async function fetchManifest(id: string): Promise<PackManifest | null> {
+  const reply = await fetch(`stores/${id}/manifest.json`);
   if (!reply.ok) return null;
-  const script = await reply.text();
-  return script.trimStart().startsWith("<") ? null : script;
+  const text = await reply.text();
+  if (text.trimStart().startsWith("<")) return null;
+  const found = JSON.parse(text) as PackManifest;
+  if (found.format !== PACK_FORMAT) {
+    throw new Error(
+      `the ${id} pack is format ${found.format}; this app reads format ${PACK_FORMAT}`,
+    );
+  }
+  return found;
+}
+
+function megabytes(bytes: number): string {
+  return `${(bytes / 1e6).toFixed(bytes < 1e6 ? 2 : 1)} MB`;
+}
+
+/** The top bar's store line: how much is in the store, and how much of
+ * its pack that is. */
+function updateStoreMeta(nodes: number): void {
+  let text = `${nodes.toLocaleString()} nodes`;
+  loadAllEl.hidden = true;
+  if (manifest) {
+    const rest = manifest.parts.filter((p) => !loadedParts.has(p.id));
+    if (rest.length > 0) {
+      text += ` · ${manifest.parts.length - rest.length} of ${manifest.parts.length} parts loaded`;
+      loadAllEl.hidden = false;
+      loadAllEl.textContent = `Load the rest (${megabytes(rest.reduce((n, p) => n + p.bytes, 0))})`;
+    }
+  }
+  storeMetaEl.textContent = text;
+}
+
+/** Load whatever of `names` — labels, relationship types, part ids — the
+ * pack has and the store does not hold yet (a relationship part brings
+ * its endpoints' node parts). Returns how many parts it loaded. */
+async function ensureLoaded(names: Iterable<string>, store = currentStore): Promise<number> {
+  if (!manifest || !store) return 0;
+  const parts = resolveParts(manifest, names).filter((p) => !loadedParts.has(p.id));
+  if (parts.length === 0) return 0;
+  const mine = generation;
+  const what = parts.length > 4 ? `${parts.length} parts` : parts.map((p) => p.id.slice(2)).join(", ");
+  setStatus(`loading ${what} (${megabytes(parts.reduce((n, p) => n + p.bytes, 0))})…`);
+  try {
+    const result = await client.loadParts(store, packBase, parts);
+    if (mine !== generation) return 0;
+    for (const p of parts) loadedParts.add(p.id);
+    updateStoreMeta(result.nodes);
+    return result.loaded.length;
+  } finally {
+    loadRowEl.hidden = true;
+  }
+}
+
+loadAllEl.addEventListener("click", async () => {
+  if (!manifest) return;
+  loadAllEl.disabled = true;
+  try {
+    await ensureLoaded(manifest.parts.map((p) => p.id));
+    setStatus(`${currentStore}: everything is loaded`, "ready");
+  } catch (e) {
+    fail("loading the store", e);
+  } finally {
+    loadAllEl.disabled = false;
+  }
+});
+
+/** The pack a store was last loaded from, so a rebuilt pack replaces
+ * what an earlier one left in the browser. */
+function packFingerprint(m: PackManifest): string {
+  return `${m.format}:${m.nodes}:${m.relationships}:${m.bytes}`;
 }
 
 async function selectStore(id: string): Promise<void> {
@@ -189,9 +293,12 @@ async function selectStore(id: string): Promise<void> {
   storeSelectEl.value = id;
   storeBlurbEl.textContent = spec.blurb;
   storeMetaEl.textContent = "";
+  loadAllEl.hidden = true;
   consoleRunEl.disabled = true;
   currentStore = null;
   app.currentStore = null;
+  manifest = null;
+  loadedParts.clear();
   closeGraphView();
   closeInspector();
   layers.clear();
@@ -205,35 +312,58 @@ async function selectStore(id: string): Promise<void> {
     const opened = await client.open(id);
     if (mine !== generation) return;
     let nodes = opened.nodes;
-    let how: string;
-    if (spec.kind === "workspace") {
-      how = "store: opfs://spatial-web-import";
-    } else if (opened.loaded) {
-      how = `${id}: ${nodes} nodes (persisted store)`;
-    } else {
-      setStatus(`loading ${spec.title}…`);
-      setProgress(0, 1);
-      const script = await fetchScript(id);
-      if (script === null) {
-        loadRowEl.hidden = true;
+    let how = "store: opfs://spatial-web-import";
+    if (spec.kind === "curated") {
+      const found = await fetchManifest(id);
+      if (mine !== generation) return;
+      if (found === null) {
         setStatus(
-          `the ${id} replay script is not built — run examples/tools/build_data.sh ${id} ` +
+          `the ${id} pack is not built — run examples/tools/build_data.sh ${id} ` +
             "(see examples/tools/README.md)",
           "error",
         );
         return;
       }
-      const replayed = await client.replay(id, script);
-      nodes = replayed.nodes;
-      how = `${id}: replayed ${replayed.statements} statements (${nodes} nodes)`;
+      // What is in the browser came from another build of the pack (or
+      // from before packs): start clean.
+      const fingerprintKey = `spatially-relate:pack:${id}`;
+      if (opened.loaded && localStorage.getItem(fingerprintKey) !== packFingerprint(found)) {
+        setStatus(`the ${id} pack changed — reloading it…`);
+        await client.reset();
+      }
+      localStorage.setItem(fingerprintKey, packFingerprint(found));
+      manifest = found;
+      packBase = new URL(`stores/${id}/`, document.baseURI).href;
+      // A reopened store: which parts did earlier visits load?
+      if (opened.loaded) {
+        const held = partsHeld(
+          found,
+          (await client.rows(INVENTORY_NODES)) as never,
+          (await client.rows(INVENTORY_RELS)) as never,
+        );
+        if (mine !== generation) return;
+        for (const part of held) loadedParts.add(part);
+      }
+      const initial =
+        found.bytes <= SMALL_PACK_BYTES || !spec.initial
+          ? found.parts.map((p) => p.id)
+          : spec.initial;
+      const loaded = await ensureLoaded(initial, id);
+      if (mine !== generation) return;
+      // Whatever was asked for is in the store now, loaded or found there.
+      for (const p of resolveParts(found, initial)) loadedParts.add(p.id);
+      nodes = Number((await client.rows("MATCH (n) RETURN count(n) AS n"))[0]?.n ?? 0);
+      how =
+        loaded > 0
+          ? `${id}: loaded ${loaded} parts (${nodes.toLocaleString()} nodes)`
+          : `${id}: ${nodes.toLocaleString()} nodes (persisted store)`;
     }
-    loadRowEl.hidden = true;
     if (mine !== generation) return;
     currentStore = id;
     app.currentStore = id;
     localStorage.setItem(LAST_STORE_KEY, id);
     consoleRunEl.disabled = false;
-    storeMetaEl.textContent = `${nodes.toLocaleString()} nodes`;
+    updateStoreMeta(nodes);
     // The workspace has no home view: fit to whatever it holds.
     await refreshLayers(spec.kind === "workspace");
     if (mine === generation) setStatus(`ready — ${how}`, "ready");
@@ -252,6 +382,8 @@ const storeCounts = new Map<string, number>();
 /** Read one layer's features from the store and put them on the map. */
 async function loadLayer(layer: MapLayer): Promise<void> {
   const mine = generation;
+  await ensureLoaded([layer.name]);
+  if (mine !== generation) return;
   const read =
     layer.kind === "node"
       ? await client.nodeLayer(layer.name)
@@ -269,15 +401,58 @@ async function loadLayer(layer: MapLayer): Promise<void> {
     .reduce((n, l) => n + l.count, 0);
 }
 
+/** What a pack can draw, from its manifest alone: nothing needs to be
+ * loaded to list a store's layers. */
+function packListing(m: PackManifest): StoreListing {
+  const nodes = new Map<string, number>();
+  const rels = new Map<string, { count: number; withGeom: number }>();
+  for (const part of m.parts) {
+    if (part.kind === "node" && (part.located ?? 0) > 0) {
+      for (const label of part.labels!) {
+        nodes.set(label, (nodes.get(label) ?? 0) + part.located!);
+      }
+    } else if (part.kind === "rel" && part.drawable) {
+      const r = rels.get(part.type!) ?? { count: 0, withGeom: 0 };
+      r.count += part.count;
+      r.withGeom += part.withGeom ?? 0;
+      rels.set(part.type!, r);
+    }
+  }
+  return {
+    nodes: [...nodes].sort().map(([label, count]) => ({ label, count })),
+    rels: [...rels].sort().map(([type, r]) => ({ type, ...r })),
+  };
+}
+
+/** True when everything a layer draws is in the store already. */
+function layerLoaded(name: string): boolean {
+  return !manifest || resolveParts(manifest, [name]).every((p) => loadedParts.has(p.id));
+}
+
 /** Re-list what the store can draw, keep each known layer's visibility
- * and colour, and (re)read the visible ones. `fit` fits the map to them
- * the first time there is something to fit to. */
+ * and colour, and (re)read the visible ones. A pack lists its layers
+ * from the manifest; `live` also asks the store itself (after an import
+ * or a write, which may have added labels the pack never had). `fit`
+ * fits the map to the layers the first time there is something to fit to. */
 let fitted = false;
-async function refreshLayers(fit: boolean): Promise<void> {
+async function refreshLayers(fit: boolean, live = manifest === null): Promise<void> {
   const mine = generation;
   const spec = currentStore ? storeById(currentStore) : undefined;
-  const listing = await client.layers();
-  if (mine !== generation) return;
+  const listing: StoreListing = manifest ? packListing(manifest) : { nodes: [], rels: [] };
+  if (live) {
+    const found = await client.layers();
+    if (mine !== generation) return;
+    for (const n of found.nodes) {
+      const known = listing.nodes.find((x) => x.label === n.label);
+      if (known) known.count = Math.max(known.count, n.count);
+      else listing.nodes.push(n);
+    }
+    for (const r of found.rels) {
+      const known = listing.rels.find((x) => x.type === r.type);
+      if (known) known.count = Math.max(known.count, r.count);
+      else listing.rels.push(r);
+    }
+  }
   const hidden = new Set(spec?.hidden ?? []);
   const wanted: MapLayer[] = [];
   storeCounts.clear();
@@ -292,7 +467,9 @@ async function refreshLayers(fit: boolean): Promise<void> {
         kind: "node",
         name: n.label,
         color: LAYER_COLORS[color % LAYER_COLORS.length],
-        visible: !hidden.has(id),
+        // What the store holds shows; what is still in the pack waits
+        // for its checkbox.
+        visible: layerLoaded(n.label) && !hidden.has(id),
         count: 0,
       },
     );
@@ -310,7 +487,7 @@ async function refreshLayers(fit: boolean): Promise<void> {
         color: LAYER_COLORS[color % LAYER_COLORS.length],
         // A relationship with its own geometry (a street) reads as a
         // feature; a bare link between two points starts hidden.
-        visible: r.withGeom > 0 && !hidden.has(id),
+        visible: r.withGeom > 0 && layerLoaded(r.type) && !hidden.has(id),
         count: 0,
       },
     );
@@ -376,6 +553,15 @@ function renderLayerLists(): void {
     }
     for (const layer of mine) target.appendChild(layerItem(layer));
   }
+}
+
+// --- Queries -------------------------------------------------------------------
+
+/** Run a statement against the open store, first loading the pack parts
+ * its labels and relationship types name. */
+async function runQuery(cypher: string): Promise<QueryResult> {
+  await ensureLoaded(namesInQuery(cypher));
+  return client.query(cypher);
 }
 
 // --- Query results on the map ------------------------------------------------
@@ -469,9 +655,10 @@ async function runTourStep(tourId: string, step: number): Promise<Envelope | nul
   for (const [i, li] of Array.from(tourStepsEl.children).entries()) {
     li.classList.toggle("active", i === step);
   }
-  const { envelope, elapsedMs } = await client.query(s.query);
+  const { envelope, elapsedMs } = await runQuery(s.query);
   paintResults(envelope);
   renderEnvelope(envelope, elapsedMs);
+  setStatus(`${tour.title}: step ${step + 1} of ${tour.steps.length}`, "ready");
   return envelope;
 }
 
@@ -538,12 +725,14 @@ function renderEnvelope(env: Envelope, elapsedMs?: number): void {
 
 async function runConsole(): Promise<void> {
   try {
+    const loaded = await ensureLoaded(namesInQuery(consoleInput.value));
     const { envelope, elapsedMs } = await client.query(consoleInput.value);
     paintResults(envelope);
     renderEnvelope(envelope, elapsedMs);
+    if (loaded > 0) setStatus(`loaded ${loaded} parts for this query`, "ready");
     // A write may have changed what the store can draw.
     const wrote = Object.values(envelope.stats ?? {}).some((n) => n !== 0);
-    if (wrote && !envelope.error) await refreshLayers(false);
+    if (wrote && !envelope.error) await refreshLayers(false, true);
   } catch (e) {
     showError(consoleResultsEl, e instanceof Error ? e.message : String(e));
   }
@@ -645,7 +834,7 @@ function inspectRelationship(layer: MapLayer, props: Record<string, unknown>): v
 // draw is active). Click: inspect that feature.
 map.on("mousemove", (e) => {
   if (sketch.active()) return;
-  map.getCanvas().style.cursor = layers.featureAt(e.point) ? "pointer" : "";
+  setCursor(map, layers.featureAt(e.point) ? "pointer" : "");
 });
 map.on("click", (e) => {
   if (sketch.active()) return;
@@ -846,7 +1035,7 @@ function showSummary(summary: RunSummary): void {
 /** After a run that wrote to the store: show its record and redraw. */
 async function landed(what: string, summary: RunSummary): Promise<void> {
   showSummary(summary);
-  await refreshLayers(true);
+  await refreshLayers(true, true);
   if (currentStore) {
     const { envelope } = await client.query("MATCH (n) RETURN count(n) AS n");
     const nodes = Number(envelope.rows[0]?.n ?? 0);
@@ -1025,6 +1214,7 @@ el("export-csv").addEventListener("click", async () => {
 let mapLoaded = false;
 map.on("load", () => {
   mapLoaded = true;
+  layers.attachDeck(new DeckLayers(map));
 });
 
 /** The store to open first: the `?store=` parameter, else the one this

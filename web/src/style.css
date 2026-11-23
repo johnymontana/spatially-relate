@@ -139,6 +139,12 @@ input[type="text"] {
   font-weight: 600;
 }
 
+#load-all {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
 /* --- The workspace ---------------------------------------------------- */
 
 .workspace {

@@ -1,9 +1,9 @@
 /** Page-side client for the worker in worker.ts: one promise per op, plus
- * a progress callback for the replay loader's `{type: "progress"}`
- * events. */
+ * a progress callback for the pack loader's `{type: "progress"}` events. */
 
 import type { Envelope } from "./worker";
 import type { LayerRead } from "./layers";
+import type { PackPart } from "./pack";
 
 export type { Envelope, LayerRead };
 
@@ -11,11 +11,15 @@ export interface OpenResult {
   /** True when the OPFS store already holds data (no replay needed). */
   loaded: boolean;
   nodes: number;
+  /** How long the engine took to open the OPFS database. */
+  openMs: number;
 }
 
-export interface ReplayResult {
+export interface LoadResult {
+  /** Nodes in the store after the load. */
   nodes: number;
-  statements: number;
+  /** The parts that actually loaded (the rest were there already). */
+  loaded: string[];
 }
 
 export interface QueryResult {
@@ -47,8 +51,8 @@ interface Pending {
 }
 
 export class StoreClient {
-  /** Called on each replayed chunk: `done` of `total` statements. */
-  onProgress: ((store: string, done: number, total: number) => void) | null = null;
+  /** Called as pack parts load: `done` of `total` rows, in `part`. */
+  onProgress: ((part: string, done: number, total: number) => void) | null = null;
 
   private worker: Worker;
   private nextId = 1;
@@ -61,7 +65,7 @@ export class StoreClient {
     this.worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === "progress") {
-        this.onProgress?.(m.store, m.done, m.total);
+        this.onProgress?.(m.part, m.done, m.total);
         return;
       }
       const p = this.pending.get(m.id);
@@ -98,9 +102,15 @@ export class StoreClient {
     return this.call("open", { store });
   }
 
-  /** Replay the store's `.cypher` script (fetched by the page) into it. */
-  replay(store: string, script: string): Promise<ReplayResult> {
-    return this.call("replay", { store, script });
+  /** Load pack parts (nodes first) from the pack directory at `base`
+   * into the store, skipping what it already holds. */
+  loadParts(store: string, base: string, parts: PackPart[]): Promise<LoadResult> {
+    return this.call("load-parts", { store, base, parts });
+  }
+
+  /** Wipe the open store. */
+  reset(): Promise<void> {
+    return this.call("reset");
   }
 
   /** Run one Cypher statement against the selected store. */

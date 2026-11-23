@@ -11,6 +11,12 @@ export function ident(name: string): string {
 
 export const COUNT_NODES = "MATCH (n) RETURN count(n) AS n";
 
+/** What the store holds, by label set and by relationship pattern: how a
+ * reopened store tells which pack parts it loaded before. */
+export const INVENTORY_NODES = "MATCH (n) RETURN labels(n) AS labels, count(*) AS n";
+export const INVENTORY_RELS =
+  "MATCH (a)-[r]->(b) RETURN labels(a) AS a, type(r) AS t, labels(b) AS b, count(*) AS n";
+
 /** Labels whose nodes carry geometry, with their node counts. */
 export const NODE_LAYERS =
   "MATCH (n) WHERE n.loc IS NOT NULL OR n.geom IS NOT NULL " +

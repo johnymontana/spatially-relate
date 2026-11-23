@@ -19,7 +19,7 @@ Three example stores, all written by this repository's packages
 | --- | --- |
 | `pdx` | downtown Portland in one graph: Overture places, buildings, streets and divisions, one TriMet GTFS service day, Metro RLIS parcels, and ten-/fifteen-minute walk-sheds with enrichment |
 | `h3-fusion` | Overture places and buildings compared cell by cell on one H3 res-9 lattice |
-| `fixtures` | the committed `fixtures/` data at toy scale — offline, and the store the app's smoke tests replay |
+| `fixtures` | the committed `fixtures/` data at toy scale — offline, and the store the app's tests load |
 
 Build them with the build script in [`tools/`](tools/README.md), which pins
 its sources and installs its own data-local relate config (nothing outside
@@ -38,8 +38,8 @@ $ sh examples/tools/build_data.sh fixtures     # the tiny offline store
 ## The app
 
 [`web/`](../web/) is the one browser app (Vite + MapLibre, static, no
-backend). It loads a built store through `@relate/relate-wasm` — replayed
-from a generated Cypher script into a persisted OPFS database — and explores
+backend). It loads a built store through `@relate/relate-wasm` — from a
+generated store pack, part by part, into a persisted OPFS database — and explores
 it on a map, in a Cypher console, as a graph, and through guided tours
 (committed as data in `web/src/tours/`). The same app imports your own files
 into a store of your own.

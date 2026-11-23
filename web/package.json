@@ -13,15 +13,21 @@
     "test:tours": "node test/tours.validate.mjs"
   },
   "dependencies": {
+    "@deck.gl/core": "~9.4",
+    "@deck.gl/geo-layers": "~9.4",
+    "@deck.gl/layers": "~9.4",
+    "@deck.gl/maplibre": "~9.4",
+    "@luma.gl/core": "~9.4",
     "@neo4j-nvl/base": "^2.1.0",
     "@neo4j-nvl/interaction-handlers": "^2.1.0",
     "@protomaps/basemaps": "^5.7.2",
     "@relate/relate-wasm": "1.2.0",
-    "maplibre-gl": "^4.7.1",
+    "maplibre-gl": "^6.19.0",
     "pmtiles": "^4.5.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
+    "@types/geojson": "^7946.0.16",
     "typescript": "^5.6.3",
     "vite": "^6.0.7"
   }

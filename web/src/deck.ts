@@ -1,0 +1,90 @@
+/** The deck.gl overlay: the layers MapLibre has no mark for — arcs for
+ * relationships between two located nodes, and later trips, hexagons and
+ * the graph itself. It is interleaved with the map (one WebGL context,
+ * one camera, the globe included), so a deck layer sits in the style's
+ * layer order like any other: `beforeId` names the style layer it goes
+ * under. */
+
+import { MapLibreOverlay } from "@deck.gl/maplibre";
+import { ArcLayer } from "@deck.gl/layers";
+import type { Layer, PickingInfo } from "@deck.gl/core";
+import type * as maplibregl from "maplibre-gl";
+import { currentCursor } from "./cursor";
+
+export type RGB = [number, number, number];
+
+/** "#rrggbb" as deck.gl's colour triple. */
+export function rgb(hex: string): RGB {
+  const n = Number.parseInt(hex.replace("#", ""), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export class DeckLayers {
+  private overlay: MapLibreOverlay;
+  private layers = new Map<string, Layer>();
+
+  /** Call once the map's style has loaded. */
+  constructor(map: maplibregl.Map) {
+    this.overlay = new MapLibreOverlay({
+      interleaved: true,
+      layers: [],
+      // The canvas is the map's: its cursor stays the app's to choose.
+      getCursor: () => currentCursor(),
+    });
+    map.addControl(this.overlay);
+  }
+
+  /** Add or replace the layer with this id; null removes it. */
+  set(id: string, layer: Layer | null): void {
+    if (layer) this.layers.set(id, layer);
+    else this.layers.delete(id);
+    this.overlay.setProps({ layers: [...this.layers.values()] });
+  }
+
+  /** Remove every layer whose id starts with `prefix`. */
+  clear(prefix: string): void {
+    for (const id of [...this.layers.keys()]) {
+      if (id.startsWith(prefix)) this.layers.delete(id);
+    }
+    this.overlay.setProps({ layers: [...this.layers.values()] });
+  }
+
+  /** The top pickable deck object under a pixel point, or null. */
+  pick(x: number, y: number): PickingInfo | null {
+    if (this.layers.size === 0) return null;
+    return this.overlay.pickObject({ x, y, radius: 4 });
+  }
+}
+
+/** One relationship type as arcs between its endpoints: faint at the
+ * start node and full at the end node, so direction reads without an
+ * arrowhead. The arcs lean over (`getTilt`) so they curve in a top-down
+ * view too, not only at a pitch. */
+export function arcLayer(
+  id: string,
+  features: GeoJSON.Feature[],
+  color: string,
+  visible: boolean,
+  beforeId: string,
+): Layer {
+  const [r, g, b] = rgb(color);
+  return new ArcLayer<GeoJSON.Feature>({
+    id,
+    data: features,
+    visible,
+    pickable: true,
+    autoHighlight: true,
+    highlightColor: [255, 255, 255, 220],
+    getSourcePosition: (f) => (f.geometry as GeoJSON.LineString).coordinates[0] as [number, number],
+    getTargetPosition: (f) => (f.geometry as GeoJSON.LineString).coordinates[1] as [number, number],
+    getSourceColor: [r, g, b, 70],
+    getTargetColor: [r, g, b, 230],
+    getWidth: 1.5,
+    widthMinPixels: 1,
+    getHeight: 0.35,
+    getTilt: 70,
+    // Interleaved: where the layer sits in the map style's order.
+    // @ts-expect-error `beforeId` is read by the MapLibre overlay, not typed on the layer.
+    beforeId,
+  });
+}

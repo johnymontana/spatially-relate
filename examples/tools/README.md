@@ -18,7 +18,7 @@ their downloads in `examples/data/downloads/`.
 - `relate` >= 1.2.0 on `PATH` (the script checks).
 - `cargo` (release channel), `curl`, `unzip`.
 - `python3` with the `relate-db` wheel installed (`examples/tools/requirements.txt`),
-  for the replay dump every build ends with.
+  for the pack dump every build ends with.
 - The five extension packages the builds use — `geo-import`, `geo-enrich`,
   `geo-route`, `overture-to-graph`, `gtfs-to-graph` — are built from this repo
   on first run (`cargo build --release`) and installed into a data-local
@@ -39,8 +39,8 @@ Each has an environment override: `OVERTURE_RELEASE`, `TRIMET_GTFS_URL`,
 `GTFS_DATE`, `MAX_TRIPS`, `PARCELS_URL`, `PDX_BBOX`. The GTFS date must fall inside the
 feed's service window; bump `GTFS_DATE` when the feed has moved past
 `20261118`. `MAX_TRIPS` windows the time-expanded timetable (default 1000
-trips): the full service day is ~300k `StopTime` nodes, which no browser
-replay survives.
+trips): the full service day is ~300k `StopTime` nodes, more than a browser
+tab should be asked to hold.
 
 The parcels shapefile is projected (NAD83 Oregon Statewide Lambert, feet,
 EPSG:2913); the build passes `--srid 2913` explicitly and `geo-import`
@@ -91,13 +91,20 @@ $ relate run geo-import ../../fixtures/downtown-pois.csv --label Poi --key name 
 $ relate run geo-enrich --from Building --to Zone --predicate within -d ../data/fixtures
 ```
 
-Every build ends by dumping the store to the app's replay script — the file
-the browser app fetches (`web/public/stores/<store>.cypher`, via
-`dump_replay.py`), so a rebuild and the served scripts cannot diverge:
+Every build ends by dumping the store to the app's store pack — the files
+the browser app fetches (`web/public/stores/<store>/`, via `dump_pack.py`), so
+a rebuild and the served pack cannot diverge:
 
 ```console
-$ python3 dump_replay.py ../data/fixtures ../../web/public/stores/fixtures.cypher
+$ python3 dump_pack.py ../data/pdx ../../web/public/stores/pdx
+$ python3 dump_pack.py ../data/fixtures ../../web/public/stores/fixtures --plain
 ```
+
+A pack is a `manifest.json` and one JSON Lines part per node label set and per
+(start label, relationship type, end label), gzip-compressed. The app loads a
+part in batches through the engine's public API, and only the parts a story,
+a layer or a query needs (ADR 0016). `--plain` writes the parts uncompressed
+so they diff: the form of the one committed pack, `fixtures`.
 
 Smoke-check a built store:
 

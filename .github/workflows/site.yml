@@ -58,7 +58,7 @@ jobs:
 
       - name: Build the datasets
         # One invocation builds all three stores and dumps each to the app's
-        # replay scripts (web/public/stores/, via dump_replay.py —
+        # store packs (web/public/stores/, via dump_pack.py —
         # hence the notebooks' venv, which has relate-db, on PATH).
         run: PATH="$PWD/.venv/bin:$PATH" sh examples/tools/build_data.sh
 

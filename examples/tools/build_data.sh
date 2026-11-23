@@ -10,7 +10,7 @@
 #
 # The extension packages are built from this repo and installed into a
 # data-local relate config (examples/data/xdg); nothing outside
-# examples/data is written except the app's replay scripts, dumped as the
+# examples/data is written except the app's store packs, dumped as the
 # last step of every build (see dump_store below). See examples/tools/README.md.
 set -eu
 
@@ -19,7 +19,7 @@ OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-11-18.0}"
 TRIMET_GTFS_URL="${TRIMET_GTFS_URL:-https://developer.trimet.org/schedule/gtfs.zip}"
 GTFS_DATE="${GTFS_DATE:-20261118}"
 # Window of the time-expanded timetable (design D12): the full day is ~302k
-# StopTime nodes, which no browser replay survives; 1000 trips keeps the
+# StopTime nodes, more than a browser tab should hold; 1000 trips keeps the
 # earliest-arrival demos on a browser-sized slice.
 MAX_TRIPS="${MAX_TRIPS:-1000}"
 PARCELS_URL="${PARCELS_URL:-https://www.arcgis.com/sharing/rest/content/items/9d3c396ffad44649bc7451465aa300f0/data}"
@@ -183,13 +183,17 @@ build_h3_fusion() {
 
 # --- main --------------------------------------------------------------------
 
-# Dump a built store to the app's replay script — the last step of every
-# build, so local and CI runs serve the same scripts the app fetches
-# (web/public/stores/<store>.cypher).
+# Dump a built store to the app's store pack — the last step of every
+# build, so local and CI runs serve the same packs the app fetches
+# (web/public/stores/<store>/: a manifest and one part per label set and
+# relationship pattern). The tiny fixtures pack is committed, so it is
+# written uncompressed: its parts diff.
 dump_store() {
+  plain=""
+  [ "$1" = "fixtures" ] && plain="--plain"
   mkdir -p "$ROOT/web/public/stores"
-  python3 "$ROOT/examples/tools/dump_replay.py" "$DATA/$1" \
-    "$ROOT/web/public/stores/$1.cypher" \
+  python3 "$ROOT/examples/tools/dump_pack.py" "$DATA/$1" \
+    "$ROOT/web/public/stores/$1" $plain \
     --rewrite-path "$ROOT=."
 }
 

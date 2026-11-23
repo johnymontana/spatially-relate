@@ -29,6 +29,8 @@ below still describes the earlier recommendation, this list wins.
 | --- | --- |
 | M0 bridge: `enrich`, `route`, `describe` in wasm | Done (ADR 0015); spike 1 passed |
 | M0 one app: `examples/app` folded into `web/`, served statically from a sub-path | Done; 15 browser tests and the tour validator pass |
+| M0 store packs: curated stores load part by part (ADR 0016) | Done; spike 4 answered: the script format could not ship `pdx` at all (150 MB, unanchored matches). The pack is 23 MB, opens in 9 s, reopens in 4 s |
+| M0 render path: MapLibre 6 with an interleaved deck.gl overlay | Done; relationships without geometry draw as arcs; spike 3 (globe) still to check |
 
 This plan expands the three places a person meets a spatially-relate store outside the CLI:
 
