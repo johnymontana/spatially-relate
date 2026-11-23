@@ -164,14 +164,18 @@ function systemPrompt(schema: string): string {
 }
 
 export class Agent {
+  private schemaLines: string[] = [];
+
   constructor(private ctx: AgentContext) {}
 
   /** Answer a question: ask the model for an action, run it, tell it what
    * happened, and repeat until it answers (or runs out of steps). `onStep`
    * sees each step as it lands. */
   async ask(model: ChatModel, question: string, onStep: (step: Step) => void): Promise<string> {
+    const schema = await this.ctx.schema();
+    this.schemaLines = schema.split("\n");
     const messages: Message[] = [
-      { role: "system", content: systemPrompt(await this.ctx.schema()) },
+      { role: "system", content: systemPrompt(schema) },
       { role: "user", content: question },
     ];
     for (let i = 0; i < MAX_STEPS; i++) {
@@ -220,7 +224,22 @@ export class Agent {
           }
           const { envelope, elapsedMs } = await this.ctx.query(query);
           this.ctx.draw(query, envelope, elapsedMs);
-          return { observation: summarize(envelope), ok: !envelope.error };
+          let observation = summarize(envelope);
+          // Nothing came back (or it failed): show the model how the
+          // schema writes the names it used. A reversed relationship or a
+          // property that does not exist is the usual cause.
+          if (envelope.error || envelope.rows.length === 0) {
+            const names = [...query.matchAll(/:\s*`?([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]);
+            const lines = this.schemaLines.filter((line) =>
+              names.some((n) => new RegExp(`:${n}\\b`).test(line)),
+            );
+            if (lines.length > 0) {
+              observation +=
+                " Check the direction of each relationship and the property names against the schema: " +
+                lines.slice(0, 6).join(" | ");
+            }
+          }
+          return { observation, ok: !envelope.error };
         }
         case "show_layer": {
           const shown = action.layer ? await this.ctx.showLayer(action.layer) : false;

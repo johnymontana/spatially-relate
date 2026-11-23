@@ -39,7 +39,7 @@ that pass locally; the list after the table says what is not built.
 | M3 the Time tab: D1 the service day, D2 the space-time cube | Done |
 | M4 tours direct the view (camera, layers, styling, a highlight, a tool); deep links and embed mode | Done for the walk-shed, transit, cross-domain and fixtures tours |
 | M5 `examples/py/spatially_relate` (ADR 0017) and notebooks 09 to 12 | Done; their code cells execute against the built stores. Quarto is not installed here, so the rendered pages are unchecked |
-| M6 the Ask tab on an in-browser model | Done (ADR 0018): WebLLM over WebGPU, a typed tool loop, a read-only guard; run for real in headless Chrome |
+| M6 the Ask tab on an in-browser model | Built (ADR 0018): WebLLM over WebGPU, a typed tool loop, a read-only guard. Run for real in headless Chrome: the 1B model loads and acts but answered the test question wrongly in four runs; the 3B default did not finish downloading here, so its quality is unverified |
 | M7 robotics | Partly (ADR 0019): a synthetic warehouse scene graph in a local frame, planning on it, and a fleet plan stored as a timetable, in notebook 12 |
 
 Not built, from the sections below:

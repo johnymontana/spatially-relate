@@ -44,6 +44,19 @@ The Ask tab runs its model in the tab with WebLLM (`@mlc-ai/web-llm`), over WebG
   schema and writes simple traversals; it is not reliable on multi-step reasoning or
   unfamiliar Cypher. The design leans on the store for that: spatial questions are already
   relationships, so the model's job is to pick which one to follow.
+- **What was measured (2026-11-23, headless Chrome with WebGPU on an Apple-silicon Mac,
+  the `fixtures` store, the question "How many buildings are within each zone?"; the right
+  answer is five and one).** The pipeline works end to end: the library lists its models,
+  `Llama-3.2-1B-Instruct` (about 0.9 GB) downloads and loads in one to three minutes
+  uncached, runs on WebGPU, and emits schema-valid actions in about two seconds each.
+  It did not answer correctly in four runs: it grouped by a property that does not exist,
+  reversed the relationship's direction, or wrote invalid Cypher and repeated it. Two
+  changes made during those runs are kept: each tool's fields are required by the schema
+  (without that the model left `query` out), and an empty or failed query returns the
+  schema's lines for the names it used. The default, `Hermes-3-Llama-3.2-3B` (2.2 GB),
+  **did not finish loading in two attempts** (one fetch error after 273 s, one still
+  loading at 15 minutes), so the quality of the three-billion-parameter models offered is
+  unverified. The loop itself is tested with a scripted model.
 - Browsers without WebGPU cannot use the tab; it says so and the rest of the app is
   unaffected. Phones mostly cannot hold the models offered.
 - The keyword guard is conservative: a read that merely mentions `SET` outside a string
