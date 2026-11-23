@@ -24,6 +24,10 @@ export const pdxContainmentTour: Tour = {
         "MATCH (d:Division) " +
         "RETURN d.subtype AS subtype, count(*) AS divisions " +
         "ORDER BY divisions DESC",
+      view: { center: [-122.67, 45.52], zoom: 9.5 },
+      show: ["n:Division"],
+      hide: ["n:Building", "n:Place", "n:Stop", "n:Isochrone"],
+      style: { "n:Division": { colorBy: "subtype" } },
     },
     {
       title: "From a café to the country",
@@ -48,6 +52,8 @@ export const pdxContainmentTour: Tour = {
         "MATCH (p:Place)-[:WITHIN]->(d:Division {subtype: 'macrohood'}) " +
         "RETURN d.name AS district, count(*) AS places " +
         "ORDER BY places DESC LIMIT 8",
+      view: { center: [-122.67, 45.52], zoom: 12.5 },
+      show: ["n:Division"],
     },
     {
       title: "The chain ends in Oregon",

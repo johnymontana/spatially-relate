@@ -20,6 +20,9 @@ export const pdxParcelsTour: Tour = {
         "loc, geom, bbox and geodesic measures — the convention makes a " +
         "shapefile behave exactly like an Overture import downstream.",
       query: "MATCH (p:Parcel) RETURN count(p) AS parcels",
+      view: { center: [-122.6794, 45.5189], zoom: 15.2 },
+      show: ["n:Parcel"],
+      hide: ["n:Building", "n:Place", "n:Stop"],
     },
     {
       title: "How big is a downtown parcel",
@@ -30,6 +33,7 @@ export const pdxParcelsTour: Tour = {
       query:
         "MATCH (p:Parcel) RETURN round(min(p.areaM2)) AS smallestM2, " +
         "round(avg(p.areaM2)) AS meanM2, round(max(p.areaM2)) AS largestM2",
+      style: { "n:Parcel": { colorBy: "areaM2" } },
     },
     {
       title: "The largest parcels",
@@ -48,6 +52,8 @@ export const pdxParcelsTour: Tour = {
         "Same polygons, rendered. Everything the map draws flows through the " +
         "convention: geom as WKT, parsed to GeoJSON page-side.",
       query: "MATCH (p:Parcel) RETURN p LIMIT 2000",
+      view: { center: [-122.6794, 45.5189], zoom: 14.6 },
+      show: ["n:Parcel", "n:Isochrone"],
     },
   ],
 };
