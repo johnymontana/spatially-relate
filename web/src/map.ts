@@ -313,8 +313,39 @@ export class StoreLayers {
     const arcs = this.straight(id);
     this.deck.set(
       `arcs:${id}`,
-      arcs.length > 0 ? arcLayer(`arcs:${id}`, arcs, layer.color, layer.visible, TOP_ANCHOR) : null,
+      arcs.length > 0
+        ? arcLayer(
+            `arcs:${id}`,
+            arcs,
+            layer.color,
+            layer.visible,
+            TOP_ANCHOR,
+            this.muted ? 0.08 : 1,
+          )
+        : null,
     );
+  }
+
+  private muted = false;
+
+  /** Fade every store layer to a ghost (while the morph has the stage),
+   * or bring them back. */
+  setMuted(muted: boolean): void {
+    if (muted === this.muted) return;
+    this.muted = muted;
+    const k = muted ? 0.15 : 1;
+    for (const [id, layer] of this.layers) {
+      const [fill, line, circle] = this.styleIds(id);
+      if (this.map.getLayer(fill)) this.map.setPaintProperty(fill, "fill-opacity", 0.25 * k);
+      if (this.map.getLayer(line)) {
+        this.map.setPaintProperty(line, "line-opacity", (layer.kind === "rel" ? 0.7 : 0.9) * k);
+      }
+      if (this.map.getLayer(circle)) {
+        this.map.setPaintProperty(circle, "circle-opacity", k);
+        this.map.setPaintProperty(circle, "circle-stroke-opacity", k);
+      }
+      this.syncArcs(id);
+    }
   }
 
   list(): MapLayer[] {

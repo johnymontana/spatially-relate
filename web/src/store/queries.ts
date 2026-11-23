@@ -66,3 +66,13 @@ export const GRAPH_NODES =
 export const GRAPH_RELS =
   "MATCH (a)-[r]->(b) RETURN id(r) AS id, id(a) AS `from`, id(b) AS `to`, type(r) AS type " +
   "LIMIT $limit";
+
+/** A node's relationships, either way, with the node at the other end
+ * (binds $key, $limit): what the inspector lists and fans out on the map. */
+export function neighbours(label: string): string {
+  return (
+    `MATCH (n:${ident(label)} {key: $key})-[r]-(m) ` +
+    "RETURN type(r) AS type, startNode(r) = n AS out, labels(m)[0] AS label, " +
+    "m.key AS key, m.name AS name, m.loc AS loc LIMIT $limit"
+  );
+}

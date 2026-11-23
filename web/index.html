@@ -23,6 +23,12 @@
       <button id="load-all" hidden title="load every part of this store's pack"></button>
       <span class="spacer"></span>
       <select id="basemap-flavor" aria-label="Basemap style" title="basemap style"></select>
+      <button
+        id="morph-toggle"
+        title="blend the relationships in view between where they are and how they connect"
+      >
+        Morph
+      </button>
       <button id="graph-toggle" title="the store's nodes and relationships as a graph">
         Graph view
       </button>
@@ -149,6 +155,22 @@
           <!-- The inspector: the stored node behind a clicked feature. -->
           <div id="inspector" class="card">
             <p class="inspector-empty">click a feature on the map to inspect it</p>
+          </div>
+          <!-- The morph: the relationships in view, between geography and
+               topology. -->
+          <div id="morph" class="card" hidden>
+            <span>Geography</span>
+            <input
+              id="morph-slider"
+              type="range"
+              min="0"
+              max="100"
+              value="0"
+              aria-label="blend between geography and topology"
+            />
+            <span>Topology</span>
+            <button id="morph-play" title="play the morph there and back">▶</button>
+            <span id="morph-info" class="muted"></span>
           </div>
           <!-- Another tab holds the store: offer the take-over. -->
           <div id="store-lock" hidden>

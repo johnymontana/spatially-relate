@@ -11,7 +11,7 @@ reused two ways from the same directory store:
 
 - **The [explorer app](app/index.html)** — a Vite + MapLibre app that loads
   prebuilt stores into the browser through `@relate/relate-wasm` (loaded
-  from generated Cypher scripts), explores them on a map and in a free Cypher
+  part by part from generated store packs), explores them on a map and in a free Cypher
   console, and walks them through guided tours.
 - **The notebooks** — executed Python notebooks using `relate-db` against the
   same stores, from first queries to integrations with the wider geospatial

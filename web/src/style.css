@@ -463,6 +463,85 @@ pre {
   color: var(--muted);
 }
 
+#inspector h5 {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+#inspector details {
+  border-top: 1px solid var(--line);
+  padding: 3px 0;
+}
+
+#inspector summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#inspector summary .swatch {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  flex: none;
+}
+
+#inspector summary .count {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#inspector .neighbours {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0 2px;
+}
+
+#inspector .neighbours button {
+  padding: 1px 6px;
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#morph {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+}
+
+#morph[hidden] {
+  display: none;
+}
+
+#morph input[type="range"] {
+  width: 260px;
+  accent-color: var(--accent);
+}
+
+#morph-play {
+  padding: 2px 8px;
+}
+
+button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 #store-lock {
   position: absolute;
   inset: 0;

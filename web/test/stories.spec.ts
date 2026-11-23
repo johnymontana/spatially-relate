@@ -13,6 +13,10 @@ interface SmokeApp {
   query: (
     cypher: string,
   ) => Promise<{ envelope: { error: string | null; rows: Array<Record<string, unknown>> } }>;
+  layers: () => Array<{ id: string; kind: string; visible: boolean; count: number }>;
+  inspect: (label: string, key: string) => Promise<void>;
+  spokeCount: number;
+  morph: () => { nodes: number; edges: number };
 }
 
 declare global {
@@ -99,4 +103,53 @@ test("the store persists across reload (OPFS)", async ({ page }) => {
     window.__app.query("MATCH (n) RETURN count(n) AS nodes").then((r) => r.envelope.error),
   );
   expect(error).toBeNull();
+});
+
+test("a relationship layer loads when it is switched on", async ({ page }) => {
+  await loadApp(page);
+  await page.locator('[data-tab="layers"]').click();
+  // WITHIN has no geometry of its own, so it starts hidden and unread.
+  const within = () =>
+    page.evaluate(() => window.__app.layers().find((l) => l.id === "r:WITHIN")!);
+  expect((await within()).visible).toBe(false);
+  expect((await within()).count).toBe(0);
+  await page.locator("#rel-list .layer-item").filter({ hasText: "WITHIN" }).locator("input").check();
+  await expect.poll(async () => (await within()).count).toBe(6);
+  expect((await within()).visible).toBe(true);
+});
+
+test("the inspector lists a node's relationships and fans them out on the map", async ({
+  page,
+}) => {
+  await loadApp(page);
+  await page.evaluate(() => window.__app.inspect("Building", "b1"));
+  const inspector = page.locator("#inspector");
+  await expect(inspector).toContainText(":Building");
+  await expect(inspector).toContainText("Relationships");
+  await expect(inspector).toContainText("→ WITHIN :Zone");
+  // The zone has a location, so the relationship is an arc on the map.
+  expect(await page.evaluate(() => window.__app.spokeCount)).toBe(1);
+
+  // A neighbour is one click away: the zone, with the buildings in it.
+  await inspector.locator("details").first().locator("summary").click();
+  await inspector.locator(".neighbours button").first().click();
+  await expect(inspector).toContainText(":Zone");
+  await expect(inspector).toContainText("← WITHIN :Building");
+  expect(await page.evaluate(() => window.__app.spokeCount)).toBeGreaterThan(1);
+});
+
+test("the morph lays out the relationships in view and closes clean", async ({ page }) => {
+  await loadApp(page);
+  // The street segments are drawn at load: that is the graph to morph.
+  await page.locator("#morph-toggle").click();
+  await expect(page.locator("#morph")).toBeVisible();
+  const size = await page.evaluate(() => window.__app.morph());
+  expect(size.edges).toBeGreaterThan(0);
+  expect(size.nodes).toBeGreaterThan(0);
+  await expect(page.locator("#morph-info")).toContainText("relationships");
+  await page.locator("#morph-slider").fill("100");
+  await expect(page.locator("#status")).toContainText("morph");
+  await page.locator("#morph-toggle").click();
+  await expect(page.locator("#morph")).toBeHidden();
+  expect(await page.evaluate(() => window.__app.morph())).toEqual({ nodes: 0, edges: 0 });
 });

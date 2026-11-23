@@ -6,7 +6,7 @@
  * under. */
 
 import { MapLibreOverlay } from "@deck.gl/maplibre";
-import { ArcLayer } from "@deck.gl/layers";
+import { ArcLayer, ScatterplotLayer } from "@deck.gl/layers";
 import type { Layer, PickingInfo } from "@deck.gl/core";
 import type * as maplibregl from "maplibre-gl";
 import { currentCursor } from "./cursor";
@@ -66,12 +66,14 @@ export function arcLayer(
   color: string,
   visible: boolean,
   beforeId: string,
+  opacity = 1,
 ): Layer {
   const [r, g, b] = rgb(color);
   return new ArcLayer<GeoJSON.Feature>({
     id,
     data: features,
     visible,
+    opacity,
     pickable: true,
     autoHighlight: true,
     highlightColor: [255, 255, 255, 220],
@@ -87,4 +89,47 @@ export function arcLayer(
     // @ts-expect-error `beforeId` is read by the MapLibre overlay, not typed on the layer.
     beforeId,
   });
+}
+
+/** One neighbour of an inspected node, for the expansion layers. */
+export interface Spoke {
+  from: [number, number];
+  to: [number, number];
+  color: RGB;
+  /** True when the relationship points away from the inspected node. */
+  out: boolean;
+  label: string;
+  key: string;
+}
+
+/** An inspected node's relationships, fanned out on the map: an arc to
+ * each located neighbour (bright at whichever end the relationship
+ * points to) and a dot on the neighbour. Above everything else. */
+export function expansionLayers(spokes: Spoke[]): Layer[] {
+  return [
+    new ArcLayer<Spoke>({
+      id: "expand:arcs",
+      data: spokes,
+      getSourcePosition: (s) => (s.out ? s.from : s.to),
+      getTargetPosition: (s) => (s.out ? s.to : s.from),
+      getSourceColor: (s) => [...s.color, 90] as [number, number, number, number],
+      getTargetColor: (s) => [...s.color, 255] as [number, number, number, number],
+      getWidth: 2,
+      widthMinPixels: 1.5,
+      getHeight: 0.4,
+      getTilt: 70,
+    }),
+    new ScatterplotLayer<Spoke>({
+      id: "expand:nodes",
+      data: spokes,
+      pickable: true,
+      getPosition: (s) => s.to,
+      getFillColor: (s) => s.color,
+      getLineColor: [255, 255, 255],
+      stroked: true,
+      lineWidthMinPixels: 1.5,
+      radiusUnits: "pixels",
+      getRadius: 5,
+    }),
+  ];
 }

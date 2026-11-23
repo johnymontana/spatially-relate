@@ -24,9 +24,10 @@ import {
   GRAPH_RELS,
   INVENTORY_NODES,
   INVENTORY_RELS,
+  neighbours,
   nodeByKey,
 } from "./store/queries";
-import { envelopeToFeatures } from "./geo";
+import { envelopeToFeatures, isPoint } from "./geo";
 import {
   createMap,
   fitToFeatures,
@@ -42,7 +43,8 @@ import {
   type MapLayer,
 } from "./map";
 import { setCursor } from "./cursor";
-import { DeckLayers } from "./deck";
+import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
+import { Morph, type MorphInput } from "./morph";
 import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
@@ -114,6 +116,11 @@ const map = createMap(el("map"));
 const layers = new StoreLayers(map);
 const sketch = new Sketch(map);
 
+/** The deck.gl overlay and the morph over it: there once the map's style
+ * has loaded. */
+let deck: DeckLayers | null = null;
+let morph: Morph | null = null;
+
 let currentStore: string | null = null;
 /** Bumped on every store switch, so a slow read for the store that was
  * left cannot land on the one now open. */
@@ -132,6 +139,10 @@ const app = {
   lastSummary: null as unknown,
   graphNodeCount: 0,
   graphNodeLabels: [] as string[],
+  /** Arcs fanned out from the inspected node to its located neighbours. */
+  spokeCount: 0,
+  /** The morph's graph (zero until it is built). */
+  morph: () => morph?.size ?? { nodes: 0, edges: 0 },
   query: (cypher: string) => runQuery(cypher),
   selectStore: (id: string) => selectStore(id),
   runTourStep: (tourId: string, step: number) => runTourStep(tourId, step),
@@ -139,6 +150,7 @@ const app = {
   layers: () => layers.list(),
   renderedCount: () => layers.renderedCount(),
   showTab: (name: string) => showTab(name),
+  inspect: (label: string, key: string) => openInspector(label, key),
 };
 (window as unknown as { __app: typeof app }).__app = app;
 
@@ -301,6 +313,7 @@ async function selectStore(id: string): Promise<void> {
   loadedParts.clear();
   closeGraphView();
   closeInspector();
+  closeMorph();
   layers.clear();
   renderLayerLists();
   paintResults(null);
@@ -761,6 +774,7 @@ const INSPECTOR_EMPTY = "click a feature on the map to inspect it";
 
 function closeInspector(): void {
   setSelection(map, []);
+  deck?.clear("expand:");
   inspectorEl.textContent = "";
   const empty = document.createElement("p");
   empty.className = "inspector-empty";
@@ -818,6 +832,94 @@ async function openInspector(label: string, key: string): Promise<void> {
     return;
   }
   inspectorTable(props);
+  await showNeighbours(label, key, props.loc);
+}
+
+/** How many of a node's relationships the inspector reads. */
+const NEIGHBOUR_CAP = 400;
+/** How many neighbours one group lists before "and N more". */
+const NEIGHBOUR_LIST = 14;
+
+/** A relationship type's colour: its layer's, or one picked by name. */
+function relColor(type: string): string {
+  const known = layers.get(`r:${type}`);
+  if (known) return known.color;
+  let h = 0;
+  for (const c of type) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return LAYER_COLORS[h % LAYER_COLORS.length];
+}
+
+/** The inspected node's relationships: listed by direction, type and the
+ * label at the other end — each neighbour a click away — and fanned out
+ * on the map as arcs to the neighbours that have a location. Only what
+ * the store holds: a pack part not loaded yet contributes nothing. */
+async function showNeighbours(label: string, key: string, loc: unknown): Promise<void> {
+  const rows = await client.rows(neighbours(label), { key, limit: NEIGHBOUR_CAP });
+  if (rows.length === 0) return;
+  const heading = document.createElement("h5");
+  heading.textContent =
+    rows.length === NEIGHBOUR_CAP ? `Relationships (first ${NEIGHBOUR_CAP})` : "Relationships";
+  inspectorEl.appendChild(heading);
+
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const id = `${row.out ? "→" : "←"} ${row.type} :${row.label}`;
+    groups.set(id, [...(groups.get(id) ?? []), row]);
+  }
+  const spokes: Spoke[] = [];
+  for (const [id, members] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+    const type = String(members[0].type);
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.style.background = relColor(type);
+    const name = document.createElement("span");
+    name.textContent = id;
+    const count = document.createElement("span");
+    count.className = "count";
+    count.textContent = String(members.length);
+    summary.append(swatch, name, count);
+    const list = document.createElement("div");
+    list.className = "neighbours";
+    for (const m of members.slice(0, NEIGHBOUR_LIST)) {
+      const button = document.createElement("button");
+      button.textContent = String(m.name ?? m.key ?? "?");
+      button.title = `:${m.label} ${m.key}`;
+      button.addEventListener("click", () => {
+        if (isPoint(m.loc)) map.easeTo({ center: [m.loc.longitude, m.loc.latitude] });
+        openInspector(String(m.label), String(m.key)).catch((e: unknown) => fail("inspect", e));
+      });
+      list.appendChild(button);
+    }
+    if (members.length > NEIGHBOUR_LIST) {
+      const more = document.createElement("span");
+      more.className = "muted";
+      more.textContent = `and ${members.length - NEIGHBOUR_LIST} more`;
+      list.appendChild(more);
+    }
+    details.append(summary, list);
+    inspectorEl.appendChild(details);
+    if (isPoint(loc)) {
+      for (const m of members) {
+        if (!isPoint(m.loc)) continue;
+        spokes.push({
+          from: [loc.longitude, loc.latitude],
+          to: [m.loc.longitude, m.loc.latitude],
+          color: rgb(relColor(type)),
+          out: Boolean(m.out),
+          label: String(m.label),
+          key: String(m.key),
+        });
+      }
+    }
+  }
+  app.spokeCount = spokes.length;
+  if (deck) {
+    const [arcs, dots] = expansionLayers(spokes);
+    deck.set("expand:arcs", spokes.length > 0 ? arcs : null);
+    deck.set("expand:nodes", spokes.length > 0 ? dots : null);
+  }
 }
 
 function inspectRelationship(layer: MapLayer, props: Record<string, unknown>): void {
@@ -848,6 +950,96 @@ map.on("click", (e) => {
   if (typeof props.key === "string" && props.key) {
     openInspector(hit.layer.name, props.key).catch((err: unknown) => fail("inspect", err));
   }
+});
+
+// --- The morph -------------------------------------------------------------------
+//
+// The relationship layers shown, inside the viewport, as a graph whose
+// nodes slide between where they are and where the graph's structure
+// would put them (morph.ts). While it is away from geography the store's
+// own layers fade to a ghost underneath.
+
+const morphEl = el("morph");
+const morphToggleEl = el("morph-toggle");
+const morphSliderEl = el<HTMLInputElement>("morph-slider");
+const morphInfoEl = el("morph-info");
+let morphPlaying = 0;
+
+function setMorph(t: number): void {
+  morphSliderEl.value = String(Math.round(t * 100));
+  morph?.set(t);
+  layers.setMuted(t > 0.02);
+}
+
+function closeMorph(): void {
+  cancelAnimationFrame(morphPlaying);
+  morphPlaying = 0;
+  morph?.clear();
+  layers.setMuted(false);
+  morphEl.hidden = true;
+  morphSliderEl.value = "0";
+  morphToggleEl.setAttribute("aria-pressed", "false");
+}
+
+async function openMorph(): Promise<void> {
+  if (!morph) return;
+  const inputs: MorphInput[] = layers
+    .list()
+    .filter((l) => l.kind === "rel" && l.visible && l.count > 0)
+    .map((layer) => ({ layer, features: layers.features(layer.id) }));
+  if (inputs.length === 0) {
+    showTab("layers");
+    setStatus("the morph needs a relationship layer: switch one on under Layers", "error");
+    return;
+  }
+  setStatus("laying out the graph in view…");
+  await morph.build(
+    inputs,
+    (label) => layers.get(`n:${label}`)?.color ?? "#e6edf3",
+    (fraction) => setStatus(`laying out the graph in view… ${Math.round(fraction * 100)}%`),
+  );
+  const { nodes, edges } = morph.size;
+  if (edges === 0) {
+    morph.clear();
+    setStatus("no relationships of the layers shown are in view", "error");
+    return;
+  }
+  morphEl.hidden = false;
+  morphToggleEl.setAttribute("aria-pressed", "true");
+  morphInfoEl.textContent = `${nodes.toLocaleString()} nodes · ${edges.toLocaleString()} relationships`;
+  setMorph(0);
+  setStatus(
+    `morph: ${inputs.map((i) => i.layer.name).join(", ")} in view — drag the slider`,
+    "ready",
+  );
+}
+
+morphToggleEl.addEventListener("click", () => {
+  if (!morphEl.hidden) {
+    closeMorph();
+    setStatus("morph closed");
+    return;
+  }
+  openMorph().catch((e: unknown) => {
+    closeMorph();
+    fail("morph", e);
+  });
+});
+morphSliderEl.addEventListener("input", () => {
+  cancelAnimationFrame(morphPlaying);
+  setMorph(Number(morphSliderEl.value) / 100);
+});
+el("morph-play").addEventListener("click", () => {
+  cancelAnimationFrame(morphPlaying);
+  // There in 2.5 s, a rest, and back.
+  const started = performance.now();
+  const frame = (now: number): void => {
+    const s = (now - started) / 1000;
+    const t = s < 2.5 ? s / 2.5 : s < 4 ? 1 : s < 6.5 ? 1 - (s - 4) / 2.5 : 0;
+    setMorph(t);
+    if (s < 6.5) morphPlaying = requestAnimationFrame(frame);
+  };
+  morphPlaying = requestAnimationFrame(frame);
 });
 
 // --- The graph view ----------------------------------------------------------------
@@ -1214,7 +1406,9 @@ el("export-csv").addEventListener("click", async () => {
 let mapLoaded = false;
 map.on("load", () => {
   mapLoaded = true;
-  layers.attachDeck(new DeckLayers(map));
+  deck = new DeckLayers(map);
+  layers.attachDeck(deck);
+  morph = new Morph(map, deck);
 });
 
 /** The store to open first: the `?store=` parameter, else the one this
