@@ -122,9 +122,16 @@ fixtures/                 small, original or synthetic test data
 
 Shipped: `geo-import`, `geo-enrich`, `geo-inspect`, `geo-describe`, `osm-to-graph`,
 `gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`, and the browser app
-(`web/` over the `crates/relate-geo-web` bridge). Deliberately deferred, with
-the deferral noted in the relevant package docs: contraction hierarchies (`fast_paths`),
-OSM boundary relations (ring assembly) and multipolygon relations, turn restrictions in
-routing (stored, not honoured), `geo-enrich-py` (docs/geo-enrich-py.md is the design),
-GeoParquet/FlatGeobuf *writers*. Release automation exists but is untested until the first
-tag.
+(`web/` over the `crates/relate-geo-web` bridge, which also runs enrich, route and describe
+and holds an in-memory router; ADR 0015). Curated stores reach the browser as packs
+(ADR 0016). Deliberately deferred, with the deferral noted in the relevant package docs:
+contraction hierarchies (`fast_paths`), OSM boundary relations (ring assembly) and
+multipolygon relations, turn restrictions in routing (stored, not honoured),
+`geo-enrich-py` (docs/geo-enrich-py.md is the design), GeoParquet/FlatGeobuf *writers*.
+Release automation exists but is untested until the first tag.
+
+`relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent
+and robotics work, and says what of it is not built. Two things to know before relying on
+it: local coordinate frames (ADR 0019) are defined and used by one example only — no
+package implements them and `docs/conventions.md` is unchanged; and the changes to
+`ci.yml` and `site.yml` that build the wasm bridge in CI have not run on GitHub yet.
