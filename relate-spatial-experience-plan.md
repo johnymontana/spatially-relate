@@ -31,6 +31,8 @@ below still describes the earlier recommendation, this list wins.
 | M0 one app: `examples/app` folded into `web/`, served statically from a sub-path | Done; 15 browser tests and the tour validator pass |
 | M0 store packs: curated stores load part by part (ADR 0016) | Done; spike 4 answered: the script format could not ship `pdx` at all (150 MB, unanchored matches). The pack is 23 MB, opens in 9 s, reopens in 4 s |
 | M0 render path: MapLibre 6 with an interleaved deck.gl overlay | Done; relationships without geometry draw as arcs; spike 3 (globe) still to check |
+| M7 robotics: ADR 0019 (local frames), a synthetic warehouse scene graph, notebook 12 (planning on it; a fleet plan as a timetable) | Partly. The local-frame shape is defined and used by the example only: no package or map view supports it, and the convention document is unchanged |
+| M6 the Ask tab on an in-browser model (ADR 0018) | Done: WebLLM over WebGPU, a typed tool loop, a read-only guard. Run for real in headless Chrome; see the ADR's note on answer quality |
 | M5 `examples/py/spatially_relate` helper (ADR 0017) and notebooks 09 to 11 | Done; their code cells execute against the built stores (Quarto is not installed here, so the rendered pages are unchecked). The `GraphMap` widget, notebooks 12 onward and the rewrite of 01 to 08 are not |
 | M4 tours direct the view (camera, layers, styling, a highlight query, a tool); walk-shed, transit and fixtures tours rebuilt on it; A4 flow map | Done. Scroll layout, embed mode, the gallery and the new real-data stories are not |
 | M3 Time tab: D1 the service day, D2 the space-time cube | Done (D3, the hourly transit isochrone, is not) |

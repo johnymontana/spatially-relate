@@ -49,6 +49,8 @@ website:
             text: "10 — A day of transit, and the space-time cube"
           - href: notebooks/11-network-science-on-streets.qmd
             text: "11 — Network science on streets"
+          - href: notebooks/12-a-robots-building.qmd
+            text: "12 — A robot's building"
       - href: app/index.html
         text: Explorer app
     right:

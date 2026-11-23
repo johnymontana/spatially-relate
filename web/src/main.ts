@@ -24,6 +24,7 @@ import {
   GRAPH_RELS,
   INVENTORY_NODES,
   INVENTORY_RELS,
+  ident,
   neighbours,
   nodeByKey,
 } from "./store/queries";
@@ -47,6 +48,7 @@ import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
 import { Morph, type MorphInput } from "./morph";
 import { Build } from "./build";
 import { TimeView } from "./time";
+import { Agent, loadWebLlm, modelChoices, type ChatModel, type Step } from "./agent";
 import { buildScale, legend, styleProps } from "./scale";
 import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
@@ -177,6 +179,12 @@ const app = {
   showTab: (name: string) => showTab(name),
   inspect: (label: string, key: string) => openInspector(label, key),
   client,
+  /** The Ask tab, for tests: plug a model in, ask, read the schema. */
+  agent: {
+    use: (model: ChatModel) => useModel(model),
+    ask: (question: string) => ask(question),
+    schema: () => schemaText(),
+  },
   /** Trips in the timetable the Time tab has read. */
   tripCount: () => timeView.tripCount,
 };
@@ -1151,6 +1159,185 @@ map.on("click", (e) => {
   if (typeof props.key === "string" && props.key) {
     openInspector(hit.layer.name, props.key).catch((err: unknown) => fail("inspect", err));
   }
+});
+
+// --- The Ask tab -----------------------------------------------------------------
+//
+// A question, answered by a model running in this tab through typed tools
+// over the open store (agent.ts). Each step is shown as it lands.
+
+const askModelEl = el<HTMLSelectElement>("ask-model");
+const askLoadEl = el<HTMLButtonElement>("ask-load");
+const askGoEl = el<HTMLButtonElement>("ask-go");
+const askInfoEl = el("ask-model-info");
+const askQuestionEl = el<HTMLTextAreaElement>("ask-question");
+const askTranscriptEl = el("ask-transcript");
+let askModel: ChatModel | null = null;
+
+/** The open store's schema as the model reads it: from the pack's
+ * manifest when there is one (nothing has to be loaded), else from the
+ * store itself. */
+async function schemaText(): Promise<string> {
+  const skip = new Set(["geom", "bbox", "srid", "geomType"]);
+  const props = (names: string[] | undefined): string =>
+    (names ?? []).filter((n) => !skip.has(n)).join(", ") || "—";
+  const lines: string[] = [];
+  if (manifest) {
+    const labelsOf = new Map<string, string[]>();
+    for (const part of manifest.parts) {
+      if (part.kind !== "node") continue;
+      labelsOf.set(part.labels![0], part.labels!);
+      lines.push(
+        `(:${part.labels!.join(":")}) ${part.count} nodes. Properties: ${props(part.properties)}`,
+      );
+    }
+    const pattern = (anchor: string): string => `(:${(labelsOf.get(anchor) ?? [anchor]).join(":")})`;
+    for (const part of manifest.parts) {
+      if (part.kind !== "rel") continue;
+      lines.push(
+        `${pattern(part.from!)}-[:${part.type}]->${pattern(part.to!)} ${part.count} relationships. ` +
+          `Properties: ${props(part.properties)}`,
+      );
+    }
+    return lines.join("\n");
+  }
+  const labels = await client.rows(
+    "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS n ORDER BY n DESC",
+  );
+  for (const row of labels) {
+    const sample = await client.rows(`MATCH (n:${ident(String(row.label))}) RETURN keys(n) AS k LIMIT 1`);
+    lines.push(`(:${row.label}) ${row.n} nodes. Properties: ${props(sample[0]?.k as string[])}`);
+  }
+  const rels = await client.rows(
+    "MATCH (a)-[r]->(b) RETURN labels(a)[0] AS a, type(r) AS t, labels(b)[0] AS b, count(*) AS n " +
+      "ORDER BY n DESC",
+  );
+  for (const row of rels) {
+    lines.push(`(:${row.a})-[:${row.t}]->(:${row.b}) ${row.n} relationships.`);
+  }
+  return lines.join("\n");
+}
+
+const agent = new Agent({
+  schema: schemaText,
+  query: (cypher) => runQuery(cypher),
+  draw: (cypher, envelope, elapsedMs) => {
+    consoleInput.value = cypher;
+    paintResults(envelope);
+    renderEnvelope(envelope, elapsedMs);
+  },
+  showLayer: async (name) => {
+    const layer = layers.get(`n:${name}`) ?? layers.get(`r:${name}`);
+    if (!layer) return false;
+    layers.setVisible(layer.id, true);
+    if (layer.count === 0) await loadLayer(layer);
+    renderLayerLists();
+    return true;
+  },
+  flyTo: (lon, lat, zoom) => map.easeTo({ center: [lon, lat], zoom }),
+  reach: async (lon, lat, minutes) => {
+    await build.reachAt([lon, lat], { bands: minutes.join(", "), weight: "time" });
+    return el("reach-info").textContent ?? "drawn";
+  },
+});
+
+function renderStep(step: Step): void {
+  if (step.action.tool === "answer") {
+    const answer = document.createElement("div");
+    answer.className = "ask-answer";
+    answer.textContent = step.observation;
+    askTranscriptEl.appendChild(answer);
+    return;
+  }
+  const div = document.createElement("div");
+  div.className = step.ok ? "ask-step" : "ask-step failed";
+  const tool = document.createElement("div");
+  tool.className = "ask-tool";
+  tool.textContent = `${step.action.tool} · ${step.ms.toFixed(0)} ms`;
+  div.appendChild(tool);
+  if (step.action.thought) {
+    const thought = document.createElement("div");
+    thought.className = "ask-thought";
+    thought.textContent = step.action.thought;
+    div.appendChild(thought);
+  }
+  if (step.action.query) {
+    const pre = document.createElement("pre");
+    pre.textContent = step.action.query;
+    div.appendChild(pre);
+  }
+  const result = document.createElement("div");
+  result.className = "ask-result";
+  result.textContent =
+    step.observation.length > 300 ? `${step.observation.slice(0, 300)}…` : step.observation;
+  div.appendChild(result);
+  askTranscriptEl.appendChild(div);
+}
+
+/** Ask the loaded model a question; returns its answer. */
+async function ask(question: string): Promise<string> {
+  if (!askModel) throw new Error("load a model first");
+  askTranscriptEl.textContent = "";
+  askGoEl.disabled = true;
+  setStatus("thinking…");
+  try {
+    const answer = await agent.ask(askModel, question, renderStep);
+    setStatus("answered", "ready");
+    return answer;
+  } finally {
+    askGoEl.disabled = false;
+  }
+}
+
+function useModel(model: ChatModel): void {
+  askModel = model;
+  askGoEl.disabled = false;
+  askInfoEl.textContent = `${model.name} is loaded in this tab.`;
+}
+
+// The model list comes from the library, which is only fetched when the
+// tab is first opened.
+let modelsListed = false;
+document.querySelector('[data-tab="ask"]')!.addEventListener("click", () => {
+  if (modelsListed) return;
+  modelsListed = true;
+  modelChoices()
+    .then((choices) => {
+      for (const choice of choices) {
+        const option = document.createElement("option");
+        option.value = choice.id;
+        option.textContent = choice.vramMB
+          ? `${choice.id.replace(/-MLC$/, "")} (~${(choice.vramMB / 1024).toFixed(1)} GB)`
+          : choice.id;
+        askModelEl.appendChild(option);
+      }
+      if (!("gpu" in navigator)) {
+        askInfoEl.textContent = "This browser has no WebGPU, which the in-browser model needs.";
+        askLoadEl.disabled = true;
+      }
+    })
+    .catch((e) => fail("listing models", e));
+});
+
+askLoadEl.addEventListener("click", async () => {
+  askLoadEl.disabled = true;
+  try {
+    useModel(
+      await loadWebLlm(askModelEl.value, (fraction, text) => {
+        askInfoEl.textContent = `${Math.round(fraction * 100)}% — ${text}`;
+      }),
+    );
+  } catch (e) {
+    askInfoEl.textContent = "";
+    fail("loading the model", e);
+  } finally {
+    askLoadEl.disabled = false;
+  }
+});
+
+askGoEl.addEventListener("click", () => {
+  const question = askQuestionEl.value.trim();
+  if (question) ask(question).catch((e) => fail("ask", e));
 });
 
 // --- The morph -------------------------------------------------------------------

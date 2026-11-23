@@ -16,6 +16,27 @@
    "points": {
     "loc": "wgs-84"
    },
+   "properties": [
+    "areaM2",
+    "bbox",
+    "class",
+    "floors",
+    "geom",
+    "geomType",
+    "hasParts",
+    "height",
+    "id",
+    "isUnderground",
+    "key",
+    "loc",
+    "name",
+    "numFloors",
+    "perimeterM",
+    "roofShape",
+    "source",
+    "srid",
+    "subtype"
+   ],
    "temporals": {}
   },
   {
@@ -32,6 +53,14 @@
    "points": {
     "loc": "wgs-84"
    },
+   "properties": [
+    "bbox",
+    "geom",
+    "geomType",
+    "key",
+    "loc",
+    "srid"
+   ],
    "temporals": {}
   },
   {
@@ -47,6 +76,31 @@
    "points": {
     "loc": "wgs-84"
    },
+   "properties": [
+    "adminLevel",
+    "areaClass",
+    "areaId",
+    "areaM2",
+    "bbox",
+    "class",
+    "country",
+    "geom",
+    "geomType",
+    "isLand",
+    "isTerritorial",
+    "key",
+    "loc",
+    "name",
+    "parentDivisionId",
+    "perimeterM",
+    "population",
+    "region",
+    "source",
+    "srid",
+    "stub",
+    "subtype",
+    "wikidata"
+   ],
    "temporals": {}
   },
   {
@@ -60,6 +114,27 @@
    ],
    "located": 0,
    "points": {},
+   "properties": [
+    "args",
+    "elapsedMs",
+    "finishedAt",
+    "hostVersion",
+    "key",
+    "message",
+    "nodesCreated",
+    "phases",
+    "propertiesSet",
+    "relationshipsCreated",
+    "skipped",
+    "source",
+    "startedAtMs",
+    "status",
+    "tool",
+    "toolVersion",
+    "warnings",
+    "window",
+    "written"
+   ],
    "temporals": {
     "finishedAt": "datetime"
    }
@@ -77,6 +152,31 @@
    "points": {
     "loc": "wgs-84"
    },
+   "properties": [
+    "address",
+    "basic_category",
+    "bbox",
+    "brand",
+    "categoriesAlternate",
+    "category",
+    "categoryHierarchy",
+    "confidence",
+    "country",
+    "email",
+    "geom",
+    "geomType",
+    "key",
+    "loc",
+    "locality",
+    "name",
+    "operatingStatus",
+    "phone",
+    "postcode",
+    "region",
+    "source",
+    "srid",
+    "website"
+   ],
    "temporals": {}
   },
   {
@@ -92,6 +192,16 @@
    "points": {
     "loc": "wgs-84"
    },
+   "properties": [
+    "bbox",
+    "geom",
+    "geomType",
+    "key",
+    "kind",
+    "loc",
+    "name",
+    "srid"
+   ],
    "temporals": {}
   },
   {
@@ -107,6 +217,18 @@
    "points": {
     "loc": "wgs-84"
    },
+   "properties": [
+    "areaM2",
+    "bbox",
+    "desc",
+    "geom",
+    "geomType",
+    "key",
+    "loc",
+    "perimeterM",
+    "srid",
+    "zone"
+   ],
    "temporals": {}
   },
   {
@@ -121,6 +243,7 @@
     "n:Division"
    ],
    "points": {},
+   "properties": [],
    "temporals": {},
    "to": "Division",
    "type": "PART_OF",
@@ -138,6 +261,23 @@
     "n:Connector:Junction"
    ],
    "points": {},
+   "properties": [
+    "bbox",
+    "bike",
+    "car",
+    "class",
+    "foot",
+    "geom",
+    "key",
+    "lengthM",
+    "maxspeedKph",
+    "name",
+    "oneway",
+    "roadFlags",
+    "roadSurface",
+    "sourceKey",
+    "subtype"
+   ],
    "temporals": {},
    "to": "Connector",
    "type": "SEGMENT",
@@ -156,6 +296,7 @@
     "n:Zone"
    ],
    "points": {},
+   "properties": [],
    "temporals": {},
    "to": "Zone",
    "type": "WITHIN",

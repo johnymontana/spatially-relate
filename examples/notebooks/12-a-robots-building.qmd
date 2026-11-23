@@ -1,0 +1,241 @@
+---
+title: "12 — A robot's building: a scene graph and a fleet timetable"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A mobile robot's map is a graph before it is anything else: rooms that contain places,
+places joined by lanes, objects attached to the places you reach them from. Robotics
+calls this a *scene graph*, and recent work keeps it in a graph database so that a
+planner — or a language model with a Cypher tool — retrieves the part it needs instead
+of reading all of it ([Ray et al., 2025](https://arxiv.org/abs/2510.16643)).
+
+This notebook builds one in Relate, embedded and in-process, and then shows that a second
+thing a fleet needs is already in the convention: a plan for several robots is a
+**timetable**, and the time-expanded transit shape (`StopTime`, `RIDE`) holds it unchanged.
+
+The building is synthetic (`examples/tools/make_warehouse.py`) and lives in a **local
+frame**: coordinates are metres from a corner of the floor, not longitude and latitude
+(ADR 0019). Dependencies: `relate-db`, `networkx`, `shapely`, `matplotlib`.
+
+```{python}
+import sys
+sys.path.insert(0, "../tools")
+
+import relate
+import make_warehouse
+
+conn = relate.connect(":memory:")
+make_warehouse.load(conn)
+```
+
+## The layers of the scene
+
+```{python}
+conn.execute(
+    "MATCH (n) RETURN labels(n)[0] AS layer, count(*) AS nodes ORDER BY nodes DESC"
+).to_df()
+```
+
+A frame, three rooms, the places a robot can stand (`Waypoint`), and the things it
+serves: shelves, docks, chargers. `loc` is a Cartesian point, so distance is metres with
+no projection involved:
+
+```{python}
+conn.execute(
+    "MATCH (d:Dock {key: 'd1'}), (c:Charger) "
+    "RETURN c.key AS charger, round(point.distance(d.loc, c.loc), 1) AS straight_line_m "
+    "ORDER BY straight_line_m"
+).to_df()
+```
+
+## Questions that are traversals
+
+*What is on the shelves nearest dock 2?* The dock attaches to a waypoint, the waypoint
+to its neighbours by lanes, shelves to the waypoints you reach them from:
+
+```{python}
+conn.execute(
+    "MATCH (:Dock {key: 'd2'})-[:NEAREST_NODE]->(:Waypoint)-[:LANE*1..2]->(w:Waypoint)"
+    "<-[:NEAREST_NODE]-(s:Shelf) "
+    "RETURN DISTINCT s.key AS shelf, s.sku AS sku, s.units AS units ORDER BY shelf LIMIT 6"
+).to_df()
+```
+
+*Which rooms does a route to charger 2 pass through?* Containment is a relationship:
+
+```{python}
+conn.execute(
+    "MATCH (c:Charger {key: 'charger2'})-[:NEAREST_NODE]->(w:Waypoint)-[:WITHIN]->(r:Room) "
+    "RETURN c.key AS charger, w.key AS at, r.name AS room, r.kind AS kind"
+).to_df()
+```
+
+## Planning on the graph, with the scene as a constraint
+
+The lanes are a network like any street network: one relationship per direction, with a
+length. A robot that must not enter the cold room plans on the graph with that room's
+waypoints removed — the database says which those are, the search runs in networkx.
+
+```{python}
+import networkx as nx
+
+G = nx.DiGraph()
+for row in conn.execute(
+    "MATCH (a:Waypoint)-[l:LANE]->(b:Waypoint) RETURN a.key AS u, b.key AS v, l.lengthM AS m"
+):
+    G.add_edge(row["u"], row["v"], length=row["m"])
+at = {
+    row["key"]: (row["loc"].x, row["loc"].y)
+    for row in conn.execute("MATCH (w:Waypoint) RETURN w.key AS key, w.loc AS loc")
+}
+cold = {
+    row["key"]
+    for row in conn.execute("MATCH (w:Waypoint)-[:WITHIN]->(:Room {kind: 'cold'}) RETURN w.key AS key")
+}
+warm = G.subgraph(n for n in G if n not in cold)
+
+chargers = {
+    row["charger"]: row["at"]
+    for row in conn.execute(
+        "MATCH (c:Charger)-[:NEAREST_NODE]->(w:Waypoint) RETURN c.key AS charger, w.key AS at"
+    )
+}
+reach = {
+    name: nx.shortest_path_length(warm, "dock1", node, weight="length")
+    for name, node in chargers.items()
+    if node in warm and nx.has_path(warm, "dock1", node)
+}
+reach
+```
+
+Only one charger is reachable without crossing the cold room, and it is the farther one.
+
+## A fleet is a timetable
+
+Three robots, three jobs, one set of lanes. A plan that avoids collisions is a set of
+paths through *space and time*: a robot may wait, and no two may hold the same waypoint
+or the same lane at once. Planning them one after another, each around the reservations
+of those before it, is the simplest method that works.
+
+```{python}
+import heapq, math
+
+TICK = 2          # seconds per step
+SPEED = 1.0       # metres per second
+
+def ticks(length):
+    return max(1, math.ceil(length / SPEED / TICK))
+
+def plan(start, goal, reserved_nodes, reserved_lanes, horizon=400):
+    """Earliest arrival from start to goal over (waypoint, tick), around reservations."""
+    queue, seen = [(0, start, [(start, 0)])], set()
+    while queue:
+        t, node, path = heapq.heappop(queue)
+        if node == goal:
+            return path
+        if (node, t) in seen or t > horizon:
+            continue
+        seen.add((node, t))
+        if (node, t + 1) not in reserved_nodes:                      # wait
+            heapq.heappush(queue, (t + 1, node, path + [(node, t + 1)]))
+        for nxt in G.successors(node):                               # ride a lane
+            d = ticks(G[node][nxt]["length"])
+            lane = frozenset((node, nxt))
+            span = range(t, t + d + 1)
+            if any((nxt, k) in reserved_nodes for k in span[1:]) or any((lane, k) in reserved_lanes for k in span):
+                continue
+            heapq.heappush(queue, (t + d, nxt, path + [(nxt, t + d)]))
+    return None
+
+jobs = {"r1": ("dock1", "a5b8"), "r2": ("dock3", "a0b8"), "r3": ("a3b8", "dock2")}
+nodes_taken, lanes_taken, plans = set(), set(), {}
+for robot, (start, goal) in jobs.items():
+    path = plan(start, goal, nodes_taken, lanes_taken)
+    plans[robot] = path
+    for (a, ta), (b, tb) in zip(path, path[1:]):
+        for k in range(ta, tb + 1):
+            nodes_taken.add((b, k)); nodes_taken.add((a, ta))
+            if a != b:
+                lanes_taken.add((frozenset((a, b)), k))
+    for k in range(path[-1][1], path[-1][1] + 200):                  # it stays where it stops
+        nodes_taken.add((path[-1][0], k))
+{robot: (len(path), path[-1][1] * TICK) for robot, path in plans.items()}
+```
+
+Now store the plans — in the transit shape. A robot's job is a *trip*; each waypoint it
+holds is a call, with when it arrives and when it leaves; `RIDE` joins consecutive calls.
+
+```{python}
+calls, rides = [], []
+for robot, path in plans.items():
+    # Merge consecutive ticks at one waypoint into a single call.
+    merged = []
+    for node, t in path:
+        if merged and merged[-1][0] == node:
+            merged[-1][2] = t
+        else:
+            merged.append([node, t, t])
+    for seq, (node, arrive, depart) in enumerate(merged, 1):
+        calls.append({"key": f"{robot}/{seq}", "tripKey": robot, "routeKey": robot, "stopKey": node,
+                      "seq": seq, "arrivesS": arrive * TICK, "departsS": depart * TICK})
+        if seq > 1:
+            rides.append({"a": f"{robot}/{seq - 1}", "b": f"{robot}/{seq}",
+                          "seconds": (arrive - merged[seq - 2][2]) * TICK})
+
+conn.execute(
+    "UNWIND $rows AS row MATCH (w:Waypoint {key: row.stopKey}) "
+    "CREATE (st:StopTime) SET st = row CREATE (st)-[:AT]->(w)", {"rows": calls})
+conn.execute(
+    "UNWIND $rows AS row MATCH (a:StopTime {key: row.a}), (b:StopTime {key: row.b}) "
+    "CREATE (a)-[:RIDE {seconds: row.seconds}]->(b)", {"rows": rides})
+conn.execute("MATCH (st:StopTime) RETURN st.tripKey AS robot, count(*) AS calls, max(st.arrivesS) AS doneS ORDER BY robot").to_df()
+```
+
+Because the plan is in the graph, "is it safe?" is a query: are there two calls at one
+waypoint whose times overlap?
+
+```{python}
+conn.execute(
+    "MATCH (a:StopTime)-[:AT]->(w:Waypoint)<-[:AT]-(b:StopTime) "
+    "WHERE a.tripKey < b.tripKey AND a.arrivesS <= b.departsS AND b.arrivesS <= a.departsS "
+    "RETURN count(*) AS conflicts"
+).single()["conflicts"]
+```
+
+## The picture: the floor, and the space-time cube
+
+```{python}
+import matplotlib.pyplot as plt
+import shapely
+
+fig = plt.figure(figsize=(11, 5))
+floor = fig.add_subplot(1, 2, 1)
+for row in conn.execute("MATCH (r:Room) RETURN r.name AS name, r.kind AS kind, r.geom AS geom"):
+    xs, ys = shapely.from_wkt(row["geom"]).exterior.xy
+    floor.fill(xs, ys, alpha=0.25, color="#74c0fc" if row["kind"] == "cold" else "#dee2e6")
+for u, v in G.edges:
+    floor.plot([at[u][0], at[v][0]], [at[u][1], at[v][1]], color="#adb5bd", linewidth=0.8)
+colors = {"r1": "#f03e3e", "r2": "#37b24d", "r3": "#7048e8"}
+for robot, path in plans.items():
+    floor.plot([at[n][0] for n, _ in path], [at[n][1] for n, _ in path], color=colors[robot], linewidth=2.5, label=robot)
+floor.set_aspect("equal"); floor.legend(); floor.set_title("Where each robot goes (metres)")
+
+cube = fig.add_subplot(1, 2, 2, projection="3d")
+for robot, path in plans.items():
+    cube.plot([at[n][0] for n, _ in path], [at[n][1] for n, _ in path], [t * TICK for _, t in path], color=colors[robot], linewidth=2)
+cube.set_zlabel("seconds"); cube.set_title("…and when: paths that never touch")
+```
+
+The right-hand plot is the space-time cube of [notebook 10](10-a-day-of-transit.qmd),
+with robots for vehicles. Two paths may cross on the floor; in the cube they pass at
+different heights. The same structure that answers "when does the next train leave"
+answers "can these robots share an aisle" — which is the argument for one convention.
+
+```{python}
+conn.close()
+```

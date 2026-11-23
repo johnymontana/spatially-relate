@@ -52,6 +52,8 @@ Three stores, all built by `examples/tools/build_data.sh` into
     as moving vehicles, then as a space-time cube.
 11. [Network science on streets](notebooks/11-network-science-on-streets.qmd) —
     betweenness and articulation points, written back as properties.
+12. [A robot's building](notebooks/12-a-robots-building.qmd) — a scene
+    graph in a local frame, and a fleet plan stored as a timetable.
 
 ## Run it yourself
 

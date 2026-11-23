@@ -95,6 +95,12 @@ statement the app itself issues).
   space-time cube* draws the same graph with time as height: rides slant
   upward along the streets, a column stands at every stop the window
   touches, and a journey is a path that only climbs.
+- **Ask** — a question answered by a language model running in this tab
+  (WebLLM over WebGPU; ADR 0018): no key, no server, nothing leaves the
+  browser. The model picks one typed tool per turn — read-only Cypher,
+  show a layer, move the map, draw a walk-shed, answer — and every step
+  is shown with its query and timing. The first use of a model downloads
+  one to two gigabytes, cached afterwards.
 - **Graph on the map** — the inspector lists a node's relationships by
   direction, type and the label at the other end, each neighbour a click
   away, and fans them out as arcs. **Morph** takes the relationship layers

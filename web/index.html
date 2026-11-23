@@ -46,6 +46,7 @@
           <button role="tab" data-tab="data" aria-selected="false">Add data</button>
           <button role="tab" data-tab="build" aria-selected="false">Build</button>
           <button role="tab" data-tab="time" aria-selected="false">Time</button>
+          <button role="tab" data-tab="ask" aria-selected="false">Ask</button>
         </nav>
 
         <section class="pane" data-pane="stories">
@@ -255,6 +256,27 @@
               </select>
             </div>
           </div>
+        </section>
+        <section class="pane" data-pane="ask" hidden>
+          <h2>Ask the store</h2>
+          <p class="muted">
+            A language model that runs in this tab answers by querying the open store.
+            Nothing leaves your browser: the model is downloaded once, then cached.
+          </p>
+          <div class="row">
+            <select id="ask-model" aria-label="Model"></select>
+            <button id="ask-load">Load</button>
+          </div>
+          <p id="ask-model-info" class="muted"></p>
+          <textarea
+            id="ask-question"
+            rows="3"
+            placeholder="How many coffee shops are within a fifteen-minute walk?"
+          ></textarea>
+          <div class="row">
+            <button id="ask-go" class="primary" disabled>Ask</button>
+          </div>
+          <div id="ask-transcript"></div>
         </section>
       </aside>
 

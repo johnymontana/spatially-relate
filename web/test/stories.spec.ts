@@ -280,3 +280,71 @@ test("a tour step directs the view: layers, styling, and a tool", async ({ page 
   await run(1);
   await expect(page.locator("#morph")).toBeHidden();
 });
+
+test("Ask: the agent loop runs typed tools over the store and refuses writes", async ({ page }) => {
+  await loadApp(page);
+  await page.locator('[data-tab="ask"]').click();
+
+  // A scripted model stands in for the in-browser one: the loop, the
+  // tools and the transcript are what is under test, not a model.
+  const result = await page.evaluate(async () => {
+    const app = window.__app as unknown as {
+      agent: {
+        use(model: unknown): void;
+        ask(question: string): Promise<string>;
+        schema(): Promise<string>;
+      };
+    };
+    const script = [
+      { thought: "try to tidy up first", tool: "cypher", query: "MATCH (b:Building) DETACH DELETE b" },
+      {
+        thought: "count the buildings in each zone",
+        tool: "cypher",
+        query:
+          "MATCH (b:Building)-[:WITHIN]->(z:Zone) RETURN z.zone AS zone, count(b) AS buildings ORDER BY zone",
+      },
+      { thought: "show them", tool: "show_layer", layer: "WITHIN" },
+      { thought: "done", tool: "answer", text: "Five buildings are in CX and one is in RX." },
+    ];
+    const seen: string[] = [];
+    let turn = 0;
+    app.agent.use({
+      name: "scripted",
+      complete: async (messages: Array<{ role: string; content: string }>) => {
+        seen.push(messages[messages.length - 1].content);
+        return JSON.stringify(script[turn++]);
+      },
+    });
+    const answer = await app.agent.ask("How many buildings are in each zone?");
+    return { answer, seen, schema: await app.agent.schema() };
+  });
+
+  expect(result.answer).toBe("Five buildings are in CX and one is in RX.");
+  // The schema the model was given names the store's labels and patterns.
+  expect(result.schema).toContain("(:Building) 10 nodes");
+  expect(result.schema).toContain("(:Building)-[:WITHIN]->(:Zone) 6 relationships");
+  // The write was refused, and the model was told so.
+  expect(result.seen[1]).toContain("this tool only reads");
+  // The read ran, and its rows went back to the model.
+  expect(result.seen[2]).toContain('"zone":"CX"');
+  expect(result.seen[3]).toContain("WITHIN layer is on the map");
+
+  // Nothing was deleted.
+  const buildings = await page.evaluate(() =>
+    window.__app
+      .query("MATCH (b:Building) RETURN count(b) AS n")
+      .then((r) => Number(r.envelope.rows[0].n)),
+  );
+  expect(buildings).toBe(10);
+
+  // The transcript shows each step and the answer; the layer came on.
+  const transcript = page.locator("#ask-transcript");
+  await expect(transcript.locator(".ask-step")).toHaveCount(3);
+  await expect(transcript.locator(".ask-step.failed")).toHaveCount(1);
+  await expect(transcript.locator(".ask-answer")).toHaveText(
+    "Five buildings are in CX and one is in RX.",
+  );
+  expect(
+    await page.evaluate(() => window.__app.layers().find((l) => l.id === "r:WITHIN")!.visible),
+  ).toBe(true);
+});

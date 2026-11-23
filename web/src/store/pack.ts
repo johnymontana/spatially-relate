@@ -24,6 +24,8 @@ export interface PackPart {
   count: number;
   file: string;
   bytes: number;
+  /** Every property name its rows carry. */
+  properties?: string[];
   /** Properties to rebuild as points: name → CRS. */
   points: Record<string, string>;
   /** Properties to rebuild as temporals: name → datetime | date | time. */

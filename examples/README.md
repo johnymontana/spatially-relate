@@ -71,6 +71,7 @@ using `relate-db` against the built stores, in reading order:
 9. [`09-the-graph-on-the-map.qmd`](notebooks/09-the-graph-on-the-map.qmd) — relationships as arcs and flow maps, one node fanned out
 10. [`10-a-day-of-transit.qmd`](notebooks/10-a-day-of-transit.qmd) — the timetable as moving vehicles, then as a space-time cube
 11. [`11-network-science-on-streets.qmd`](notebooks/11-network-science-on-streets.qmd) — betweenness and articulation points, written back as properties
+12. [`12-a-robots-building.qmd`](notebooks/12-a-robots-building.qmd) — a synthetic warehouse as a scene graph in a local frame, and a three-robot plan stored as a timetable
 
 Notebooks 09 onward use [`py/spatially_relate`](py/), a small helper package
 that turns a store's layers, relationships, street network and timetable

@@ -14,9 +14,9 @@ internals. It holds::
 Each part is JSON Lines, one row per node or relationship, so the app can
 load a part in batches (``UNWIND $rows AS row ...``) and load only the parts
 a story, a layer or a query needs. The manifest carries everything needed to
-build each part's statement and to draw the layer list before anything is
-loaded: labels, counts, which properties are points or temporals, and which
-node parts a relationship part needs first.
+build each part's statement and to describe the store before anything is
+loaded: labels, counts, property names, which properties are points or
+temporals, and which node parts a relationship part needs first.
 
 Rows:
 
@@ -105,6 +105,7 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False):
             "labels": list(labels),
             "count": len(rows),
             "located": located,
+            "properties": sorted(part.properties),
             "points": dict(sorted(part.points.items())),
             "temporals": dict(sorted(part.temporals.items())),
         }
@@ -126,6 +127,7 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False):
             "withGeom": with_geom,
             # Drawable as lines: its own geometry, or both ends located.
             "drawable": with_geom > 0 or (drawable_nodes.get(start, False) and drawable_nodes.get(end, False)),
+            "properties": sorted(part.properties),
             "points": dict(sorted(part.points.items())),
             "temporals": dict(sorted(part.temporals.items())),
             # The node parts that hold its endpoints: loaded first.
@@ -158,9 +160,11 @@ class _Part:
         self.rows = []
         self.points = {}
         self.temporals = {}
+        self.properties = set()
 
     def encode(self, props, what):
         out = {}
+        self.properties.update(props)
         for name, value in props.items():
             try:
                 out[name] = self._value(name, value)

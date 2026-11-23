@@ -18,6 +18,7 @@
     "@deck.gl/layers": "~9.4",
     "@deck.gl/maplibre": "~9.4",
     "@luma.gl/core": "~9.4",
+    "@mlc-ai/web-llm": "^0.2.89",
     "@neo4j-nvl/base": "^2.1.0",
     "@neo4j-nvl/interaction-handlers": "^2.1.0",
     "@protomaps/basemaps": "^5.7.2",

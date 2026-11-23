@@ -231,6 +231,52 @@ input[type="text"] {
   margin-left: auto;
 }
 
+#ask-question {
+  width: 100%;
+  resize: vertical;
+}
+
+.ask-step {
+  border-left: 2px solid var(--line);
+  margin: 8px 0;
+  padding: 2px 0 2px 10px;
+  font-size: 12px;
+}
+
+.ask-step.failed {
+  border-left-color: var(--error);
+}
+
+.ask-step .ask-tool {
+  font: 600 11px var(--mono);
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.ask-step .ask-thought {
+  color: var(--muted);
+  margin: 2px 0;
+}
+
+.ask-step pre {
+  margin: 4px 0;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.ask-step .ask-result {
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.ask-answer {
+  margin: 10px 0;
+  padding: 8px 10px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
 .blurb {
   margin: 4px 0 12px;
   color: var(--muted);

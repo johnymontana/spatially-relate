@@ -176,6 +176,8 @@ def test_the_manifest_describes_each_part(tmp_path):
     assert building["points"] == {"loc": "wgs-84"}
     assert building["temporals"] == {"opened": "datetime"}
     assert building["located"] == 1
+    assert building["properties"] == ["floors", "key", "loc", "name", "opened", "srid", "tags"]
+    assert parts["r:Building-NEAR-Poi"]["properties"] == ["distanceM"]
     assert parts["n:Poi"]["count"] == 2
     assert parts["n:Poi"]["located"] == 1
     # A two-label node is matched on its first label, sorted.
