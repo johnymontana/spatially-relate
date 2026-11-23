@@ -41,6 +41,7 @@
           <button role="tab" data-tab="stories" aria-selected="true">Stories</button>
           <button role="tab" data-tab="layers" aria-selected="false">Layers</button>
           <button role="tab" data-tab="data" aria-selected="false">Add data</button>
+          <button role="tab" data-tab="build" aria-selected="false">Build</button>
         </nav>
 
         <section class="pane" data-pane="stories">
@@ -143,6 +144,75 @@
             <button id="export-geojson">Download GeoJSON</button>
             <button id="export-csv">Download CSV</button>
           </div>
+        </section>
+        <section class="pane" data-pane="build" hidden>
+          <h2>Reach</h2>
+          <p class="muted">
+            How far does the street network reach from a point? Drop an origin, then drag
+            it: the bands are computed in this tab.
+          </p>
+          <div class="row">
+            <select id="reach-profile" aria-label="Travel profile">
+              <option value="walk">walk</option>
+              <option value="bike">bike</option>
+              <option value="drive">drive</option>
+            </select>
+            <select id="reach-weight" aria-label="Band unit">
+              <option value="time">minutes</option>
+              <option value="distance">metres</option>
+            </select>
+            <input id="reach-bands" type="text" value="5, 10, 15" aria-label="Bands" />
+          </div>
+          <div class="row">
+            <button id="reach-drop" class="primary">Drop an origin</button>
+            <button id="reach-play" disabled title="replay the search spreading along the streets">
+              Play the search
+            </button>
+            <button id="reach-clear" disabled>Clear</button>
+          </div>
+          <p id="reach-info" class="muted"></p>
+          <div class="row">
+            <button id="reach-store" disabled title="geo-route --mode isochrone --reachable">
+              Store these bands
+            </button>
+          </div>
+
+          <h2>Route</h2>
+          <div class="row">
+            <button id="route-pick">Pick two points</button>
+            <button id="route-clear" disabled>Clear</button>
+          </div>
+          <p id="route-info" class="muted"></p>
+
+          <h2>Relate</h2>
+          <p class="muted">
+            Turn geometry into relationships (<code>geo-enrich</code>): every pair of
+            features the predicate holds for gets one.
+          </p>
+          <div class="row">
+            <select id="enrich-from" aria-label="From label"></select>
+            <select id="enrich-predicate" aria-label="Predicate">
+              <option value="within">within</option>
+              <option value="intersects">intersects</option>
+              <option value="touches">touches</option>
+              <option value="contains">contains</option>
+              <option value="overlaps">overlaps</option>
+              <option value="crosses">crosses</option>
+              <option value="dwithin">within distance</option>
+              <option value="knn">nearest</option>
+              <option value="h3">H3 cells</option>
+              <option value="delaunay">Delaunay mesh</option>
+            </select>
+            <select id="enrich-to" aria-label="To label"></select>
+          </div>
+          <div class="row">
+            <input id="enrich-param" type="text" hidden />
+          </div>
+          <div class="row">
+            <button id="enrich-preview" title="a dry run: counts, writes nothing">Preview</button>
+            <button id="enrich-run" class="primary">Write relationships</button>
+          </div>
+          <p id="enrich-info" class="muted"></p>
         </section>
       </aside>
 

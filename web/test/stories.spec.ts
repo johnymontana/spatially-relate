@@ -153,3 +153,65 @@ test("the morph lays out the relationships in view and closes clean", async ({ p
   await expect(page.locator("#morph")).toBeHidden();
   expect(await page.evaluate(() => window.__app.morph())).toEqual({ nodes: 0, edges: 0 });
 });
+
+test("Build: reach is computed in the tab, follows its bands, and stores them", async ({ page }) => {
+  await loadApp(page);
+  await page.locator('[data-tab="build"]').click();
+
+  // Drop the origin on a junction of the fixtures' street lattice.
+  const at = await page.evaluate(async () => {
+    const { envelope } = await window.__app.query(
+      "MATCH (j:Junction) RETURN j.loc.longitude AS lon, j.loc.latitude AS lat ORDER BY j.key LIMIT 1",
+    );
+    const { lon, lat } = envelope.rows[0] as { lon: number; lat: number };
+    const map = (window.__app as unknown as { map: { project(ll: [number, number]): { x: number; y: number }; getContainer(): HTMLElement } }).map;
+    const p = map.project([lon, lat]);
+    const r = map.getContainer().getBoundingClientRect();
+    return { x: r.left + p.x, y: r.top + p.y };
+  });
+  await page.locator("#reach-weight").selectOption("distance");
+  await page.locator("#reach-bands").fill("150, 300");
+  await page.locator("#reach-drop").click();
+  await page.mouse.click(at.x, at.y);
+  await expect(page.locator("#reach-info")).toContainText("junctions within 300 m", {
+    timeout: 60_000,
+  });
+  // Nothing is in the store yet: the bands were only computed.
+  const isochrones = () =>
+    page.evaluate(() =>
+      window.__app
+        .query("MATCH (i:Isochrone) RETURN count(i) AS n")
+        .then((r) => Number(r.envelope.rows[0].n)),
+    );
+  expect(await isochrones()).toBe(0);
+
+  // Storing them is geo-route's own run, with its record.
+  await page.locator("#reach-store").click();
+  await expect(page.locator("#status")).toContainText("wrote the bands: complete", {
+    timeout: 60_000,
+  });
+  expect(await isochrones()).toBe(2);
+});
+
+test("Build: a dry run counts the relationships a predicate would write", async ({ page }) => {
+  await loadApp(page);
+  await page.locator('[data-tab="build"]').click();
+  await page.locator("#enrich-from").selectOption("Poi");
+  await page.locator("#enrich-predicate").selectOption("within");
+  await page.locator("#enrich-to").selectOption("Zone");
+  const within = () =>
+    page.evaluate(() =>
+      window.__app
+        .query("MATCH (:Poi)-[r:WITHIN]->(:Zone) RETURN count(r) AS n")
+        .then((r) => Number(r.envelope.rows[0].n)),
+    );
+  await page.locator("#enrich-preview").click();
+  await expect(page.locator("#status")).toContainText("dry run", { timeout: 60_000 });
+  expect(await within()).toBe(0);
+
+  await page.locator("#enrich-run").click();
+  await expect(page.locator("#status")).toContainText("relationships: complete", {
+    timeout: 60_000,
+  });
+  expect(await within()).toBeGreaterThan(0);
+});

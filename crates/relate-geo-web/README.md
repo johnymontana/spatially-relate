@@ -65,6 +65,17 @@ const csv = exportStore(db, JSON.stringify({ label: "Feature", format: "csv" }))
   summary's `out` member (a GeoJSON FeatureCollection). `"no-write": true`
   alone asks for it: the run computes, returns the geometry and leaves
   the store untouched, run record included.
+- `Router.load(db, optsJson) → Router` — the store's street network read
+  once into memory (`geo-route`'s network flags: `profile`, `weight`,
+  `edge-type`, `node-label`, `max-snap-m`, `any-component`). Then
+  `router.isochrone(lon, lat, Float64Array limits)` returns the bands as
+  a GeoJSON FeatureCollection plus every junction reached as flat
+  `[lon, lat, cost, …]`, and `router.path(lon, lat, lon, lat)` the
+  cheapest path as a GeoJSON Feature. Nothing is written and no run is
+  recorded: this is what lets an isochrone follow a dragged origin (a
+  band query over 21,000 junctions answers in tens of milliseconds). To
+  store a result, call `route` with the same options. Call
+  `router.free()` when done.
 - `describe(db, optsJson) → string` — `geo-describe`: labels, geometry
   types and extents, relationship types with their endpoint labels, and
   the recorded runs, in the summary's `details`. Read-only.

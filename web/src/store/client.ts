@@ -45,6 +45,26 @@ export interface RunSummary {
   [key: string]: unknown;
 }
 
+/** The in-memory network a routing tool reads once (bridge `Router`). */
+export interface NetworkInfo {
+  nodes: number;
+  arcs: number;
+  components: number;
+  profile: string;
+  weight: string;
+  unit: string;
+  loadMs: number;
+}
+
+/** Reachability from one point, computed in memory. */
+export interface Reach {
+  origin: { key: string; at: [number, number]; snapM: number };
+  /** One polygon per band, ascending. */
+  bands: GeoJSON.FeatureCollection;
+  /** Every junction reached, as flat `[lon, lat, cost, …]`. */
+  reached: number[];
+}
+
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -181,6 +201,22 @@ export class StoreClient {
    * as the summary's `out`. */
   route(opts: Record<string, unknown>, pairsCsv?: string): Promise<RunSummary> {
     return this.call("route", { optsJson: JSON.stringify(opts), pairsCsv });
+  }
+
+  /** Read the store's street network into memory for the tools below
+   * (`geo-route`'s network flags: profile, weight, edge-type, …). */
+  loadNetwork(opts: Record<string, unknown>): Promise<NetworkInfo> {
+    return this.call("router-load", { optsJson: JSON.stringify(opts) });
+  }
+
+  /** Reachability bands around a point, from the loaded network. */
+  isochrone(lon: number, lat: number, limits: number[]): Promise<Reach> {
+    return this.call("router-isochrone", { lon, lat, limits });
+  }
+
+  /** The cheapest path between two points (null when unreachable). */
+  path(from: [number, number], to: [number, number]): Promise<GeoJSON.Feature | null> {
+    return this.call("router-path", { from, to });
   }
 
   /** `geo-describe`: what the store holds, in the summary's `details`. */

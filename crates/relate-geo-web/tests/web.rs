@@ -575,3 +575,63 @@ fn describe_reports_labels_relationships_and_runs() {
         "the osm-to-graph run: {report}"
     );
 }
+
+#[wasm_bindgen_test]
+fn the_router_answers_from_memory_and_writes_nothing() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+    let before = count(&db, "MATCH (n) RETURN count(n) AS c");
+
+    let router = match relate_geo_web::Router::load(
+        db.clone().into(),
+        r#"{"profile": "walk", "weight": "distance"}"#,
+    ) {
+        Ok(router) => router,
+        Err(e) => {
+            let v: JsValue = e.into();
+            panic!("{:?}", js_sys::Reflect::get(&v, &"message".into()))
+        }
+    };
+    let info: Value = serde_json::from_str(&router.describe()).unwrap();
+    assert_eq!(
+        info["nodes"].as_f64().unwrap(),
+        count(&db, "MATCH (j:Junction) RETURN count(j) AS c"),
+        "{info}"
+    );
+    assert_eq!(info["unit"], "m", "{info}");
+
+    // Bands come back ascending whatever order they were asked in, with
+    // the search behind them as [lon, lat, cost] triples.
+    let iso = answer(router.isochrone(-122.678, 45.521, vec![300.0, 150.0]));
+    let bands = iso["bands"]["features"].as_array().unwrap();
+    assert_eq!(bands.len(), 2, "{iso}");
+    assert_eq!(bands[0]["properties"]["band"], 150.0, "{iso}");
+    assert_eq!(bands[1]["properties"]["band"], 300.0, "{iso}");
+    assert_eq!(bands[0]["geometry"]["type"], "Polygon");
+    let reached = iso["reached"].as_array().unwrap();
+    assert!(!reached.is_empty() && reached.len() % 3 == 0, "{iso}");
+    assert!(
+        reached.chunks(3).all(|t| t[2].as_f64().unwrap() <= 300.0),
+        "every reached junction is inside the widest band: {iso}"
+    );
+    assert!(iso["origin"]["key"].is_string(), "{iso}");
+
+    // Main Street end to end.
+    let path = answer(router.path(-122.680, 45.521, -122.676, 45.521));
+    assert_eq!(path["geometry"]["type"], "LineString", "{path}");
+    assert!(path["properties"]["cost"].as_f64().unwrap() > 0.0, "{path}");
+    assert!(path["properties"]["junctions"].as_f64().unwrap() >= 2.0);
+
+    // A point nowhere near the network is refused by name.
+    assert!(router.isochrone(0.0, 0.0, vec![300.0]).is_err());
+
+    // Nothing was written: no result nodes, no run record.
+    assert_eq!(count(&db, "MATCH (n) RETURN count(n) AS c"), before);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (r:GeoImportRun {tool: 'geo-route'}) RETURN count(r) AS c"
+        ),
+        0.0
+    );
+}

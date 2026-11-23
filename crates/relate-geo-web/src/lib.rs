@@ -20,7 +20,10 @@
 #![deny(unused_must_use)]
 
 mod remote;
+mod router;
 mod session;
+
+pub use router::Router;
 
 use geo::BoundingRect;
 use overture_to_graph::theme::features;
@@ -506,7 +509,7 @@ pub fn export_store(db: JsValue, opts_json: &str) -> Result<String, JsError> {
 
 /// A package's opts argument: one JSON object of its flags (kebab-case
 /// keys, each optional); blank is the empty object.
-fn opts_object(opts_json: &str) -> Result<Value, JsError> {
+pub(crate) fn opts_object(opts_json: &str) -> Result<Value, JsError> {
     let text = opts_json.trim();
     let v: Value = if text.is_empty() {
         json!({})

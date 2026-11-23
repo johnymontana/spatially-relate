@@ -31,6 +31,7 @@ below still describes the earlier recommendation, this list wins.
 | M0 one app: `examples/app` folded into `web/`, served statically from a sub-path | Done; 15 browser tests and the tour validator pass |
 | M0 store packs: curated stores load part by part (ADR 0016) | Done; spike 4 answered: the script format could not ship `pdx` at all (150 MB, unanchored matches). The pack is 23 MB, opens in 9 s, reopens in 4 s |
 | M0 render path: MapLibre 6 with an interleaved deck.gl overlay | Done; relationships without geometry draw as arcs; spike 3 (globe) still to check |
+| M2 Build tab: C1 live reach, C2 the search played back, route, enrich with a dry run | Done. The router lives in the store worker (a band query is tens of ms), not a separate compute worker |
 | M1 A1 relationship layers, A2 expand on the map, B3 morph | Done. The morph is a deck.gl graph in map space laid out with d3-force, not NVL (spike 2 not needed) |
 
 This plan expands the three places a person meets a spatially-relate store outside the CLI:

@@ -45,6 +45,7 @@ import {
 import { setCursor } from "./cursor";
 import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
 import { Morph, type MorphInput } from "./morph";
+import { Build } from "./build";
 import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
@@ -115,6 +116,20 @@ const client = new StoreClient();
 const map = createMap(el("map"));
 const layers = new StoreLayers(map);
 const sketch = new Sketch(map);
+const build = new Build({
+  client,
+  map,
+  deck: () => deck,
+  status: (text, kind) => setStatus(text, kind),
+  fail: (what, e) => fail(what, e),
+  ensureLoaded: (names) => ensureLoaded(names),
+  landed: (what, summary) => landed(what, summary, "wrote"),
+  nodeLabels: () =>
+    layers
+      .list()
+      .filter((l) => l.kind === "node")
+      .map((l) => l.name),
+});
 
 /** The deck.gl overlay and the morph over it: there once the map's style
  * has loaded. */
@@ -151,6 +166,7 @@ const app = {
   renderedCount: () => layers.renderedCount(),
   showTab: (name: string) => showTab(name),
   inspect: (label: string, key: string) => openInspector(label, key),
+  client,
 };
 (window as unknown as { __app: typeof app }).__app = app;
 
@@ -315,6 +331,7 @@ async function selectStore(id: string): Promise<void> {
   closeInspector();
   closeMorph();
   layers.clear();
+  build.reset();
   renderLayerLists();
   paintResults(null);
   app.featureCount = 0;
@@ -514,6 +531,7 @@ async function refreshLayers(fit: boolean, live = manifest === null): Promise<vo
     if (mine !== generation) return;
   }
   renderLayerLists();
+  build.refreshLabels();
   const visible = layers.visibleFeatures();
   if (fit && !fitted && visible.length > 0) {
     fitted = true;
@@ -935,11 +953,16 @@ function inspectRelationship(layer: MapLayer, props: Record<string, unknown>): v
 // Hover: a pointer over a feature (the Sketch owns the cursor while a
 // draw is active). Click: inspect that feature.
 map.on("mousemove", (e) => {
-  if (sketch.active()) return;
+  if (sketch.active() || build.wantsClick()) return;
   setCursor(map, layers.featureAt(e.point) ? "pointer" : "");
 });
 map.on("click", (e) => {
   if (sketch.active()) return;
+  // A Build tool waiting for a point takes the click.
+  if (build.wantsClick()) {
+    build.click(e.lngLat);
+    return;
+  }
   const hit = layers.featureAt(e.point);
   if (!hit) return;
   const props = hit.feature.properties as Record<string, unknown>;
@@ -1136,7 +1159,9 @@ el("clear-area").addEventListener("click", () => {
   setStatus("import area cleared");
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") sketch.cancel();
+  if (e.key !== "Escape") return;
+  sketch.cancel();
+  build.cancelPick();
 });
 
 /** The Nominatim hit as it comes back. */
@@ -1225,15 +1250,13 @@ function showSummary(summary: RunSummary): void {
 }
 
 /** After a run that wrote to the store: show its record and redraw. */
-async function landed(what: string, summary: RunSummary): Promise<void> {
+async function landed(what: string, summary: RunSummary, verb = "imported"): Promise<void> {
   showSummary(summary);
   await refreshLayers(true, true);
   if (currentStore) {
-    const { envelope } = await client.query("MATCH (n) RETURN count(n) AS n");
-    const nodes = Number(envelope.rows[0]?.n ?? 0);
-    storeMetaEl.textContent = `${nodes.toLocaleString()} nodes`;
+    updateStoreMeta(Number((await client.rows("MATCH (n) RETURN count(n) AS n"))[0]?.n ?? 0));
   }
-  setStatus(`imported ${what}: ${summary.status}`, "ready");
+  setStatus(`${verb} ${what}: ${summary.status}`, "ready");
 }
 
 function ext(name: string): string {
@@ -1409,6 +1432,7 @@ map.on("load", () => {
   deck = new DeckLayers(map);
   layers.attachDeck(deck);
   morph = new Morph(map, deck);
+  build.attach();
 });
 
 /** The store to open first: the `?store=` parameter, else the one this

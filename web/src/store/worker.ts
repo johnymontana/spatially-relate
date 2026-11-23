@@ -27,6 +27,21 @@ export interface Request {
 }
 
 type Bridge = typeof import("../gen/relate_geo_web.js");
+type Router = import("../gen/relate_geo_web.js").Router;
+
+/** The open store's street network in memory (bridge `Router`), once a
+ * routing tool has asked for it. It belongs to the store it was read from. */
+let router: Router | null = null;
+
+function dropRouter(): void {
+  router?.free();
+  router = null;
+}
+
+function theRouter(): Router {
+  if (!router) throw new Error("no network is loaded: load one first");
+  return router;
+}
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -90,6 +105,7 @@ async function open(
     handle = await RelateDb.open(`opfs://${opfsName(store)}`);
     stores.set(store, handle);
   }
+  if (current !== store) dropRouter();
   current = store;
   const nodes = Number(rows(COUNT_NODES)[0]?.n ?? 0);
   return { loaded: nodes > 0, nodes, openMs: performance.now() - started };
@@ -188,6 +204,7 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         break;
       case "reset":
         // Wipe the open store (its OPFS database is emptied and reopened).
+        dropRouter();
         db().reset();
         result = null;
         break;
@@ -273,6 +290,28 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         result = JSON.parse(
           b.route(db(), m.optsJson as string, m.pairsCsv as string | undefined),
         );
+        break;
+      }
+      case "router-load": {
+        const b = await bridge();
+        dropRouter();
+        const started = performance.now();
+        router = b.Router.load(db(), m.optsJson as string);
+        result = { ...JSON.parse(router.describe()), loadMs: performance.now() - started };
+        break;
+      }
+      case "router-isochrone":
+        result = JSON.parse(
+          theRouter().isochrone(
+            m.lon as number,
+            m.lat as number,
+            new Float64Array(m.limits as number[]),
+          ),
+        );
+        break;
+      case "router-path": {
+        const [a, b2] = [m.from as [number, number], m.to as [number, number]];
+        result = JSON.parse(theRouter().path(a[0], a[1], b2[0], b2[1]));
         break;
       }
       case "describe": {

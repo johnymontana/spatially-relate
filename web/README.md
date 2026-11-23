@@ -77,6 +77,20 @@ statement the app itself issues).
   between its endpoints' `loc` points. Each has a colour, a count and a
   visibility checkbox; a layer that starts hidden is read from the store
   the first time it is shown.
+- **Build** — compute over the open store, in the tab. *Reach*: drop an
+  origin and drag it, and the reachability bands follow, computed from the
+  street network held in memory (the bridge's `Router`); *Play the search*
+  replays it spreading along the streets, and *Store these bands* writes
+  them through `geo-route` itself, run record included. *Route*: the
+  cheapest path between two draggable points. *Relate*: `geo-enrich`
+  between two labels, with a dry-run preview that counts before anything
+  is written.
+- **Graph on the map** — the inspector lists a node's relationships by
+  direction, type and the label at the other end, each neighbour a click
+  away, and fans them out as arcs. **Morph** takes the relationship layers
+  shown in the viewport and blends their graph between where its nodes
+  are and where a force layout puts them: geography to topology, on one
+  slider.
 - **Stories** — tours are committed data (`src/tours/`): ordered steps of
   prose and one Cypher query each. Running a step puts the query's rows in
   the console table and its geometry on the map, in orange above the
@@ -127,7 +141,10 @@ fixtures tours must return rows.
 
 - `test/stories.spec.ts` — the fixtures pack loads, the switcher lists
   the registry, one query per tour runs, the console counts, the store
-  persists across a reload. Hermetic.
+  persists across a reload, a relationship layer loads when switched on,
+  the inspector lists and fans out a node's relationships, the morph lays
+  out and closes, reach is computed in the tab and stored, and an enrich
+  dry run counts before it writes. Hermetic.
 - `test/smoke.spec.ts` — a fixture GeoJSON import into the workspace
   persists across a reload. Hermetic.
 - `test/e2e.spec.ts` — the convention's node shape after an import, a
@@ -138,4 +155,4 @@ fixtures tours must return rows.
 The page exposes a `window.__app` handle for the assertions (`map`,
 `currentStore`, `featureCount`, `resultCount`, `lastSummary`, `query`,
 `selectStore`, `runTourStep`, `setArea`, `layers`, `renderedCount`,
-`graphNodeCount`, `graphNodeLabels`).
+`inspect`, `spokeCount`, `morph`, `graphNodeCount`, `graphNodeLabels`).

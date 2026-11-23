@@ -206,6 +206,20 @@ input[type="text"] {
   margin-top: 4px;
 }
 
+.pane p.muted {
+  margin: 4px 0 8px;
+  font-size: 12px;
+}
+
+.pane code {
+  font: 12px var(--mono);
+}
+
+.pane select {
+  min-width: 0;
+  flex: 1;
+}
+
 .blurb {
   margin: 4px 0 12px;
   color: var(--muted);
