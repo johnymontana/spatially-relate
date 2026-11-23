@@ -48,7 +48,7 @@ def build(aisles=6, bays=8):
                 geom=_rect(x0, y0, x1, y1), geomType="Polygon", areaM2=(x1 - x0) * (y1 - y0))
 
     def waypoint(key, x, y, kind, room):
-        feature("Waypoint", key, x, y, kind=kind)
+        feature("Waypoint", key, x, y, kind=kind, room=room)
         rels.append(("WITHIN", key, room, {}))
 
     def lane(a, b, length):
@@ -163,6 +163,13 @@ def write_fixtures(out_dir, **kwargs):
         for labels, p in nodes:
             if labels[0] == "Shelf":
                 w.writerow([p["key"], p["sku"], p["units"], "POINT({} {})".format(*p["loc"])])
+    for name, label in (("docks.csv", "Dock"), ("chargers.csv", "Charger")):
+        with open(os.path.join(out_dir, name), "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f, lineterminator="\n")
+            w.writerow(["key", "name", "wkt"])
+            for labels, p in nodes:
+                if labels[0] == label:
+                    w.writerow([p["key"], p["name"], "POINT({} {})".format(*p["loc"])])
     with open(os.path.join(out_dir, "lanes.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["from", "to", "lengthM"])
@@ -171,10 +178,39 @@ def write_fixtures(out_dir, **kwargs):
                 w.writerow([a, b, props["lengthM"]])
 
 
+def link(store_dir, fixtures_dir):
+    """Finish a store whose features `geo-import --frame` wrote: the lanes
+    between waypoints (a network is written with Cypher or by an importer,
+    one relationship per direction with its `lengthM`), and each
+    waypoint's room, from the `room` property it was imported with."""
+    import csv
+    import os
+
+    import relate
+
+    with open(os.path.join(fixtures_dir, "lanes.csv"), encoding="utf-8") as f:
+        lanes = [{"a": r["from"], "b": r["to"], "m": float(r["lengthM"])} for r in csv.DictReader(f)]
+    conn = relate.connect(store_dir)
+    try:
+        conn.execute(
+            "UNWIND $rows AS l MATCH (a:Waypoint {key: l.a}), (b:Waypoint {key: l.b}) "
+            "MERGE (a)-[r:LANE {key: l.a + '>' + l.b}]->(b) SET r.lengthM = l.m",
+            {"rows": lanes},
+        )
+        conn.execute(
+            "MATCH (w:Waypoint), (r:Room) WHERE r.key = w.room MERGE (w)-[:WITHIN]->(r)"
+        )
+    finally:
+        conn.close()
+    return len(lanes)
+
+
 if __name__ == "__main__":
     import sys
 
-    if len(sys.argv) == 2:
+    if len(sys.argv) == 4 and sys.argv[1] == "link":
+        print("linked", link(sys.argv[2], sys.argv[3]), "lanes")
+    elif len(sys.argv) == 2:
         write_fixtures(sys.argv[1])
         print("wrote", sys.argv[1])
     else:

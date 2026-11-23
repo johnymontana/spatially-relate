@@ -18,19 +18,37 @@ This notebook builds one in Relate, embedded and in-process, and then shows that
 thing a fleet needs is already in the convention: a plan for several robots is a
 **timetable**, and the time-expanded transit shape (`StopTime`, `RIDE`) holds it unchanged.
 
-The building is synthetic (`examples/tools/make_warehouse.py`) and lives in a **local
-frame**: coordinates are metres from a corner of the floor, not longitude and latitude
-(ADR 0019). Dependencies: `relate-db`, `networkx`, `shapely`, `matplotlib`.
+The building is synthetic (`fixtures/warehouse/`) and lives in a **local frame**:
+coordinates are metres from a corner of the floor, not longitude and latitude
+(`docs/conventions.md`, "Local frames"). The store is built by the packages —
+`geo-import --frame warehouse` for the rooms, waypoints, shelves, docks and chargers, and
+`geo-route --mode snap` to attach each to the navigation graph:
+
+```console
+$ sh examples/tools/build_data.sh warehouse
+```
+
+Dependencies: `relate-db`, `geopandas`, `networkx`, `matplotlib`, and the
+`spatially_relate` helper (`pip install -e examples/py`).
 
 ```{python}
-import sys
-sys.path.insert(0, "../tools")
+import os, shutil, tempfile
 
 import relate
-import make_warehouse
+import spatially_relate as sr
 
-conn = relate.connect(":memory:")
-make_warehouse.load(conn)
+# The notebook adds a plan to the store, so it works on a scratch copy.
+scratch = os.path.join(tempfile.mkdtemp(), "warehouse")
+shutil.copytree("../data/warehouse", scratch)
+conn = relate.connect(scratch)
+conn.execute("MATCH (f:Frame) RETURN f.key AS frame, f.unit AS unit").to_df()
+```
+
+A layer read with the helper has no CRS: it is a plane, in metres.
+
+```{python}
+rooms = sr.layer(conn, "Room")
+rooms.crs, rooms[["key", "name", "kind", "areaM2", "frame"]]
 ```
 
 ## The layers of the scene
@@ -41,8 +59,8 @@ conn.execute(
 ).to_df()
 ```
 
-A frame, three rooms, the places a robot can stand (`Waypoint`), and the things it
-serves: shelves, docks, chargers. `loc` is a Cartesian point, so distance is metres with
+Three rooms, the places a robot can stand (`Waypoint`), the things it serves (shelves,
+docks, chargers), the frame they share, and the record of each run that built the store. `loc` is a Cartesian point, so distance is metres with
 no projection involved:
 
 ```{python}
@@ -238,4 +256,5 @@ answers "can these robots share an aisle" — which is the argument for one conv
 
 ```{python}
 conn.close()
+shutil.rmtree(os.path.dirname(scratch))
 ```

@@ -635,3 +635,98 @@ fn the_router_answers_from_memory_and_writes_nothing() {
         0.0
     );
 }
+
+const ROOMS: &[u8] = include_bytes!("../../../fixtures/warehouse/rooms.geojson");
+const WAYPOINTS: &[u8] = include_bytes!("../../../fixtures/warehouse/waypoints.geojson");
+const LANES: &str = include_str!("../../../fixtures/warehouse/lanes.csv");
+
+/// The warehouse fixture in a store: rooms and waypoints through the
+/// bridge's `geo-import --frame`, the lanes with plain Cypher.
+fn warehouse(db: &RelateDb) {
+    for (bytes, name, label) in [
+        (ROOMS, "rooms.geojson", "Room"),
+        (WAYPOINTS, "waypoints.geojson", "Waypoint"),
+    ] {
+        let opts = json!({"label": label, "frame": "warehouse", "floor": "0"}).to_string();
+        let summary = import(db, "geojson", bytes.to_vec(), name, Some(opts));
+        assert_eq!(summary["status"], "complete", "{summary}");
+        assert_eq!(summary["details"]["frame"], "warehouse", "{summary}");
+    }
+    let rows: Vec<Value> = LANES
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let p: Vec<&str> = line.split(',').collect();
+            json!({"a": p[0], "b": p[1], "m": p[2].parse::<f64>().unwrap()})
+        })
+        .collect();
+    let envelope: Value = serde_json::from_str(&db.execute(
+        "UNWIND $rows AS l MATCH (a:Waypoint {key: l.a}), (b:Waypoint {key: l.b}) \
+         CREATE (a)-[:LANE {key: l.a + '>' + l.b, lengthM: l.m}]->(b)",
+        Some(json!({"rows": rows}).to_string()),
+    ))
+    .unwrap();
+    assert!(envelope["error"].is_null(), "{envelope}");
+}
+
+#[wasm_bindgen_test]
+fn a_local_frame_imports_and_routes_in_metres_in_the_browser() {
+    let db = memory_db();
+    warehouse(&db);
+
+    // A Cartesian point and planar measures, not a patch of the globe.
+    let hall: Value = serde_json::from_str(&db.execute(
+        "MATCH (r:Room {key: 'hall'}) RETURN r.loc.x AS x, r.areaM2 AS area, r.frame AS frame",
+        None,
+    ))
+    .unwrap();
+    assert_eq!(
+        hall["rows"][0],
+        json!({"x": 28.0, "area": 2016.0, "frame": "warehouse"})
+    );
+
+    // The in-memory router reads the frame and answers in metres.
+    let router = match relate_geo_web::Router::load(
+        db.clone().into(),
+        r#"{"node-label": "Waypoint", "edge-type": "LANE"}"#,
+    ) {
+        Ok(router) => router,
+        Err(e) => {
+            let v: JsValue = e.into();
+            panic!("{:?}", js_sys::Reflect::get(&v, &"message".into()))
+        }
+    };
+    let path = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    assert_eq!(path["properties"]["cost"].as_f64(), Some(88.0), "{path}");
+    assert_eq!(path["properties"]["lengthM"].as_f64(), Some(88.0), "{path}");
+    let reach = answer(router.isochrone(8.0, -3.0, vec![12.0]));
+    assert!(
+        (reach["origin"]["snapM"].as_f64().unwrap() - 1.0).abs() < 1e-9,
+        "{reach}"
+    );
+
+    // And a stored route names the frame it is in.
+    let stored = answer(relate_geo_web::route(
+        db.clone().into(),
+        r#"{"mode": "pairs", "node-label": "Waypoint", "edge-type": "LANE",
+            "weight": "time", "speed-mps": "0.5"}"#,
+        Some("fromKey,toKey\ndock1,cold-in\n".into()),
+    ));
+    assert_eq!(stored["details"]["frame"], "warehouse", "{stored}");
+    let route: Value = serde_json::from_str(&db.execute(
+        "MATCH (p:RoutePath) RETURN p.cost AS cost, p.unit AS unit, p.frame AS frame",
+        None,
+    ))
+    .unwrap();
+    assert_eq!(
+        route["rows"][0],
+        json!({"cost": 176.0, "unit": "s", "frame": "warehouse"})
+    );
+
+    // The description lists the frame.
+    let report = answer(relate_geo_web::describe(db.into(), ""));
+    assert_eq!(
+        report["details"]["frames"][0]["key"], "warehouse",
+        "{report}"
+    );
+}

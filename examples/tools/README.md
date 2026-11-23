@@ -1,14 +1,17 @@
 # Example dataset build tooling
 
-Builds the three example stores into `examples/data/`:
+Builds the example stores into `examples/data/`:
 
 | Store | Command | Source | Network? |
 | --- | --- | --- | --- |
 | `pdx` | `./build_data.sh pdx` | Overture places, buildings, transportation, divisions; one TriMet GTFS service day; Metro RLIS taxlots — all co-located in one store | yes |
 | `h3-fusion` | `./build_data.sh h3-fusion` | Overture places and buildings on one H3 res-9 lattice (`geo-enrich --predicate h3`) | yes |
 | `fixtures` | `./build_data.sh fixtures` | the committed `fixtures/` data (synthetic Overture-shaped GeoParquet, downtown GeoJSON/CSV) | no |
+| `warehouse` | `./build_data.sh warehouse` | `fixtures/warehouse/`: a synthetic warehouse in a local frame of metres (`geo-import --frame`, then `geo-route --mode snap`); for notebook 12. The app's map cannot draw a frame yet, so it gets no pack | no |
 
-`./build_data.sh` with no argument builds all three. Every build starts from an
+`./build_data.sh` with no argument builds all four. The script builds and installs each
+package once: after changing a package, delete `dist/` and `examples/data/xdg/` so the next
+build picks the change up. Every build starts from an
 empty store directory: everything under `examples/data/` is a generated
 artifact (gitignored), so a rebuild is always clean. The networked builds cache
 their downloads in `examples/data/downloads/`.

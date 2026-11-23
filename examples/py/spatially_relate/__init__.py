@@ -54,11 +54,18 @@ def _ident(name: str, what: str) -> str:
     return name
 
 
+def _xy(point: Any):
+    """A point's coordinates: ``(lon, lat)`` for WGS 84, ``(x, y)`` in the
+    metres of a local frame; ``None`` for anything that is not a point."""
+    if hasattr(point, "srid") and hasattr(point, "x") and hasattr(point, "y"):
+        return (point.x, point.y)
+    return None
+
+
 def _scalar(value: Any) -> Any:
-    """A property value as a DataFrame cell: a point becomes ``(lon, lat)``."""
-    if hasattr(value, "longitude") and hasattr(value, "latitude"):
-        return (value.longitude, value.latitude)
-    return value
+    """A property value as a DataFrame cell: a point becomes its pair."""
+    xy = _xy(value)
+    return value if xy is None else xy
 
 
 def _geometry(props: Mapping[str, Any]):
@@ -68,16 +75,18 @@ def _geometry(props: Mapping[str, Any]):
     wkt = props.get("geom")
     if isinstance(wkt, str):
         return shapely.from_wkt(wkt)
-    loc = props.get("loc")
-    if loc is not None and hasattr(loc, "longitude"):
-        return shapely.Point(loc.longitude, loc.latitude)
-    return None
+    xy = _xy(props.get("loc"))
+    return None if xy is None else shapely.Point(*xy)
 
 
 def _frame(records: list[dict], geometries: list):
+    """The GeoDataFrame of some features. Features in a local frame
+    (``docs/conventions.md``, "Local frames") are in metres on a plane, so
+    their frame has no CRS; everything else is WGS 84."""
     import geopandas as gpd
 
-    return gpd.GeoDataFrame(records, geometry=gpd.GeoSeries(geometries, crs=4326), crs=4326)
+    crs = None if any(r.get("frame") for r in records) else 4326
+    return gpd.GeoDataFrame(records, geometry=gpd.GeoSeries(geometries, crs=crs), crs=crs)
 
 
 def features(conn, cypher: str, params: Mapping[str, Any] | None = None, node: str | None = None):
@@ -178,7 +187,7 @@ def relationships(conn, rel_type: str, limit: int | None = None):
             if isinstance(wkt, str):
                 geometry, straight = shapely.from_wkt(wkt), False
             elif a is not None and b is not None:
-                geometry = shapely.LineString([(a.longitude, a.latitude), (b.longitude, b.latitude)])
+                geometry = shapely.LineString([_xy(a), _xy(b)])
                 straight = True
             else:
                 continue
@@ -218,7 +227,7 @@ def to_networkx(conn, node_label: str = "Junction", edge_type: str = "SEGMENT", 
             {"after": after, "limit": PAGE},
         ).fetchall()
         for row in rows:
-            G.add_node(row["key"], x=row["loc"].longitude, y=row["loc"].latitude)
+            G.add_node(row["key"], x=row["loc"].x, y=row["loc"].y)
         if len(rows) < PAGE:
             break
         after = rows[-1]["id"]
@@ -260,7 +269,7 @@ def trips(conn):
                 continue
             routes[row["trip"]] = row["route"]
             calls.setdefault(row["trip"], []).append(
-                (row["seq"], row["loc"].longitude, row["loc"].latitude, row["departs"], row["stop"])
+                (row["seq"], row["loc"].x, row["loc"].y, row["departs"], row["stop"])
             )
         if len(rows) < PAGE:
             break

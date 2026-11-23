@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Build the example stores into examples/data/{pdx,h3-fusion,fixtures}.
 #
-# Usage: examples/tools/build_data.sh [pdx|h3-fusion|fixtures]
+# Usage: examples/tools/build_data.sh [pdx|h3-fusion|fixtures|warehouse]
 #
 # - `fixtures` is fully offline: it imports the committed fixtures/ data.
 # - `pdx` and `h3-fusion` fetch their sources over the network (Overture,
@@ -35,8 +35,8 @@ DIST="$ROOT/dist"
 DOWNLOADS="$DATA/downloads"
 
 usage() {
-  echo "usage: $0 [pdx|h3-fusion|fixtures]" >&2
-  echo "  (no argument builds all three)" >&2
+  echo "usage: $0 [pdx|h3-fusion|fixtures|warehouse]" >&2
+  echo "  (no argument builds all four)" >&2
 }
 
 die() { echo "build_data: $1" >&2; exit 1; }
@@ -181,6 +181,29 @@ build_h3_fusion() {
   run_ext geo-enrich --from Building --predicate h3 --res 9 -d "$DATA/h3-fusion"
 }
 
+# A synthetic warehouse in a local frame of metres (ADR 0019): the features
+# through geo-import --frame, the lanes and room links with Cypher, and
+# every shelf, dock and charger snapped to the navigation graph by
+# geo-route. Offline. The app's map cannot draw a frame yet, so this store
+# is for the notebooks and gets no pack.
+build_warehouse() {
+  echo "== building warehouse (offline, a local frame)"
+  fresh_store "$DATA/warehouse"
+  W="$ROOT/fixtures/warehouse"
+  frame="--frame warehouse --floor 0"
+  run_ext geo-import "$W/rooms.geojson" --label Room $frame -d "$DATA/warehouse"
+  run_ext geo-import "$W/waypoints.geojson" --label Waypoint $frame -d "$DATA/warehouse"
+  for pair in shelves:Shelf docks:Dock chargers:Charger; do
+    run_ext geo-import "$W/${pair%%:*}.csv" --label "${pair##*:}" --key key $frame \
+      -d "$DATA/warehouse"
+  done
+  python3 "$ROOT/examples/tools/make_warehouse.py" link "$DATA/warehouse" "$W"
+  for label in Shelf Dock Charger; do
+    run_ext geo-route --mode snap --snap-label "$label" --max-snap-m 5 \
+      --node-label Waypoint --edge-type LANE -d "$DATA/warehouse"
+  done
+}
+
 # --- main --------------------------------------------------------------------
 
 # Dump a built store to the app's store pack — the last step of every
@@ -201,8 +224,10 @@ case "${1:-}" in
   pdx) ensure_dist; ensure_installed; build_pdx; dump_store pdx ;;
   h3-fusion) ensure_dist; ensure_installed; build_h3_fusion; dump_store h3-fusion ;;
   fixtures) ensure_dist; ensure_installed; build_fixtures; dump_store fixtures ;;
+  warehouse) ensure_dist; ensure_installed; build_warehouse ;;
   "") ensure_dist; ensure_installed
       build_fixtures; dump_store fixtures
+      build_warehouse
       build_h3_fusion; dump_store h3-fusion
       build_pdx; dump_store pdx ;;
   *) usage; exit 2 ;;
