@@ -783,6 +783,7 @@ dependencies = [
 name = "geo-describe"
 version = "0.2.0"
 dependencies = [
+ "relate-geo",
  "relate-geo-child",
  "serde",
  "serde_json",
