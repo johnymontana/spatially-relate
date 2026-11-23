@@ -4,14 +4,14 @@
  * `{id, kind: "node", labels, properties}`; points as
  * `{crs, srid, latitude, longitude}`. */
 
-import type { Envelope } from "./client";
+import type { Envelope } from "./store/client";
 
 interface RelPoint {
   latitude: number;
   longitude: number;
 }
 
-function isPoint(value: unknown): value is RelPoint {
+export function isPoint(value: unknown): value is RelPoint {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -32,39 +32,82 @@ function parseCoordList(text: string): [number, number][] {
   return out;
 }
 
-/** Parse the convention's WKT (lon/lat order, WGS 84): Point, LineString
- * and Polygon (the shapes the showcase stores carry). Null on anything else. */
+/** The parenthesised groups at the top level of a WKT body:
+ * "(a), (b)" gives ["a", "b"], with nested parentheses kept inside. */
+function groups(body: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c === "(") {
+      if (depth === 0) start = i + 1;
+      depth += 1;
+    } else if (c === ")") {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        out.push(body.slice(start, i));
+        start = -1;
+      }
+    }
+  }
+  return out;
+}
+
+function rings(body: string): [number, number][][] {
+  return groups(body)
+    .map(parseCoordList)
+    .filter((ring) => ring.length >= 4);
+}
+
+/** Parse the convention's WKT (lon/lat order, WGS 84): the six simple
+ * and multi geometry kinds. Null on anything else, or on an empty one. */
 export function parseWkt(wkt: string): GeoJSON.Geometry | null {
-  const m = /^\s*(POINT|LINESTRING|POLYGON)\s*\((.*)\)\s*$/is.exec(wkt);
+  const m =
+    /^\s*(MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|POINT|LINESTRING|POLYGON)\s*(?:Z\s*)?\((.*)\)\s*$/is.exec(
+      wkt,
+    );
   if (!m) return null;
   const kind = m[1].toUpperCase();
   const body = m[2].trim();
-  if (kind === "POINT") {
-    const coords = parseCoordList(body);
-    return coords.length === 1
-      ? { type: "Point", coordinates: coords[0] }
-      : null;
+  switch (kind) {
+    case "POINT": {
+      const coords = parseCoordList(body);
+      return coords.length === 1 ? { type: "Point", coordinates: coords[0] } : null;
+    }
+    case "LINESTRING": {
+      const coords = parseCoordList(body);
+      return coords.length >= 2 ? { type: "LineString", coordinates: coords } : null;
+    }
+    case "POLYGON": {
+      const r = rings(body);
+      return r.length > 0 ? { type: "Polygon", coordinates: r } : null;
+    }
+    case "MULTIPOINT": {
+      // Both "(1 2), (3 4)" and the bare "1 2, 3 4" are in use.
+      const coords = body.includes("(")
+        ? groups(body).flatMap(parseCoordList)
+        : parseCoordList(body);
+      return coords.length > 0 ? { type: "MultiPoint", coordinates: coords } : null;
+    }
+    case "MULTILINESTRING": {
+      const lines = groups(body)
+        .map(parseCoordList)
+        .filter((l) => l.length >= 2);
+      return lines.length > 0 ? { type: "MultiLineString", coordinates: lines } : null;
+    }
+    default: {
+      const polygons = groups(body)
+        .map(rings)
+        .filter((p) => p.length > 0);
+      return polygons.length > 0 ? { type: "MultiPolygon", coordinates: polygons } : null;
+    }
   }
-  if (kind === "LINESTRING") {
-    const coords = parseCoordList(body);
-    return coords.length >= 2
-      ? { type: "LineString", coordinates: coords }
-      : null;
-  }
-  // POLYGON: the body is one or more parenthesised rings.
-  const rings: [number, number][][] = [];
-  const ringRe = /\(([^()]*)\)/g;
-  let r: RegExpExecArray | null;
-  while ((r = ringRe.exec(body)) !== null) {
-    const ring = parseCoordList(r[1]);
-    if (ring.length >= 4) rings.push(ring);
-  }
-  return rings.length > 0 ? { type: "Polygon", coordinates: rings } : null;
 }
 
 /** The geometry of a convention node's properties: `geom` WKT first, the
  * `loc` representative point as fallback. */
-function geometryFromProps(
+export function geometryFromProps(
   props: Record<string, unknown>,
 ): GeoJSON.Geometry | null {
   if (typeof props.geom === "string") {
@@ -109,7 +152,7 @@ function collect(value: unknown, features: GeoJSON.Feature[]): void {
         properties: {
           key: props.key ?? null,
           name: props.name ?? null,
-          labels: Array.isArray(node.labels) ? node.labels.join(":") : null,
+          label: Array.isArray(node.labels) ? String(node.labels[0] ?? "") : null,
         },
       });
     }

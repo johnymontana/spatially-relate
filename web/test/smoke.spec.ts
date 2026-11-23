@@ -23,7 +23,7 @@ async function featureCount(page: import("@playwright/test").Page) {
 }
 
 test("import through the bridge persists across reload", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?store=workspace");
   await expect(page.locator("#status")).toContainText("ready", {
     timeout: 60_000,
   });

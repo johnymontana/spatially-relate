@@ -2,7 +2,7 @@
 """Post-render hook for the showcase site (design D10/D16): copy the built
 app in.
 
-The Vite app (`examples/app/`) is built to `dist/` and embedded as `_site/app/`
+The Vite app (`web/`) is built to `dist/` and embedded as `_site/app/`
 static assets — after render, because Quarto's site processing drops most of a
 foreign asset tree that is present in the project directory before render. The
 Vite build uses relative asset URLs, so the app serves from the site's
@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 SITE = os.path.dirname(os.path.abspath(__file__))
-APP = os.path.join(os.path.dirname(SITE), "app")
+APP = os.path.join(os.path.dirname(os.path.dirname(SITE)), "web")
 dist = os.path.join(APP, "dist")
 
 if not os.path.isdir(dist):

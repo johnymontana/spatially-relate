@@ -1,13 +1,33 @@
-/* The GIS shell: a toolbar on top, the map filling the workspace with
- * the panel docked right, and a status bar along the bottom. */
+/* One app shell: a top bar, a side panel with tabbed panes, the map with
+ * the Cypher dock beneath it, and a status bar. */
+
+:root {
+  --bg: #0d1117;
+  --bg-raised: #161b22;
+  --bg-sunken: #010409;
+  --line: #30363d;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #4dabf7;
+  --accent-ink: #04121f;
+  --result: #ff922b;
+  --error: #ff7b72;
+  --ok: #56d364;
+  --radius: 6px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
 
 html,
 body {
   margin: 0;
   height: 100%;
-  font-family: system-ui, sans-serif;
-  background: #0d1117;
-  color: #e6edf3;
+  font: 13px/1.45 system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
 }
 
 body {
@@ -16,38 +36,110 @@ body {
   overflow: hidden;
 }
 
-/* --- The toolbar ------------------------------------------------------ */
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: #010409;
-  border-bottom: 1px solid #30363d;
-  flex: none;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
-.toolbar .brand {
-  font-weight: 600;
-  font-size: 14px;
-  margin-right: 10px;
-}
-
-.toolbar-spacer {
+.spacer {
   flex: 1;
 }
 
-.toolbar select {
-  background: #161b22;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 5px 8px;
-  font-size: 12px;
+.muted {
+  color: var(--muted);
 }
 
-/* --- The workspace: map + panel --------------------------------------- */
+/* --- Controls --------------------------------------------------------- */
+
+button,
+select,
+input[type="text"],
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 5px 9px;
+}
+
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+#dropzone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* --- The top bar ------------------------------------------------------ */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--bg-sunken);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.brand {
+  font-weight: 650;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+}
+
+#store-select {
+  min-width: 190px;
+  font-weight: 600;
+}
+
+/* --- The workspace ---------------------------------------------------- */
 
 .workspace {
   display: flex;
@@ -55,313 +147,445 @@ body {
   min-height: 0;
 }
 
-/* The map fills the viewport; the graph view overlays it. */
-#viewport {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-  display: flex;
-}
-
-#map {
-  flex: 1;
-  min-width: 0;
-}
-
-#graph-view {
-  position: absolute;
-  inset: 0;
-  background: #0d1117;
-}
-
-/* The held-by-another-tab overlay, over the map. */
-#store-lock {
-  position: absolute;
-  inset: 0;
+#panel {
+  width: 340px;
+  flex: none;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  background: rgba(13, 17, 23, 0.92);
-  font-size: 13px;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  min-height: 0;
 }
 
-#store-lock[hidden] {
-  display: none;
-}
-
-#panel {
-  width: 360px;
-  box-sizing: border-box;
-  padding: 14px 16px;
-  overflow-y: auto;
-  background: rgba(13, 17, 23, 0.97);
-  border-left: 1px solid #30363d;
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
   flex: none;
 }
 
-#panel h2 {
-  font-size: 13px;
+.tabs button {
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 9px 4px;
+  color: var(--muted);
+}
+
+.tabs button[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.pane {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 16px;
+}
+
+.pane[hidden] {
+  display: none;
+}
+
+.pane h2 {
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #8b949e;
+  letter-spacing: 0.06em;
+  color: var(--muted);
   margin: 16px 0 6px;
 }
 
-#panel section:first-child h2 {
-  margin-top: 0;
+.pane h2:first-child {
+  margin-top: 4px;
 }
 
-/* --- The layer panel --------------------------------------------------- */
-
-#layer-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.blurb {
+  margin: 4px 0 12px;
+  color: var(--muted);
 }
+
+/* --- Stories ---------------------------------------------------------- */
+
+.tour-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+.tour-card strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.tour-card span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tour-card .tour-store {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+#tour-view h3 {
+  margin: 10px 0 4px;
+  font-size: 16px;
+}
+
+#tour-steps {
+  padding-left: 0;
+  list-style: none;
+  counter-reset: step;
+  margin: 10px 0;
+}
+
+#tour-steps li {
+  counter-increment: step;
+}
+
+#tour-steps button {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  border: none;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+  background: none;
+  padding: 5px 10px;
+  color: var(--muted);
+}
+
+#tour-steps button::before {
+  content: counter(step) ". ";
+}
+
+#tour-steps li.active button {
+  color: var(--text);
+  border-left-color: var(--accent);
+  background: var(--bg-raised);
+}
+
+#step-view {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 4px;
+}
+
+#step-view h4 {
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+
+#step-prose {
+  margin: 0 0 8px;
+}
+
+pre {
+  font: 12px/1.45 var(--mono);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
+  margin: 6px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#summary {
+  max-height: 260px;
+  overflow: auto;
+}
+
+/* --- Layers ----------------------------------------------------------- */
 
 .layer-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  font-size: 13px;
+  padding: 4px 2px;
   cursor: pointer;
 }
 
 .layer-item:hover {
-  background: #161b22;
+  background: var(--bg-raised);
 }
 
-.layer-item .layer-name {
+.layer-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.layer-item[data-kind="rel"] .layer-swatch {
+  height: 3px;
+  border-radius: 2px;
+}
+
+.layer-name {
   flex: 1;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.layer-item .layer-count {
-  color: #8b949e;
-  font-size: 11px;
-  font-family: ui-monospace, monospace;
-}
-
-.layer-item input[type="checkbox"] {
-  accent-color: #4dabf7;
-  margin: 0;
+.layer-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
 }
 
 .layer-empty {
-  color: #8b949e;
-  font-size: 12px;
-  padding: 4px 6px;
+  color: var(--muted);
+  padding: 4px 2px;
 }
 
-/* --- The feature inspector ---------------------------------------------- */
+/* --- Add data --------------------------------------------------------- */
+
+#dropzone {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 16px 12px;
+  text-align: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+#dropzone.active,
+#dropzone:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* --- The map, the graph view, the inspector --------------------------- */
+
+#center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#viewport {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+#map,
+#graph-view {
+  position: absolute;
+  inset: 0;
+}
+
+#graph-view {
+  background: var(--bg);
+  z-index: 2;
+}
+
+#graph-view[hidden] {
+  display: none;
+}
+
+.card {
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
+}
+
+#inspector {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 300px;
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  padding: 8px 10px;
+  font-size: 12px;
+}
 
 #inspector .inspector-empty {
-  color: #8b949e;
-  font-size: 12px;
-  padding: 4px 6px;
   margin: 0;
+  color: var(--muted);
 }
 
-#inspector .inspector-head {
+#inspector:has(> .inspector-empty) {
+  width: auto;
+}
+
+.inspector-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  margin-bottom: 6px;
 }
 
-#inspector .inspector-label {
-  font-weight: 600;
-  font-size: 13px;
-  color: #4dabf7;
+.inspector-label {
+  font: 600 13px var(--mono);
+  color: var(--accent);
 }
 
-#inspector .inspector-head button {
-  margin: 0;
-  padding: 2px 8px;
+#inspector-close {
+  padding: 0 6px;
 }
 
 #inspector table {
-  border-collapse: collapse;
-  font-size: 12px;
-  font-family: ui-monospace, monospace;
   width: 100%;
-  margin-top: 6px;
+  border-collapse: collapse;
+  table-layout: fixed;
 }
 
-#inspector th,
 #inspector td {
-  border: 1px solid #30363d;
-  padding: 4px 8px;
-  text-align: left;
-  max-width: 110px;
+  padding: 2px 4px;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 #inspector td:first-child {
-  background: #161b22;
-  color: #8b949e;
+  width: 35%;
+  color: var(--muted);
 }
 
-#inspector .error {
-  color: #f85149;
-  white-space: pre-wrap;
+#store-lock {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgb(1 4 9 / 0.85);
 }
 
-/* --- The status bar ----------------------------------------------------- */
+#store-lock[hidden] {
+  display: none;
+}
 
-#statusbar {
+/* --- The dock: the Cypher console ------------------------------------- */
+
+#dock {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  max-height: 45%;
+}
+
+.dock-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 10px;
-  background: #010409;
-  border-top: 1px solid #30363d;
-  font-size: 12px;
-  flex: none;
+  gap: 10px;
+  padding: 5px 10px;
+  background: var(--bg-sunken);
+  border-bottom: 1px solid var(--line);
 }
 
-#status.ready {
-  color: #3fb950;
-}
-
-#status.error {
-  color: #f85149;
-}
-
-#map-coords {
-  color: #8b949e;
-  font-family: ui-monospace, monospace;
-  white-space: nowrap;
-}
-
-/* --- The panel's controls ------------------------------------------------ */
-
-#dropzone {
-  border: 2px dashed #30363d;
-  border-radius: 8px;
-  padding: 14px;
-  text-align: center;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-#dropzone.active,
-#dropzone:hover {
-  border-color: #4dabf7;
-}
-
-#dropzone small {
-  color: #8b949e;
-}
-
-.row {
-  display: flex;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.row input {
-  flex: 1;
-  min-width: 0;
-  background: #161b22;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 12px;
-}
-
-#area-label {
-  color: #8b949e;
-  font-size: 12px;
-  margin: 6px 0 0;
-}
-
-pre#summary {
-  background: #161b22;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 8px;
+.dock-title {
   font-size: 11px;
-  max-height: 220px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.dock-body {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 0;
+  height: 200px;
+}
+
+#dock.collapsed .dock-body {
+  display: none;
 }
 
 #console-input {
-  width: 100%;
-  box-sizing: border-box;
-  background: #161b22;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 8px;
-  font-family: ui-monospace, monospace;
-  font-size: 12px;
-}
-
-button {
-  margin: 6px 6px 0 0;
-  background: #21262d;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 6px 12px;
-  cursor: pointer;
-}
-
-.toolbar button {
-  margin: 0;
-}
-
-button:hover {
-  background: #30363d;
+  width: 38%;
+  min-width: 260px;
+  resize: none;
+  font: 12px/1.45 var(--mono);
 }
 
 #console-results {
-  margin-top: 8px;
-  overflow-x: auto;
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
 #console-results table {
   border-collapse: collapse;
-  font-size: 12px;
-  font-family: ui-monospace, monospace;
+  width: 100%;
+  font: 12px var(--mono);
+}
+
+#console-results th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-raised);
+  text-align: left;
 }
 
 #console-results th,
 #console-results td {
-  border: 1px solid #30363d;
-  padding: 4px 8px;
-  text-align: left;
-  max-width: 220px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line);
+  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-#console-results th {
-  background: #161b22;
+.error {
+  color: var(--error);
+  padding: 8px;
+  font-family: var(--mono);
 }
 
-#console-results .error {
-  color: #f85149;
-  white-space: pre-wrap;
+/* --- The status bar --------------------------------------------------- */
+
+#statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 12px;
+  background: var(--bg-sunken);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
 }
 
-#console-results .stats {
-  color: #8b949e;
-  font-size: 11px;
-  margin-top: 4px;
+#status.ready {
+  color: var(--ok);
+}
+
+#status.error {
+  color: var(--error);
+}
+
+#load-row[hidden] {
+  display: none;
+}
+
+#load-row progress {
+  width: 140px;
+  vertical-align: middle;
+}
+
+#map-coords {
+  font-family: var(--mono);
 }

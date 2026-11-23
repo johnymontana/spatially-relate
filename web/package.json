@@ -1,5 +1,5 @@
 {
-  "name": "spatial-web-import",
+  "name": "spatially-relate-web",
   "private": true,
   "version": "0.2.0",
   "type": "module",
@@ -9,7 +9,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:smoke": "playwright test"
+    "test:smoke": "playwright test",
+    "test:tours": "node test/tours.validate.mjs"
   },
   "dependencies": {
     "@neo4j-nvl/base": "^2.1.0",

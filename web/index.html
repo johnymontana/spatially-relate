@@ -3,53 +3,65 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>spatially-relate — web import</title>
+    <title>spatially-relate</title>
+    <!-- An inline icon: the app is static, so no favicon request to miss. -->
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='4' cy='12' r='2.5' fill='%234dabf7'/%3E%3Ccircle cx='12' cy='4' r='2.5' fill='%23ff922b'/%3E%3Cpath d='M5.5 10.5l5-5' stroke='%23e6edf3' stroke-width='1.5'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <!-- The toolbar: the drawing and remote-import actions that act on
-         the map. Layout container, styled as .toolbar. -->
-    <header class="toolbar">
+    <!-- The top bar: which store is open, and the view switches. -->
+    <header class="topbar">
       <span class="brand">spatially-relate</span>
-      <button id="draw-bbox" title="drag a rectangle on the map">Draw bbox</button>
-      <button id="draw-polygon" title="click vertices on the map; click the first to close">
-        Draw polygon
-      </button>
-      <button id="clear-area">Clear area</button>
+      <label class="store-picker">
+        <span class="sr-only">Store</span>
+        <select id="store-select" disabled></select>
+      </label>
+      <span id="store-meta" class="muted"></span>
+      <span class="spacer"></span>
+      <select id="basemap-flavor" aria-label="Basemap style" title="basemap style"></select>
       <button id="graph-toggle" title="the store's nodes and relationships as a graph">
         Graph view
       </button>
-      <span class="toolbar-spacer"></span>
-      <select id="overture-theme" aria-label="Overture theme">
-        <option value="places">places</option>
-        <option value="buildings">buildings</option>
-      </select>
-      <select id="overture-release" aria-label="Overture release">
-        <option value="latest">latest release</option>
-        <option value="2026-11-18.0">2026-11-18.0</option>
-      </select>
-      <button id="overture-import">Import Overture</button>
     </header>
 
-    <!-- The workspace: the map fills the shell, the panel docks right.
-         Layout container, styled as .workspace. -->
     <main class="workspace">
-      <div id="viewport">
-        <div id="map"></div>
-        <!-- The graph view: the store's nodes and relationships on an NVL
-             canvas, over the map (the panel stays docked beside it). -->
-        <div id="graph-view" hidden></div>
-        <!-- Another tab holds the store: offer the take-over. -->
-        <div id="store-lock" hidden>
-          <p>The store is held by another tab of this app.</p>
-          <button id="store-take-over">Take over in this tab</button>
-        </div>
-      </div>
-
+      <!-- The side panel: one pane per tab. -->
       <aside id="panel">
-        <section>
-          <h2>Layers</h2>
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="stories" aria-selected="true">Stories</button>
+          <button role="tab" data-tab="layers" aria-selected="false">Layers</button>
+          <button role="tab" data-tab="data" aria-selected="false">Add data</button>
+        </nav>
+
+        <section class="pane" data-pane="stories">
+          <p id="store-blurb" class="blurb"></p>
+          <div id="tour-list"></div>
+          <div id="tour-view" hidden>
+            <button id="tour-back" class="link">← all stories</button>
+            <h3 id="tour-title"></h3>
+            <p id="tour-summary" class="muted"></p>
+            <ol id="tour-steps"></ol>
+            <div id="step-view" hidden>
+              <h4 id="step-title"></h4>
+              <p id="step-prose"></p>
+              <pre id="step-query"></pre>
+              <div class="row">
+                <button id="step-prev">← Previous</button>
+                <button id="step-next" class="primary">Next →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="pane" data-pane="layers" hidden>
+          <h2>Features</h2>
           <div id="layer-list"></div>
+          <h2>Relationships</h2>
+          <div id="rel-list"></div>
+          <h2>Basemap</h2>
           <div class="row">
             <input
               id="basemap-url"
@@ -57,7 +69,7 @@
               placeholder="pmtiles://… or https://… .pmtiles"
               spellcheck="false"
             />
-            <button id="basemap-url-apply">Set basemap</button>
+            <button id="basemap-url-apply">Set</button>
           </div>
           <div class="row">
             <button id="basemap-file-button">Use a local .pmtiles file</button>
@@ -65,24 +77,47 @@
           </div>
         </section>
 
-        <section>
-          <h2>Inspector</h2>
-          <div id="inspector">
-            <p class="inspector-empty">click a feature on the map to inspect it</p>
-          </div>
-        </section>
-
-        <section>
-          <h2>Import</h2>
+        <section class="pane" data-pane="data" hidden>
+          <h2>Import a file</h2>
           <div id="dropzone" tabindex="0">
-            Drop a file on the map to import it, or click to browse.<br />
+            Drop a file on the map, or click to browse.<br />
             <small>
-              .geojson .csv .shp (+ .shx/.dbf/.prj) .fgb .parquet .gpx .pbf .zip
-              (GTFS)
+              .geojson .csv .shp (+ .shx/.dbf/.prj) .fgb .parquet .gpx .pbf .zip (GTFS)
             </small>
             <input id="file-input" type="file" multiple hidden />
           </div>
-          <p id="area-label">no import area — draw one on the map or search a place below</p>
+
+          <h2>Import from the web</h2>
+          <p id="area-label" class="muted">
+            no import area — draw one on the map or search a place below
+          </p>
+          <div class="row">
+            <button id="draw-bbox" title="drag a rectangle on the map">Draw bbox</button>
+            <button id="draw-polygon" title="click vertices; click the first to close">
+              Draw polygon
+            </button>
+            <button id="clear-area">Clear</button>
+          </div>
+          <div class="row">
+            <input
+              id="search-input"
+              type="text"
+              placeholder="place name (Nominatim)"
+              spellcheck="false"
+            />
+            <button id="search-go">Find</button>
+          </div>
+          <div class="row">
+            <select id="overture-theme" aria-label="Overture theme">
+              <option value="places">places</option>
+              <option value="buildings">buildings</option>
+            </select>
+            <select id="overture-release" aria-label="Overture release">
+              <option value="latest">latest release</option>
+              <option value="2026-11-18.0">2026-11-18.0</option>
+            </select>
+            <button id="overture-import">Import Overture</button>
+          </div>
           <div class="row">
             <input
               id="url-input"
@@ -92,45 +127,62 @@
             />
             <button id="url-import">Import URL</button>
           </div>
+
+          <h2>Last run</h2>
+          <pre id="summary">no run yet</pre>
+
+          <h2>Export</h2>
           <div class="row">
-            <input
-              id="search-input"
-              type="text"
-              placeholder="place name (Nominatim)"
-              spellcheck="false"
-            />
-            <button id="search-go">Search</button>
+            <button id="export-geojson">Download GeoJSON</button>
+            <button id="export-csv">Download CSV</button>
           </div>
         </section>
-
-        <section>
-          <h2>Run summary</h2>
-          <pre id="summary">no import yet</pre>
-        </section>
-
-        <section>
-          <h2>Cypher console</h2>
-          <textarea
-            id="console-input"
-            rows="3"
-            spellcheck="false"
-          >MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea>
-          <button id="console-run">Run</button>
-          <div id="console-results"></div>
-        </section>
-
-        <section>
-          <h2>Export</h2>
-          <button id="export-geojson">Download GeoJSON</button>
-          <button id="export-csv">Download CSV</button>
-        </section>
       </aside>
+
+      <div id="center">
+        <div id="viewport">
+          <div id="map"></div>
+          <!-- The graph view: the store's nodes and relationships on an NVL
+               canvas, over the map. -->
+          <div id="graph-view" hidden></div>
+          <!-- The inspector: the stored node behind a clicked feature. -->
+          <div id="inspector" class="card">
+            <p class="inspector-empty">click a feature on the map to inspect it</p>
+          </div>
+          <!-- Another tab holds the store: offer the take-over. -->
+          <div id="store-lock" hidden>
+            <p>The store is held by another tab of this app.</p>
+            <button id="store-take-over">Take over in this tab</button>
+          </div>
+        </div>
+
+        <!-- The dock: the Cypher console and its results. -->
+        <section id="dock">
+          <div class="dock-bar">
+            <span class="dock-title">Cypher</span>
+            <span id="console-stats" class="muted"></span>
+            <span class="spacer"></span>
+            <button id="console-run" class="primary" disabled>Run</button>
+            <button id="dock-toggle" title="collapse the console">▾</button>
+          </div>
+          <div class="dock-body">
+            <textarea id="console-input" rows="3" spellcheck="false">
+MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea
+            >
+            <div id="console-results"></div>
+          </div>
+        </section>
+      </div>
     </main>
 
-    <!-- The status bar: run messages on the left, the map's viewport
-         readout on the right. -->
+    <!-- The status bar: run messages, load progress, the viewport readout. -->
     <footer id="statusbar">
       <span id="status">starting…</span>
+      <span id="load-row" hidden>
+        <progress id="load-progress" max="1" value="0"></progress>
+        <span id="load-label"></span>
+      </span>
+      <span class="spacer"></span>
       <span id="map-coords"></span>
     </footer>
 

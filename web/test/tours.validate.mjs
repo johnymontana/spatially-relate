@@ -4,7 +4,7 @@
 // tours pinned to the `fixtures` store must return rows against the fixtures
 // replay script (public/stores/fixtures.cypher).
 //
-// Run from examples/app: `npm run test:tours` (needs `npm ci` first).
+// Run from web/: `npm run test:tours` (needs `npm ci` first).
 // Exits non-zero and lists every failing query on failure.
 
 import { createRequire } from "node:module";
@@ -26,23 +26,23 @@ relate.initSync(
   ),
 );
 
-// src/tours.ts and src/replay.ts are TypeScript with extensionless imports;
+// src/tours.ts and src/store/replay.ts are TypeScript with extensionless imports;
 // bundle them with the esbuild vite already depends on, then import the
 // bundles.
 const outdir = mkdtempSync(join(tmpdir(), "tours-"));
 execFileSync(join(appRoot, "node_modules", ".bin", "esbuild"), [
   join(appRoot, "src", "tours.ts"),
-  join(appRoot, "src", "replay.ts"),
+  join(appRoot, "src", "store", "replay.ts"),
   "--bundle",
   "--format=esm",
   `--outdir=${outdir}`,
 ]);
 const { TOURS } = await import(pathToFileURL(join(outdir, "tours.js")).href);
 const { parseReplayScript, replayStatements } = await import(
-  pathToFileURL(join(outdir, "replay.js")).href
+  pathToFileURL(join(outdir, "store", "replay.js")).href
 );
 
-// The fixtures store, replayed the way the worker does it (src/replay.ts).
+// The fixtures store, replayed the way the worker does it (src/store/replay.ts).
 const script = readFileSync(
   join(appRoot, "public", "stores", "fixtures.cypher"),
   "utf8",

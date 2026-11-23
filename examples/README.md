@@ -35,22 +35,25 @@ $ sh examples/tools/build_data.sh fixtures     # the tiny offline store
 `tools/README.md` has the full requirements (`relate` >= 1.2.0, `cargo`,
 `curl`, `unzip`) and the exact commands each store runs.
 
-## The explorer app
+## The app
 
-[`app/`](app/) is a Vite + MapLibre web app that loads a built store into the
-browser through `@relate/relate-wasm` — replayed from a generated Cypher
-script into a persisted OPFS database — and explores it on a map, in a free
-Cypher console, and through guided tours (committed as data in `app/src/tours/`).
+[`web/`](../web/) is the one browser app (Vite + MapLibre, static, no
+backend). It loads a built store through `@relate/relate-wasm` — replayed
+from a generated Cypher script into a persisted OPFS database — and explores
+it on a map, in a Cypher console, as a graph, and through guided tours
+(committed as data in `web/src/tours/`). The same app imports your own files
+into a store of your own.
 
 ```console
-$ cd examples/app
+$ cd web
 $ npm ci
-$ npm run dev          # http://localhost:5198
+$ npm run dev          # http://localhost:5199
 ```
 
 `npm run build` produces the static bundle the deployed site serves, and
-`npm run test:smoke` / `npm run test:tours` check the app against the
-`fixtures` store. `app/README.md` explains how a store loads.
+`npm run test:tours` / `npm run test:smoke` check the app against the
+`fixtures` store. [`web/README.md`](../web/README.md) explains how a store
+loads.
 
 ## The notebooks
 
@@ -77,7 +80,7 @@ bundle in as static assets. Render it locally with:
 
 ```console
 $ sh examples/tools/build_data.sh fixtures          # the app needs a store to load
-$ cd examples/app && npm ci && npm run build
+$ cd web && npm ci && npm run build
 $ quarto render examples/site                       # into examples/site/_site/
 ```
 

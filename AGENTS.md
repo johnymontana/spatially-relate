@@ -108,8 +108,10 @@ vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus
                           wasm32 entry point (see its README)
 examples/                 the showcase: dataset build scripts, the explorer app, the
                           notebooks and the Quarto site (deployed; see examples/README.md)
-web/                      the Vite + MapLibre app that runs the bridge: drag-and-drop and
-                          remote imports into an OPFS store, a Cypher console, export
+web/                      the one browser app (Vite + MapLibre, static, no backend):
+                          curated stores replayed into OPFS with guided tours, and
+                          imports of your own data through the bridge; layers,
+                          inspector, graph view, Cypher console, export
                           (dev/test in web/README.md)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary

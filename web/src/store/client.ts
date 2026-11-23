@@ -1,0 +1,180 @@
+/** Page-side client for the worker in worker.ts: one promise per op, plus
+ * a progress callback for the replay loader's `{type: "progress"}`
+ * events. */
+
+import type { Envelope } from "./worker";
+import type { LayerRead } from "./layers";
+
+export type { Envelope, LayerRead };
+
+export interface OpenResult {
+  /** True when the OPFS store already holds data (no replay needed). */
+  loaded: boolean;
+  nodes: number;
+}
+
+export interface ReplayResult {
+  nodes: number;
+  statements: number;
+}
+
+export interface QueryResult {
+  envelope: Envelope;
+  elapsedMs: number;
+}
+
+/** What a store can put on the map. */
+export interface StoreLayers {
+  nodes: Array<{ label: string; count: number }>;
+  rels: Array<{ type: string; count: number; withGeom: number }>;
+}
+
+/** A run summary as the bridge returns it (the GeoImportRun record). */
+export interface RunSummary {
+  status: string;
+  tool?: string;
+  message?: string;
+  starters?: string[];
+  details?: Record<string, unknown>;
+  /** A `no-write` route's `--out` document. */
+  out?: GeoJSON.FeatureCollection;
+  [key: string]: unknown;
+}
+
+interface Pending {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+}
+
+export class StoreClient {
+  /** Called on each replayed chunk: `done` of `total` statements. */
+  onProgress: ((store: string, done: number, total: number) => void) | null = null;
+
+  private worker: Worker;
+  private nextId = 1;
+  private pending = new Map<number, Pending>();
+
+  constructor() {
+    this.worker = new Worker(new URL("./worker.ts", import.meta.url), {
+      type: "module",
+    });
+    this.worker.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.type === "progress") {
+        this.onProgress?.(m.store, m.done, m.total);
+        return;
+      }
+      const p = this.pending.get(m.id);
+      if (!p) return;
+      this.pending.delete(m.id);
+      if (m.ok) p.resolve(m.result);
+      else p.reject(new Error(m.error));
+    };
+  }
+
+  private call<T>(op: string, msg: Record<string, unknown> = {}): Promise<T> {
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+      });
+      this.worker.postMessage({ id, op, ...msg });
+    });
+  }
+
+  /** Terminate the worker — its OPFS handles go with it — and reject
+   * every pending call (the take-over path's release). */
+  terminate(): void {
+    this.worker.terminate();
+    for (const p of this.pending.values()) {
+      p.reject(new Error("store lost: the worker was terminated"));
+    }
+    this.pending.clear();
+  }
+
+  /** Open (and select) a store's OPFS database. */
+  open(store: string): Promise<OpenResult> {
+    return this.call("open", { store });
+  }
+
+  /** Replay the store's `.cypher` script (fetched by the page) into it. */
+  replay(store: string, script: string): Promise<ReplayResult> {
+    return this.call("replay", { store, script });
+  }
+
+  /** Run one Cypher statement against the selected store. */
+  query(cypher: string, params?: Record<string, unknown>): Promise<QueryResult> {
+    return this.call("query", { cypher, params });
+  }
+
+  /** The same, as rows; an engine error rejects. */
+  async rows(
+    cypher: string,
+    params?: Record<string, unknown>,
+  ): Promise<Array<Record<string, unknown>>> {
+    const { envelope } = await this.query(cypher, params);
+    if (envelope.error) throw new Error(envelope.error);
+    return envelope.rows;
+  }
+
+  layers(): Promise<StoreLayers> {
+    return this.call("layers");
+  }
+
+  nodeLayer(label: string): Promise<LayerRead> {
+    return this.call("node-layer", { label });
+  }
+
+  relLayer(type: string): Promise<LayerRead> {
+    return this.call("rel-layer", { type });
+  }
+
+  importFile(
+    format: string,
+    bytes: Uint8Array,
+    sidecars: [string, Uint8Array][] | undefined,
+    name: string,
+    optsJson?: string,
+  ): Promise<RunSummary> {
+    return this.call("import", { format, bytes, sidecars, name, optsJson });
+  }
+
+  /** Remote Overture import: a feature theme over the drawn area (a bbox
+   * or polygon string, one of the two required) for `latest` or a release id. */
+  importOverture(
+    theme: string,
+    release: string,
+    bbox: string | undefined,
+    polygon: string | undefined,
+    optsJson?: string,
+  ): Promise<RunSummary> {
+    return this.call("overture", { theme, release, bbox, polygon, optsJson });
+  }
+
+  /** Remote import of a http(s):// GeoParquet or GeoJSON URL. */
+  importUrl(url: string, optsJson?: string): Promise<RunSummary> {
+    return this.call("url", { url, optsJson });
+  }
+
+  /** The exported document text (GeoJSON, newline GeoJSON or CSV). */
+  exportStore(optsJson: string): Promise<string> {
+    return this.call("export", { optsJson });
+  }
+
+  /** `geo-enrich` over the store; `opts` are the package's flags. */
+  enrich(opts: Record<string, unknown>): Promise<RunSummary> {
+    return this.call("enrich", { optsJson: JSON.stringify(opts) });
+  }
+
+  /** `geo-route` over the store; a `no-write` run returns its geometry
+   * as the summary's `out`. */
+  route(opts: Record<string, unknown>, pairsCsv?: string): Promise<RunSummary> {
+    return this.call("route", { optsJson: JSON.stringify(opts), pairsCsv });
+  }
+
+  /** `geo-describe`: what the store holds, in the summary's `details`. */
+  describe(opts: Record<string, unknown> = {}): Promise<RunSummary> {
+    return this.call("describe", { optsJson: JSON.stringify(opts) });
+  }
+}

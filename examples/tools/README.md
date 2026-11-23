@@ -92,11 +92,11 @@ $ relate run geo-enrich --from Building --to Zone --predicate within -d ../data/
 ```
 
 Every build ends by dumping the store to the app's replay script — the file
-the browser app fetches (`examples/app/public/stores/<store>.cypher`, via
+the browser app fetches (`web/public/stores/<store>.cypher`, via
 `dump_replay.py`), so a rebuild and the served scripts cannot diverge:
 
 ```console
-$ python3 dump_replay.py ../data/fixtures ../../app/public/stores/fixtures.cypher
+$ python3 dump_replay.py ../data/fixtures ../../web/public/stores/fixtures.cypher
 ```
 
 Smoke-check a built store:

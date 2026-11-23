@@ -1,5 +1,5 @@
 /** The sample tour on the tiny fixtures store: the committed offline demo
- * (examples/app/public/stores/fixtures.cypher), also the smoke test's tour. */
+ * (web/public/stores/fixtures.cypher), also the smoke test's tour. */
 
 import type { Tour } from "../tours";
 

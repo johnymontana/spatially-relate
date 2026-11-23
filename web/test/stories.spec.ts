@@ -1,4 +1,4 @@
-/** Headless smoke suite for the showcase app (`npm run test:smoke`). Every
+/** The stories checks (`npm run test:smoke`): the curated stores and tours. Every
  * assertion goes through the page's debug handle `window.__app` (see
  * src/main.ts) or the DOM the user sees; each test gets a fresh browser
  * context, hence a fresh OPFS origin. */
@@ -24,7 +24,7 @@ declare global {
 /** Open the app and wait until the auto-selected fixtures store is loaded
  * (replayed from the committed script, or restored from OPFS). */
 async function loadApp(page: Page): Promise<void> {
-  await page.goto("/");
+  await page.goto("/?store=fixtures");
   await page.waitForFunction(() => window.__app?.currentStore === "fixtures", null, {
     timeout: 30_000,
   });

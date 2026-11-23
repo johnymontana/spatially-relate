@@ -9,7 +9,7 @@ import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Envelope } from "../src/bridge";
+import type { Envelope } from "../src/store/client";
 
 const fixture = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -27,9 +27,11 @@ function app(page: import("@playwright/test").Page) {
         (c) =>
           (
             window as unknown as {
-              __app: { query: (q: string) => Promise<Envelope> };
+              __app: { query: (q: string) => Promise<{ envelope: Envelope }> };
             }
-          ).__app.query(c),
+          ).__app
+            .query(c)
+            .then((r) => r.envelope),
         cypher,
       ),
     setArea: (area: { bbox?: string; polygon?: string; label: string } | null) =>
@@ -45,8 +47,9 @@ function app(page: import("@playwright/test").Page) {
   };
 }
 
+/** Open the app on the visitor's own (empty) store. */
 async function waitReady(page: import("@playwright/test").Page) {
-  await page.goto("/");
+  await page.goto("/?store=workspace");
   await expect(page.locator("#status")).toContainText("ready", {
     timeout: 60_000,
   });
@@ -190,16 +193,10 @@ function shellMap(page: import("@playwright/test").Page) {
           ).__app.map.panBy([x, y], { duration: 0 }),
         [dx, dy],
       ),
+    // Store features only: the basemap's own rendered features do not count.
     renderedCount: () =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __app: {
-                map: { queryRenderedFeatures: () => unknown[] };
-              };
-            }
-          ).__app.map.queryRenderedFeatures().length,
+      page.evaluate(() =>
+        (window as unknown as { __app: { renderedCount: () => number } }).__app.renderedCount(),
       ),
   };
 }
@@ -217,6 +214,7 @@ test("the shell: the status bar follows a pan and the layer list toggles a label
     .toBeGreaterThan(0);
 
   // One layer per imported geometry label, with a visibility checkbox.
+  await page.locator('[data-tab="layers"]').click();
   const layer = page
     .locator("#layer-list .layer-item")
     .filter({ hasText: "Feature" });
@@ -277,10 +275,13 @@ test("the basemap: the pmtiles source ships by default and a dead URL falls back
   const ids = style.layers.map((l) => l.id);
   const basemapLayer = ids.findIndex((id) => id.startsWith("basemap-"));
   expect(basemapLayer).toBeGreaterThanOrEqual(0);
-  expect(ids.indexOf("features-fill")).toBeGreaterThan(basemapLayer);
+  // Every basemap layer sits beneath the anchor the store's layers follow.
+  const lastBasemap = ids.reduce((at, id, i) => (id.startsWith("basemap-") ? i : at), -1);
+  expect(ids.indexOf("anchor-store")).toBeGreaterThan(lastBasemap);
 
   // The layer panel's basemap control: a pmtiles:// URL input and a
   // local .pmtiles file picker.
+  await page.locator('[data-tab="layers"]').click();
   await expect(page.locator("#basemap-url")).toBeVisible();
   await expect(page.locator("#basemap-file")).toHaveCount(1);
 
@@ -504,7 +505,7 @@ test("the store lock: a second tab takes the store over from the first", async (
 
   // The second tab finds the store held and offers the take-over.
   const two = await context.newPage();
-  await two.goto("/");
+  await two.goto("/?store=workspace");
   await expect(two.locator("#store-lock")).toBeVisible();
   await expect(two.locator("#status")).toContainText("held by another tab");
 

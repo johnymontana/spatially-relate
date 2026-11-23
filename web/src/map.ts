@@ -1,14 +1,13 @@
 /** The MapLibre map: a PMTiles basemap (a vector source over the
  * `pmtiles://` protocol; falls back to the blank background when its
- * archive is unreachable) and one GeoJSON source with a layer per
- * geometry kind for the imported features. */
+ * archive is unreachable), and above it the store's layers — one
+ * GeoJSON source per label or relationship type (`StoreLayers`) — then
+ * the last query's results and the selection highlight. */
 
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { FileSource, PMTiles, Protocol } from "pmtiles";
 import { layers, namedFlavor } from "@protomaps/basemaps";
-
-export const SOURCE_ID = "imported-features";
 
 /** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
  * build on Source Cooperative (CORS-open, range-request friendly —
@@ -32,16 +31,29 @@ const ATTRIBUTION =
 const protocol = new Protocol();
 maplibregl.addProtocol("pmtiles", protocol.tile);
 
-/** The Protomaps style's layers for the light flavor — `lang` so the
- * label layers (roads, places, water) ship too — their ids prefixed
- * `basemap-` so they can be told apart from the app's own layers (the
- * style ships its own `background`). */
-const BASEMAP_LAYERS = layers(BASEMAP_SOURCE, namedFlavor("light"), {
-  lang: "en",
-}).map((layer) => ({
-  ...layer,
-  id: `basemap-${layer.id}`,
-}));
+/** The basemap flavors on offer (Protomaps' named flavors). */
+export type Flavor = "dark" | "light" | "grayscale" | "white" | "black";
+export const FLAVORS: Flavor[] = ["dark", "light", "grayscale", "white", "black"];
+
+let flavor: Flavor = "dark";
+/** The `pmtiles://` URL of the basemap in the style, or null on blank. */
+let basemapUrl: string | null = null;
+
+/** The Protomaps style's layers for a flavor — `lang` so the label
+ * layers (roads, places, water) ship too — their ids prefixed `basemap-`
+ * so they can be told apart from the app's own layers. */
+function basemapLayers(f: Flavor) {
+  return layers(BASEMAP_SOURCE, namedFlavor(f), { lang: "en" }).map((layer) => ({
+    ...layer,
+    id: `basemap-${layer.id}`,
+  }));
+}
+
+/** Redraw the basemap in another flavor (a no-op on the blank background). */
+export function setBasemapFlavor(map: maplibregl.Map, next: Flavor): void {
+  flavor = next;
+  if (basemapUrl) applyBasemap(map, basemapUrl);
+}
 
 /** The archive's magic number, as pmtiles' own header reader checks it. */
 const PMTILES_MAGIC = 19792;
@@ -88,6 +100,11 @@ export async function setBasemapFile(
 
 /** Drop the basemap: the blank background is what remains. */
 export function clearBasemap(map: maplibregl.Map): void {
+  basemapUrl = null;
+  removeBasemap(map);
+}
+
+function removeBasemap(map: maplibregl.Map): void {
   for (const layer of map.getStyle().layers) {
     if (layer.id.startsWith("basemap-") && map.getLayer(layer.id)) {
       map.removeLayer(layer.id);
@@ -96,21 +113,18 @@ export function clearBasemap(map: maplibregl.Map): void {
   if (map.getSource(BASEMAP_SOURCE)) map.removeSource(BASEMAP_SOURCE);
 }
 
-/** Add the basemap source and its layers, beneath the imported-features
- * layers (and the sketch's). */
+/** Add the basemap source and its layers, beneath everything of the
+ * app's own (the store anchor marks where those begin). */
 function applyBasemap(map: maplibregl.Map, url: string): void {
-  clearBasemap(map);
+  removeBasemap(map);
+  basemapUrl = url;
   map.addSource(BASEMAP_SOURCE, {
     type: "vector",
     url,
     attribution: ATTRIBUTION,
   });
-  const beforeId = map.getLayer("features-fill")
-    ? "features-fill"
-    : map.getLayer("sketch-fill")
-      ? "sketch-fill"
-      : undefined;
-  for (const layer of BASEMAP_LAYERS) {
+  const beforeId = map.getLayer(STORE_ANCHOR) ? STORE_ANCHOR : undefined;
+  for (const layer of basemapLayers(flavor)) {
     map.addLayer(layer as maplibregl.LayerSpecification, beforeId);
   }
 }
@@ -119,6 +133,19 @@ const EMPTY: GeoJSON.FeatureCollection = {
   type: "FeatureCollection",
   features: [],
 };
+
+// The style's layer order, bottom to top: background, basemap-*, the
+// store anchor, the store's layers, the top anchor, the query results,
+// the selection highlight, the sketch. The two anchors are empty layers
+// that only mark a position to insert before.
+const STORE_ANCHOR = "anchor-store";
+const TOP_ANCHOR = "anchor-top";
+const RESULTS_SOURCE = "query-results";
+const SELECTION_SOURCE = "selection";
+
+/** The colour of query results on the map. */
+export const RESULT_COLOR = "#ff922b";
+const SELECTION_COLOR = "#ffffff";
 
 export function createMap(container: HTMLElement): maplibregl.Map {
   const map = new maplibregl.Map({
@@ -141,52 +168,62 @@ export function createMap(container: HTMLElement): maplibregl.Map {
   });
   map.addControl(new maplibregl.NavigationControl(), "top-left");
   map.on("load", () => {
-    // The basemap first (its layers must sit beneath the features'), then
-    // the imported-features source with a layer per geometry kind. The
-    // basemap's own tile fetches may fail (an unreachable archive is no
-    // fault of the app); the source stays in the style regardless.
+    map.addSource("anchors", { type: "geojson", data: EMPTY });
+    for (const id of [STORE_ANCHOR, TOP_ANCHOR]) {
+      map.addLayer({ id, type: "line", source: "anchors" });
+    }
+    // The basemap's own tile fetches may fail (an unreachable archive is
+    // no fault of the app); the source stays in the style regardless.
     applyBasemap(map, `pmtiles://${DEFAULT_BASEMAP_URL}`);
-    map.addSource(SOURCE_ID, { type: "geojson", data: EMPTY });
+
+    // The last query's results, above every store layer.
+    map.addSource(RESULTS_SOURCE, { type: "geojson", data: EMPTY });
     map.addLayer({
-      id: "features-fill",
+      id: "results-fill",
       type: "fill",
-      source: SOURCE_ID,
+      source: RESULTS_SOURCE,
       filter: ["==", ["geometry-type"], "Polygon"],
-      paint: { "fill-color": "#4dabf7", "fill-opacity": 0.3 },
+      paint: { "fill-color": RESULT_COLOR, "fill-opacity": 0.25 },
     });
     map.addLayer({
-      id: "features-line",
+      id: "results-line",
       type: "line",
-      source: SOURCE_ID,
+      source: RESULTS_SOURCE,
       filter: ["!=", ["geometry-type"], "Point"],
-      paint: { "line-color": "#4dabf7", "line-width": 2 },
+      paint: { "line-color": RESULT_COLOR, "line-width": 2.5 },
     });
     map.addLayer({
-      id: "features-circle",
+      id: "results-circle",
       type: "circle",
-      source: SOURCE_ID,
+      source: RESULTS_SOURCE,
       filter: ["==", ["geometry-type"], "Point"],
-      paint: { "circle-radius": 5, "circle-color": "#ffd43b" },
+      paint: {
+        "circle-radius": 6,
+        "circle-color": RESULT_COLOR,
+        "circle-stroke-color": "#0d1117",
+        "circle-stroke-width": 1.5,
+      },
     });
-    // The selected feature's highlight: the same source, filtered on the
-    // one `key` (no selection matches the empty filter). Two layers, so a
-    // point gets a ring and a polygon or line a heavier outline.
+
+    // The selection highlight: a ring for a point, a heavier outline for
+    // a line or a polygon.
+    map.addSource(SELECTION_SOURCE, { type: "geojson", data: EMPTY });
     map.addLayer({
       id: "features-selected-line",
       type: "line",
-      source: SOURCE_ID,
-      filter: NO_SELECTION,
-      paint: { "line-color": "#ffd43b", "line-width": 4 },
+      source: SELECTION_SOURCE,
+      filter: ["!=", ["geometry-type"], "Point"],
+      paint: { "line-color": SELECTION_COLOR, "line-width": 4 },
     });
     map.addLayer({
       id: "features-selected-circle",
       type: "circle",
-      source: SOURCE_ID,
-      filter: NO_SELECTION,
+      source: SELECTION_SOURCE,
+      filter: ["==", ["geometry-type"], "Point"],
       paint: {
-        "circle-radius": 9,
+        "circle-radius": 10,
         "circle-color": "rgba(0,0,0,0)",
-        "circle-stroke-color": "#ffd43b",
+        "circle-stroke-color": SELECTION_COLOR,
         "circle-stroke-width": 3,
       },
     });
@@ -194,302 +231,238 @@ export function createMap(container: HTMLElement): maplibregl.Map {
   return map;
 }
 
-/** The selection filter with nothing selected: no feature has an empty
- * `key`. */
-const NO_SELECTION = [
-  "==",
-  ["get", "key"],
-  ["literal", ""],
-] as unknown as maplibregl.FilterSpecification;
+function setSource(map: maplibregl.Map, id: string, fc: GeoJSON.FeatureCollection): void {
+  (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(fc);
+}
 
-/** Highlight the feature with `key` on the map until deselected (the
- * inspector's close button passes null). */
-export function setSelectedFeature(
-  map: maplibregl.Map,
-  key: string | null,
-): void {
-  const filter = key
-    ? (["==", ["get", "key"], ["literal", key]] as unknown as maplibregl.FilterSpecification)
-    : NO_SELECTION;
-  for (const id of ["features-selected-line", "features-selected-circle"]) {
-    if (map.getLayer(id)) map.setFilter(id, filter);
+/** Put a query result's geometry on the map (an empty collection clears it). */
+export function setResults(map: maplibregl.Map, fc: GeoJSON.FeatureCollection): void {
+  setSource(map, RESULTS_SOURCE, fc);
+}
+
+/** Highlight these features until the selection changes. */
+export function setSelection(map: maplibregl.Map, features: GeoJSON.Feature[]): void {
+  setSource(map, SELECTION_SOURCE, { type: "FeatureCollection", features });
+}
+
+/** The categorical colours layers take in turn (chosen to stay apart on
+ * the dark basemap and from the orange of query results). */
+export const LAYER_COLORS = [
+  "#4dabf7",
+  "#ffd43b",
+  "#69db7c",
+  "#f783ac",
+  "#b197fc",
+  "#3bc9db",
+  "#ff8787",
+  "#a9e34b",
+  "#e599f7",
+  "#63e6be",
+];
+
+/** One store layer on the map: a label's nodes or a relationship type. */
+export interface MapLayer {
+  /** `n:<label>` or `r:<type>`. */
+  id: string;
+  kind: "node" | "rel";
+  name: string;
+  color: string;
+  visible: boolean;
+  /** Features on the map (0 until the layer has been read). */
+  count: number;
+}
+
+/** A feature hit under the pointer, with the store layer it belongs to. */
+export interface Hit {
+  layer: MapLayer;
+  feature: maplibregl.MapGeoJSONFeature;
+}
+
+/** The store's layers as MapLibre sources and style layers: one GeoJSON
+ * source per layer, drawn as a fill, a line and a circle layer by
+ * geometry kind, inserted beneath the top anchor in the order added. */
+export class StoreLayers {
+  private layers = new Map<string, MapLayer>();
+  private data = new Map<string, GeoJSON.FeatureCollection>();
+
+  constructor(private map: maplibregl.Map) {}
+
+  list(): MapLayer[] {
+    return [...this.layers.values()];
+  }
+
+  get(id: string): MapLayer | undefined {
+    return this.layers.get(id);
+  }
+
+  features(id: string): GeoJSON.Feature[] {
+    return this.data.get(id)?.features ?? [];
+  }
+
+  private styleIds(id: string): string[] {
+    return [`store:${id}:fill`, `store:${id}:line`, `store:${id}:circle`];
+  }
+
+  /** Add a layer, or replace its data and style. */
+  set(layer: MapLayer, fc: GeoJSON.FeatureCollection): void {
+    const { map } = this;
+    const source = `store:${layer.id}`;
+    layer.count = fc.features.length;
+    this.layers.set(layer.id, layer);
+    this.data.set(layer.id, fc);
+    const existing = map.getSource(source) as maplibregl.GeoJSONSource | undefined;
+    if (existing) {
+      existing.setData(fc);
+      this.restyle(layer.id);
+      return;
+    }
+    map.addSource(source, { type: "geojson", data: fc });
+    const visibility = layer.visible ? "visible" : "none";
+    const [fill, line, circle] = this.styleIds(layer.id);
+    if (layer.kind === "node") {
+      map.addLayer(
+        {
+          id: fill,
+          type: "fill",
+          source,
+          filter: ["==", ["geometry-type"], "Polygon"],
+          layout: { visibility },
+          paint: { "fill-color": layer.color, "fill-opacity": 0.25 },
+        },
+        TOP_ANCHOR,
+      );
+    }
+    map.addLayer(
+      {
+        id: line,
+        type: "line",
+        source,
+        filter: ["!=", ["geometry-type"], "Point"],
+        layout: { visibility, "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": layer.color,
+          "line-width": layer.kind === "rel" ? 1.5 : 1.25,
+          "line-opacity": layer.kind === "rel" ? 0.7 : 0.9,
+        },
+      },
+      TOP_ANCHOR,
+    );
+    if (layer.kind === "node") {
+      map.addLayer(
+        {
+          id: circle,
+          type: "circle",
+          source,
+          filter: ["==", ["geometry-type"], "Point"],
+          layout: { visibility },
+          paint: {
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2, 16, 5],
+            "circle-color": layer.color,
+            "circle-stroke-color": "#0d1117",
+            "circle-stroke-width": 1,
+          },
+        },
+        TOP_ANCHOR,
+      );
+    }
+  }
+
+  private restyle(id: string): void {
+    const layer = this.layers.get(id);
+    if (!layer) return;
+    const [fill, line, circle] = this.styleIds(id);
+    const visibility = layer.visible ? "visible" : "none";
+    for (const styleId of [fill, line, circle]) {
+      if (this.map.getLayer(styleId)) {
+        this.map.setLayoutProperty(styleId, "visibility", visibility);
+      }
+    }
+    if (this.map.getLayer(fill)) this.map.setPaintProperty(fill, "fill-color", layer.color);
+    if (this.map.getLayer(line)) this.map.setPaintProperty(line, "line-color", layer.color);
+    if (this.map.getLayer(circle)) {
+      this.map.setPaintProperty(circle, "circle-color", layer.color);
+    }
+  }
+
+  setVisible(id: string, visible: boolean): void {
+    const layer = this.layers.get(id);
+    if (!layer) return;
+    layer.visible = visible;
+    this.restyle(id);
+  }
+
+  setColor(id: string, color: string): void {
+    const layer = this.layers.get(id);
+    if (!layer) return;
+    layer.color = color;
+    this.restyle(id);
+  }
+
+  /** Drop every layer (a store switch). */
+  clear(): void {
+    for (const id of this.layers.keys()) {
+      for (const styleId of this.styleIds(id)) {
+        if (this.map.getLayer(styleId)) this.map.removeLayer(styleId);
+      }
+      if (this.map.getSource(`store:${id}`)) this.map.removeSource(`store:${id}`);
+    }
+    this.layers.clear();
+    this.data.clear();
+  }
+
+  private renderedIds(): string[] {
+    const ids: string[] = [];
+    for (const id of this.layers.keys()) {
+      for (const styleId of this.styleIds(id)) {
+        if (this.map.getLayer(styleId)) ids.push(styleId);
+      }
+    }
+    return ids;
+  }
+
+  /** The top store feature under a pixel point, or null over bare map. */
+  featureAt(point: maplibregl.PointLike): Hit | null {
+    const layers = this.renderedIds();
+    if (layers.length === 0) return null;
+    const hits = this.map.queryRenderedFeatures(point, { layers });
+    if (hits.length === 0) return null;
+    const id = hits[0].layer.id.split(":").slice(1, -1).join(":");
+    const layer = this.layers.get(id);
+    return layer ? { layer, feature: hits[0] } : null;
+  }
+
+  /** How many store features are drawn in the viewport right now. */
+  renderedCount(): number {
+    const layers = this.renderedIds();
+    return layers.length === 0
+      ? 0
+      : this.map.queryRenderedFeatures(undefined, { layers }).length;
+  }
+
+  /** Every loaded, visible feature (the first fit after a load). */
+  visibleFeatures(): GeoJSON.Feature[] {
+    const out: GeoJSON.Feature[] = [];
+    for (const layer of this.layers.values()) {
+      if (layer.visible) out.push(...this.features(layer.id));
+    }
+    return out;
   }
 }
 
-/** The top rendered feature under a pixel point (any of the three
- * feature layers), or null when the point is over bare map. */
-export function featureAt(
-  map: maplibregl.Map,
-  point: maplibregl.PointLike,
-): { properties: Record<string, unknown> } | null {
-  const hits = map.queryRenderedFeatures(point, { layers: FEATURE_LAYERS });
-  return hits.length > 0 ? hits[0] : null;
-}
-
-export function setFeatures(
-  map: maplibregl.Map,
-  fc: GeoJSON.FeatureCollection,
-): void {
-  const source = map.getSource(SOURCE_ID) as maplibregl.GeoJSONSource;
-  source?.setData(fc);
-}
-
-/** The three style layers that draw the imported features, one per
- * geometry kind. */
-const FEATURE_LAYERS = ["features-fill", "features-line", "features-circle"];
-
-/** Show only the features whose `label` property is in `visible`
- * (features of every label when `visible` is null). The layer panel's
- * checkboxes drive this. */
-export function setVisibleLabels(
-  map: maplibregl.Map,
-  visible: string[] | null,
-): void {
-  const filter = ["in", ["get", "label"], ["literal", visible ?? []]];
-  for (const id of FEATURE_LAYERS) {
-    if (map.getLayer(id)) map.setFilter(id, filter as unknown as maplibregl.FilterSpecification);
-  }
-}
-
-/** Fit the map to the features' bounding box (once, after first data). */
-export function fitToFeatures(
-  map: maplibregl.Map,
-  fc: GeoJSON.FeatureCollection,
-): void {
+/** Fit the map to the features' bounding box. */
+export function fitToFeatures(map: maplibregl.Map, features: GeoJSON.Feature[]): void {
   const bounds = new maplibregl.LngLatBounds();
   const visit = (coords: unknown): void => {
-    if (
-      Array.isArray(coords) &&
-      coords.length >= 2 &&
-      typeof coords[0] === "number"
-    ) {
+    if (Array.isArray(coords) && coords.length >= 2 && typeof coords[0] === "number") {
       bounds.extend(coords as [number, number]);
     } else if (Array.isArray(coords)) {
       coords.forEach(visit);
     }
   };
-  for (const f of fc.features) {
+  for (const f of features) {
     if (f.geometry && "coordinates" in f.geometry) visit(f.geometry.coordinates);
   }
   if (!bounds.isEmpty()) {
     map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 0 });
   }
-}
-
-// --- The import area -------------------------------------------------------
-//
-// The remote imports (Overture, URLs) need an area: a bbox or a GeoJSON
-// polygon. The user sets it by drawing on the map (Sketch) or by searching
-// a place name (which lands as a bbox); showArea paints the current one.
-
-/** The import area, exactly as `importOverture`/`importUrl` take it. */
-export interface Area {
-  /** "minLon,minLat,maxLon,maxLat" */
-  bbox?: string;
-  /** A GeoJSON Polygon geometry (WGS 84, RFC 7946 ring orientation). */
-  polygon?: string;
-  /** One-line human description for the panel. */
-  label: string;
-}
-
-const SKETCH_SOURCE = "sketch-area";
-const EMPTY_SKETCH: GeoJSON.FeatureCollection = {
-  type: "FeatureCollection",
-  features: [],
-};
-
-/** A click within this many pixels of the first vertex closes a polygon. */
-const CLOSE_RADIUS_PX = 20;
-
-function ringOrientation(ring: [number, number][]): number {
-  let sum = 0;
-  for (let i = 0; i < ring.length - 1; i++) {
-    sum += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
-  }
-  return sum; // > 0: counter-clockwise, the RFC 7946 exterior ring
-}
-
-/** Paint `area` on the sketch layer (null clears it). */
-export function showArea(map: maplibregl.Map, area: Area | null): void {
-  const source = map.getSource(SKETCH_SOURCE) as maplibregl.GeoJSONSource;
-  if (!source) return;
-  let geometry: GeoJSON.Geometry | null = null;
-  if (area?.bbox) {
-    const [w, s, e, n] = area.bbox.split(",").map(Number);
-    if ([w, s, e, n].every((v) => Number.isFinite(v))) {
-      geometry = {
-        type: "Polygon",
-        coordinates: [
-          [
-            [w, s],
-            [e, s],
-            [e, n],
-            [w, n],
-            [w, s],
-          ],
-        ],
-      };
-    }
-  } else if (area?.polygon) {
-    geometry = JSON.parse(area.polygon) as GeoJSON.Polygon;
-  }
-  source.setData(
-    geometry
-      ? {
-          type: "FeatureCollection",
-          features: [{ type: "Feature", properties: {}, geometry }],
-        }
-      : EMPTY_SKETCH,
-  );
-}
-
-/** Draws the import area on the map: drag for a bbox, click for polygon
- * vertices (a click near the first vertex, or enough of them, closes it),
- * Esc or a new start cancels. The finished area lands in the callback. */
-export class Sketch {
-  private map: maplibregl.Map;
-  private mode: "bbox" | "polygon" | null = null;
-  private done: ((area: Area | null) => void) | null = null;
-  private origin: maplibregl.LngLat | null = null;
-  private vertices: [number, number][] = [];
-
-  constructor(map: maplibregl.Map) {
-    this.map = map;
-    map.on("load", () => {
-      map.addSource(SKETCH_SOURCE, { type: "geojson", data: EMPTY_SKETCH });
-      map.addLayer({
-        id: "sketch-fill",
-        type: "fill",
-        source: SKETCH_SOURCE,
-        filter: ["==", ["geometry-type"], "Polygon"],
-        paint: { "fill-color": "#ffd43b", "fill-opacity": 0.15 },
-      });
-      map.addLayer({
-        id: "sketch-line",
-        type: "line",
-        source: SKETCH_SOURCE,
-        filter: ["!=", ["geometry-type"], "Point"],
-        paint: { "line-color": "#ffd43b", "line-width": 2 },
-      });
-    });
-    map.on("mousedown", (e) => this.down(e));
-    map.on("mousemove", (e) => this.move(e));
-    map.on("mouseup", (e) => this.up(e));
-    map.on("click", (e) => this.click(e));
-  }
-
-  active(): boolean {
-    return this.mode !== null;
-  }
-
-  start(mode: "bbox" | "polygon", done: (area: Area | null) => void): void {
-    this.cancel();
-    this.mode = mode;
-    this.done = done;
-    this.origin = null;
-    this.vertices = [];
-    this.map.getCanvas().style.cursor = "crosshair";
-    if (mode === "bbox") this.map.dragPan.disable();
-  }
-
-  /** Abandon the current sketch: no result, sketch layer cleared. */
-  cancel(): void {
-    const done = this.mode !== null ? this.done : null;
-    this.reset();
-    done?.(null);
-  }
-
-  /** Clear the sketch state (and layer) without reporting anything. */
-  private reset(): void {
-    this.mode = null;
-    this.done = null;
-    this.origin = null;
-    this.vertices = [];
-    this.map.getCanvas().style.cursor = "";
-    this.map.dragPan.enable();
-    showArea(this.map, null);
-  }
-
-  private down(e: maplibregl.MapMouseEvent): void {
-    if (this.mode === "bbox") this.origin = e.lngLat;
-  }
-
-  private move(e: maplibregl.MapMouseEvent): void {
-    if (this.mode !== "bbox" || !this.origin) return;
-    showArea(this.map, rectArea(this.origin, e.lngLat));
-  }
-
-  private up(e: maplibregl.MapMouseEvent): void {
-    if (this.mode !== "bbox" || !this.origin) return;
-    const origin = this.origin;
-    const done = this.done;
-    this.reset();
-    const area = rectArea(origin, e.lngLat);
-    if (!area) return; // a click, not a drag: nothing drawn
-    done?.(area);
-  }
-
-  private click(e: maplibregl.MapMouseEvent): void {
-    if (this.mode !== "polygon") return;
-    const [lng, lat] = [e.lngLat.lng, e.lngLat.lat];
-    const first = this.vertices[0];
-    if (first && this.vertices.length >= 3) {
-      const px = this.map.project([first[0], first[1]]);
-      if (Math.hypot(px.x - e.point.x, px.y - e.point.y) < CLOSE_RADIUS_PX) {
-        this.close();
-        return;
-      }
-    }
-    this.vertices.push([lng, lat]);
-    this.renderOpen();
-  }
-
-  /** Finish the polygon from the vertices so far. */
-  private close(): void {
-    const done = this.done;
-    const drawn = this.vertices;
-    this.reset();
-    // Drop consecutive duplicate vertices, close the ring.
-    const ring: [number, number][] = [];
-    for (const v of drawn) {
-      const prev = ring[ring.length - 1];
-      if (!prev || Math.abs(prev[0] - v[0]) > 1e-9 || Math.abs(prev[1] - v[1]) > 1e-9) {
-        ring.push(v);
-      }
-    }
-    if (ring.length < 3) return;
-    const closed: [number, number][] = [...ring, ring[0]];
-    if (ringOrientation(closed) < 0) closed.reverse();
-    const polygon: GeoJSON.Polygon = { type: "Polygon", coordinates: [closed] };
-    done?.({
-      polygon: JSON.stringify(polygon),
-      label: `polygon (${ring.length} vertices)`,
-    });
-  }
-
-  private renderOpen(): void {
-    const source = this.map.getSource(SKETCH_SOURCE) as maplibregl.GeoJSONSource;
-    if (!source) return;
-    const geometry: GeoJSON.Geometry =
-      this.vertices.length === 1
-        ? { type: "Point", coordinates: this.vertices[0] }
-        : { type: "LineString", coordinates: this.vertices };
-    source.setData({
-      type: "FeatureCollection",
-      features: [{ type: "Feature", properties: {}, geometry }],
-    });
-  }
-}
-
-/** The bbox from two corners, or null when they are (almost) the same. */
-function rectArea(
-  a: maplibregl.LngLat,
-  b: maplibregl.LngLat,
-): Area | null {
-  const w = Math.min(a.lng, b.lng);
-  const e = Math.max(a.lng, b.lng);
-  const s = Math.min(a.lat, b.lat);
-  const n = Math.max(a.lat, b.lat);
-  if (e - w < 1e-4 || n - s < 1e-4) return null;
-  return { bbox: `${w},${s},${e},${n}`, label: `bbox ${w},${s},${e},${n}` };
 }

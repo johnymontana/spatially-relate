@@ -28,6 +28,7 @@ below still describes the earlier recommendation, this list wins.
 | Milestone | State |
 | --- | --- |
 | M0 bridge: `enrich`, `route`, `describe` in wasm | Done (ADR 0015); spike 1 passed |
+| M0 one app: `examples/app` folded into `web/`, served statically from a sub-path | Done; 15 browser tests and the tour validator pass |
 
 This plan expands the three places a person meets a spatially-relate store outside the CLI:
 

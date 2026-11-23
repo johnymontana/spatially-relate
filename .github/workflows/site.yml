@@ -35,7 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-pack (the app's wasm bridge is built by its prebuild hook)
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
       - uses: ./.github/actions/install-relate
         with:
           version: ${{ env.RELATE_VERSION }}
@@ -54,12 +58,12 @@ jobs:
 
       - name: Build the datasets
         # One invocation builds all three stores and dumps each to the app's
-        # replay scripts (examples/app/public/stores/, via dump_replay.py —
+        # replay scripts (web/public/stores/, via dump_replay.py —
         # hence the notebooks' venv, which has relate-db, on PATH).
         run: PATH="$PWD/.venv/bin:$PATH" sh examples/tools/build_data.sh
 
       - name: Build the app
-        working-directory: examples/app
+        working-directory: web
         run: |
           npm ci
           npm run build

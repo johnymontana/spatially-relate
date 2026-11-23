@@ -51,7 +51,7 @@ Three stores, all built by `examples/tools/build_data.sh` into
 
 ```sh
 sh examples/tools/build_data.sh        # the three stores (fixtures is offline)
-cd examples/app && npm ci && npm run build
+cd web && npm ci && npm run build   # builds the wasm bridge first (Rust + wasm-pack)
 quarto render examples/site            # this site, into examples/site/_site/
 ```
 

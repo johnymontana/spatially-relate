@@ -139,14 +139,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: App smoke suite
-        working-directory: examples/app
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-pack (the app's wasm bridge is built by its predev hook)
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: App checks (the hermetic ones — no Overture bucket, no basemap asserts)
+        working-directory: web
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" # the suite drives system Chrome
         run: |
           npm ci
           npm run test:tours
-          npm run test:smoke
+          npx playwright test test/stories.spec.ts test/smoke.spec.ts
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
         run: quarto render examples/site

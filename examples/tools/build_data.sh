@@ -185,11 +185,11 @@ build_h3_fusion() {
 
 # Dump a built store to the app's replay script — the last step of every
 # build, so local and CI runs serve the same scripts the app fetches
-# (examples/app/public/stores/<store>.cypher).
+# (web/public/stores/<store>.cypher).
 dump_store() {
-  mkdir -p "$ROOT/examples/app/public/stores"
+  mkdir -p "$ROOT/web/public/stores"
   python3 "$ROOT/examples/tools/dump_replay.py" "$DATA/$1" \
-    "$ROOT/examples/app/public/stores/$1.cypher" \
+    "$ROOT/web/public/stores/$1.cypher" \
     --rewrite-path "$ROOT=."
 }
 

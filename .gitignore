@@ -34,7 +34,7 @@ out/
 !/fixtures/**/*.pbf
 
 # The examples' built stores and generated replay scripts (rebuilt by
-# examples/tools; the one committed script is examples/app/public/stores/)
+# examples/tools; the one committed script is web/public/stores/)
 /examples/data/
 
 # Python bytecode
@@ -42,15 +42,8 @@ __pycache__/
 
 # Generated showcase replay scripts — the last step of build_data.sh, dumped
 # by examples/tools/dump_replay.py; the one committed script is fixtures.cypher
-examples/app/public/stores/*.cypher
-!examples/app/public/stores/fixtures.cypher
-
-# The showcase app's build output (vite)
-examples/app/dist/
-
-# The showcase app's Playwright artifacts (smoke suite)
-examples/app/test-results/
-examples/app/playwright-report/
+web/public/stores/*.cypher
+!web/public/stores/fixtures.cypher
 
 # The showcase site: Quarto output, the notebooks copied in by the pre-render
 # hook (examples/site/_notebooks.py), and the app bundle copied in by the
