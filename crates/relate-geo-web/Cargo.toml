@@ -25,6 +25,9 @@ relate-geo-io = { path = "../relate-geo-io", default-features = false, features 
 geo-import = { path = "../../extensions/geo-import" }
 geo-inspect = { path = "../../extensions/geo-inspect" }
 geo-export = { path = "../../extensions/geo-export" }
+geo-enrich = { path = "../../extensions/geo-enrich" }
+geo-route = { path = "../../extensions/geo-route" }
+geo-describe = { path = "../../extensions/geo-describe" }
 osm-to-graph = { path = "../../extensions/osm-to-graph" }
 gtfs-to-graph = { path = "../../extensions/gtfs-to-graph" }
 overture-to-graph = { path = "../../extensions/overture-to-graph" }

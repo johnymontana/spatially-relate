@@ -7,7 +7,7 @@ use geo::{Coord, Polygon};
 use relate_geo::hull;
 use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::network::{band_of, Network, Snapper};
-use relate_geo_child::{statements, RealSession, Session};
+use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
 
 use crate::load::decode_place;
@@ -198,7 +198,7 @@ fn add_origin(
 /// Ship one batch: delete what it supersedes, then the bands and their
 /// relationships. `Ok(false)` when the store ran out of room.
 fn flush(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     origin_label: &str,
     reachable: bool,
@@ -301,7 +301,7 @@ fn one_origin(
 }
 
 pub fn run(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     street: &Street,
     origins: &Origins,
@@ -418,7 +418,7 @@ pub fn run(
     }
     let computed_bands = features.len();
     if let Some(out) = &opts.out {
-        write_out(out, features)?;
+        write_out(opts, out, features)?;
     }
     session.run().detail("origins", done);
     session.run().detail("bands", json!(limits));

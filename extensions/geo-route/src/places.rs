@@ -3,7 +3,8 @@
 //! nearest others) and `nearest-facility` (`NEAREST_FACILITY`).
 
 use relate_geo::network::{Snap, Snapper};
-use relate_geo_child::{statements, RealSession, Session};
+use relate_geo_child::run::now_ms;
+use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
 
 use crate::load::{read_places, Place};
@@ -60,20 +61,20 @@ fn costing_params(opts: &Opts) -> Map<String, Value> {
 /// offset from the feature to the network, `alongM` the distance from
 /// there along the arc to the junction.
 pub fn snap(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     street: &Street,
     label: &str,
 ) -> Result<Outcome, String> {
     let net = &street.net;
     let places = read_places(session, label, None)?;
-    let started = std::time::Instant::now();
+    let started = now_ms();
     let snapper = street.snapper(opts);
     let mut unsnapped = Unsnapped::default();
     let snapped = snap_all(&snapper, &places, &mut unsnapped);
     session
         .run()
-        .detail("snapMs", started.elapsed().as_millis() as u64);
+        .detail("snapMs", now_ms().saturating_sub(started));
     let profile = opts.costing.profile.as_str();
     let rows: Vec<Value> = snapped
         .iter()
@@ -129,7 +130,7 @@ pub fn snap(
 /// `--mode matrix`: from each place, the network cost to its `k` nearest
 /// other places (never all pairs).
 pub fn matrix(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     street: &Street,
     label: &str,
@@ -198,7 +199,7 @@ pub fn matrix(
 /// are cheapest to travel *to* (the direction of the relationship
 /// written), searched on the reversed graph from the facilities.
 pub fn nearest_facility(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     street: &Street,
     places_label: &str,

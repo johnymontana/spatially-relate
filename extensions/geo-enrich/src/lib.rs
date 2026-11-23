@@ -25,7 +25,7 @@ use relate_geo::measure;
 use relate_geo::predicate::{self, Predicate};
 use relate_geo::wire;
 use relate_geo::wkt_io;
-use relate_geo_child::{check_fragment, statements, RealSession, Session, SessionError};
+use relate_geo_child::{check_fragment, statements, Session, SessionError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -366,7 +366,7 @@ fn columns(need: Need) -> &'static [&'static str] {
 
 /// Read a whole label into memory.
 fn read_side(
-    session: &mut RealSession,
+    session: &mut impl Session,
     label: &str,
     extra_where: Option<&String>,
     need: Need,
@@ -403,7 +403,7 @@ fn read_side(
 }
 
 /// One enrichment run.
-pub fn enrich(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+pub fn enrich(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
     let opts = envelope.opts()?;
     session.run().source = format!("{} → {}", opts.from, opts.to);
     session.run().window = window_label(&opts);
@@ -559,7 +559,7 @@ fn measure_props(
 /// memory with its index; the from-side streams a page at a time so
 /// reads and writes interleave through the one session. Endpoints are
 /// written by node id.
-fn run_pairs(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let need = match opts.mode {
         Mode::De9im(_) => Need::Geometries,
         Mode::DWithin(_) if opts.geometry => Need::Geometries,
@@ -683,7 +683,7 @@ fn run_pairs(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<Stri
 }
 
 /// The H3 lattice mode: `IN_CELL` edges plus `ADJACENT` cell edges.
-fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+fn run_h3(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let Mode::H3(res) = opts.mode else {
         unreachable!()
     };
@@ -767,7 +767,7 @@ fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>
 /// `loc` points, written as `ADJACENT {distanceM}` relationships. The
 /// mesh is a property of one set, so `--to` is ignored and the
 /// relationship is symmetric (one per pair, smaller key to larger).
-fn run_mesh(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+fn run_mesh(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let from = read_side(session, &opts.from, opts.from_where.as_ref(), Need::Points)?;
     let (adjacency, which) = match opts.mode {
         Mode::Delaunay => (relate_geo::mesh::delaunay(&from.points), "delaunay"),

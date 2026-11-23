@@ -399,3 +399,179 @@ async fn a_geojson_url_import_fetches_the_document() {
     close(&server);
     assert!(err.contains("remote reads take GeoParquet"), "{err}");
 }
+
+const ZONING: &[u8] = include_bytes!("../../../fixtures/downtown-zoning.geojson");
+
+/// A bridge call's JSON answer.
+fn answer(text: Result<String, JsError>) -> Value {
+    match text {
+        Ok(t) => serde_json::from_str(&t).unwrap(),
+        Err(e) => {
+            let v: JsValue = e.into();
+            panic!("{:?}", js_sys::Reflect::get(&v, &"message".into()))
+        }
+    }
+}
+
+/// The contract network's Main Street / Oak Avenue junction (node 3 of
+/// fixtures/osm/README.md), as an `--origin`.
+const NODE_3: &str = "-122.678,45.521";
+
+#[wasm_bindgen_test]
+fn enrich_writes_the_relationships_the_store_then_holds() {
+    let db = memory_db();
+    for (bytes, name, label) in [
+        (BUILDINGS, "downtown-buildings.geojson", "Building"),
+        (ZONING, "downtown-zoning.geojson", "Zone"),
+    ] {
+        let opts = json!({"label": label}).to_string();
+        let summary = import(&db, "geojson", bytes.to_vec(), name, Some(opts));
+        assert_eq!(summary["status"], "complete", "{summary}");
+    }
+
+    // A dry run counts the pairs and writes nothing, run record included.
+    let dry = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Building", "to": "Zone", "predicate": "within", "dry-run": true}"#,
+    ));
+    assert_eq!(dry["status"], "dry-run", "{dry}");
+    assert_eq!(dry["recorded"], false, "{dry}");
+    assert_eq!(
+        count(&db, "MATCH (:Building)-[r]->(:Zone) RETURN count(r) AS c"),
+        0.0
+    );
+
+    let summary = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Building", "to": "Zone", "predicate": "within"}"#,
+    ));
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(summary["tool"], "geo-enrich");
+    let rels = count(&db, "MATCH (:Building)-[r]->(:Zone) RETURN count(r) AS c");
+    assert!(rels > 0.0, "{summary}");
+    assert_eq!(summary["relationshipsCreated"].as_f64().unwrap(), rels);
+    let record = run_record(&db, summary["run"].as_str().unwrap());
+    assert_eq!(record["tool"], "geo-enrich");
+    assert_eq!(record["status"], "complete");
+    assert_eq!(record["relationshipsCreated"].as_f64().unwrap(), rels);
+
+    // A second run merges on the same keys: nothing new.
+    let again = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Building", "to": "Zone", "predicate": "within"}"#,
+    ));
+    assert_eq!(again["relationshipsCreated"], 0, "{again}");
+}
+
+#[wasm_bindgen_test]
+fn an_isochrone_comes_back_in_memory_and_then_lands_in_the_store() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+
+    // `no-write`: the bands come back as GeoJSON and the store is untouched.
+    let opts = json!({
+        "mode": "isochrone", "origin": NODE_3, "bands": ["150", "300"], "no-write": true,
+    });
+    let dry = answer(relate_geo_web::route(
+        db.clone().into(),
+        &opts.to_string(),
+        None,
+    ));
+    assert_eq!(dry["status"], "dry-run", "{dry}");
+    assert_eq!(dry["recorded"], false, "{dry}");
+    assert_eq!(dry["out"]["type"], "FeatureCollection", "{dry}");
+    let bands = dry["out"]["features"].as_array().unwrap();
+    assert_eq!(bands.len(), 2, "one feature per band: {dry}");
+    assert_eq!(bands[0]["geometry"]["type"], "Polygon", "{dry}");
+    assert_eq!(count(&db, "MATCH (i:Isochrone) RETURN count(i) AS c"), 0.0);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (r:GeoImportRun {tool: 'geo-route'}) RETURN count(r) AS c"
+        ),
+        0.0
+    );
+
+    // Written: the bands are nodes, every reached junction points at one.
+    let opts = json!({
+        "mode": "isochrone", "origin": NODE_3, "bands": ["150", "300"], "reachable": true,
+    });
+    let stored = answer(relate_geo_web::route(
+        db.clone().into(),
+        &opts.to_string(),
+        None,
+    ));
+    assert_eq!(stored["status"], "complete", "{stored}");
+    assert_eq!(stored["tool"], "geo-route");
+    assert!(
+        stored.get("out").is_none(),
+        "no --out was asked for: {stored}"
+    );
+    assert_eq!(count(&db, "MATCH (i:Isochrone) RETURN count(i) AS c"), 2.0);
+    let reached = count(
+        &db,
+        "MATCH (:Junction)-[r:REACHABLE]->(:Isochrone) RETURN count(r) AS c",
+    );
+    assert!(reached > 0.0, "{stored}");
+    let record = run_record(&db, stored["run"].as_str().unwrap());
+    assert_eq!(record["tool"], "geo-route");
+    assert_eq!(record["status"], "complete");
+}
+
+#[wasm_bindgen_test]
+fn route_pairs_are_read_from_text() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+    // Main Street end to end: node 1 to node 5.
+    let pairs = "fromLon,fromLat,toLon,toLat\n-122.680,45.521,-122.676,45.521\n";
+    let summary = answer(relate_geo_web::route(
+        db.clone().into(),
+        r#"{"mode": "pairs", "steps": true}"#,
+        Some(pairs.into()),
+    ));
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(
+        count(&db, "MATCH (p:RoutePath) RETURN count(p) AS c"),
+        1.0,
+        "{summary}"
+    );
+    assert!(
+        count(
+            &db,
+            "MATCH (:RoutePath)-[s:ROUTE_STEP]->(:Junction) RETURN count(s) AS c"
+        ) >= 2.0
+    );
+
+    // Pairs mode without the text is refused by name.
+    let err = relate_geo_web::route(db.into(), r#"{"mode": "pairs"}"#, None).err();
+    assert!(err.is_some(), "pairs mode needs its pairs");
+}
+
+#[wasm_bindgen_test]
+fn describe_reports_labels_relationships_and_runs() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+    let report = answer(relate_geo_web::describe(db.clone().into(), ""));
+    assert_eq!(report["tool"], "geo-describe", "{report}");
+    assert_eq!(
+        report["recorded"], false,
+        "describe stores no run: {report}"
+    );
+    let labels = report["details"]["labels"].as_array().unwrap();
+    let junction = labels
+        .iter()
+        .find(|l| l["label"] == "Junction")
+        .unwrap_or_else(|| panic!("no Junction label in {report}"));
+    assert_eq!(
+        junction["nodes"].as_f64().unwrap(),
+        count(&db, "MATCH (j:Junction) RETURN count(j) AS c")
+    );
+    assert_eq!(junction["followsConvention"], true, "{report}");
+    let rels = report["details"]["relationships"].as_array().unwrap();
+    assert!(rels.iter().any(|r| r["type"] == "SEGMENT"), "{report}");
+    assert_eq!(
+        report["details"]["runs"].as_array().unwrap().len(),
+        1,
+        "the osm-to-graph run: {report}"
+    );
+}

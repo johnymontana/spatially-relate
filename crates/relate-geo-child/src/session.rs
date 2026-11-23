@@ -120,6 +120,23 @@ pub trait Session {
         limit: usize,
     ) -> Result<(Vec<Value>, Option<i64>), SessionError>;
 
+    /// Run one writing statement with its own parameters (a delete, a
+    /// single-row update) and tally the host's counters under `phase`.
+    /// Row batches go through [`Session::write`]; this is for the
+    /// statements that have no `$rows` to chunk.
+    fn exec(
+        &mut self,
+        phase: &str,
+        statement: &str,
+        parameters: Value,
+    ) -> Result<Counts, SessionError>;
+
+    /// Whether the store ran out of room and the session has stopped
+    /// writing. A surface with no capacity guard never stops.
+    fn stopped(&self) -> bool {
+        false
+    }
+
     /// One read, returning its rows.
     fn read_rows(
         &mut self,
@@ -463,6 +480,19 @@ impl<I: BufRead, O: std::io::Write> Session for McpSession<I, O> {
         let outcome = self.write_inner(statement, rows, &mut report);
         self.run.record(phase, report.rows_sent, &report.counts);
         outcome.map(|()| report)
+    }
+
+    fn exec(
+        &mut self,
+        phase: &str,
+        statement: &str,
+        parameters: Value,
+    ) -> Result<Counts, SessionError> {
+        McpSession::exec(self, phase, statement, parameters)
+    }
+
+    fn stopped(&self) -> bool {
+        McpSession::stopped(self)
     }
 
     /// One `read_cypher` call.

@@ -52,6 +52,7 @@ A bug fix that restores documented behaviour needs none.
 | [0012](0012-overture-other-vehicle-rules.md) | Overture access rules for other vehicle classes are counted, not applied | Proposed (implemented) |
 | [0013](0013-overture-no-default-vertex-cap.md) | `overture-to-graph` has no default vertex cap | Proposed (implemented) |
 | [0014](0014-browser-remote-reads.md) | The browser reads remote GeoParquet over `fetch`; zstd builds for wasm through zstd-sys's shim | Proposed (implemented) |
+| [0015](0015-enrich-and-route-in-the-browser-bridge.md) | `geo-enrich`, `geo-route` and `geo-describe` run in the browser bridge | Proposed (implemented) |
 
 Records 0002 to 0009 are decisions D1 to D8 of `relate-spatial-remediation-plan.md` §3,
 accepted by the owner on 2026-11-21. Records 0010 to 0013 are choices made while

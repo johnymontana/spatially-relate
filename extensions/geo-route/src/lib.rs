@@ -32,11 +32,14 @@ use geo::Coord;
 use relate_geo::model::Feature;
 use relate_geo::network::{Components, Network, Snapper};
 use relate_geo::profile::Profile;
-use relate_geo_child::{check_fragment, ident, statements, RealSession, Session};
+use relate_geo_child::run::now_ms;
+use relate_geo_child::{check_fragment, ident, statements, Session};
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// The request envelope (flag names verbatim, kebab-case).
 #[derive(Debug, Deserialize, Serialize)]
@@ -320,6 +323,28 @@ pub struct Opts {
     /// Write results to the store (`--no-write` turns it off).
     pub write: bool,
     pub out: Option<PathBuf>,
+    /// Where `--pairs` is read from and `--out` is written to.
+    pub files: Files,
+}
+
+/// Where a run's two files live. The CLI reads `--pairs` and writes
+/// `--out` on disk; a host without a file system (the browser bridge)
+/// hands the pairs in as text and takes the output back as bytes, with
+/// the flag values standing as names in messages and the run record.
+#[derive(Debug, Clone, Default)]
+pub enum Files {
+    #[default]
+    Disk,
+    Memory(Rc<RefCell<MemoryFiles>>),
+}
+
+/// The in-memory stand-ins for `--pairs` and `--out`.
+#[derive(Debug, Default)]
+pub struct MemoryFiles {
+    /// The `--pairs` CSV text.
+    pub pairs: Option<String>,
+    /// The `--out` GeoJSON FeatureCollection, once the run wrote it.
+    pub out: Option<Vec<u8>>,
 }
 
 const MODES: &str = "pairs|isochrone|snap|matrix|nearest-facility|transit";
@@ -530,6 +555,7 @@ impl Envelope {
             any_component: self.any_component,
             write: !self.no_write,
             out: (!self.out.is_empty()).then(|| PathBuf::from(&self.out)),
+            files: Files::Disk,
         })
     }
 
@@ -627,7 +653,7 @@ impl Unsnapped {
     }
 
     /// Report the tally: one warning and a `details` entry.
-    pub fn report(&self, session: &mut RealSession, what: &str, total: u64, opts: &Opts) {
+    pub fn report(&self, session: &mut impl Session, what: &str, total: u64, opts: &Opts) {
         session.run().detail("unsnapped", self.count);
         if self.count == 0 {
             return;
@@ -662,27 +688,41 @@ pub fn out_feature(key: &str, geometry: geo::Geometry<f64>, props: &Map<String, 
     }
 }
 
-/// Write the run's features to `--out` as a GeoJSON FeatureCollection.
-pub fn write_out(path: &Path, features: Vec<Feature>) -> Result<(), String> {
+/// Write the run's features to `--out` as a GeoJSON FeatureCollection:
+/// the file on disk, or the run's in-memory output (see [`Files`]).
+pub fn write_out(opts: &Opts, path: &Path, features: Vec<Feature>) -> Result<(), String> {
     let err = |e: std::io::Error| format!("--out {}: {e}", path.display());
-    let file = std::fs::File::create(path).map_err(err)?;
-    let mut w =
-        GeoJsonWriter::new(std::io::BufWriter::new(file), Framing::Collection).map_err(err)?;
-    for f in &features {
+    match &opts.files {
+        Files::Disk => {
+            let file = std::fs::File::create(path).map_err(err)?;
+            encode_out(std::io::BufWriter::new(file), &features).map_err(err)
+        }
+        Files::Memory(files) => {
+            let mut buf = Vec::new();
+            encode_out(&mut buf, &features).map_err(err)?;
+            files.borrow_mut().out = Some(buf);
+            Ok(())
+        }
+    }
+}
+
+fn encode_out<W: std::io::Write>(sink: W, features: &[Feature]) -> std::io::Result<()> {
+    let mut w = GeoJsonWriter::new(sink, Framing::Collection)?;
+    for f in features {
         // The key is the feature id and, as before, also a property.
         let mut props = f.props.clone();
         props
             .entry("key".to_string())
             .or_insert_with(|| Value::String(f.key.clone()));
-        w.write(Some(&f.key), &f.geometry, &props).map_err(err)?;
+        w.write(Some(&f.key), &f.geometry, &props)?;
     }
-    w.finish().map(|_| ()).map_err(err)
+    w.finish().map(|_| ())
 }
 
 /// Run one writing statement over `keys` in chunks (the deletes that
 /// make a re-run replace), with `extra` parameters beside `$keys`.
 pub fn exec_keyed(
-    session: &mut RealSession,
+    session: &mut impl Session,
     statement: &str,
     keys: &[String],
     extra: &Map<String, Value>,
@@ -704,8 +744,13 @@ pub const REPLACED: &str = "replaced";
 pub type Outcome = (String, Vec<String>);
 
 /// One routing run.
-pub fn route(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
-    let opts = envelope.opts()?;
+pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    run_opts(session, envelope.opts()?)
+}
+
+/// One routing run over already-validated options (a host that swaps
+/// [`Opts::files`] calls this in place of [`route`]).
+pub fn run_opts(session: &mut impl Session, opts: Opts) -> Result<(), String> {
     // `--no-write` computes and writes `--out` only: nothing reaches the
     // store, not even a run record, which is what a dry run is.
     session.run().dry_run = !opts.write;
@@ -742,11 +787,11 @@ pub fn route(session: &mut RealSession, envelope: Envelope) -> Result<(), String
             .detail("profile", opts.costing.profile.as_str());
         session.run().detail("weight", opts.costing.weight_name());
         session.run().detail("unit", opts.costing.unit());
-        let started = std::time::Instant::now();
+        let started = now_ms();
         let street = load::read_network(session, &opts)?;
         session
             .run()
-            .detail("loadMs", started.elapsed().as_millis() as u64);
+            .detail("loadMs", now_ms().saturating_sub(started));
         match &opts.mode {
             Mode::Pairs { csv, steps } => pairs::run(session, &opts, &street, csv, *steps),
             Mode::Isochrone {

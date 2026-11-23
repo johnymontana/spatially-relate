@@ -9,7 +9,7 @@
 
 #![deny(unused_must_use)]
 
-use relate_geo_child::{statements::admin, RealSession, Session};
+use relate_geo_child::{statements::admin, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -43,7 +43,7 @@ fn round5(v: &Value) -> Value {
 }
 
 /// One description run.
-pub fn describe(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+pub fn describe(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
     if envelope.runs < 0 {
         return Err("--runs must be non-negative".into());
     }

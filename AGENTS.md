@@ -99,8 +99,9 @@ crates/relate-geo-child   the session layer: the `Session` trait (counted writes
                           the capacity guard, paged reads, the run record, the
                           statements); `McpSession` implements it over relate-wire
 crates/relate-geo-web     the browser bridge: the packages' inspect/import/export
-                          pipelines over the byte sources, plus remote reads (Overture
-                          and URLs over fetch range requests), compiled to wasm32,
+                          pipelines over the byte sources, remote reads (Overture
+                          and URLs over fetch range requests), and enrich, route
+                          and describe over the stored graph, compiled to wasm32,
                           with statements executed through a JS `@relate/relate-wasm`
                           RelateDb (build/test in crates/relate-geo-web/README.md)
 vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its

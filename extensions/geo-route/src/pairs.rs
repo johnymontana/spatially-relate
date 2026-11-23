@@ -3,12 +3,14 @@
 
 use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::network::{Network, Path as NetPath, Snapper};
-use relate_geo_child::{statements, RealSession, Session};
+use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::{exec_keyed, fmt_num, parse_endpoint, write_out, Endpoint, Opts, Outcome, Street};
+use crate::{
+    exec_keyed, fmt_num, parse_endpoint, write_out, Endpoint, Files, Opts, Outcome, Street,
+};
 
 /// Paths computed between flushes to the store.
 const BATCH: usize = 500;
@@ -16,8 +18,21 @@ const BATCH: usize = 500;
 /// Read a `--pairs` CSV: `fromKey,toKey` or
 /// `fromLon,fromLat,toLon,toLat` columns (header names case-insensitive).
 pub fn read_pairs(path: &Path) -> Result<Vec<(Endpoint, Endpoint)>, String> {
-    let mut rdr =
+    let rdr =
         csv::Reader::from_path(path).map_err(|e| format!("--pairs {}: {e}", path.display()))?;
+    parse_pairs(rdr, path)
+}
+
+/// The same read over CSV text a host supplied in memory; `path` is the
+/// `--pairs` value, used as the name in messages.
+pub fn read_pairs_text(text: &str, path: &Path) -> Result<Vec<(Endpoint, Endpoint)>, String> {
+    parse_pairs(csv::Reader::from_reader(text.as_bytes()), path)
+}
+
+fn parse_pairs<R: std::io::Read>(
+    mut rdr: csv::Reader<R>,
+    path: &Path,
+) -> Result<Vec<(Endpoint, Endpoint)>, String> {
     let headers: Vec<String> = rdr
         .headers()
         .map_err(|e| format!("--pairs {}: {e}", path.display()))?
@@ -120,7 +135,7 @@ struct Batch {
 
 /// Ship one batch; `Ok(false)` when the store ran out of room.
 fn flush(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     batch: &mut Batch,
     write_steps: bool,
@@ -160,13 +175,19 @@ fn flush(
 }
 
 pub fn run(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     street: &Street,
     csv: &Path,
     steps: bool,
 ) -> Result<Outcome, String> {
-    let pairs = read_pairs(csv)?;
+    let pairs = match &opts.files {
+        Files::Disk => read_pairs(csv)?,
+        Files::Memory(files) => match &files.borrow().pairs {
+            Some(text) => read_pairs_text(text, csv)?,
+            None => return Err(format!("--pairs {}: no pairs were supplied", csv.display())),
+        },
+    };
     let net = &street.net;
     let snapper = street.snapper(opts);
     let heuristic = opts.costing.metres_per_unit().map(|m| net.heuristic(m));
@@ -238,7 +259,7 @@ pub fn run(
         let _room = flush(session, opts, &mut batch, steps)?;
     }
     if let Some(out) = &opts.out {
-        write_out(out, features)?;
+        write_out(opts, out, features)?;
     }
     session.run().detail("pairs", pairs.len() as u64);
     session.run().detail("paths", computed);

@@ -29,6 +29,8 @@ use relate_geo_child::Session;
 use relate_geo_io::Format;
 use serde_json::{json, Value};
 use session::WebSession;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -500,6 +502,95 @@ pub fn export_store(db: JsValue, opts_json: &str) -> Result<String, JsError> {
         return Err(JsError::new(&e));
     }
     String::from_utf8(buf).map_err(|e| JsError::new(&format!("the export is not UTF-8: {e}")))
+}
+
+/// A package's opts argument: one JSON object of its flags (kebab-case
+/// keys, each optional); blank is the empty object.
+fn opts_object(opts_json: &str) -> Result<Value, JsError> {
+    let text = opts_json.trim();
+    let v: Value = if text.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(text)
+            .map_err(|e| JsError::new(&format!("opts is not a JSON object: {e}")))?
+    };
+    if !v.is_object() {
+        return Err(JsError::new("opts must be a JSON object"));
+    }
+    Ok(v)
+}
+
+/// Compute spatial relationships between two labelled sets of the store
+/// behind `db` and write them back as graph relationships: `geo-enrich`'s
+/// own pipeline, statements and counts. `optsJson` is the package's flags
+/// (`from`, `to`, `predicate`, `type`, `distance-m`, `k`, `res`, `props`,
+/// `from-where`, `to-where`, `bbox`, `from-cursor`, `from-limit`,
+/// `dry-run`, ...). Returns the run summary as one JSON object.
+#[wasm_bindgen(js_name = enrich)]
+pub fn enrich(db: JsValue, opts_json: &str) -> Result<String, JsError> {
+    let v = opts_object(opts_json)?;
+    let envelope: geo_enrich::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let mut session = WebSession::new(db, "geo-enrich", v).map_err(js_err)?;
+    run_import(&mut session, |s| geo_enrich::enrich(s, envelope))
+}
+
+/// Route over the street network (or the timetable) stored behind `db`:
+/// `geo-route`'s own pipeline. `optsJson` is the package's flags (`mode`,
+/// `origin`, `bands`, `profile`, `weight`, `reachable`, `snap-label`,
+/// `from-stop`, `to-stop`, `depart`, `no-write`, ...).
+///
+/// There is no file system here, so the two file flags work in memory:
+/// `pairsCsv` is the `--pairs` CSV text (`pairs` in the opts is then only
+/// its name), and the `--out` document comes back as the summary's `out`
+/// member, a GeoJSON FeatureCollection. `no-write` alone is enough to ask
+/// for it: the run computes, writes nothing to the store and stores no
+/// run record, exactly as the CLI's dry run.
+#[wasm_bindgen(js_name = route)]
+pub fn route(db: JsValue, opts_json: &str, pairs_csv: Option<String>) -> Result<String, JsError> {
+    let mut v = opts_object(opts_json)?;
+    let empty =
+        |v: &Value, name: &str| v.get(name).and_then(Value::as_str).unwrap_or("").is_empty();
+    if pairs_csv.is_some() && empty(&v, "pairs") {
+        v["pairs"] = json!("pairs.csv");
+    }
+    let no_write = v.get("no-write").and_then(Value::as_bool).unwrap_or(false);
+    if no_write && empty(&v, "out") {
+        v["out"] = json!("route.geojson");
+    }
+    let envelope: geo_route::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let mut opts = envelope.opts().map_err(js_err)?;
+    let files = Rc::new(RefCell::new(geo_route::MemoryFiles {
+        pairs: pairs_csv,
+        out: None,
+    }));
+    opts.files = geo_route::Files::Memory(files.clone());
+    let mut session = WebSession::new(db, "geo-route", v).map_err(js_err)?;
+    let text = run_import(&mut session, |s| geo_route::run_opts(s, opts))?;
+    let Some(out) = files.borrow_mut().out.take() else {
+        return Ok(text);
+    };
+    let mut summary: Value =
+        serde_json::from_str(&text).map_err(|e| JsError::new(&e.to_string()))?;
+    summary["out"] = serde_json::from_slice(&out)
+        .map_err(|e| JsError::new(&format!("the route output is not JSON: {e}")))?;
+    Ok(summary.to_string())
+}
+
+/// What is in the store behind `db`: labels with their counts, geometry
+/// types and extents, relationship types with their endpoint labels, and
+/// the recorded runs (`geo-describe`; `optsJson` its flags, `label` and
+/// `runs`). Read-only: it writes nothing and stores no run record. The
+/// description is the returned summary's `details`; its `starters` are
+/// the same description as prose lines.
+#[wasm_bindgen(js_name = describe)]
+pub fn describe(db: JsValue, opts_json: &str) -> Result<String, JsError> {
+    let v = opts_object(opts_json)?;
+    let envelope: geo_describe::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let mut session = WebSession::new(db, "geo-describe", v).map_err(js_err)?;
+    run_import(&mut session, |s| geo_describe::describe(s, envelope))
 }
 
 /// Drive one import to its summary JSON; a failure still leaves its

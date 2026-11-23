@@ -1,12 +1,14 @@
 # relate-geo-web
 
 The spatially-relate pipelines compiled to WebAssembly for the browser:
-inspect, import and export over uploads held in memory, with every
+inspect, import and export over uploads held in memory, plus enrichment,
+routing and description of what the store holds, with every
 statement executed through a JS-supplied
 [`@relate/relate-wasm`](https://www.npmjs.com/package/@relate/relate-wasm)
 `RelateDb` handle (its `execute(query, paramsJson)`). The pipelines are
 the packages' own — `geo-import`, `geo-inspect`, `geo-export`,
-`osm-to-graph`, `gtfs-to-graph` — so a browser import writes exactly what
+`osm-to-graph`, `gtfs-to-graph`, `overture-to-graph`, `geo-enrich`,
+`geo-route`, `geo-describe` — so a browser import writes exactly what
 the CLI writes: the geometry-as-properties convention of
 `docs/conventions.md`, counted from the engine's own envelope stats, with
 the `GeoImportRun` record stored at the end of every run.
@@ -14,7 +16,9 @@ the `GeoImportRun` record stored at the end of every run.
 ## JavaScript API
 
 ```js
-import init, { inspect, importFile, importOverture, importUrl, exportStore } from "relate-geo-web";
+import init, {
+  inspect, importFile, importOverture, importUrl, exportStore, enrich, route, describe,
+} from "relate-geo-web";
 
 await init();
 
@@ -51,6 +55,36 @@ const csv = exportStore(db, JSON.stringify({ label: "Feature", format: "csv" }))
 - `exportStore(db, optsJson) → string` — the document text: a GeoJSON
   FeatureCollection (`"geojson"`), newline-delimited GeoJSON
   (`"geojsonl"`), or CSV with a WKT `geom` column (`"csv"`).
+- `enrich(db, optsJson) → string` — `geo-enrich`: spatial relationships
+  between two labelled sets, written back as graph relationships. The run
+  summary as JSON. `"dry-run": true` counts the pairs and writes nothing.
+- `route(db, optsJson, pairsCsv?) → string` — `geo-route` over the stored
+  street network or timetable. The run summary as JSON. There is no file
+  system, so the two file flags work in memory: `pairsCsv` is the
+  `--pairs` CSV text, and the `--out` document comes back as the
+  summary's `out` member (a GeoJSON FeatureCollection). `"no-write": true`
+  alone asks for it: the run computes, returns the geometry and leaves
+  the store untouched, run record included.
+- `describe(db, optsJson) → string` — `geo-describe`: labels, geometry
+  types and extents, relationship types with their endpoint labels, and
+  the recorded runs, in the summary's `details`. Read-only.
+
+```js
+// Which buildings sit in which zone? (writes WITHIN relationships)
+JSON.parse(enrich(db, JSON.stringify({ from: "Building", to: "Zone", predicate: "within" })));
+
+// A five- and ten-minute walk from a point, as GeoJSON, nothing stored:
+const { out } = JSON.parse(route(db, JSON.stringify({
+  mode: "isochrone", origin: "-122.678,45.521", weight: "time",
+  bands: ["300", "600"], "no-write": true,
+})));
+
+// The same, stored: (:Isochrone) nodes plus REACHABLE from each junction.
+route(db, JSON.stringify({
+  mode: "isochrone", origin: "-122.678,45.521", weight: "time",
+  bands: ["300", "600"], reachable: true,
+}));
+```
 
 `format` is one of `geojson`, `csv`, `shapefile`, `flatgeobuf`,
 `geoparquet`, `gpx`, `osm`, `gtfs` — the eight local input kinds.

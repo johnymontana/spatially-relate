@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 /// The current time as milliseconds since the epoch. On wasm32 the wall
 /// clock comes from `Date.now()` (std's clocks are unsupported there).
 #[cfg(not(target_arch = "wasm32"))]
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -19,7 +19,7 @@ fn now_ms() -> u64 {
 
 /// The wasm32 wall clock: `Date.now()`.
 #[cfg(target_arch = "wasm32")]
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     js_sys::Date::now() as u64
 }
 

@@ -4,7 +4,7 @@
 use geo::Coord;
 use relate_geo::network::{ArcInput, Network};
 use relate_geo::{wire, wkt_io};
-use relate_geo_child::{statements, RealSession, Session};
+use relate_geo_child::{statements, Session};
 use serde_json::{json, Value};
 
 use crate::{Opts, Street, Weight};
@@ -49,7 +49,7 @@ const ARC_PAGE: usize = 16_384;
 /// one response allows. When a page will not fit, the session halves it,
 /// and the smaller size is kept for the pages that follow.
 pub fn read_all(
-    session: &mut RealSession,
+    session: &mut impl Session,
     statement: &str,
     page: usize,
     mut each: impl FnMut(&Value),
@@ -74,7 +74,7 @@ pub fn read_all(
 /// Read every feature of a label that has a key and a location. Nodes
 /// without either are skipped and counted.
 pub fn read_places(
-    session: &mut RealSession,
+    session: &mut impl Session,
     label: &str,
     filter: Option<&str>,
 ) -> Result<Vec<Place>, String> {
@@ -107,7 +107,7 @@ fn line_coords(wkt: &str) -> Option<Vec<Coord<f64>>> {
 /// label, when no arc is usable by the profile, or when no arc carries
 /// what the weight needs (F-10: `--weight time` used to read a `time`
 /// property, find none and build an edgeless network).
-pub fn read_network(session: &mut RealSession, opts: &Opts) -> Result<Street, String> {
+pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, String> {
     let node_stmt =
         statements::paged_read(&opts.node_label, &["loc"], None).map_err(|e| e.to_string())?;
     let mut junctions: Vec<(String, Coord<f64>)> = Vec::new();
@@ -209,7 +209,7 @@ pub fn read_network(session: &mut RealSession, opts: &Opts) -> Result<Street, St
 
 /// Why the network came out with no arcs, as the error to fail with.
 fn empty_network(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     read: u64,
     unweighted: u64,
