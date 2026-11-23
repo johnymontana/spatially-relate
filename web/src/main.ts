@@ -1825,6 +1825,21 @@ function startApp(): void {
   const open = () => {
     storeSelectEl.disabled = false;
     const store = initialStore();
+    // `?tour=<id>&step=<n>` opens a story at a step (its store with it);
+    // `&embed=1` leaves only the story and the map, for a page that
+    // frames the app.
+    const params = new URLSearchParams(location.search);
+    const tour = tourById(params.get("tour") ?? "");
+    if (params.get("embed") === "1") {
+      document.body.classList.add("embed");
+      map.resize();
+    }
+    if (tour) {
+      showTab("stories");
+      const step = Math.max(1, Number(params.get("step") ?? 1)) - 1;
+      void runTourStep(tour.id, Math.min(step, tour.steps.length - 1));
+      return;
+    }
     // The visitor's own store opens on the data tab; a curated one on
     // its stories.
     showTab(store === WORKSPACE ? "data" : "stories");

@@ -39,7 +39,9 @@ wasm-pack (see the repository AGENTS.md).
 
 `?store=<id>` opens a store directly (`fixtures`, `pdx`, `h3-fusion`,
 `workspace`); without it the app reopens the store this browser used last,
-or `fixtures` on a first visit.
+or `fixtures` on a first visit. `?tour=<id>&step=<n>` opens a story at a
+step, and adding `&embed=1` leaves only the story and the map, for a page
+that frames the app.
 
 ## How a store loads
 

@@ -348,3 +348,20 @@ test("Ask: the agent loop runs typed tools over the store and refuses writes", a
     await page.evaluate(() => window.__app.layers().find((l) => l.id === "r:WITHIN")!.visible),
   ).toBe(true);
 });
+
+test("a link opens a story at a step, and embed mode shows only the story and the map", async ({
+  page,
+}) => {
+  await page.goto("/?tour=fixtures-intro&step=3&embed=1");
+  await page.waitForFunction(() => window.__app?.currentStore === "fixtures", null, {
+    timeout: 30_000,
+  });
+  await expect(page.locator("#step-title")).toHaveText("Buildings in the CX zone");
+  // The step's directives ran: its relationship layer is on.
+  await expect
+    .poll(() => page.evaluate(() => window.__app.layers().find((l) => l.id === "r:WITHIN")?.visible))
+    .toBe(true);
+  await expect(page.locator(".topbar")).toBeHidden();
+  await expect(page.locator("#dock")).toBeHidden();
+  await expect(page.locator("#step-next")).toBeVisible();
+});

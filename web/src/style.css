@@ -789,3 +789,19 @@ button[aria-pressed="true"] {
 #map-coords {
   font-family: var(--mono);
 }
+
+/* --- Embedded: one story and the map, for a page that frames the app --- */
+
+body.embed .topbar,
+body.embed #dock,
+body.embed #statusbar,
+body.embed .tabs,
+body.embed #inspector,
+body.embed #tour-back,
+body.embed #store-blurb {
+  display: none;
+}
+
+body.embed #panel {
+  width: 300px;
+}
