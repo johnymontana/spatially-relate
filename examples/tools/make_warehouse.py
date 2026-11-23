@@ -89,7 +89,7 @@ def build(aisles=6, bays=8):
     door_x = (last + 1) * STEP * 2
     waypoint("cold-door", door_x, depth + 2.0, "door", "cold")
     waypoint("cold-in", door_x, depth + 8.0, "aisle", "cold")
-    lane("a{}b{}".format(last, bays), "cold-door", 2.0)
+    lane("a{}b{}".format(last, bays), "cold-door", STEP + 2.0)
     lane("cold-door", "cold-in", 6.0)
     rels.append(("TOUCHES", "hall", "cold", dict(via="cold-door")))
     rels.append(("TOUCHES", "bay", "hall", dict(via="dock1")))
@@ -126,8 +126,59 @@ def load(conn, **kwargs):
     return {"nodes": len(nodes), "relationships": len(rels)}
 
 
-if __name__ == "__main__":
-    import relate
+def write_fixtures(out_dir, **kwargs):
+    """Write the warehouse as files a `geo-import --frame warehouse` reads
+    (`fixtures/warehouse/`): rooms and waypoints as GeoJSON whose
+    coordinates are the frame's metres, shelves as CSV with a WKT column,
+    and the lanes as a CSV of `from,to,lengthM` (a network is written with
+    Cypher or by an importer, not by `geo-import`)."""
+    import csv
+    import json
+    import os
 
-    connection = relate.connect(":memory:")
-    print(load(connection))
+    nodes, rels = build(**kwargs)
+    os.makedirs(out_dir, exist_ok=True)
+
+    def geojson(name, label, geometry):
+        features = []
+        for labels, p in nodes:
+            if labels[0] != label:
+                continue
+            props = {k: v for k, v in p.items() if k not in ("key", "loc", "geom", "geomType", "frame", "floor", "areaM2")}
+            features.append({"type": "Feature", "id": p["key"], "properties": props, "geometry": geometry(p)})
+        with open(os.path.join(out_dir, name), "w", encoding="utf-8") as f:
+            f.write('{"type":"FeatureCollection","features":[\n')
+            f.write(",\n".join(" " + json.dumps(x, separators=(",", ":")) for x in features))
+            f.write("\n]}\n")
+
+    def ring(p):
+        body = p["geom"][len("POLYGON(("):-2]
+        return {"type": "Polygon", "coordinates": [[[float(v) for v in pair.split()] for pair in body.split(",")]]}
+
+    geojson("rooms.geojson", "Room", ring)
+    geojson("waypoints.geojson", "Waypoint", lambda p: {"type": "Point", "coordinates": list(p["loc"])})
+    with open(os.path.join(out_dir, "shelves.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["key", "sku", "units", "wkt"])
+        for labels, p in nodes:
+            if labels[0] == "Shelf":
+                w.writerow([p["key"], p["sku"], p["units"], "POINT({} {})".format(*p["loc"])])
+    with open(os.path.join(out_dir, "lanes.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["from", "to", "lengthM"])
+        for rel_type, a, b, props in rels:
+            if rel_type == "LANE":
+                w.writerow([a, b, props["lengthM"]])
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) == 2:
+        write_fixtures(sys.argv[1])
+        print("wrote", sys.argv[1])
+    else:
+        import relate
+
+        connection = relate.connect(":memory:")
+        print(load(connection))
