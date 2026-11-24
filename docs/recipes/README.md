@@ -14,6 +14,7 @@ release `2026-11-18.0`; a later release will give slightly different counts.
 | [multimodal.md](multimodal.md) | A transit feed and a street network in one store; earliest arrival | Overture + TriMet GTFS | Run |
 | [h3-fusion.md](h3-fusion.md) | Datasets with no shared schema compared on one hexagon grid | Overture | Run |
 | [browser-import.md](browser-import.md) | The web app: a local file drop, then Overture over a drawn bbox | `fixtures/` + Overture | Run |
+| [mcp-agent.md](mcp-agent.md) | An agent's view: the store served over MCP, four spatial questions as traversals, what the agent skill adds, places as memory anchors | The built `pdx` store | Run on 2026-11-23 by a scripted client (store built by the 0.2.0 packages; the recipe's own package runs used 0.3.0). No language model was called |
 
 Patterns the packages support that have not been recorded here on real data yet:
 

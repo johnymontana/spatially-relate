@@ -1,0 +1,416 @@
+{
+  "version": 1,
+  "store": "pdx",
+  "definitions": [
+    "The area is downtown Portland, Oregon: longitude -122.70 to -122.64, latitude 45.50 to 45.54. Nothing outside that box is in the data.",
+    "The data is Overture Maps release 2026-11-18.0 (places, buildings, street segments, divisions), Metro RLIS tax lots (parcels), and TriMet's GTFS feed for the service day 2026-11-18. The stored timetable holds the first 1000 trips of that day by trip id, which are trips of the bus routes with GTFS route ids 1, 2, 4, 6, 8, 9, 10, 11, 12 and 14; a question about departures, calls or arrivals is about that stored timetable.",
+    "The origin is the street-network junction nearest to longitude -122.6794, latitude 45.5189 (Pioneer Courthouse Square).",
+    "Walking is along the street network on arcs open to pedestrians, at 5 km/h (2.5 km/h on steps). The walking time to a junction is the fastest such walk from the origin, in seconds.",
+    "The N-minute walk-shed is the polygon drawn around every junction within N minutes' walk of the origin (a hull of those junctions). A place, building or tax lot is in the walk-shed when its whole geometry is inside that polygon.",
+    "A transit stop's access junction is the street junction the stop is attached to. The walking time to a stop is the walking time to its access junction; a stop is within an N-minute walk when that time is at most N minutes.",
+    "Times of day are on the service day's clock. Stops are named with their GTFS stop id."
+  ],
+  "questions": [
+    {
+      "id": "wc01", "category": "walkshed-count",
+      "question": "How many places are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc02", "category": "walkshed-count",
+      "question": "How many places with the Overture category coffee_shop are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.category = 'coffee_shop' RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc03", "category": "walkshed-count",
+      "question": "How many places with the Overture basic category restaurant are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.basic_category = 'restaurant' RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc04", "category": "walkshed-count",
+      "question": "How many places with the Overture category hotel are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.category = 'hotel' RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc05", "category": "walkshed-count",
+      "question": "How many places with an Overture confidence of at least 0.9 are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.confidence >= 0.9 RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc06", "category": "walkshed-count",
+      "question": "How many buildings are in the 10-minute walk-shed?",
+      "cypher": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) RETURN count(b) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc07", "category": "walkshed-count",
+      "question": "How many buildings taller than 50 metres are in the 10-minute walk-shed?",
+      "cypher": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) WHERE b.height > 50 RETURN count(b) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc08", "category": "walkshed-count",
+      "question": "How many tax lots are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Parcel)-[:IN_WALKSHED]->(:Isochrone {band: 900}) RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc09", "category": "walkshed-count",
+      "question": "How many tax lots with the land use code COM (commercial) are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Parcel)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.LANDUSE = 'COM' RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc10", "category": "walkshed-count",
+      "question": "How many tax lots in the 15-minute walk-shed have an owner type other than PRIVATE?",
+      "cypher": "MATCH (p:Parcel)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.OWNERTYPE <> 'PRIVATE' RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc11", "category": "walkshed-count",
+      "question": "How many tax lots in the 15-minute walk-shed record a year built before 1920 (a YEARBUILT from 1 to 1919; 0 means unknown)?",
+      "cypher": "MATCH (p:Parcel)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.YEARBUILT >= 1 AND p.YEARBUILT < 1920 RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wc12", "category": "walkshed-count",
+      "question": "How many distinct Overture categories occur among the places in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) RETURN count(DISTINCT p.category) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+
+    {
+      "id": "wa01", "category": "walkshed-attribute",
+      "question": "Which Overture category is the most common among the places in the 15-minute walk-shed (ignoring places with no category)? Answer with the category value as stored, such as coffee_shop.",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.category IS NOT NULL WITH p.category AS category, count(*) AS n ORDER BY n DESC, category LIMIT 1 RETURN category AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "wa02", "category": "walkshed-attribute",
+      "question": "What is the height, in metres, of the tallest building in the 10-minute walk-shed?",
+      "cypher": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) RETURN max(b.height) AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.02}
+    },
+    {
+      "id": "wa03", "category": "walkshed-attribute",
+      "question": "What is the name of the tallest building in the 10-minute walk-shed?",
+      "cypher": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) WHERE b.height IS NOT NULL WITH b ORDER BY b.height DESC LIMIT 1 RETURN b.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "wa04", "category": "walkshed-attribute",
+      "question": "What is the mean height, in metres, of the buildings in the 10-minute walk-shed that have a recorded height?",
+      "cypher": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) WHERE b.height IS NOT NULL RETURN avg(b.height) AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wa05", "category": "walkshed-attribute",
+      "question": "What is the sum of the total assessed value (TOTALVAL, in US dollars) of the tax lots in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Parcel)-[:IN_WALKSHED]->(:Isochrone {band: 900}) RETURN sum(p.TOTALVAL) AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wa06", "category": "walkshed-attribute",
+      "question": "What fraction (0 to 1) of the area's places with the Overture category coffee_shop are in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Place) WHERE p.category = 'coffee_shop' OPTIONAL MATCH (p)-[w:IN_WALKSHED]->(:Isochrone {band: 900}) RETURN toFloat(count(w)) / count(p) AS answer",
+      "answer_type": "number", "tolerance": {"abs": 0.03}
+    },
+    {
+      "id": "wa07", "category": "walkshed-attribute",
+      "question": "List the distinct names of the places with the Overture category pharmacy in the 15-minute walk-shed.",
+      "cypher": "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.category = 'pharmacy' RETURN collect(DISTINCT p.name) AS answer",
+      "answer_type": "set"
+    },
+    {
+      "id": "wa08", "category": "walkshed-attribute",
+      "question": "What is the site address (SITEADDR) of the tax lot with the highest total assessed value (TOTALVAL) in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Parcel)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WITH p ORDER BY p.TOTALVAL DESC LIMIT 1 RETURN p.SITEADDR AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "wa09", "category": "walkshed-attribute",
+      "question": "What is the earliest year built (YEARBUILT, ignoring 0 for unknown) recorded on a tax lot in the 15-minute walk-shed?",
+      "cypher": "MATCH (p:Parcel)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.YEARBUILT > 0 RETURN min(p.YEARBUILT) AS answer",
+      "answer_type": "integer"
+    },
+    {
+      "id": "wa10", "category": "walkshed-attribute",
+      "question": "What is the area of the 15-minute walk-shed polygon, in square kilometres?",
+      "cypher": "MATCH (i:Isochrone {band: 900}) RETURN i.areaM2 / 1000000.0 AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wa11", "category": "walkshed-attribute",
+      "question": "Which building in the 10-minute walk-shed has the most floors? Answer with its name.",
+      "cypher": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) WHERE b.numFloors IS NOT NULL WITH b ORDER BY b.numFloors DESC LIMIT 1 RETURN b.name AS answer",
+      "answer_type": "string"
+    },
+
+    {
+      "id": "nd01", "category": "network-distance",
+      "question": "How many street-network junctions are within a 10-minute walk of the origin (the origin included)?",
+      "cypher": "MATCH (j:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 600 RETURN count(j) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "nd02", "category": "network-distance",
+      "question": "How many street-network junctions are within a 15-minute walk of the origin (the origin included)?",
+      "cypher": "MATCH (j:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 900 RETURN count(j) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "nd03", "category": "network-distance",
+      "question": "How many street-network junctions are within a 5-minute walk of the origin (the origin included)?",
+      "cypher": "MATCH (j:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 300 RETURN count(j) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "nd04", "category": "network-distance",
+      "question": "What is the walking time, in seconds, from the origin to stop 8334 (Pioneer Square South MAX Station)?",
+      "cypher": "MATCH (:Stop {key: '8334'})-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) RETURN r.cost AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05, "abs": 10}
+    },
+    {
+      "id": "nd05", "category": "network-distance",
+      "question": "Which transit stop is the shortest walk from the origin? Answer with the stop's name.",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WITH s, r ORDER BY r.cost LIMIT 1 RETURN s.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "nd06", "category": "network-distance",
+      "question": "How many transit stops are within a 5-minute walk of the origin?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 300 RETURN count(DISTINCT s) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "nd07", "category": "network-distance",
+      "question": "How many transit stops are within a 10-minute walk of the origin?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 600 RETURN count(DISTINCT s) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "nd08", "category": "network-distance",
+      "question": "How many transit stops are within a 15-minute walk of the origin?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 900 RETURN count(DISTINCT s) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "nd09", "category": "network-distance",
+      "question": "What is the walking time, in seconds, from the origin to stop 8333 (Library/SW 9th Ave MAX Station)?",
+      "cypher": "MATCH (:Stop {key: '8333'})-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) RETURN r.cost AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05, "abs": 10}
+    },
+    {
+      "id": "nd10", "category": "network-distance",
+      "question": "What is the walking time, in seconds, from the origin to stop 7608 (City Hall/SW 5th & Jefferson MAX Station)?",
+      "cypher": "MATCH (:Stop {key: '7608'})-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) RETURN r.cost AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05, "abs": 10}
+    },
+    {
+      "id": "nd11", "category": "network-distance",
+      "question": "Which is the shorter walk from the origin: stop 8384 (Galleria/SW 10th Ave MAX Station) or stop 8381 (Morrison/SW 3rd Ave MAX Station)? Answer with the stop's name.",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE s.key IN ['8384', '8381'] WITH s, r ORDER BY r.cost LIMIT 1 RETURN s.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "nd12", "category": "network-distance",
+      "question": "How many transit stops with MAX in their name are within a 10-minute walk of the origin?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 600 AND s.name CONTAINS 'MAX' RETURN count(DISTINCT s) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "nd13", "category": "network-distance",
+      "question": "Of the transit stops within a 15-minute walk of the origin, which is the longest walk? Answer with the stop's name.",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 900 WITH s, r ORDER BY r.cost DESC LIMIT 1 RETURN s.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "nd14", "category": "network-distance",
+      "question": "What is the mean walking time, in seconds, from the origin to the transit stops within a 10-minute walk?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 600 RETURN avg(r.cost) AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05}
+    },
+
+    {
+      "id": "ct01", "category": "containment",
+      "question": "Which macrohood is the Overture microhood named Pioneer Courthouse Square part of?",
+      "cypher": "MATCH (:Division {name: 'Pioneer Courthouse Square'})-[:PART_OF]->(d:Division) RETURN d.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "ct02", "category": "containment",
+      "question": "List, in order from the smallest to the largest, the names of the divisions that contain the microhood Director Park, ending with the country.",
+      "cypher": "MATCH path = (:Division {name: 'Director Park'})-[:PART_OF*]->(top:Division) WHERE NOT (top)-[:PART_OF]->() RETURN [n IN nodes(path)[1..] | n.name] AS answer",
+      "answer_type": "list"
+    },
+    {
+      "id": "ct03", "category": "containment",
+      "question": "How many macrohoods in the data are part of the locality Portland?",
+      "cypher": "MATCH (m:Division {subtype: 'macrohood'})-[:PART_OF]->(:Division {name: 'Portland', subtype: 'locality'}) RETURN count(m) AS answer",
+      "answer_type": "integer"
+    },
+    {
+      "id": "ct04", "category": "containment",
+      "question": "List the distinct names of the divisions (neighborhoods and microhoods) that are directly part of the macrohood Downtown.",
+      "cypher": "MATCH (c:Division)-[:PART_OF]->(:Division {name: 'Downtown', subtype: 'macrohood'}) RETURN collect(DISTINCT c.name) AS answer",
+      "answer_type": "set"
+    },
+    {
+      "id": "ct05", "category": "containment",
+      "question": "Which macrohood is the neighborhood Chinatown part of?",
+      "cypher": "MATCH (:Division {name: 'Chinatown'})-[:PART_OF]->(d:Division) RETURN d.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "ct06", "category": "containment",
+      "question": "The data holds two divisions named Ankeny Square. List the names of the macrohoods they are part of.",
+      "cypher": "MATCH (:Division {name: 'Ankeny Square'})-[:PART_OF]->(d:Division) RETURN collect(DISTINCT d.name) AS answer",
+      "answer_type": "set"
+    },
+    {
+      "id": "ct07", "category": "containment",
+      "question": "How many containment steps lead from the microhood Rose Quarter up to its country?",
+      "cypher": "MATCH path = (:Division {name: 'Rose Quarter'})-[:PART_OF*]->(:Division {subtype: 'country'}) RETURN length(path) AS answer",
+      "answer_type": "integer"
+    },
+    {
+      "id": "ct08", "category": "containment",
+      "question": "Which county is the tax lot at the site address 1000 SW BROADWAY within?",
+      "cypher": "MATCH (:Parcel {SITEADDR: '1000 SW BROADWAY'})-[:WITHIN]->(d:Division) RETURN d.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "ct09", "category": "containment",
+      "question": "List, in order from the smallest to the largest, the names of the divisions that contain the tax lot at the site address 1120 SW 5TH AVE: its county, then that county's region, then the country.",
+      "cypher": "MATCH path = (:Parcel {SITEADDR: '1120 SW 5TH AVE'})-[:WITHIN]->(:Division)-[:PART_OF*]->(top:Division) WHERE NOT (top)-[:PART_OF]->() RETURN [n IN nodes(path)[1..] | n.name] AS answer",
+      "answer_type": "list"
+    },
+    {
+      "id": "ct10", "category": "containment",
+      "question": "How many tax lots in the data are within Multnomah County?",
+      "cypher": "MATCH (p:Parcel)-[:WITHIN]->(:Division {name: 'Multnomah County'}) RETURN count(p) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "ct11", "category": "containment",
+      "question": "What is the total area, in square kilometres, of the tax lots in the data that are within the region Oregon (through their county)?",
+      "cypher": "MATCH (p:Parcel)-[:WITHIN]->(:Division)-[:PART_OF]->(:Division {name: 'Oregon'}) RETURN sum(p.areaM2) / 1000000.0 AS answer",
+      "answer_type": "number", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "ct12", "category": "containment",
+      "question": "How many tax lots with the owner type COUNTY are both within Multnomah County and in the 15-minute walk-shed?",
+      "cypher": "MATCH (:Isochrone {band: 900})<-[:IN_WALKSHED]-(p:Parcel {OWNERTYPE: 'COUNTY'})-[:WITHIN]->(:Division {name: 'Multnomah County'}) RETURN count(p) AS answer",
+      "answer_type": "integer"
+    },
+
+    {
+      "id": "ea01", "category": "earliest-arrival",
+      "question": "Leaving stop 7640 (SW 5th & Taylor) at or after 08:00:00 and staying on one vehicle, what is the earliest arrival at stop 13792 (SE Powell & 12th)?",
+      "cypher": "MATCH (:Stop {key: '7640'})<-[:AT]-(a:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '13792'}) WHERE a.departsS >= 28800 RETURN min(b.arrivesS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "ea02", "category": "earliest-arrival",
+      "question": "Leaving stop 7800 (SW 6th & Taylor) at or after 08:00:00 and staying on one vehicle, what is the earliest arrival at stop 5097 (NE Sandy & 50th)?",
+      "cypher": "MATCH (:Stop {key: '7800'})<-[:AT]-(a:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '5097'}) WHERE a.departsS >= 28800 RETURN min(b.arrivesS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "ea03", "category": "earliest-arrival",
+      "question": "Leaving stop 7634 (SW 5th & Salmon) at or after 12:00:00 and staying on one vehicle, what is the earliest arrival at stop 1477 (SE Division & 60th Ave)?",
+      "cypher": "MATCH (:Stop {key: '7634'})<-[:AT]-(a:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '1477'}) WHERE a.departsS >= 43200 RETURN min(b.arrivesS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "ea04", "category": "earliest-arrival",
+      "question": "Leaving stop 7747 (SW 6th & Alder) at or after 07:00:00 and staying on one vehicle, what is the earliest arrival at stop 6795 (NE 15th & Killingsworth)?",
+      "cypher": "MATCH (:Stop {key: '7747'})<-[:AT]-(a:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '6795'}) WHERE a.departsS >= 25200 RETURN min(b.arrivesS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "ea05", "category": "earliest-arrival",
+      "question": "Take the first vehicle that leaves stop 7640 (SW 5th & Taylor) at or after 08:00:00 and calls at stop 4686 (SE Powell & 72nd). How long is that ride, in seconds, from its departure at 7640 to its arrival at 4686?",
+      "cypher": "MATCH (:Stop {key: '7640'})<-[:AT]-(a:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '4686'}) WHERE a.departsS >= 28800 WITH a, b ORDER BY a.departsS LIMIT 1 RETURN b.arrivesS - a.departsS AS answer",
+      "answer_type": "number", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "ea06", "category": "earliest-arrival",
+      "question": "How many departures leave stop 7800 (SW 6th & Taylor) from 07:00:00 up to but not including 09:00:00?",
+      "cypher": "MATCH (st:StopTime)-[:AT]->(:Stop {key: '7800'}) WHERE st.departsS >= 25200 AND st.departsS < 32400 RETURN count(st) AS answer",
+      "answer_type": "integer"
+    },
+    {
+      "id": "ea07", "category": "earliest-arrival",
+      "question": "What is the first departure of the day from stop 7747 (SW 6th & Alder)?",
+      "cypher": "MATCH (st:StopTime)-[:AT]->(:Stop {key: '7747'}) RETURN min(st.departsS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "ea08", "category": "earliest-arrival",
+      "question": "Leaving stop 4649 (SE Powell & 36th) at or after 07:30:00, riding one vehicle to stop 7747 (SW 6th & Alder), then boarding the first vehicle there that goes to stop 6795 (NE 15th & Killingsworth), what is the earliest arrival at 6795? A change at 7747 needs no extra time.",
+      "cypher": "MATCH (:Stop {key: '4649'})<-[:AT]-(a:StopTime)-[:RIDE*]->(x:StopTime)-[:AT]->(:Stop {key: '7747'}) WHERE a.departsS >= 27000 WITH min(x.arrivesS) AS changeAt MATCH (:Stop {key: '7747'})<-[:AT]-(y:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '6795'}) WHERE y.departsS >= changeAt RETURN min(b.arrivesS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "ea09", "category": "earliest-arrival",
+      "question": "Which GTFS route ids call at stop 7800 (SW 6th & Taylor)?",
+      "cypher": "MATCH (st:StopTime)-[:AT]->(:Stop {key: '7800'}) RETURN collect(DISTINCT st.routeKey) AS answer",
+      "answer_type": "set"
+    },
+
+    {
+      "id": "wr01", "category": "walk-and-ride",
+      "question": "You start walking from the origin at 08:00:00. Counting only stops within a 15-minute walk, what is the earliest departure on GTFS route 9 that you can reach on foot (a departure at or after 08:00:00 plus the walking time to its stop)?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 900 MATCH (st:StopTime)-[:AT]->(s) WHERE st.routeKey = '9' AND st.departsS >= 28800 + r.cost RETURN min(st.departsS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "wr02", "category": "walk-and-ride",
+      "question": "You start walking from the origin at 17:00:00. Counting only stops within a 15-minute walk, what is the earliest departure on GTFS route 4 that you can reach on foot (a departure at or after 17:00:00 plus the walking time to its stop)?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 900 MATCH (st:StopTime)-[:AT]->(s) WHERE st.routeKey = '4' AND st.departsS >= 61200 + r.cost RETURN min(st.departsS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "wr03", "category": "walk-and-ride",
+      "question": "Which GTFS route ids call at a stop within a 5-minute walk of the origin?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 300 MATCH (st:StopTime)-[:AT]->(s) RETURN collect(DISTINCT st.routeKey) AS answer",
+      "answer_type": "set"
+    },
+    {
+      "id": "wr04", "category": "walk-and-ride",
+      "question": "How many departures leave stops within a 10-minute walk of the origin from 08:00:00 up to but not including 09:00:00?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 600 MATCH (st:StopTime)-[:AT]->(s) WHERE st.departsS >= 28800 AND st.departsS < 32400 RETURN count(st) AS answer",
+      "answer_type": "integer", "tolerance": {"rel": 0.05}
+    },
+    {
+      "id": "wr05", "category": "walk-and-ride",
+      "question": "Which stop within a 5-minute walk of the origin has the most calls over the day? Answer with the stop's name.",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 300 MATCH (st:StopTime)-[:AT]->(s) WITH s, count(st) AS calls ORDER BY calls DESC LIMIT 1 RETURN s.name AS answer",
+      "answer_type": "string"
+    },
+    {
+      "id": "wr06", "category": "walk-and-ride",
+      "question": "Over the whole service day (every route in the feed, not only the stored timetable's ten), how many distinct GTFS routes leave a stop within a 10-minute walk of the origin for a next stop?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 600 MATCH (s)-[n:NEXT_STOP]->(:Stop) RETURN count(DISTINCT n.routeKey) AS answer",
+      "answer_type": "integer", "tolerance": {"abs": 1}
+    },
+    {
+      "id": "wr07", "category": "walk-and-ride",
+      "question": "You start walking from the origin at 08:00:00, board one vehicle at a stop within a 15-minute walk (it must leave at or after 08:00:00 plus the walking time to that stop) and stay on it. What is the earliest arrival at stop 13792 (SE Powell & 12th)?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 900 MATCH (s)<-[:AT]-(a:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '13792'}) WHERE a.departsS >= 28800 + r.cost RETURN min(b.arrivesS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    },
+    {
+      "id": "wr08", "category": "walk-and-ride",
+      "question": "You start walking from the origin at 17:30:00, board one vehicle at a stop within a 15-minute walk (it must leave at or after 17:30:00 plus the walking time to that stop) and stay on it. What is the earliest arrival at stop 5097 (NE Sandy & 50th)?",
+      "cypher": "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) WHERE r.cost <= 900 MATCH (s)<-[:AT]-(a:StopTime)-[:RIDE*]->(b:StopTime)-[:AT]->(:Stop {key: '5097'}) WHERE a.departsS >= 63000 + r.cost RETURN min(b.arrivesS) AS answer",
+      "answer_type": "time", "tolerance": {"abs": 59}
+    }
+  ]
+}
