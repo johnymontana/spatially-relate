@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -44,17 +43,6 @@ def _counts(conn) -> tuple[dict, dict]:
     }
     rels = {r["t"]: r["n"] for r in conn.execute("MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS n").fetchall()}
     return labels, rels
-
-
-_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-
-
-def _ident(name: str) -> str:
-    """A label or relationship type as a backtick-quoted identifier;
-    anything that is not a plain identifier is refused."""
-    if not _IDENT.match(name):
-        raise ValueError(f"not a label or relationship type: {name!r}")
-    return f"`{name}`"
 
 
 def derive(source: str, out: str) -> dict:
@@ -77,15 +65,15 @@ def derive(source: str, out: str) -> dict:
     conn = relate.connect(out)
     try:
         labels_before, rels_before = _counts(conn)
-        # Relationship types and labels are spliced in (neither can be a
-        # parameter). They come from the fixed lists in questions.py, and
-        # each is checked to be a plain identifier and quoted all the same.
+        # The type and the label travel as parameters, matched with
+        # type() and labels(): a scan, which is fine for a one-off on a
+        # clone, and nothing is spliced into a statement.
         for rel_type in qs.ENRICH_RELATIONSHIPS + qs.ROUTE_RELATIONSHIPS:
             if rel_type in rels_before:
-                conn.execute(f"MATCH ()-[r:{_ident(rel_type)}]->() DELETE r")
+                conn.execute("MATCH ()-[r]->() WHERE type(r) = $type DELETE r", {"type": rel_type})
         for label in qs.DERIVED_LABELS:
             if label in labels_before:
-                conn.execute(f"MATCH (n:{_ident(label)}) DETACH DELETE n")
+                conn.execute("MATCH (n) WHERE $label IN labels(n) DETACH DELETE n", {"label": label})
         runs = conn.execute(
             "MATCH (r:GeoImportRun) WHERE r.tool IN $tools RETURN count(r) AS n", {"tools": list(qs.DERIVED_TOOLS)}
         ).fetchall()[0]["n"]
