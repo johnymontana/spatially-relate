@@ -54,7 +54,7 @@ jobs:
       - name: Notebooks' Python environment
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install relate-db jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck
+          .venv/bin/pip install relate-db jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck anywidget anthropic
           .venv/bin/pip install -e examples/py
 
       - name: Build the datasets

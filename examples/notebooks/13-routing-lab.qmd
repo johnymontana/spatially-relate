@@ -1,0 +1,276 @@
+---
+title: "13 — Routing lab"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+`geo-route` normally writes its answers into the store: an `Isochrone` polygon, a
+`RoutePath`. It can also only compute. With `--no-write --out <file>` it routes on the
+stored network and writes the result to a file, not to the store. That makes it
+something to experiment with: change a parameter, ask again, draw the answer.
+
+This notebook does that on a copy of the `pdx` store (`sh examples/tools/build_data.sh
+pdx`), whose street network is downtown Portland from Overture. A `--no-write` run
+leaves the store's graph as it found it, which the end of this page checks, also for a run
+that fails; it works on a copy all the same, because every `relate run` rewrites the
+store's manifest file. A Quarto page is not reactive, so here
+the parameters are ordinary variables and a function redraws for each setting.
+`examples/notebooks/marimo/13_routing_lab.py` is the same lab with sliders
+(`marimo run examples/notebooks/marimo/13_routing_lab.py`).
+
+Dependencies: `relate-db`, `geopandas`, `matplotlib`, the `relate` binary on `PATH` with
+the packages the build installed, and the `spatially_relate` helper
+(`pip install -e examples/py`).
+
+```{python}
+import os
+import shutil
+import tempfile
+import time
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import relate
+import spatially_relate as sr
+
+PACKAGES = "../data/xdg"      # where build_data.sh installed geo-route
+STORE = os.path.join(tempfile.mkdtemp(prefix="relate-routing-"), "pdx")
+shutil.copytree("../data/pdx", STORE)
+
+def run_records():
+    """How many runs the store has recorded, asked of a fresh connection."""
+    conn = relate.connect(STORE, read_only=True)
+    try:
+        return conn.execute("MATCH (r:GeoImportRun) RETURN count(r) AS n").single()["n"]
+    finally:
+        conn.close()
+
+runs_before = run_records()
+conn = relate.connect(STORE, read_only=True)
+```
+
+## One question, asked without writing
+
+`sr.isochrones` runs `geo-route --mode isochrone --no-write` and returns the bands as a
+GeoDataFrame. The origin is a longitude and latitude to snap to the network (a junction
+key works too); bands are in the weight's unit, seconds for `time`.
+
+```{python}
+SQUARE = (-122.6794, 45.5189)       # Pioneer Courthouse Square
+
+started = time.perf_counter()
+bands = sr.isochrones(STORE, SQUARE, [300, 600, 900], profile="walk", weight="time", config_home=PACKAGES)
+elapsed = time.perf_counter() - started
+bands[["band", "unit", "profile", "nodes", "areaM2", "originSnapM"]]
+```
+
+The call's run record rides along. Its status is `dry-run` and it was not recorded:
+
+```{python}
+record = bands.attrs["run"]
+record["status"], record["recorded"], record["details"]["loadMs"], round(elapsed, 1)
+```
+
+A second or so of each call is loading the network (`loadMs`, in milliseconds), and
+starting the package and opening the store add to it; the search itself is quick. Every
+call pays that again, because each is a fresh process. The browser app avoids it by keeping a router in memory, which the CLI
+does not offer.
+
+`sr.routes` is the same for paths: a list of origin and destination pairs in, one line
+per pair out.
+
+```{python}
+LLOYD = (-122.6587, 45.5229)        # across the river, by the Lloyd Center
+
+path = sr.routes(STORE, [(SQUARE, LLOYD)], profile="walk", weight="time", config_home=PACKAGES)
+path[["profile", "weight", "cost", "unit", "lengthM", "nodes", "originSnapM", "destSnapM"]]
+```
+
+## The lab
+
+The streets are the backdrop. One direction of each is enough to draw:
+
+```{python}
+streets = sr.relationships(conn, "SEGMENT")
+streets = streets[streets["key"].str.endswith("/f")][["class", "foot", "bike", "car", "geometry"]]
+len(streets)
+```
+
+One function takes the parameters, asks `geo-route` twice, and draws both answers:
+
+```{python}
+def lab(origin, destination, profile="walk", minutes=(5, 10, 15), weight="time", ax=None):
+    """Bands around `origin` and the path to `destination` for one setting."""
+    shed = sr.isochrones(
+        STORE, origin, [m * 60 for m in minutes], profile=profile, weight="time", config_home=PACKAGES
+    )
+    way = sr.routes(STORE, [(origin, destination)], profile=profile, weight=weight, config_home=PACKAGES)
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=(7, 7))
+    usable = {"walk": "foot", "bike": "bike", "drive": "car"}[profile]
+    streets[~streets[usable]].plot(ax=ax, color="#e3e3e3", linewidth=0.3)
+    streets[streets[usable]].plot(ax=ax, color="#9a9a9a", linewidth=0.4)
+    for row, shade in zip(shed.sort_values("band", ascending=False).itertuples(), ("#fde0c5", "#f8a07e", "#eb4a40")):
+        ax.fill(*row.geometry.exterior.xy, color=shade, alpha=0.55, linewidth=0)
+    way.plot(ax=ax, color="#1d4f91", linewidth=2.5)
+    ax.plot(*origin, "o", color="black", markersize=5)
+    ax.plot(*destination, "s", color="#1d4f91", markersize=5)
+    ax.set_xlim(-122.70, -122.64)
+    ax.set_ylim(45.50, 45.54)
+    ax.set_aspect(1.43)          # a degree of longitude is shorter than one of latitude here
+    ax.set_axis_off()
+    if len(way):
+        cost = way["cost"].iloc[0]
+        label = f"{cost / 60:.0f} min" if weight == "time" else f"{cost:.0f} m"
+        ax.set_title(f"{profile}: {label}, {way['lengthM'].iloc[0]:.0f} m", fontsize=10)
+    else:
+        ax.set_title(f"{profile}: no path", fontsize=10)
+    return shed, way
+
+shed, way = lab(SQUARE, LLOYD, profile="walk", minutes=(5, 10, 15))
+```
+
+Dark grey streets are the ones the profile may use; pale ones are in the store and
+closed to it. The bands are five, ten and fifteen minutes.
+
+## Change the profile
+
+The same origin and destination under the three profiles. Each panel is two fresh
+`geo-route` runs.
+
+```{python}
+fig, axes = plt.subplots(1, 3, figsize=(15, 5.4))
+results = {profile: lab(SQUARE, LLOYD, profile=profile, ax=ax) for profile, ax in zip(("walk", "bike", "drive"), axes)}
+```
+
+```{python}
+pd.DataFrame(
+    {
+        profile: {
+            "arcs usable": shed.attrs["run"]["details"]["arcs"],
+            "origin snapped (m)": round(shed["originSnapM"].iloc[0], 1),
+            "15 min area (km²)": round(shed.sort_values("band")["areaM2"].iloc[-1] / 1e6, 2),
+            "trip (min)": round(way["cost"].iloc[0] / 60, 1),
+            "trip (m)": round(way["lengthM"].iloc[0]),
+        }
+        for profile, (shed, way) in results.items()
+    }
+)
+```
+
+Two things in that table are easy to miss on the maps. The square is a pedestrian plaza,
+so on foot the origin snaps to a junction a metre away, while the bike and drive profiles
+snap to the nearest street they may use, tens of metres off. And the bands stop at the
+edge of the imported streets: the bike and drive bands are cut by the bounding box the
+store was built with, not by how far fifteen minutes goes. An isochrone is only as large
+as its network.
+
+## Change the weight
+
+`--weight time` and `--weight distance` can disagree. Driving from the south-west corner
+of the store's extent to the north-east one, the quickest path and the shortest one:
+
+```{python}
+SOUTH_WEST = (-122.6950, 45.5050)
+NORTH_EAST = (-122.6450, 45.5350)
+
+by_time = sr.routes(STORE, [(SOUTH_WEST, NORTH_EAST)], profile="drive", weight="time", config_home=PACKAGES)
+by_distance = sr.routes(STORE, [(SOUTH_WEST, NORTH_EAST)], profile="drive", weight="distance", config_home=PACKAGES)
+pd.DataFrame(
+    {
+        "quickest": {"cost": round(by_time["cost"].iloc[0]), "unit": by_time["unit"].iloc[0], "lengthM": round(by_time["lengthM"].iloc[0])},
+        "shortest": {"cost": round(by_distance["cost"].iloc[0]), "unit": by_distance["unit"].iloc[0], "lengthM": round(by_distance["lengthM"].iloc[0])},
+    }
+)
+```
+
+```{python}
+ax = streets[streets["car"]].plot(color="#bbbbbb", linewidth=0.4, figsize=(7, 7))
+by_time.plot(ax=ax, color="#1d4f91", linewidth=3, label="quickest")
+by_distance.plot(ax=ax, color="#eb4a40", linewidth=1.5, label="shortest")
+ax.set_xlim(-122.70, -122.64)
+ax.set_ylim(45.50, 45.54)
+ax.set_aspect(1.43)
+ax.legend(loc="lower right")
+ax.set_axis_off()
+```
+
+The quickest path is the longer of the two: it goes out of its way for faster roads.
+`cost` is in the weight's unit (seconds for one, metres for the other), so the two costs
+are not comparable with each other; `lengthM` is. Not every pair disagrees: between the
+square and the Lloyd Center above, both weights give the same path.
+
+Driving times use the posted limit where the data has one and a default by road class
+elsewhere (`docs/conventions.md`, "Network"). They take no account of signals, turns or
+traffic, and turn restrictions are not honoured.
+
+## Sweep a parameter
+
+Because a result comes back as data, a parameter can be swept. Reachable area against
+time, for each profile:
+
+```{python}
+minutes = [3, 6, 9, 12, 15]
+sweep = {}
+for profile in ("walk", "bike", "drive"):
+    out = sr.isochrones(STORE, SQUARE, [m * 60 for m in minutes], profile=profile, config_home=PACKAGES)
+    sweep[profile] = out.sort_values("band")["areaM2"].to_numpy() / 1e6
+area = pd.DataFrame(sweep, index=pd.Index(minutes, name="minutes")).round(2)
+area
+```
+
+```{python}
+ax = area.plot(marker="o", figsize=(7, 4))
+ax.set_ylabel("reachable area (km²)")
+ax.axhline(6.0 * 4.45 * 0.78, color="#bbbbbb", linestyle=":", linewidth=1)
+ax.grid(alpha=0.3)
+```
+
+The dotted line is roughly the area of the store's bounding box (0.06° by 0.04° at this
+latitude, about 21 km²). The drive curve reaches it within ten minutes and goes flat, and
+the bike curve bends towards it: that is the network running out, again. (A band can pass
+the line slightly, since streets that cross the box's edge were imported whole.)
+
+## What "no write" does and does not promise
+
+Every run above succeeded, and none of them left anything in the store. The count of
+run records is what it was at the top, and no bands were added to the two the build
+stored:
+
+```{python}
+conn.close()
+conn = relate.connect(STORE, read_only=True)
+run_records() - runs_before, conn.execute("MATCH (i:Isochrone) RETURN count(i) AS n").single()["n"]
+```
+
+A run that fails leaves nothing either. Ask for a walk-shed around a point nowhere near
+the network:
+
+```{python}
+try:
+    sr.isochrones(STORE, (-100.0, 10.0), [300], config_home=PACKAGES)
+except RuntimeError as error:
+    print(str(error).splitlines()[0])
+run_records() - runs_before
+```
+
+The package refused, and the count has not moved: a run that was to write nothing
+records nothing, however it ends. (A `geo-route` run that *does* write records its failure
+as a `GeoImportRun` with status `failed`, so the store says what was attempted.)
+
+To keep an answer on purpose, drop `--no-write`: `sr.run("geo-route", store,
+mode="isochrone", …)` writes the bands as `(:Isochrone)` nodes with their `REACHABLE`
+relationships, and `geo-enrich` can then join anything to them
+([notebook 09](09-the-graph-on-the-map.qmd) draws what that looks like).
+
+```{python}
+conn.close()
+shutil.rmtree(os.path.dirname(STORE))
+```
+
+Next: [14 — Arrow all the way](14-arrow-all-the-way.qmd).

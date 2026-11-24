@@ -1,5 +1,5 @@
 ---
-title: "04 — folium/ipyleaflet + contextily basemaps"
+title: "04 — folium + contextily basemaps"
 jupyter: python3
 format:
   html:
@@ -8,61 +8,90 @@ execute:
   warning: false
 ---
 
-Two lightweight ways to put convention-store data on a real basemap: an interactive
-[folium](https://python-visualization.github.io/folium/) map, and a static
-[contextily](https://contextily.readthedocs.io/) figure for reports.
+Two light ways to put store data on a street basemap: an interactive
+[folium](https://python-visualization.github.io/folium/) (Leaflet) map, and a static
+[contextily](https://contextily.readthedocs.io/) figure for a report. A basemap only
+earns its place under real geography, so this notebook runs on the `pdx` store
+(`sh examples/tools/build_data.sh pdx`) and draws its walk-shed: what is within ten and
+fifteen minutes on foot of Pioneer Courthouse Square.
+
+Both maps fetch basemap tiles from Carto when their cell runs, so they need the network.
+Dependencies: `relate-db`, `geopandas`, `folium`, `contextily`, `matplotlib`, and the
+`spatially_relate` helper (`pip install -e examples/py`).
 
 ```{python}
 import relate
-import geopandas as gpd
+import spatially_relate as sr
 
-conn = relate.connect("../data/fixtures", read_only=True)
+conn = relate.connect("../data/pdx", read_only=True)
 
-def read_features(cypher):
-    rows = conn.execute(cypher).fetchall()
-    geometry = gpd.GeoSeries.from_wkt([r.pop("geom") for r in rows])
-    return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
+bands = sr.layer(conn, "Isochrone").sort_values("band", ascending=False)
+bands[["key", "band", "profile", "weight", "areaM2"]]
+```
 
-zoning = read_features(
-    "MATCH (z:Zone) WHERE z.zone IS NOT NULL RETURN z.key AS key, z.zone AS zone, z.desc AS desc, z.geom AS geom"
+The two polygons were written by `geo-route --mode isochrone --weight time`: `band` is
+in seconds. `geo-enrich` then recorded which buildings fall inside the ten-minute band as
+`IN_WALKSHED` relationships, so reading them is a traversal:
+
+```{python}
+buildings = sr.features(
+    conn, "MATCH (b:Building)-[:IN_WALKSHED]->(i:Isochrone) RETURN b, i.band AS band"
 )
-buildings = read_features(
-    "MATCH (b:Building) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
+len(buildings), buildings["band"].unique()
+```
+
+Transit stops have no such relationship in this store. Their `loc` is a point, so a
+bounding-box filter in Cypher narrows them (the engine uses the point index), and
+GeoPandas keeps those inside the polygon:
+
+```{python}
+outer = bands.iloc[0]
+west, south, east, north = outer.geometry.bounds
+stops = sr.layer(
+    conn,
+    "Stop",
+    where=f"point.withinBBox(n.loc, point({{longitude: {west}, latitude: {south}}}), "
+    f"point({{longitude: {east}, latitude: {north}}}))",
 )
-pois = read_features(
-    "MATCH (p:Poi) WHERE p.kind IS NOT NULL RETURN p.key AS key, p.name AS name, p.kind AS kind, p.geom AS geom"
-)
+stops = stops[stops.within(outer.geometry)]
+len(stops)
 ```
 
 ## folium
 
-folium speaks GeoJSON; a GeoDataFrame hands it over directly. Everything here is already
-WGS 84 — the convention's only CRS — so no reprojection is needed:
+folium takes GeoJSON, and a GeoDataFrame hands it over directly. Everything is already
+WGS 84, which is what Leaflet expects, so nothing is reprojected. Only the columns the
+tooltips use are passed.
 
 ```{python}
 import folium
 
-m = folium.Map(location=[45.5195, -122.6785], zoom_start=16, tiles="CartoDB positron")
+m = folium.Map(location=[45.5189, -122.6794], zoom_start=15, tiles="CartoDB positron")
 
 folium.GeoJson(
-    zoning,
-    name="zoning",
-    style_function=lambda f: {"fillColor": "#e09040", "color": "#e09040", "weight": 2, "fillOpacity": 0.2},
-    tooltip=folium.GeoJsonTooltip(fields=["zone", "desc"]),
+    bands[["band", "geometry"]],
+    name="walk-shed",
+    style_function=lambda f: {
+        "fillColor": "#e09040",
+        "color": "#e09040",
+        "weight": 2,
+        "fillOpacity": 0.25 if f["properties"]["band"] == 600 else 0.1,
+    },
+    tooltip=folium.GeoJsonTooltip(fields=["band"], aliases=["within (s)"]),
 ).add_to(m)
 folium.GeoJson(
-    buildings,
-    name="buildings",
+    buildings[["key", "class", "geometry"]].fillna({"class": "building"}),
+    name="buildings within ten minutes",
     style_function=lambda f: {"fillColor": "#4070c0", "color": "#4070c0", "weight": 1, "fillOpacity": 0.5},
-    tooltip=folium.GeoJsonTooltip(fields=["name", "floors"]),
+    tooltip=folium.GeoJsonTooltip(fields=["class"]),
 ).add_to(m)
-for _, row in pois.iterrows():
+for row in stops.itertuples():
     folium.CircleMarker(
         location=[row.geometry.y, row.geometry.x],
-        radius=5,
+        radius=4,
         color="#b03030",
         fill=True,
-        tooltip=f"{row['name']} ({row['kind']})",
+        tooltip=row.name,
     ).add_to(m)
 
 folium.LayerControl().add_to(m)
@@ -71,25 +100,38 @@ m
 
 ## contextily
 
-For a static figure, draw the street network and let contextily fetch a basemap behind it
-(it downloads a handful of tiles at render time):
+For a static figure, draw the streets the walk-shed reaches and let contextily put tiles
+behind them. `REACHABLE` relationships mark every junction inside a band, so the streets
+of the walk-shed are the `SEGMENT`s between two reachable junctions (one direction of
+each, the forward arc):
+
+```{python}
+reached = sr.features(
+    conn,
+    "MATCH (a:Junction)-[:REACHABLE]->(:Isochrone) "
+    "MATCH (a)-[s:SEGMENT]->(b) WHERE s.key ENDS WITH '/f' AND EXISTS { (b)-[:REACHABLE]->(:Isochrone) } "
+    "RETURN s.key AS key, s.class AS class, s.geom AS geom",
+)
+len(reached)
+```
 
 ```{python}
 import contextily as cx
 import matplotlib.pyplot as plt
 
-junctions = read_features("MATCH (j:Junction) RETURN j.key AS key, j.geom AS geom")
-segments = read_features(
-    "MATCH ()-[s:SEGMENT]->() RETURN DISTINCT s.key AS key, s.name AS name, s.class AS class, s.geom AS geom"
-)
-
 fig, ax = plt.subplots(figsize=(8, 8))
-segments.plot(ax=ax, column="class", linewidth=2, legend=True, alpha=0.9)
-junctions.plot(ax=ax, color="black", markersize=12)
+bands.boundary.plot(ax=ax, color="#e09040", linewidth=1.5)
+walk = reached["class"].isin(["footway", "path", "steps", "pedestrian"])
+reached[~walk].plot(ax=ax, color="#444444", linewidth=1.2)
+reached[walk].plot(ax=ax, color="#2a9d5c", linewidth=0.8)
+stops.plot(ax=ax, color="#b03030", markersize=10, zorder=3)
 cx.add_basemap(ax, crs=4326, source=cx.providers.CartoDB.Positron)
 ax.set_axis_off()
 plt.show()
 ```
+
+Grey lines are streets, green are footways and paths, red points are transit stops, and
+the orange outlines are the two bands.
 
 ```{python}
 conn.close()

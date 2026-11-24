@@ -53,3 +53,6 @@ examples/site/.quarto/
 examples/site/_site/
 examples/site/notebooks/
 examples/site/app/
+
+# Python build metadata (pip install -e examples/py)
+*.egg-info/

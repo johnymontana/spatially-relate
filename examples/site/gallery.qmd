@@ -1,0 +1,55 @@
+---
+title: "Gallery: every notebook"
+toc: false
+---
+
+Every notebook in `examples/notebooks/`, in reading order, with the store it runs on and
+what it shows. Each is a Quarto page whose Python cells run against a built store
+(`sh examples/tools/build_data.sh`). Most read the store through the `spatially_relate`
+helper package (`pip install -e examples/py`).
+
+| # | Notebook | Store | Shows |
+| --- | --- | --- | --- |
+| 01 | [First queries](notebooks/01-first-queries.qmd) | `fixtures` | Opening a store with `relate-db`, plain Cypher over the convention's properties, the run records, and the first use of the helper |
+| 02 | [GeoPandas/Shapely round-trip](notebooks/02-geopandas-shapely-round-trip.qmd) | `fixtures` | Layers as GeoDataFrames, a spatial join checked against the stored `WITHIN` relationships, written to a scratch store and read back |
+| 03 | [lonboard / deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) | `pdx` | 13,150 buildings extruded, streets and the walk-shed's places on GPU-rendered maps, coloured by attribute |
+| 04 | [folium + contextily basemaps](notebooks/04-folium-contextily-basemaps.qmd) | `pdx` | The walk-shed, the buildings and stops inside it on a Leaflet map, and the streets it reaches as a static figure over basemap tiles |
+| 05 | [H3 + networkx/osmnx analytics](notebooks/05-h3-networkx-osmnx-analytics.qmd) | `pdx` | Places counted per H3 cell; the street network as a networkx graph, its components, and a shortest path with OSMnx |
+| 06 | [DuckDB / GeoParquet interchange](notebooks/06-duckdb-geoparquet-interchange.qmd) | `fixtures` | Query results as Arrow in DuckDB, GeoParquet written by GeoPandas and joined in SQL, and the result merged into a store |
+| 07 | [Cross-domain queries](notebooks/07-cross-domain-pdx.qmd) | `pdx` | Parcels, the walk-shed, the county and coffee shops in one statement; the timetable as a graph; the division hierarchy |
+| 08 | [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) | a scratch store | The build's package commands run by hand through `sr.run`, and the result compared with the built `fixtures` store |
+| 09 | [The graph on the map](notebooks/09-the-graph-on-the-map.qmd) | `pdx` | Relationships drawn as arcs and a flow map, one node fanned out, and the `GraphMap` widget with a selection a later cell reads |
+| 10 | [A day of transit](notebooks/10-a-day-of-transit.qmd) | `pdx` | The stored timetable as vehicles at a moment of the day, then as a space-time cube |
+| 11 | [Network science on streets](notebooks/11-network-science-on-streets.qmd) | `fixtures` | Edge betweenness and articulation points with networkx, written back as properties on a scratch copy |
+| 12 | [A robot's building](notebooks/12-a-robots-building.qmd) | `warehouse` | A scene graph in a local frame of metres, and a three-robot plan stored as a timetable |
+| 13 | [Routing lab](notebooks/13-routing-lab.qmd) | `pdx` | `geo-route --no-write` driven by parameters: bands and paths by profile and weight, and a sweep of reachable area against time |
+| 14 | [Arrow all the way](notebooks/14-arrow-all-the-way.qmd) | `pdx` | The engine's Arrow output with GeoArrow points, into lonboard and DuckDB spatial with no GeoPandas; the store's own Parquet files read by DuckDB |
+| 15 | [Geo-semantic search](notebooks/15-geo-semantic-search.qmd) | a scratch copy of `pdx` | A vector index over place names and categories combined with walk-shed membership in one statement, with a local lexical embedding (no model) |
+| 16 | [Moving things](notebooks/16-moving-things.qmd) | a scratch copy of `pdx` | A synthetic position log imported, snapped to the streets, rebuilt as a path and scored against the true one; where the walker was, by traversal |
+| 18 | [An agent with a map](notebooks/18-an-agent-with-a-map.qmd) | `pdx` | Four tools over the store called by hand, then handed to a model when an API key is set |
+| 19 | [A spatial question benchmark](notebooks/19-a-spatial-question-benchmark.qmd) | `pdx` | Questions whose answers Cypher computes, and three ways of asking a model; the model arms have not been measured |
+
+There is no notebook 17.
+
+## Beyond the Quarto pages
+
+- **Reactive versions.** Notebooks 13 and 15 are also [marimo](https://marimo.io) apps,
+  under `examples/notebooks/marimo/`: sliders and a text box in place of variables.
+
+  ```sh
+  marimo run examples/notebooks/marimo/13_routing_lab.py
+  marimo run examples/notebooks/marimo/15_geo_semantic_search.py
+  ```
+
+- **[Cypher in this page](live.qmd).** A query box on the `fixtures` store that runs in
+  your browser, with no kernel and no server: the engine as WebAssembly.
+- **The [explorer app](app/index.html).** The same stores on a map, with guided stories.
+
+## Checking that a notebook runs
+
+`python examples/tools/run_notebook.py examples/notebooks/NN-*.qmd` executes a notebook's
+Python cells in order, from this directory, without Quarto. It checks that the code runs
+against the built stores; it does not render anything. The deploy workflow executes the
+notebooks for real when it renders the site.
+
+This gallery has no thumbnails: none are generated.

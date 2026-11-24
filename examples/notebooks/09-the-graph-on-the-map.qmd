@@ -15,7 +15,7 @@ part. The relationships are the part a map usually leaves out — and in a store
 
 This notebook draws both, using the `spatially_relate` helper package
 (`pip install -e examples/py`) on the `pdx` store (`sh examples/tools/build_data.sh pdx`).
-Dependencies: `relate-db`, `geopandas`, `pydeck`.
+Dependencies: `relate-db`, `geopandas`, `pydeck`, and `anywidget` for the widget at the end.
 
 ```{python}
 import relate
@@ -128,11 +128,58 @@ around = sr.features(
 around.groupby(["type", "label"]).size()
 ```
 
+## Both at once, in a widget
+
+`sr.GraphMap` puts node layers and relationship layers on one map in a cell, and reports
+what you click. It takes labels and relationship types to read from the store, or frames
+you already have, which is how to show a subset. Here: the two walk-shed bands, the coffee
+shops inside the fifteen-minute one, and the `IN_WALKSHED` relationships that say so.
+
+```{python}
+bands = sr.layer(conn, "Isochrone")
+cafes = sr.features(
+    conn, "MATCH (p:Place {category: 'coffee_shop'})-[:IN_WALKSHED]->(:Isochrone) RETURN p"
+)
+member = reach[reach["source"].isin(cafes["key"])]
+
+m = sr.GraphMap(conn, layers={"Isochrone": bands, "Place": cafes}, relationships={"IN_WALKSHED": member})
+len(cafes), len(member)
+```
+
+```{python}
+m
+```
+
+A click selects a feature, a click on an arc selects both its ends, shift-click adds, and
+a click on nothing clears. Arcs touching a selected node are drawn solid and the others
+fade, so selecting the band shows everything that points at it, and selecting one shop
+shows its one arc.
+
+The selection is a traitlet, a list of `{"label", "key"}`, that a later cell reads. In a
+static rendering of this page nothing has been clicked, so the next cell sets it from
+Python instead, which highlights the map the same way a click does:
+
+```{python}
+m.selection = [{"label": "Place", "key": key} for key in cafes["key"].head(3)]
+m.selected("Place")
+```
+
+```{python}
+picked = sr.features(conn, "MATCH (p:Place) WHERE p.key IN $keys RETURN p", {"keys": m.selected("Place")})
+picked[["key", "name", "address"]]
+```
+
+The widget's JavaScript loads MapLibre GL and deck.gl from public CDNs when the cell is
+shown, and the basemap tiles from Carto, so it needs the network. It draws what it is
+sent as JSON, which suits thousands of features. It is a separate, smaller implementation
+than the browser app's map and does not share code with it; there is no linked node-link
+view or lasso.
+
 ```{python}
 conn.close()
 ```
 
-The browser app does this for any feature you click: its inspector lists a node's
-relationships and fans them out on the map.
+The browser app does the fan-out for any feature you click: its inspector lists a node's
+relationships and draws them on the map.
 
 Next: [10 — A day of transit](10-a-day-of-transit.qmd).

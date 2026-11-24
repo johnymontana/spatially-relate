@@ -1,0 +1,50 @@
+---
+title: "Live: Cypher in this page"
+toc: false
+resources:
+  - live/live.js
+---
+
+The box below is a Cypher prompt on a real store, and there is nothing behind it: no
+server, no notebook kernel. The page loads the Relate engine compiled to WebAssembly, loads
+the `fixtures` example store into memory in this tab, and runs the statement each time you
+edit it.
+
+```{=html}
+<div id="relate-live" data-pack="app/stores/fixtures/"></div>
+<script type="module" src="live/live.js"></script>
+```
+
+## What you are querying
+
+`fixtures` is the tiny offline store the [first notebook](notebooks/01-first-queries.qmd)
+uses: synthetic places, buildings, divisions and a street network on a lattice in downtown
+Portland, plus two zoning polygons and four points of interest. It follows the
+geometry-as-properties convention, so every feature has a `key`, a `loc` point and its
+geometry as WKT in `geom`.
+
+| Label | Worth knowing |
+| --- | --- |
+| `Place` | `name`, `category`, `loc` |
+| `Building` | `name`, `height` or `floors`, `areaM2`; `(:Building)-[:WITHIN]->(:Zone)` |
+| `Zone` | `zone`, `desc` |
+| `Junction` | joined by `SEGMENT` relationships, one per direction of travel, with `lengthM`, `name`, `foot`, `bike`, `car` |
+| `Division` | `name`, `subtype`; `(child)-[:PART_OF]->(parent)` |
+| `Poi` | `name`, `kind` |
+| `GeoImportRun` | one node per package run that built the store |
+
+## How it works, and what it does not do
+
+- The engine is [`@relate/relate-wasm`](https://www.npmjs.com/package/@relate/relate-wasm)
+  1.2.0, fetched from the jsDelivr CDN. The store is the pack the browser app loads
+  (`web/public/stores/fixtures/`: a manifest and one JSON Lines file per label and per
+  relationship pattern), read from this site's copy of the app. Both need the network, and
+  the pack is only there once the site has been rendered with the app copied in.
+- A statement that would change the store (`CREATE`, `MERGE`, `SET`, `DELETE`, …) is not
+  run as you type. **Run** executes it once. The change lives in this tab's memory; **Reset
+  the store** or a reload puts the store back.
+- Results are shown as a table, the first 200 rows. There is no map and no graph view
+  here; the [explorer app](app/index.html) has both, on the same engine.
+- The script on this page (`live/live.js`) is plain JavaScript, not Observable JS, and it
+  has its own small reader for the pack format. It was exercised in Chrome against a
+  static copy of these files; this page as Quarto renders it has not been checked.

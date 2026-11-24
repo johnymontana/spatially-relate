@@ -1,0 +1,466 @@
+---
+title: "18 — An agent with a map"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A language model is poor at point-in-polygon and at shortest paths, and good at following
+named relationships. A store that has already turned geometry into relationships lets it
+do the second and skip the first. This notebook gives a model four tools over the `pdx`
+store and lets it answer a question with them.
+
+It has two halves. The first defines the tools as plain Python functions and calls each
+one by hand, so you see what a model would see. That half needs no model and always runs.
+The second hands the same functions to Claude through the Anthropic SDK's tool runner. It
+calls a paid API, so it runs only when `ANTHROPIC_API_KEY` is set; without it the cell
+says so and the notebook carries on. **Where this page was last executed without a key,
+there is no model output on it.**
+
+Store: `pdx`. Dependencies: `relate-db`, `geopandas`, `shapely`, `matplotlib`, the
+`spatially_relate` helper (`pip install -e examples/py`), the `relate` binary with the
+example packages installed (`examples/tools/build_data.sh` does that), and `anthropic`
+for the second half.
+
+```{python}
+import json
+import os
+import shutil
+import tempfile
+
+import relate
+import spatially_relate as sr
+
+conn = relate.connect("../data/pdx", read_only=True)
+sr.labels(conn)
+```
+
+The connection is opened `read_only=True`. That is the whole of the read-only guarantee
+for the Cypher tool below: the engine holds no writer lease and refuses every write, so
+the tool cannot change the store whatever statement it is given.
+
+Two of the tools compute something new with `geo-route`. That package is run by the
+`relate` binary, which opens the store itself, so those tools work on a scratch copy and
+always pass `--no-write`: the result goes to a file, nothing to any store.
+
+```{python}
+scratch = os.path.join(tempfile.mkdtemp(prefix="agent-map-"), "pdx")
+shutil.copytree("../data/pdx", scratch)
+PACKAGES = "../data/xdg"   # where the example build installs the packages
+```
+
+## The tools
+
+Four functions. Each returns text, because that is what goes back to a model.
+
+`get_schema` reads the whole store rather than a sample: label counts, each label's
+property names, and every (label)-[type]->(label) pattern with its count and properties.
+
+```{python}
+def get_schema() -> str:
+    """What the store holds: labels, their properties, and how they are related."""
+    properties = {}
+    for row in conn.execute("CALL db.schema.nodeTypeProperties()").fetchall():
+        for label in row["nodeLabels"]:
+            properties.setdefault(label, []).append(row["propertyName"])
+    rel_properties = {}
+    for row in conn.execute("CALL db.schema.relTypeProperties()").fetchall():
+        if row["propertyName"]:
+            rel_properties.setdefault(row["relType"][2:-1], []).append(row["propertyName"])
+    lines = ["Nodes (count): properties"]
+    for label, count in sr.labels(conn).items():
+        lines.append(f"  {label} ({count}): {', '.join(sorted(set(properties.get(label, []))))}")
+    lines.append("Relationships (count) {properties}")
+    patterns = conn.execute(
+        "MATCH (a)-[r]->(b) RETURN labels(a)[0] AS a, type(r) AS t, labels(b)[0] AS b, count(*) AS n ORDER BY t, a"
+    ).fetchall()
+    for row in patterns:
+        props = ", ".join(sorted(rel_properties.get(row["t"], [])))
+        lines.append(f"  ({row['a']})-[:{row['t']}]->({row['b']}) ({row['n']})" + (f" {{{props}}}" if props else ""))
+    return "\n".join(lines)
+```
+
+`read_cypher` runs one statement on the read-only connection. It caps what it returns:
+a model that receives 19,690 rows of WKT has no room left to think.
+
+```{python}
+MAX_ROWS, MAX_STRING = 50, 200
+
+def _plain(value):
+    """A cell as JSON: points as [x, y], nodes as their properties, long strings cut."""
+    if hasattr(value, "labels") and hasattr(value, "properties"):
+        return {k: _plain(v) for k, v in dict(value.properties).items()}
+    if hasattr(value, "srid") and hasattr(value, "x"):
+        return [value.x, value.y]
+    if isinstance(value, str) and len(value) > MAX_STRING:
+        return value[:MAX_STRING] + "…"
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return value
+
+def read_cypher(statement: str) -> str:
+    """Run one read-only Cypher statement and return its rows as JSON."""
+    try:
+        rows = conn.execute(statement).fetchall()
+    except relate.Error as error:
+        return f"Error: {error}"
+    result = {"rows": [_plain(dict(row)) for row in rows[:MAX_ROWS]]}
+    if len(rows) > MAX_ROWS:
+        result["truncated"] = f"{len(rows)} rows; the first {MAX_ROWS} are shown. Aggregate or add LIMIT."
+    return json.dumps(result, ensure_ascii=False, default=str)
+```
+
+`walkshed` answers "what can I reach on foot from here", for any point, without the store
+having been built around that point. `geo-route` computes the polygon; the tool then
+counts the places inside it.
+
+```{python}
+import geopandas as gpd
+import shapely
+
+places = sr.layer(conn, "Place")
+drawn = {}   # what each spatial tool last computed, for the figures below
+
+def walkshed(longitude: float, latitude: float, minutes: float) -> str:
+    """The walk-shed of a point: its area, and the places inside it by category."""
+    out = os.path.join(os.path.dirname(scratch), "walkshed.geojson")
+    try:
+        record = sr.run(
+            "geo-route", scratch, config_home=PACKAGES, mode="isochrone",
+            origin=f"{longitude},{latitude}", weight="time", bands=[int(minutes * 60)],
+            no_write=True, out=out,
+        )
+    except RuntimeError as error:
+        return f"Error: {error}"
+    feature = json.load(open(out))["features"][0]
+    polygon = shapely.geometry.shape(feature["geometry"])
+    inside = places[shapely.contains_xy(polygon, places.geometry.x, places.geometry.y)]
+    drawn["walkshed"] = (polygon, inside, (longitude, latitude))
+    return json.dumps({
+        "status": record["status"],                       # "dry-run": nothing was written
+        "originSnappedM": round(feature["properties"]["originSnapM"], 1),
+        "junctionsReached": feature["properties"]["nodes"],
+        "areaM2": round(feature["properties"]["areaM2"]),
+        "placesInside": len(inside),
+        "topCategories": inside["category"].value_counts().head(8).to_dict(),
+    })
+```
+
+`transit_trip` is the earliest arrival between two stops, changes included. A one-seat
+ride is a Cypher pattern (`read_cypher` can do it); a journey with a change is a search,
+and `geo-route --mode transit` is that search.
+
+```{python}
+def transit_trip(from_stop: str, to_stop: str, depart: str) -> str:
+    """The earliest arrival from one stop to another, leaving at or after HH:MM."""
+    out = os.path.join(os.path.dirname(scratch), "trip.geojson")
+    try:
+        record = sr.run(
+            "geo-route", scratch, config_home=PACKAGES, mode="transit",
+            from_stop=from_stop, to_stop=to_stop, depart=depart, no_write=True, out=out,
+        )
+    except RuntimeError as error:
+        return f"Error: {error}"
+    if not record["details"].get("found"):
+        return json.dumps({"found": False, "message": record["message"]})
+    feature = json.load(open(out))["features"][0]
+    drawn["trip"] = shapely.geometry.shape(feature["geometry"])
+    legs = json.loads(feature["properties"]["legs"])
+    return json.dumps({
+        "found": True,
+        "transfers": feature["properties"]["transfers"],
+        "legs": [{"from": leg["from"], "to": leg["to"], "depart": leg["depart"], "arrive": leg["arrive"],
+                  "by": "walking" if leg["tripKey"] == "walk" else f"trip {leg['tripKey']}"} for leg in legs],
+    })
+```
+
+## What each tool returns
+
+A scripted sequence: the calls a careful agent might make for "what is around Pioneer
+Courthouse Square, and how do I get from there to SE Powell & 12th?". Nothing here is a
+model's output; the statements were written by hand.
+
+```{python}
+schema = get_schema()
+print(schema)
+```
+
+The schema is where the store's meaning is. `(Place)-[:IN_WALKSHED]->(Isochrone)` and
+`(Junction)-[:REACHABLE {cost}]->(Isochrone)` are geometry already worked out; a model
+that reads this text can use them without knowing what a walk-shed is as a polygon.
+
+```{python}
+print(read_cypher(
+    "MATCH (i:Isochrone)-[:ISOCHRONE_OF]->(o) "
+    "RETURN i.band AS band, i.unit AS unit, i.profile AS profile, i.nodes AS junctions, o.loc AS origin ORDER BY band"
+))
+```
+
+Two bands, in seconds, from one junction. What is in the larger one:
+
+```{python}
+print(read_cypher(
+    "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900}) WHERE p.category IS NOT NULL "
+    "RETURN p.category AS category, count(*) AS n ORDER BY n DESC, category LIMIT 6"
+))
+```
+
+The stops nearest the square by walking time, two hops through relationships the build
+made (`WALK` attaches a stop to a junction, `REACHABLE.cost` is the walk to that junction
+in seconds):
+
+```{python}
+print(read_cypher(
+    "MATCH (s:Stop)-[:WALK]->(:Junction)-[r:REACHABLE]->(:Isochrone) "
+    "RETURN s.name AS stop, s.key AS id, round(r.cost) AS walkSeconds ORDER BY r.cost LIMIT 5"
+))
+```
+
+A write, and a statement that asks for too much. Both come back as text the model can act
+on, and neither changes anything:
+
+```{python}
+print(read_cypher("MATCH (i:Isochrone) SET i.seen = true RETURN count(i)"))
+print(read_cypher("MATCH (p:Place) RETURN p.name AS name, p.geom AS geom")[-90:])
+```
+
+A walk-shed the store does not hold: five minutes from Powell's City of Books.
+
+```{python}
+print(walkshed(-122.6813, 45.5231, 5))
+```
+
+```{python}
+import matplotlib.pyplot as plt
+
+polygon, inside, origin = drawn["walkshed"]
+west, south, east, north = polygon.buffer(0.002).bounds
+nearby = places.cx[west:east, south:north]
+fig, ax = plt.subplots(figsize=(7, 7))
+nearby.plot(ax=ax, color="#bbbbbb", markersize=3)
+inside.plot(ax=ax, color="#d9480f", markersize=4)
+gpd.GeoSeries([polygon], crs=4326).boundary.plot(ax=ax, color="#d9480f", linewidth=1.5)
+ax.plot(*origin, marker="*", color="black", markersize=14)
+ax.set_title(f"walkshed(-122.6813, 45.5231, 5): {len(inside)} places inside")
+ax.set_axis_off()
+```
+
+The star is the point asked for; places inside the five-minute polygon are coloured.
+`status` is `dry-run` in the tool's reply: the package computed the polygon and wrote
+nothing to the store.
+
+An earliest arrival, from a stop by the square to SE Powell & 12th:
+
+```{python}
+print(transit_trip("7640", "13792", "08:00"))
+```
+
+```{python}
+fig, ax = plt.subplots(figsize=(7, 4))
+sr.layer(conn, "Stop", where="n.key IN ['7640', '13792']").plot(ax=ax, color="black", markersize=30)
+gpd.GeoSeries([drawn["trip"]], crs=4326).plot(ax=ax, color="#1971c2", linewidth=2)
+ax.set_title("transit_trip('7640', '13792', '08:00'): the stops the answer calls at, joined")
+ax.set_axis_off()
+```
+
+## The same tools, given to a model
+
+The Anthropic SDK's tool runner takes Python functions, builds each tool's JSON schema
+from its signature and docstring, and runs the loop: it sends the question, runs whatever
+tools the model asks for, sends the results back, and repeats until the model answers.
+`@beta_tool` wraps the functions above. The docstrings are written for the model: they say
+when to use the tool, not only what it does.
+
+```{python}
+from anthropic import beta_tool
+
+@beta_tool(name="get_schema")
+def schema_tool() -> str:
+    """Describe the graph store.
+
+    Returns every node label with its count and property names, and every relationship
+    pattern (label)-[type]->(label) with its count and properties. Call this first, and
+    again whenever a statement fails on a name.
+    """
+    return get_schema()
+
+@beta_tool(name="read_cypher")
+def cypher_tool(statement: str) -> str:
+    """Run one read-only Cypher statement on the graph store.
+
+    Use it for every fact you need from the store. At most 50 rows come back and long
+    strings (geometry as WKT) are cut, so aggregate in Cypher instead of fetching rows to
+    count. Writes are refused by the engine.
+
+    Args:
+        statement: One Cypher statement, with every value written inline.
+    """
+    return read_cypher(statement)
+
+@beta_tool(name="walkshed")
+def walkshed_tool(longitude: float, latitude: float, minutes: float) -> str:
+    """Compute what is within a walk of any point.
+
+    Use it when the question is about walking distance from somewhere the store has no
+    Isochrone for. Returns the walk-shed's area, the number of places inside it and their
+    most common categories. Takes a few seconds.
+
+    Args:
+        longitude: The point's longitude (WGS 84), between -122.70 and -122.64.
+        latitude: The point's latitude (WGS 84), between 45.50 and 45.54.
+        minutes: The walking time, at 5 km/h along the street network.
+    """
+    return walkshed(longitude, latitude, minutes)
+
+@beta_tool(name="transit_trip")
+def transit_tool(from_stop: str, to_stop: str, depart: str) -> str:
+    """Find the earliest arrival by transit between two stops.
+
+    Use it for any journey that may need a change of vehicle. Returns the legs with their
+    times. Stops are given by key (the GTFS stop id); find keys with read_cypher on
+    (:Stop {name, key}).
+
+    Args:
+        from_stop: The key of the stop to leave from.
+        to_stop: The key of the stop to reach.
+        depart: The earliest departure, as HH:MM on the service day.
+    """
+    return transit_trip(from_stop, to_stop, depart)
+
+TOOLS = [schema_tool, cypher_tool, walkshed_tool, transit_tool]
+print(json.dumps(walkshed_tool.to_dict(), indent=2))
+```
+
+That printed definition is what the model is given for one tool. Calling a wrapped tool
+with a model-shaped input runs the same function, with the input checked against the
+schema first:
+
+```{python}
+print(cypher_tool.call({"statement": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) RETURN count(b) AS buildings"}))
+```
+
+The system prompt carries what the schema cannot: what the relationships mean. It is a
+short extract of the repository's agent skill (`skills/spatially-relate/SKILL.md`),
+rewritten for these four tools.
+
+```{python}
+SYSTEM = """You answer questions about downtown Portland, Oregon from a graph store, using the tools.
+
+How to read the store:
+- Spatial questions are already relationships. (a)-[:IN_WALKSHED]->(i:Isochrone) means a's whole
+  geometry is inside walk-shed i; (j:Junction)-[r:REACHABLE]->(i) gives r.cost, the walk in seconds
+  from i's origin to junction j; (a)-[:WITHIN]->(b) means a is within b; (c)-[:PART_OF]->(p) is a
+  containment hierarchy; (s:Stop)-[:WALK]->(j:Junction) attaches a stop to the street network.
+  Follow these rather than computing with coordinates.
+- An Isochrone's band is in the unit its `unit` property names. Check which Isochrones exist and
+  where they start before using one.
+- Do not route with variable-length patterns over SEGMENT; use the walkshed and transit_trip tools.
+- Times in the timetable (StopTime.departsS, arrivesS) are seconds since midnight.
+- Place.category is Overture's fine category in snake_case; basic_category is coarser. Say which
+  you used. Place.confidence is 0 to 1 and nothing has been filtered on it.
+
+Say what you looked up and give numbers as the store has them. If the store cannot answer, say so."""
+
+QUESTION = (
+    "I'm at Pioneer Courthouse Square. How many coffee shops are within a fifteen-minute walk, "
+    "which transit stop is closest on foot, and if I leave at 08:00 when is the earliest I can "
+    "be at the stop called SE Powell & 12th?"
+)
+```
+
+The loop. The settings follow Anthropic's current guidance for the SDK: the model is
+`claude-opus-5-5` with adaptive thinking, the effort is set explicitly, and a refusal by
+the model's safety classifiers is retried on a fallback model by the API
+(`fallbacks="default"`). `max_iterations` bounds the loop. The runner keeps the
+conversation on Anthropic's servers for a few minutes between turns (a message thread, its
+default) so each turn sends only what is new; `thread=False` turns that off.
+
+What leaves this machine when the cell runs: the system prompt, the question, the tool
+definitions, and every tool result, which here is schema text and query rows from a store
+of public data. The key is read by the SDK from the environment; this notebook never
+reads, prints or stores it.
+
+```{python}
+import anthropic
+
+MODEL = "claude-opus-5-5"
+
+def ask(client, question: str) -> list:
+    """Run the tool loop on one question; print each step; return the messages."""
+    runner = client.beta.messages.tool_runner(
+        model=MODEL,
+        max_tokens=16000,
+        thinking={"type": "adaptive"},
+        output_config={"effort": "high"},
+        system=SYSTEM,
+        tools=TOOLS,
+        messages=[{"role": "user", "content": question}],
+        max_iterations=20,
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+    )
+    messages = []
+    for message in runner:
+        messages.append(message)
+        for block in message.content:
+            if block.type == "tool_use":
+                print(f"→ {block.name}({json.dumps(block.input, ensure_ascii=False)})")
+            elif block.type == "text" and block.text.strip():
+                print(block.text)
+    final = messages[-1]
+    if final.stop_reason == "refusal":
+        print("The model declined to answer (stop_reason: refusal).")
+    elif final.stop_reason == "max_tokens":
+        print("The reply was cut off at max_tokens.")
+    elif final.stop_reason == "tool_use":
+        print("The loop stopped at max_iterations before the model answered.")
+    return messages
+```
+
+```{python}
+if os.environ.get("ANTHROPIC_API_KEY"):
+    try:
+        messages = ask(anthropic.Anthropic(), QUESTION)
+        usage = [m.usage for m in messages]
+        print(f"\n{len(messages)} model turns, {sum(u.input_tokens for u in usage)} input and "
+              f"{sum(u.output_tokens for u in usage)} output tokens, served by {messages[-1].model}")
+    except anthropic.AuthenticationError:
+        print("The API rejected the key in ANTHROPIC_API_KEY. The agent was not run.")
+    except anthropic.RateLimitError:
+        print("Rate limited by the API. The agent was not run to the end; try again later.")
+    except anthropic.APIStatusError as error:
+        print(f"The API returned an error ({error.status_code}). The agent was not run to the end.")
+    except anthropic.APIConnectionError:
+        print("Could not reach the API. The agent was not run.")
+else:
+    print("ANTHROPIC_API_KEY is not set, so the agent was not run and there is no model output here.\n"
+          "Set it and run this cell to see the tool calls and the answer.")
+```
+
+What a run should be checked against is above: 104 places have the category `coffee_shop`
+in the fifteen-minute walk-shed (77 with confidence of at least 0.9), the nearest stop is
+Pioneer Square South MAX Station at 44 seconds, and `transit_trip` gives the arrival for
+one boarding stop. Whether a model gets there, and how often, is not something one run
+shows. Notebook 19 is the measurement.
+
+## What this is not
+
+- Not a result. No model output is recorded in this notebook's source; the page shows one
+  only if it was rendered with a key.
+- Not the browser app's agent. That one runs a small model inside the tab with no key
+  (ADR 0018). This one calls a hosted model from Python.
+- Not drawn on a shared map widget. The figures above are static; the plan's `GraphMap`
+  widget, which would draw each tool call as it happens, is not built.
+- `read_cypher` here has no time limit: `relate-db` has none to set. The benchmark's
+  version of the tool (`examples/bench/tools.py`) runs the store in a separate process so
+  that a runaway statement can be stopped.
+
+```{python}
+conn.close()
+shutil.rmtree(os.path.dirname(scratch), ignore_errors=True)
+```

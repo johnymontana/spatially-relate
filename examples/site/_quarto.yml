@@ -51,6 +51,22 @@ website:
             text: "11 — Network science on streets"
           - href: notebooks/12-a-robots-building.qmd
             text: "12 — A robot's building"
+          - href: notebooks/13-routing-lab.qmd
+            text: "13 — Routing lab"
+          - href: notebooks/14-arrow-all-the-way.qmd
+            text: "14 — Arrow all the way"
+          - href: notebooks/15-geo-semantic-search.qmd
+            text: "15 — Geo-semantic search"
+          - href: notebooks/16-moving-things.qmd
+            text: "16 — Moving things"
+          - href: notebooks/18-an-agent-with-a-map.qmd
+            text: "18 — An agent with a map"
+          - href: notebooks/19-a-spatial-question-benchmark.qmd
+            text: "19 — A spatial question benchmark"
+      - href: gallery.qmd
+        text: Gallery
+      - href: live.qmd
+        text: Live Cypher
       - href: app/index.html
         text: Explorer app
     right:

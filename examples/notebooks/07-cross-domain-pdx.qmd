@@ -8,112 +8,143 @@ execute:
   warning: false
 ---
 
-The `pdx` store puts five datasets in one graph — Overture places, buildings, streets and
-divisions, one TriMet service day, and Metro RLIS tax parcels, all windowed to downtown
-Portland (`sh examples/tools/build_data.sh pdx`). Co-location is the point: Cypher cannot
-join across connections, so a parcel, its transit stop, the places around it and the
-county it sits in must be one store.
+The `pdx` store holds three sources in one graph, windowed to downtown Portland
+(`sh examples/tools/build_data.sh pdx`): four Overture themes (places, buildings, streets,
+divisions), one TriMet service day, and Metro RLIS tax parcels. Putting them in one store
+is the point. A Cypher statement runs against one store, so a parcel, the walk-shed it is
+in, the stops near it and the county above it can only meet in a query if they live
+together.
+
+Dependencies: `relate-db`, `pandas`, `geopandas`, `matplotlib`, and the `spatially_relate`
+helper (`pip install -e examples/py`).
 
 ```{python}
 import relate
+import spatially_relate as sr
 
 conn = relate.connect("../data/pdx", read_only=True)
+sr.labels(conn)
 ```
+
+The relationships are where the sources meet. Each row below is a pair of labels joined
+by a relationship type, and several of them cross from one source to another:
 
 ```{python}
 conn.execute(
-    "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS n ORDER BY n DESC"
+    "MATCH (a)-[r]->(b) RETURN labels(a)[0] AS from, type(r) AS type, labels(b)[0] AS to, count(*) AS n "
+    "ORDER BY n DESC"
 ).to_df()
 ```
 
 ## Transit meets streets
 
-`gtfs-to-graph --walk-to Junction` snapped every stop to the street network — 595
-`WALK` edges are the seam between the transit and street layers:
+`gtfs-to-graph --walk-to Junction` attached transit stops to the street network. The
+`WALK` relationships are the seam between the transit source and the street source. Only
+stops near the imported streets get one: the feed covers the whole region, and the
+streets cover downtown.
 
 ```{python}
 conn.execute("""
-MATCH (s:Stop)-[w:WALK]->(j:Junction)
-RETURN s.name AS stop, round(w.distanceM) AS metres ORDER BY metres LIMIT 5
-""").fetchall()
+MATCH (s:Stop)
+OPTIONAL MATCH (s)-[w:WALK]->(:Junction)
+RETURN count(DISTINCT s) AS stops, count(w) AS attached, round(max(w.distanceM)) AS farthest_m
+""").to_df()
 ```
 
 ## The timetable is a graph
 
-With `--time-expanded`, one scheduled call is a `StopTime` node; `RIDE` chains them along
-a trip. First MAX departure of the 08:00 hour from Pioneer Square South:
+With `--time-expanded`, one scheduled call is a `StopTime` node, and `RIDE` chains the
+calls of a trip. The build stores a window of the day (the first 1,000 trips by id, ten
+routes), so this asks the store which stop near Pioneer Courthouse Square it has calls
+for, takes the first departure after 08:00 there, and follows the ride one stop:
 
 ```{python}
 conn.execute("""
-MATCH (s:Stop {name: 'Pioneer Square South MAX Station'})<-[:AT]-(st:StopTime)
-WHERE st.departsS > 28800 AND st.departsS < 32400
-WITH st ORDER BY st.departsS LIMIT 1
-MATCH (st)-[:RIDE]->(later:StopTime)-[:AT]->(dest:Stop)
-RETURN dest.name AS firstRideTo, later.arrivesS AS arrivesS
-""").fetchall()
+MATCH (s:Stop)<-[:AT]-(st:StopTime)
+WHERE point.distance(s.loc, point({longitude: -122.6794, latitude: 45.5189})) < 400
+  AND st.departsS >= 8 * 3600
+WITH s, st ORDER BY st.departsS LIMIT 1
+MATCH (st)-[r:RIDE]->(next:StopTime)-[:AT]->(dest:Stop)
+RETURN s.name AS from_stop, st.routeKey AS route, st.departsS AS departs_s,
+       dest.name AS next_stop, r.seconds AS ride_s
+""").to_df()
 ```
+
+Times are seconds since the service day's midnight. [Notebook 10](10-a-day-of-transit.qmd)
+draws the whole stored day.
 
 ## Places × transit
 
-Everything is WGS 84, so `point.distance` in metres crosses domains for free — what is
-within a 250 m walk of that stop?
+Everything is WGS 84, so `point.distance` is in metres across sources. Take the stop
+near the square with the most stored calls: what kinds of place are within 250 m of it?
 
 ```{python}
-conn.execute("""
-MATCH (s:Stop {name: 'Pioneer Square South MAX Station'})
+near = conn.execute("""
+MATCH (s:Stop)<-[:AT]-(:StopTime)
+WHERE point.distance(s.loc, point({longitude: -122.6794, latitude: 45.5189})) < 400
+WITH s, count(*) AS calls ORDER BY calls DESC LIMIT 1
 MATCH (p:Place) WHERE point.distance(p.loc, s.loc) < 250 AND p.category IS NOT NULL
-RETURN p.category AS category, count(*) AS n ORDER BY n DESC LIMIT 8
-""").fetchall()
+RETURN s.name AS stop, p.category AS category, count(*) AS n ORDER BY n DESC LIMIT 8
+""").to_df()
+near
 ```
 
-## Parcels × transit
+## Parcels × walk-shed × county
 
-The RLIS taxlots were reprojected from EPSG:2913 on import (recorded as `sourceSrid`),
-so the same distance predicate works on parcels — the assessed value within 100 m of the
-stop:
+The RLIS taxlots were reprojected from EPSG:2913 on import (each parcel keeps the source
+CRS in `sourceSrid`). `geo-enrich` then wrote which parcels and which places are inside
+the fifteen-minute walk-shed (`IN_WALKSHED`) and which county each parcel is in
+(`WITHIN`). So one statement reaches from the walk-shed to assessed value, to the county,
+to the coffee shops in the same band, and tests no geometry:
 
 ```{python}
 conn.execute("""
-MATCH (s:Stop {name: 'Pioneer Square South MAX Station'})
-MATCH (p:Parcel) WHERE point.distance(p.loc, s.loc) < 100
-RETURN count(p) AS parcels, round(sum(p.ASSESSVAL) / 1e6, 1) AS assessedMillions
-""").fetchall()
+MATCH (i:Isochrone {band: 900.0})
+MATCH (i)<-[:IN_WALKSHED]-(p:Parcel)-[:WITHIN]->(c:Division {subtype: 'county'})
+WITH i, c, count(p) AS parcels, round(sum(p.ASSESSVAL) / 1e9, 2) AS assessed_billions
+MATCH (i)<-[:IN_WALKSHED]-(shop:Place {category: 'coffee_shop'})
+RETURN c.name AS county, parcels, assessed_billions, count(shop) AS coffee_shops
+""").to_df()
 ```
 
 ## Divisions: containment as traversal
 
-Overture divisions carry their hierarchy as `PART_OF` edges — a named square climbs to
-its country without touching geometry at all:
+Overture divisions carry their hierarchy as `PART_OF` relationships. A named square
+climbs to its country without touching geometry:
 
 ```{python}
 conn.execute("""
 MATCH (d:Division {name: 'Pioneer Courthouse Square'})-[:PART_OF*]->(p)
 RETURN p.name AS name, p.subtype AS subtype
-""").fetchall()
+""").to_df()
 ```
 
-And when geometry *is* needed, pull both sides into GeoPandas (WKT → Shapely, as in
-[02](02-geopandas-shapely-round-trip.qmd)) and spatial-join — places per macrohood:
+## When geometry is needed
+
+Not every question has a relationship waiting for it. Places per macrohood has none in
+this store, so pull both layers into GeoPandas with the helper and join there:
 
 ```{python}
-import geopandas as gpd
-
-def read_features(cypher):
-    rows = conn.execute(cypher).fetchall()
-    geometry = gpd.GeoSeries.from_wkt([r.pop("geom") for r in rows])
-    return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
-
-hoods = read_features(
-    "MATCH (d:Division {subtype: 'macrohood'}) RETURN d.name AS macrohood, d.geom AS geom"
-)
-places = read_features(
-    "MATCH (p:Place) RETURN p.key AS key, p.category AS category, p.geom AS geom"
-)
-per_hood = places.sjoin(hoods, predicate="within")
-per_hood.groupby("macrohood").size().sort_values(ascending=False).head(8)
+hoods = sr.layer(conn, "Division", where="n.subtype = 'macrohood'")[["name", "geometry"]]
+places = sr.layer(conn, "Place")[["key", "category", "geometry"]]
+per_hood = places.sjoin(hoods.rename(columns={"name": "macrohood"}), predicate="within")
+counts = per_hood.groupby("macrohood").size().sort_values(ascending=False)
+counts.head(8)
 ```
 
-Five datasets, one query language, one store — that is the showcase.
+```{python}
+ax = hoods.merge(counts.rename("places"), left_on="name", right_index=True).plot(
+    column="places", cmap="YlGnBu", legend=True, edgecolor="white", figsize=(8, 7)
+)
+ax.set_xlim(-122.70, -122.64)
+ax.set_ylim(45.50, 45.54)
+ax.set_axis_off()
+```
+
+The macrohoods reach past the bounding box the places were imported in, so the map is
+cropped to that box. If this join were asked often, the next step would be to store it:
+`geo-enrich --from Place --to Division --predicate within` writes it as relationships, and
+it becomes a traversal like the ones above.
 
 ```{python}
 conn.close()

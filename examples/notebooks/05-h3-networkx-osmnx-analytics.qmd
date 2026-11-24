@@ -8,46 +8,50 @@ execute:
   warning: false
 ---
 
-Two analytics integrations over the fixtures store: the
-[h3](https://h3geo.org) hexagonal lattice computed in Python over the store's points,
-and the street network lifted into [networkx](https://networkx.org)/[OSMnx](https://osmnx.readthedocs.io)
-for graph algorithms.
+Two analytics integrations over the `pdx` store (`sh examples/tools/build_data.sh pdx`):
+the [h3](https://h3geo.org) hexagonal lattice computed in Python over the store's points,
+and the street network lifted into [networkx](https://networkx.org) and
+[OSMnx](https://osmnx.readthedocs.io) for graph algorithms. Both are pictures of a city,
+which is why this runs on downtown Portland and not on the toy fixtures.
+
+Dependencies: `relate-db`, `geopandas`, `h3`, `networkx`, `osmnx`, `matplotlib`, and the
+`spatially_relate` helper (`pip install -e examples/py`).
 
 ```{python}
 import relate
-import geopandas as gpd
+import spatially_relate as sr
 
-conn = relate.connect("../data/fixtures", read_only=True)
+conn = relate.connect("../data/pdx", read_only=True)
 ```
 
 ## H3 over store points
 
-`loc` is a WGS 84 point, which is all `h3.latlng_to_cell` needs. Cell assignment that
-`geo-enrich --predicate h3` would store on `IN_CELL` edges can equally be derived
-on the Python side:
+A point's cell needs only its latitude and longitude. `sr.layer` returns the places with
+their `loc` as the geometry:
 
 ```{python}
 import h3
 
-places = conn.execute(
-    "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, p.loc AS loc"
-).fetchall()
-for row in places:
-    row["cell"] = h3.latlng_to_cell(row["loc"].y, row["loc"].x, 9)
-places[:3]
+places = sr.layer(conn, "Place")
+places["cell"] = [h3.latlng_to_cell(p.y, p.x, 9) for p in places.geometry]
+len(places), places["cell"].nunique()
 ```
 
-```{python}
-import pandas as pd
+`geo-enrich --predicate h3 --res 9` computes the same assignment and stores it as
+`(place)-[:IN_CELL]->(:H3Cell)` relationships, which is the form to use when the cells
+should be queryable (the `h3-fusion` example store is built that way). Here the cells stay
+in the DataFrame.
 
-counts = pd.DataFrame(places).groupby("cell").size().rename("places").reset_index()
-counts
+```{python}
+counts = places.groupby("cell").size().rename("places").reset_index()
+counts["places"].describe().round(1)
 ```
 
-Cells become polygons with `cell_to_boundary` (H3 answers lat/lng; Shapely wants
-lng/lat — mind the order):
+Cells become polygons with `cell_to_boundary`. H3 answers `(lat, lng)` and Shapely wants
+`(x, y)`, so the pairs are swapped:
 
 ```{python}
+import geopandas as gpd
 import shapely
 
 cells = gpd.GeoDataFrame(
@@ -55,74 +59,95 @@ cells = gpd.GeoDataFrame(
     geometry=[shapely.Polygon([(lng, lat) for lat, lng in h3.cell_to_boundary(c)]) for c in counts["cell"]],
     crs=4326,
 )
-cells.plot(column="places", legend=True, cmap="YlOrRd", edgecolor="grey")
+ax = cells.plot(column="places", legend=True, cmap="YlOrRd", edgecolor="white", linewidth=0.3, figsize=(8, 7))
+ax.set_axis_off()
 ```
 
-And lattice neighbourhoods are one call — every cell touching the busiest one:
+Lattice neighbourhoods are one call. The busiest cell, and how many places lie in it and
+the ring of six around it:
 
 ```{python}
 busy = counts.sort_values("places", ascending=False).iloc[0]["cell"]
-len(h3.grid_disk(busy, 1))
+ring = h3.grid_disk(busy, 1)
+len(ring), int(counts[counts["cell"].isin(ring)]["places"].sum())
 ```
 
 ## The street network as a networkx graph
 
-`SEGMENT` arcs are already directed and carry geodesic `lengthM` — a legal MultiDiGraph
-edge list straight from Cypher:
+`sr.to_networkx` reads `(:Junction)` nodes and `SEGMENT` relationships into a
+`MultiDiGraph`: one edge per direction of travel, `length` in metres, each edge's line
+as `geometry`, and the CRS set on the graph. That is the shape OSMnx works on, so no
+OpenStreetMap download is involved.
+
+```{python}
+G = sr.to_networkx(conn)
+G.number_of_nodes(), G.number_of_edges()
+```
+
+Every arc is in the graph, whatever may use it. A profile is a filter on the contract's
+access flags (`docs/conventions.md`, "Network"). The walking network:
 
 ```{python}
 import networkx as nx
 
-junctions = conn.execute("MATCH (j:Junction) RETURN j.key AS key, j.loc AS loc").fetchall()
-arcs = conn.execute(
-    "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) "
-    "RETURN a.key AS u, b.key AS v, s.key AS key, s.lengthM AS length, s.name AS name, s.geom AS geom"
-).fetchall()
-
-G = nx.MultiDiGraph(crs="EPSG:4326")  # osmnx reads the CRS from G.graph
-for j in junctions:
-    G.add_node(j["key"], x=j["loc"].x, y=j["loc"].y)
-for a in arcs:
-    G.add_edge(
-        a["u"], a["v"], key=a["key"], length=a["length"], name=a["name"],
-        geometry=shapely.from_wkt(a["geom"]),
-    )
-G.number_of_nodes(), G.number_of_edges()
+walk = G.edge_subgraph([(u, v, k) for u, v, k, d in G.edges(keys=True, data=True) if d["foot"]])
+walk.number_of_nodes(), walk.number_of_edges(), nx.number_weakly_connected_components(walk)
 ```
 
-## OSMnx algorithms on the store graph
+The count of components is worth a look before routing on any network: this one has one
+connected core holding nearly every junction and a few dozen small islands (a footbridge
+or a path that the bounding box cut off from the rest). `geo-route` snaps only to the
+largest component by default for that reason.
 
-OSMnx's converters and algorithms work on any well-formed networkx graph, so the
-store's network plugs straight in — no OSM download involved:
+## OSMnx on the store's graph
+
+OSMnx's converters and algorithms take the graph as it is:
 
 ```{python}
 import osmnx as ox
 
-nodes_gdf, edges_gdf = ox.convert.graph_to_gdfs(G)
-nodes_gdf.head(3)
+nodes_gdf, edges_gdf = ox.convert.graph_to_gdfs(walk)
+edges_gdf[["name", "class", "length"]].head(3)
+```
+
+A shortest walk between two junctions the store already knows by key: the one the
+walk-shed was computed from (Pioneer Courthouse Square), and the one a named transit stop
+is attached to by its `WALK` relationship.
+
+```{python}
+origin = conn.execute("MATCH (i:Isochrone) RETURN i.junctionKey AS key LIMIT 1").single()["key"]
+stop = conn.execute(
+    "MATCH (s:Stop)-[w:WALK]->(j:Junction) WHERE s.name STARTS WITH 'Providence Park' "
+    "RETURN s.name AS stop, j.key AS key, round(w.distanceM, 1) AS snap_m ORDER BY s.key LIMIT 1"
+).single()
+stop["stop"], stop["snap_m"]
 ```
 
 ```{python}
-route = ox.routing.shortest_path(G, ["c5"], ["c10"], weight="length")[0]
-route
+# Keys are strings, which OSMnx would read as a sequence of nodes: pass lists.
+route = ox.routing.shortest_path(walk, [origin], [stop["key"]], weight="length")[0]
+metres = nx.path_weight(nx.DiGraph(walk), route, weight="length")
+len(route), round(metres)
 ```
+
+(`nx.DiGraph(walk)` collapses parallel arcs to one, which is exact here unless two arcs
+join the same pair of junctions with different lengths.)
 
 ```{python}
 fig, ax = ox.plot.plot_graph_route(
-    G, route, route_color="crimson", route_linewidth=3, node_size=40, bgcolor="white"
+    walk, route, route_color="crimson", route_linewidth=3, node_size=0,
+    edge_color="#999999", edge_linewidth=0.4, bgcolor="white", show=False, close=True,
 )
 ```
 
-Snap an arbitrary point onto the network with `nearest_nodes` — the same job
-`geo-route` does in-store with `NEAREST_NODE` edges:
+Snapping a position to the network is something the store does itself: `gtfs-to-graph
+--walk-to Junction` wrote the `WALK` relationship used above, and `geo-route --mode snap`
+writes `NEAREST_NODE` for any label. OSMnx has `nearest_nodes` for the same job, which
+needs scikit-learn on an unprojected graph; this notebook does not use it.
 
-```{python}
-square = conn.execute(
-    "MATCH (p:Poi {name: 'Pioneer Square'}) RETURN p.loc AS loc"
-).single()
-nearest = ox.distance.nearest_nodes(G, X=[square["loc"].x], Y=[square["loc"].y])[0]
-nearest
-```
+`geo-route` answers the same shortest-path question inside the packages, with the
+profile's speeds for travel time. [Notebook 13](13-routing-lab.qmd) drives it from
+Python.
 
 ```{python}
 conn.close()

@@ -136,6 +136,10 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -r examples/tools/requirements.txt
           (cd examples/tools && ../../.venv/bin/python -m pytest test_dump_pack.py -q)
+      - name: Hermetic helper tests (examples/py, on in-memory stores)
+        run: |
+          .venv/bin/pip install -e "examples/py[test]"
+          .venv/bin/python -m pytest examples/py/tests -q
       - uses: actions/setup-node@v4
         with:
           node-version: 22

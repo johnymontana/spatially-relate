@@ -1,0 +1,287 @@
+---
+title: "16 — Moving things: a trajectory on the street network"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A position log is a list of points with times. On its own it joins to nothing. Snapped
+to the street network it becomes part of the graph: each fix hangs off a junction, and
+through that junction it reaches the streets, the stops and the walk-sheds the store
+already holds.
+
+This notebook takes one walk through downtown Portland, imports its fixes with
+`geo-import`, snaps them with `geo-route --mode snap`, rebuilds a path with
+`geo-route --mode pairs`, and then asks the graph where the walker was.
+
+**The trajectory is synthetic.** Nothing is downloaded. A walk is routed on the stored
+network, sampled every five seconds at walking pace, and given seeded Gaussian noise (a
+standard deviation of 6 m east and 6 m north) to stand in for a phone's GPS. That has one advantage over a real log: the true path
+is known, so the snapping can be scored. Real urban GPS is worse than this and is not
+Gaussian. Live vehicle positions (GTFS-realtime) are not fetched.
+
+The fixes are written to a scratch copy of the `pdx` store
+(`sh examples/tools/build_data.sh pdx`). Dependencies: `relate-db`, `geopandas`, `numpy`,
+`matplotlib`, the `relate` binary with the packages the build installed, and the
+`spatially_relate` helper (`pip install -e examples/py`).
+
+```{python}
+import csv
+import os
+import shutil
+import tempfile
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import relate
+import shapely
+import spatially_relate as sr
+
+PACKAGES = "../data/xdg"
+work = tempfile.mkdtemp(prefix="relate-moving-")
+scratch = os.path.join(work, "pdx")
+shutil.copytree("../data/pdx", scratch)
+```
+
+## A walk, and a noisy log of it
+
+Three waypoints: from the north-west, through Pioneer Courthouse Square, to the
+waterfront. `sr.routes` computes the two legs without writing anything; stitched, they
+are the true path.
+
+```{python}
+WAYPOINTS = [(-122.6935, 45.5290), (-122.6794, 45.5189), (-122.6740, 45.5150)]
+
+legs = sr.routes(scratch, list(zip(WAYPOINTS, WAYPOINTS[1:])), profile="walk", weight="distance", config_home=PACKAGES)
+UTM = 32610      # metres, for measuring; the store itself stays WGS 84
+legs_m = legs.to_crs(UTM)
+truth = shapely.LineString([xy for line in legs_m.geometry for xy in line.coords])
+round(legs["lengthM"].sum()), round(truth.length)
+```
+
+(The two lengths differ by a metre or so: one is geodesic, the other measured on a
+projection.)
+
+A fix every five seconds at 1.4 m/s, each displaced by seeded noise:
+
+```{python}
+rng = np.random.default_rng(7)
+PACE, EVERY, NOISE = 1.4, 5, 6.0
+
+along = np.arange(0, truth.length, PACE * EVERY)
+true_xy = np.array([truth.interpolate(d).coords[0] for d in along])
+noisy_xy = true_xy + rng.normal(0, NOISE, true_xy.shape)
+
+fixes = gpd.GeoDataFrame(
+    {"id": [f"fix-{i:03d}" for i in range(len(along))], "t": (np.arange(len(along)) * EVERY).astype(int)},
+    geometry=gpd.points_from_xy(noisy_xy[:, 0], noisy_xy[:, 1]),
+    crs=UTM,
+)
+offset = np.hypot(*(noisy_xy - true_xy).T)
+len(fixes), int(fixes["t"].max()), round(offset.mean(), 1), round(offset.max(), 1)
+```
+
+## Into the store
+
+The log goes in as it would arrive, a CSV of `id,t,lon,lat`. `geo-import` reads the
+`lon` and `lat` columns as the point, and `--key id` makes a re-import of the same log a
+merge.
+
+```{python}
+log = os.path.join(work, "fixes.csv")
+with open(log, "w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["id", "t", "lon", "lat"])
+    for row, point in zip(fixes.itertuples(), fixes.to_crs(4326).geometry):
+        writer.writerow([row.id, row.t, round(point.x, 7), round(point.y, 7)])
+
+imported = sr.run("geo-import", scratch, log, label="Fix", key="id", config_home=PACKAGES)
+imported["message"].split(" from ")[0], imported["nodesCreated"]
+```
+
+## Snap
+
+`geo-route --mode snap` attaches every `Fix` to the network: the nearest point on a
+walkable arc within 50 m, and from there the nearer junction of that arc.
+
+```{python}
+snapped = sr.run("geo-route", scratch, mode="snap", snap_label="Fix", max_snap_m=50, config_home=PACKAGES)
+snapped["message"], snapped["details"]["unsnapped"], snapped["details"]["snapMs"]
+```
+
+Each fix now has a `NEAREST_NODE` relationship carrying how the snap went: `distanceM`
+from the fix to the network, `segmentKey` for the arc it landed on, `alongM` from there
+to the junction.
+
+```{python}
+conn = relate.connect(scratch, read_only=True)
+snaps = conn.execute(
+    "MATCH (f:Fix)-[n:NEAREST_NODE]->(j:Junction) "
+    "RETURN f.key AS id, f.t AS t, n.distanceM AS distanceM, n.alongM AS alongM, "
+    "n.segmentKey AS segment, j.key AS junction ORDER BY f.t"
+).to_df()
+snaps.head(4)
+```
+
+```{python}
+snaps["distanceM"].describe().round(1)
+```
+
+The fixes are about 7 m from the truth on average and under 3 m from the network. That
+is the first thing to know about snapping in a city centre: something walkable is always
+near. Overture maps the sidewalks on both sides of a street, the crossings and the paths
+through plazas as their own arcs, so a noisy point usually has a closer arc than the one
+the walker was on.
+
+## How good is the snap?
+
+The true path is known, so each fix can be marked: is the arc it snapped to part of the
+path the walker took?
+
+```{python}
+arcs = sr.features(
+    conn,
+    "MATCH ()-[s:SEGMENT]->() WHERE s.key IN $keys RETURN s.key AS key, s.class AS class, s.geom AS geom",
+    {"keys": sorted(set(snaps["segment"]))},
+).to_crs(UTM).set_index("key")
+
+corridor = truth.buffer(2)
+snaps["on_path"] = [corridor.contains(arcs.geometry[key]) for key in snaps["segment"]]
+round(snaps["on_path"].mean(), 2), len(arcs)
+```
+
+About two thirds. The misses are fixes that landed on a parallel sidewalk, a
+crossing, or a side street at a corner. Snapping treats every fix alone. It does not know
+where the previous one was, and it cannot tell the near side of a street from the far
+side.
+
+```{python}
+import matplotlib.pyplot as plt
+
+fixes_ll = fixes.to_crs(4326)
+streets = sr.relationships(conn, "SEGMENT")
+streets = streets[streets["key"].str.endswith("/f") & streets["foot"]]
+
+def backdrop(ax, bounds, pad=0.0006):
+    streets.plot(ax=ax, color="#cfcfcf", linewidth=0.6)
+    ax.set_xlim(bounds[0] - pad, bounds[2] + pad)
+    ax.set_ylim(bounds[1] - pad, bounds[3] + pad)
+    ax.set_aspect(1.43)
+    ax.set_axis_off()
+
+window = fixes_ll.iloc[100:190]          # a stretch around the square
+fig, ax = plt.subplots(figsize=(8, 8))
+backdrop(ax, window.total_bounds)
+legs.plot(ax=ax, color="#1d4f91", linewidth=2, label="true path")
+used = arcs.to_crs(4326)
+used[used.index.isin(snaps[snaps["on_path"]]["segment"])].plot(ax=ax, color="#2a9d5c", linewidth=4, alpha=0.5, label="snapped arc, on the path")
+used[used.index.isin(snaps[~snaps["on_path"]]["segment"])].plot(ax=ax, color="#eb4a40", linewidth=4, alpha=0.5, label="snapped arc, off it")
+window.plot(ax=ax, color="black", markersize=6, label="fix", zorder=3)
+ax.legend(loc="upper right", fontsize=8)
+```
+
+## From snapped points to a path
+
+A path needs the junctions joined up, and `geo-route --mode pairs` does that: route from
+each snapped junction to the next. Routing between *every* consecutive pair inherits
+every wrong snap as a detour. Routing between fewer anchors lets the shortest path smooth
+them out, at the price of assuming the walker took the shortest way between anchors.
+
+```{python}
+def rebuild(every):
+    """A path through the junction of every `every`-th fix (and the last)."""
+    picked = list(snaps["junction"].iloc[::every]) + [snaps["junction"].iloc[-1]]
+    anchors = [picked[0]] + [b for a, b in zip(picked, picked[1:]) if a != b]
+    path = sr.routes(scratch, list(zip(anchors, anchors[1:])), profile="walk", weight="distance", config_home=PACKAGES)
+    return anchors, path
+
+rebuilt = {every: rebuild(every) for every in (1, 6, 18)}
+true_m = legs["lengthM"].sum()
+pd.DataFrame(
+    {
+        f"every {every * EVERY} s": {
+            "anchors": len(anchors),
+            "length (m)": round(path["lengthM"].sum()),
+            "over the true length": f"{path['lengthM'].sum() / true_m - 1:+.0%}",
+            "share within 15 m of the true path": round(
+                shapely.union_all(list(path.to_crs(UTM).geometry)).intersection(truth.buffer(15)).length
+                / shapely.union_all(list(path.to_crs(UTM).geometry)).length,
+                2,
+            ),
+        }
+        for every, (anchors, path) in rebuilt.items()
+    }
+)
+```
+
+```{python}
+fig, axes = plt.subplots(1, 2, figsize=(14, 7))
+for ax, every in zip(axes, (1, 18)):
+    backdrop(ax, fixes_ll.total_bounds)
+    legs.plot(ax=ax, color="#1d4f91", linewidth=4, alpha=0.35)
+    rebuilt[every][1].plot(ax=ax, color="#eb4a40", linewidth=1.3)
+    ax.set_title(f"an anchor every {every * EVERY} s", fontsize=10)
+```
+
+Blue is the true path, red the rebuilt one. With an anchor at every fix the path stays
+near the walk and is far too long, because it doubles back at each wrong snap. With an
+anchor every minute and a half its length is within a few percent of the true one and it
+stays within a street's width of the walk. Fewer anchors is not free: between two of them
+the path is the shortest one, whether or not the walker took it. Here the walker did,
+since the "true" walk was itself routed as a shortest path, which flatters the result.
+
+This is anchored routing, not map matching. A map matcher (a hidden Markov model over
+candidate arcs is the usual one) weighs each fix against its neighbours and against the
+network distance between candidates. None of the packages does that.
+
+## Where was the walker?
+
+Now the reason to snap at all. A fix is joined to a junction, and junctions are joined to
+the rest of the store. The build's walk-shed marks every junction within ten and fifteen
+minutes of Pioneer Courthouse Square with a `REACHABLE` relationship to the smallest band
+that holds it, so *when did the walker enter each band* is a traversal:
+
+```{python}
+conn.execute("""
+MATCH (f:Fix)-[:NEAREST_NODE]->(j:Junction)
+OPTIONAL MATCH (j)-[:REACHABLE]->(i:Isochrone)
+RETURN coalesce(toString(toInteger(i.band / 60)) + ' min band', 'outside both') AS place,
+       count(f) AS fixes, min(f.t) AS first_s, max(f.t) AS last_s
+ORDER BY first_s
+""").to_df()
+```
+
+And which transit stops the walk passed, in order: stops attached (`WALK`) to a junction
+some fix snapped to.
+
+```{python}
+conn.execute("""
+MATCH (f:Fix)-[:NEAREST_NODE]->(j:Junction)<-[:WALK]-(s:Stop)
+RETURN s.name AS stop, min(f.t) AS passed_at_s
+ORDER BY passed_at_s
+""").to_df()
+```
+
+Neither statement mentions a coordinate. The list is as approximate as the snap: it names
+stops attached to junctions the fixes landed on, so a stop across the street can appear
+and one passed between two fixes can be missed.
+
+## What is not here
+
+- A real log, or a live feed. The trace is synthetic, with one walker.
+- Map matching. Each fix is snapped alone, and paths are shortest paths between anchors.
+- Time on the network. `geo-route` returns a path's length and cost; it does not place
+  the fixes' timestamps along the rebuilt path.
+- Anything left in the example store. The fixes and their relationships are in the
+  scratch copy, removed below.
+
+```{python}
+conn.close()
+shutil.rmtree(work)
+```
+
+The [gallery](../index.qmd) lists every notebook.
