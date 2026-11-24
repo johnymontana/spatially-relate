@@ -1,0 +1,468 @@
+---
+title: "20 — A graph neural network on a city"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A graph neural network learns from a node's own attributes and from its neighbours'. A
+street network in a store is already the graph such a model wants. This notebook exports
+the `pdx` store's streets (`sh examples/tools/build_data.sh pdx`) to
+[PyTorch Geometric](https://pytorch-geometric.readthedocs.io), hides one property of a
+fifth of the streets, and predicts it two ways: with a small network that sees each street
+alone, and with the same network given the graph.
+
+The number that matters is the difference between the two, and the page is built to make
+that difference hard to flatter. It reports a third method that uses the graph and learns
+nothing, which does nearly as well as the network; and a second test, on a part of the
+city the models saw no answers from, where it does not.
+
+The hidden property is the street's `class` (`footway`, `residential`, `primary`, …),
+predicted from the street's shape and position. Nobody needs this prediction: the class is
+in the data. It is a property that is really there, really held out, and easy to check.
+
+Dependencies: `relate-db`, `geopandas`, `matplotlib`, `torch` (the CPU build is enough),
+`torch_geometric`, and the `spatially_relate` helper (`pip install -e examples/py`). It
+trains for a couple of minutes on a laptop CPU.
+
+```{python}
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import relate
+import shapely
+import spatially_relate as sr
+import torch
+import torch.nn.functional as F
+from torch_geometric.data import Data
+from torch_geometric.nn import SAGEConv
+
+SEEDS = (0, 1, 2)            # every model is trained once per seed
+SPLIT_SEED = 0               # which streets are held out
+BOX = (-122.70, 45.50, -122.64, 45.54)
+
+conn = relate.connect("../data/pdx", read_only=True)
+segments = sr.relationships(conn, "SEGMENT")
+conn.close()
+len(segments)
+```
+
+## Streets as nodes
+
+The store's graph has junctions as nodes and `SEGMENT` relationships between them, one per
+direction of travel (ADR 0004). The property to predict sits on the relationships, and
+the usual graph network predicts things about nodes. So the graph is turned inside out:
+each piece of street becomes a node, and two pieces are joined when they meet at a
+junction. (This is the *line graph* of the street network.)
+
+A segment's key is `<source id>/<piece>/<f or r>`, so the two directions of one piece
+share everything but the last letter. One row per piece:
+
+```{python}
+segments["piece"] = segments["key"].str[:-2]
+streets = segments.sort_values("key").drop_duplicates("piece").reset_index(drop=True)   # `/f` sorts first
+
+number = np.arange(len(streets))
+ends = pd.concat(
+    [
+        pd.DataFrame({"street": number, "junction": streets["source"]}),
+        pd.DataFrame({"street": number, "junction": streets["target"]}),
+    ]
+).drop_duplicates()
+meets = ends.merge(ends, on="junction")
+meets = meets[meets["street_x"] != meets["street_y"]][["street_x", "street_y"]].drop_duplicates()
+edge_index = torch.tensor(meets.to_numpy().T, dtype=torch.long)
+
+len(streets), edge_index.shape[1] // 2, round(edge_index.shape[1] / len(streets), 2)
+```
+
+Streets, the pairs of them that meet, and how many others a street meets on average.
+
+## What the models may see
+
+Five numbers describe a street's shape: the logarithm of its length, how straight it is
+(the distance between its ends over its length), its orientation as two numbers (the sine
+and cosine of twice its bearing, so that a street and its reverse agree), and whether it
+is one-way. Two more say where it is: the longitude and latitude of its middle.
+
+```{python}
+lines = streets.geometry.values
+first, last = shapely.get_point(lines, 0), shapely.get_point(lines, -1)
+east_m = (shapely.get_x(last) - shapely.get_x(first)) * 111_320 * np.cos(np.radians(45.52))
+north_m = (shapely.get_y(last) - shapely.get_y(first)) * 111_132
+chord = np.hypot(east_m, north_m)
+length = streets["lengthM"].to_numpy()
+bearing = np.arctan2(north_m, east_m)
+middle = shapely.line_interpolate_point(lines, 0.5, normalized=True)
+
+features = pd.DataFrame(
+    {
+        "logLength": np.log1p(length),
+        "straightness": np.clip(chord / np.maximum(length, 1e-6), 0, 1),
+        "sin2": np.where(chord > 0.5, np.sin(2 * bearing), 0.0),     # a loop has no bearing
+        "cos2": np.where(chord > 0.5, np.cos(2 * bearing), 0.0),
+        "oneway": streets["oneway"].astype(float),
+        "lon": shapely.get_x(middle),
+        "lat": shapely.get_y(middle),
+    }
+)
+SHAPE = ["logLength", "straightness", "sin2", "cos2", "oneway"]
+POSITION = ["lon", "lat"]
+features.describe().loc[["min", "50%", "max"]].round(3)
+```
+
+What is left out matters as much. The store has properties that give the class away, and
+a model handed them would score well and show nothing:
+
+```{python}
+segments.groupby("class")[["foot", "bike", "car"]].mean().round(2).T
+```
+
+The importer sets `foot`, `bike` and `car` from the class (every `footway` is closed to
+cars, every `motorway` to walkers), so they are the answer in another form. The street's
+`name`, `maxspeedKph` and `roadSurface` are left out too: the question here is what shape,
+position and neighbours can tell.
+
+The classes are uneven, and a few are rare. Those with fewer than 200 streets are folded
+into `other`:
+
+```{python}
+counts = streets["class"].value_counts()
+label = streets["class"].where(streets["class"].map(counts) >= 200, "other")
+CLASSES = sorted(label.unique())
+y = torch.tensor(label.map({name: i for i, name in enumerate(CLASSES)}).to_numpy())
+label.value_counts(normalize=True).round(3).to_frame("share").T
+```
+
+Calling everything a footway is right about four times in ten. That is the floor.
+
+## The export
+
+A PyTorch Geometric graph is a `Data` object: a matrix of node features, the edges as a
+2-by-n array of node numbers, and the labels.
+
+```{python}
+def standardised(columns, train):
+    """Features scaled by the training streets' mean and spread."""
+    x = features[columns].to_numpy(dtype="float32")
+    return torch.tensor((x - x[train].mean(0)) / (x[train].std(0) + 1e-6))
+
+
+def random_split(seed):
+    order = np.random.default_rng(seed).permutation(len(streets))
+    a, b = int(0.6 * len(order)), int(0.8 * len(order))
+    return order[:a], order[a:b], order[b:]
+
+
+train, validation, test = random_split(SPLIT_SEED)
+data = Data(x=standardised(SHAPE + POSITION, train), edge_index=edge_index, y=y)
+data.validate()
+data, data.is_undirected(), len(train), len(validation), len(test)
+```
+
+Three fifths of the streets are for training, a fifth for choosing when to stop, and a
+fifth held out. The split is at random over the whole city, which makes this the easy
+version of the problem: a held-out street's neighbours are mostly training streets. The
+[harder version](#the-other-side-of-the-river) comes later.
+
+## Two networks and a vote
+
+The baseline is a small multilayer perceptron: two hidden layers of 64 units. It sees one
+street's row of features at a time and has no idea what is next to it.
+
+The graph network is the same thing with one change. Each hidden layer is a GraphSAGE
+layer, which computes its output from the street's own values and from the mean of its
+neighbours' values. Two layers reach the neighbours' neighbours. It never sees a
+neighbour's class, only its features.
+
+```{python}
+class Net(torch.nn.Module):
+    def __init__(self, inputs, graph, hidden=64):
+        super().__init__()
+        self.graph = graph
+        layer = SAGEConv if graph else torch.nn.Linear
+        self.first, self.second = layer(inputs, hidden), layer(hidden, hidden)
+        self.out = torch.nn.Linear(hidden, len(CLASSES))
+
+    def forward(self, x, edges):
+        for layer in (self.first, self.second):
+            x = layer(x, edges) if self.graph else layer(x)
+            x = F.dropout(F.relu(x), 0.3, self.training)
+        return self.out(x)
+
+
+def fit(x, graph, train, validation, seed, epochs=200):
+    """Train one model and return its prediction for every street, taken at
+    the epoch that did best on the validation streets."""
+    torch.manual_seed(seed)
+    model = Net(x.shape[1], graph)
+    optimiser = torch.optim.Adam(model.parameters(), lr=0.01, weight_decay=5e-4)
+    best, kept = -1.0, None
+    for _ in range(epochs):
+        model.train()
+        optimiser.zero_grad()
+        F.cross_entropy(model(x, edge_index)[train], y[train]).backward()
+        optimiser.step()
+        model.eval()
+        with torch.no_grad():
+            predicted = model(x, edge_index).argmax(1)
+        score = (predicted[validation] == y[validation]).float().mean().item()
+        if score > best:
+            best, kept = score, predicted.clone()
+    return kept.numpy()
+```
+
+Both get the same optimiser, the same 200 passes and the same rule for when to stop. The
+settings were fixed before the first run and not searched: neither model is tuned, so
+neither is at its best.
+
+Two scores. Accuracy is the share of held-out streets given the right class. Macro-F1
+averages a per-class score over the classes, so a model cannot do well on it by knowing
+only footways.
+
+```{python}
+truth = y.numpy()
+
+
+def scores(predicted, held_out):
+    p, t = predicted[held_out], truth[held_out]
+    f1 = []
+    for k in range(len(CLASSES)):
+        hit = ((p == k) & (t == k)).sum()
+        f1.append(0.0 if hit == 0 else 2 * hit / ((p == k).sum() + (t == k).sum()))
+    return float((p == t).mean()), float(np.mean(f1))
+```
+
+The third method has no network in it. For each held-out street, look at the streets it
+meets whose class is known (the training ones) and take the most common class among them;
+with none, say `footway`. It uses the graph and the labels and learns nothing.
+
+```{python}
+def neighbour_vote(train):
+    known = np.zeros(len(streets), dtype=bool)
+    known[train] = True
+    a, b = edge_index.numpy()
+    votes = np.zeros((len(streets), len(CLASSES)))
+    np.add.at(votes, (a[known[b]], truth[b[known[b]]]), 1)
+    majority = np.bincount(truth[train]).argmax()
+    return np.where(votes.sum(1) > 0, votes.argmax(1), majority), votes.sum(1) > 0
+
+
+def majority_only(train):
+    return np.full(len(streets), np.bincount(truth[train]).argmax())
+```
+
+## The result
+
+Every network is trained three times, from seeds 0, 1 and 2, on each of two sets of
+features: shape alone, and shape with position.
+
+```{python}
+def experiment(train, validation, test):
+    """Scores on the held-out streets: `{method: [(accuracy, macro-F1) per seed]}`,
+    and each network's first-seed prediction."""
+    out = {
+        "always the commonest class": [scores(majority_only(train), test)],
+        "vote of labelled neighbours": [scores(neighbour_vote(train)[0], test)],
+    }
+    predictions = {}
+    for columns, what in ((SHAPE, "shape"), (SHAPE + POSITION, "shape + position")):
+        x = standardised(columns, train)
+        for graph in (False, True):
+            name = f"{'graph network' if graph else 'baseline'}, {what}"
+            runs = [fit(x, graph, train, validation, seed) for seed in SEEDS]
+            out[name] = [scores(run, test) for run in runs]
+            predictions[name] = runs[0]
+    return out, predictions
+
+
+def table(result):
+    rows = {}
+    for name, runs in result.items():
+        accuracy, f1 = np.array(runs).T
+        rows[name] = {
+            "accuracy": round(accuracy.mean(), 3),
+            "± over seeds": round(accuracy.std(), 3) if len(runs) > 1 else "—",     # nothing random in it
+            "macro-F1": round(f1.mean(), 3),
+        }
+    return pd.DataFrame(rows).T
+
+
+random_result, random_predictions = experiment(train, validation, test)
+table(random_result)
+```
+
+```{python}
+def differences(result):
+    """Graph network minus baseline, seed by seed."""
+    rows = {}
+    for what in ("shape", "shape + position"):
+        gap = np.array(result[f"graph network, {what}"]) - np.array(result[f"baseline, {what}"])
+        rows[what] = {
+            "accuracy gained": round(gap[:, 0].mean(), 3),
+            "smallest over seeds": round(gap[:, 0].min(), 3),
+            "largest over seeds": round(gap[:, 0].max(), 3),
+            "macro-F1 gained": round(gap[:, 1].mean(), 3),
+        }
+    return pd.DataFrame(rows).T
+
+
+differences(random_result)
+```
+
+Read as measured here (seeds 0 to 2, split seed 0):
+
+- **The graph helps.** Given the same features, the graph network is right on eleven to
+  thirteen more streets in a hundred than the baseline. The gap is many times the spread
+  between seeds, and it is there with and without position.
+- **Position helps both**, by about half as much as the graph does.
+- **The vote is nearly as good as the network.** A method with no training at all, which
+  only looks up the classes of the streets next door, is within a few points of the best
+  network on accuracy and ahead of it on macro-F1. Most of what the graph has to offer on
+  this task is that streets resemble the streets they meet, and reading the neighbours'
+  labels gets at that more directly than learning from their shapes.
+- **Nothing here is good.** The best accuracy is about two thirds, on a task where saying
+  `footway` every time gets four in ten.
+
+So the claim this page can support is narrow: the graph carries information about a
+street's class that the street's own row does not, worth a little over ten points of
+accuracy to this small network. It does not show that a neural network is the way to use it.
+
+Where the gain falls, class by class, for the first seed with shape and position:
+
+```{python}
+def recall_by_class(predictions, held_out):
+    rows = {}
+    for k, name in enumerate(CLASSES):
+        of_class = held_out[truth[held_out] == k]
+        rows[name] = {"held-out streets": len(of_class)}
+        for method, predicted in predictions.items():
+            rows[name][method] = round(float((predicted[of_class] == k).mean()), 2)
+    return pd.DataFrame(rows).T.astype({"held-out streets": int})
+
+
+vote_prediction = neighbour_vote(train)[0]
+recall_by_class(
+    {
+        "baseline": random_predictions["baseline, shape + position"],
+        "graph network": random_predictions["graph network, shape + position"],
+        "vote": vote_prediction,
+    },
+    test,
+)
+```
+
+Each cell is the share of a class's held-out streets that the method called correctly.
+Both networks lean on the common classes and nearly ignore several rare ones, which is
+what a low macro-F1 means; the vote spreads its answers more evenly.
+
+## Mapping the residuals
+
+For a class there is no residual to subtract, only a miss. Two maps of the held-out
+streets, first seed, shape and position: where the graph network is wrong, and where it
+and the baseline disagree about being right.
+
+```{python}
+baseline_right = random_predictions["baseline, shape + position"] == truth
+graph_right = random_predictions["graph network, shape + position"] == truth
+held = streets.iloc[test].assign(baseline=baseline_right[test], graph=graph_right[test])
+
+fig, (left, right) = plt.subplots(1, 2, figsize=(10, 5.3))
+for ax in (left, right):
+    streets.plot(ax=ax, color="#e3e5e8", linewidth=0.3)
+    ax.set_xlim(BOX[0], BOX[2])
+    ax.set_ylim(BOX[1], BOX[3])
+    ax.set_aspect(1.43)          # a degree of longitude is shorter than one of latitude here
+    ax.set_axis_off()
+held[held["graph"]].plot(ax=left, color="#8a9199", linewidth=0.7)
+held[~held["graph"]].plot(ax=left, color="#c92a2a", linewidth=0.9)
+left.set_title("graph network: right (grey), wrong (red)", fontsize=10)
+held[held["graph"] & ~held["baseline"]].plot(ax=right, color="#1d4f91", linewidth=1.0)
+held[~held["graph"] & held["baseline"]].plot(ax=right, color="#e8590c", linewidth=1.0)
+right.set_title("only the graph network right (blue), only the baseline (orange)", fontsize=10)
+fig.tight_layout()
+```
+
+```{python}
+int((held["graph"] & ~held["baseline"]).sum()), int((~held["graph"] & held["baseline"]).sum())
+```
+
+The two counts are the blue streets and the orange ones: the graph changes the answer in
+both directions, and the gain is the difference between them. The misses on the left are
+spread over the whole map, not gathered in one district. The long red lines across the
+river are bridges, and they catch the eye. Counted by length, though:
+
+```{python}
+band = pd.cut(held["lengthM"], [0, 15, 40, 100, 100_000], labels=["under 15 m", "15 to 40 m", "40 to 100 m", "over 100 m"])
+held.groupby(band, observed=True).agg(streets=("graph", "size"), baseline=("baseline", "mean"), graph=("graph", "mean")).round(2)
+```
+
+The share each network gets right, by the street's length. Long streets are missed
+barely more often than short ones; they are only easier to see. The graph network is ahead
+in every band.
+
+## The other side of the river
+
+A random split lets every method lean on labelled streets next door. A harder question is
+whether what was learned on one part of the city carries to another. Here the held-out
+streets are everything east of 122.667° W, a line that runs close to the Willamette; the
+models train on the west side and never see an east-side class.
+
+```{python}
+east = (features["lon"] > -122.667).to_numpy()
+west_order = np.random.default_rng(SPLIT_SEED).permutation(np.flatnonzero(~east))
+cut = int(0.8 * len(west_order))
+west_train, west_validation, east_test = west_order[:cut], west_order[cut:], np.flatnonzero(east)
+
+labelled_neighbour = neighbour_vote(west_train)[1]
+len(west_train), len(east_test), round(float(labelled_neighbour[east_test].mean()), 3)
+```
+
+Training streets, held-out streets, and the share of held-out streets that meet a
+labelled one: only those along the line. The graph network still passes values along
+every edge, east side included, since it is given the whole graph's features; what it
+lacks is any east-side answer.
+
+```{python}
+east_result, east_predictions = experiment(west_train, west_validation, east_test)
+table(east_result)
+```
+
+```{python}
+differences(east_result)
+```
+
+Three things change.
+
+- **The vote has nothing to vote with.** It falls back to `footway` and scores what the
+  floor scores. The method that nearly matched the network needs labelled neighbours, and
+  a new area has none.
+- **Position turns from a help into a harm.** Both networks given longitude and latitude
+  do worse than the floor: they learned what is where on the west side, and the east side
+  is somewhere else. The numbers from different seeds also scatter far more.
+- **On shape alone the graph network carries over and the baseline barely does.** Its
+  accuracy is about ten points above the baseline's again, and well clear of the floor,
+  with no east-side labels at all.
+
+That last line is the best case this page finds for the network: a place with a graph and
+no labels. It is also one river in one city, with one line drawn down it.
+
+## What this is and is not
+
+- The export is general: any node property in a store can be a feature or a target, and
+  any relationship type an `edge_index`. Turning streets into nodes was a choice made
+  because the property lives on the relationship.
+- The models are small and untuned, on purpose. A tuned baseline, a boosted-tree model on
+  the same table, or a network that is also fed its neighbours' known labels might each
+  change the gap. None was tried.
+- The scores are from one split of one city. The spread over three seeds says how much
+  the training run matters. It says nothing about how much the choice of held-out streets
+  or of city matters.
+- The target is Overture's road class as imported, which is itself a mapper's judgement.
+  Some of the misses may be disagreements with a doubtful label and not errors. This page
+  has not looked.
+
+Back to the [gallery](../gallery.qmd).

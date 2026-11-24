@@ -8,28 +8,172 @@ what it shows. Each is a Quarto page whose Python cells run against a built stor
 (`sh examples/tools/build_data.sh`). Most read the store through the `spatially_relate`
 helper package (`pip install -e examples/py`).
 
-| # | Notebook | Store | Shows |
-| --- | --- | --- | --- |
-| 01 | [First queries](notebooks/01-first-queries.qmd) | `fixtures` | Opening a store with `relate-db`, plain Cypher over the convention's properties, the run records, and the first use of the helper |
-| 02 | [GeoPandas/Shapely round-trip](notebooks/02-geopandas-shapely-round-trip.qmd) | `fixtures` | Layers as GeoDataFrames, a spatial join checked against the stored `WITHIN` relationships, written to a scratch store and read back |
-| 03 | [lonboard / deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) | `pdx` | Downtown's buildings extruded, streets and the walk-shed's places on GPU-rendered maps, coloured by attribute |
-| 04 | [folium + contextily basemaps](notebooks/04-folium-contextily-basemaps.qmd) | `pdx` | The walk-shed, the buildings and stops inside it on a Leaflet map, and the streets it reaches as a static figure over basemap tiles |
-| 05 | [H3 + networkx/osmnx analytics](notebooks/05-h3-networkx-osmnx-analytics.qmd) | `pdx` | Places counted per H3 cell; the street network as a networkx graph, its components, and a shortest path with OSMnx |
-| 06 | [DuckDB / GeoParquet interchange](notebooks/06-duckdb-geoparquet-interchange.qmd) | `fixtures` | Query results as Arrow in DuckDB, GeoParquet written by GeoPandas and joined in SQL, and the result merged into a store |
-| 07 | [Cross-domain queries](notebooks/07-cross-domain-pdx.qmd) | `pdx` | Parcels, the walk-shed, the county and coffee shops in one statement; the timetable as a graph; the division hierarchy |
-| 08 | [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) | a scratch store | The build's package commands run by hand through `sr.run`, and the result compared with the built `fixtures` store |
-| 09 | [The graph on the map](notebooks/09-the-graph-on-the-map.qmd) | `pdx` | Relationships drawn as arcs and a flow map, one node fanned out, and the `GraphMap` widget with a selection a later cell reads |
-| 10 | [A day of transit](notebooks/10-a-day-of-transit.qmd) | `pdx` | The stored timetable as vehicles at a moment of the day, then as a space-time cube |
-| 11 | [Network science on streets](notebooks/11-network-science-on-streets.qmd) | `pdx` | Which streets carry the shortest paths (the bridges) and which junctions are the only way through, with networkx, written back as properties on a scratch copy |
-| 12 | [A robot's building](notebooks/12-a-robots-building.qmd) | `warehouse` | A scene graph in a local frame of metres, and a three-robot plan stored as a timetable |
-| 13 | [Routing lab](notebooks/13-routing-lab.qmd) | `pdx` | `geo-route --no-write` driven by parameters: bands and paths by profile and weight, and a sweep of reachable area against time |
-| 14 | [Arrow all the way](notebooks/14-arrow-all-the-way.qmd) | `pdx` | The engine's Arrow output with GeoArrow points, into lonboard and DuckDB spatial with no GeoPandas; the store's own Parquet files read by DuckDB |
-| 15 | [Geo-semantic search](notebooks/15-geo-semantic-search.qmd) | a scratch copy of `pdx` | A vector index over place names and categories combined with walk-shed membership in one statement, with a local lexical embedding (no model) |
-| 16 | [Moving things](notebooks/16-moving-things.qmd) | a scratch copy of `pdx` | A synthetic position log imported, snapped to the streets, rebuilt as a path and scored against the true one; where the walker was, by traversal |
-| 18 | [An agent with a map](notebooks/18-an-agent-with-a-map.qmd) | `pdx` | Four tools over the store called by hand, then handed to a model when an API key is set |
-| 19 | [A spatial question benchmark](notebooks/19-a-spatial-question-benchmark.qmd) | `pdx` | Questions whose answers Cypher computes, and three ways of asking a model; the model arms have not been measured |
+:::: {.nb-gallery}
 
-There is no notebook 17.
+::: {.nb-card}
+[![](thumbs/01.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/01-first-queries.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[01]{.nb-number} [First queries](notebooks/01-first-queries.qmd) [`fixtures`]{.nb-store}
+
+Opening a store with `relate-db`, plain Cypher over the convention's properties, the run records, and the first use of the helper
+:::
+
+::: {.nb-card}
+[![](thumbs/02.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/02-geopandas-shapely-round-trip.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[02]{.nb-number} [GeoPandas/Shapely round-trip](notebooks/02-geopandas-shapely-round-trip.qmd) [`fixtures`]{.nb-store}
+
+Layers as GeoDataFrames, a spatial join checked against the stored `WITHIN` relationships, written to a scratch store and read back
+:::
+
+::: {.nb-card}
+[![](thumbs/03.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/03-lonboard-deckgl-maps.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[03]{.nb-number} [lonboard / deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) [`pdx`]{.nb-store}
+
+Downtown's buildings extruded, streets and the walk-shed's places on GPU-rendered maps, coloured by attribute
+:::
+
+::: {.nb-card}
+[![](thumbs/04.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/04-folium-contextily-basemaps.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[04]{.nb-number} [folium + contextily basemaps](notebooks/04-folium-contextily-basemaps.qmd) [`pdx`]{.nb-store}
+
+The walk-shed, the buildings and stops inside it on a Leaflet map, and the streets it reaches as a static figure over basemap tiles
+:::
+
+::: {.nb-card}
+[![](thumbs/05.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/05-h3-networkx-osmnx-analytics.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[05]{.nb-number} [H3 + networkx/osmnx analytics](notebooks/05-h3-networkx-osmnx-analytics.qmd) [`pdx`]{.nb-store}
+
+Places counted per H3 cell; the street network as a networkx graph, its components, and a shortest path with OSMnx
+:::
+
+::: {.nb-card}
+[![](thumbs/06.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/06-duckdb-geoparquet-interchange.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[06]{.nb-number} [DuckDB / GeoParquet interchange](notebooks/06-duckdb-geoparquet-interchange.qmd) [`fixtures`]{.nb-store}
+
+Query results as Arrow in DuckDB, GeoParquet written by GeoPandas and joined in SQL, and the result merged into a store
+:::
+
+::: {.nb-card}
+[![](thumbs/07.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/07-cross-domain-pdx.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[07]{.nb-number} [Cross-domain queries](notebooks/07-cross-domain-pdx.qmd) [`pdx`]{.nb-store}
+
+Parcels, the walk-shed, the county and coffee shops in one statement; the timetable as a graph; the division hierarchy
+:::
+
+::: {.nb-card}
+[![](thumbs/08.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/08-rebuild-a-dataset.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[08]{.nb-number} [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) [a scratch store]{.nb-store}
+
+The build's package commands run by hand through `sr.run`, and the result compared with the built `fixtures` store
+:::
+
+::: {.nb-card}
+[![](thumbs/09.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/09-the-graph-on-the-map.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[09]{.nb-number} [The graph on the map](notebooks/09-the-graph-on-the-map.qmd) [`pdx`]{.nb-store}
+
+Relationships drawn as arcs and a flow map, one node fanned out, and the `GraphMap` widget with a selection a later cell reads
+:::
+
+::: {.nb-card}
+[![](thumbs/10.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/10-a-day-of-transit.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[10]{.nb-number} [A day of transit](notebooks/10-a-day-of-transit.qmd) [`pdx`]{.nb-store}
+
+The stored timetable as vehicles at a moment of the day, then as a space-time cube
+:::
+
+::: {.nb-card}
+[![](thumbs/11.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/11-network-science-on-streets.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[11]{.nb-number} [Network science on streets](notebooks/11-network-science-on-streets.qmd) [`pdx`]{.nb-store}
+
+Which streets carry the shortest paths (the bridges) and which junctions are the only way through, with networkx, written back as properties on a scratch copy
+:::
+
+::: {.nb-card}
+[![](thumbs/12.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/12-a-robots-building.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[12]{.nb-number} [A robot's building](notebooks/12-a-robots-building.qmd) [`warehouse`]{.nb-store}
+
+A scene graph in a local frame of metres, and a three-robot plan stored as a timetable
+:::
+
+::: {.nb-card}
+[![](thumbs/13.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/13-routing-lab.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[13]{.nb-number} [Routing lab](notebooks/13-routing-lab.qmd) [`pdx`]{.nb-store}
+
+`geo-route --no-write` driven by parameters: bands and paths by profile and weight, and a sweep of reachable area against time
+:::
+
+::: {.nb-card}
+[![](thumbs/14.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/14-arrow-all-the-way.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[14]{.nb-number} [Arrow all the way](notebooks/14-arrow-all-the-way.qmd) [`pdx`]{.nb-store}
+
+The engine's Arrow output with GeoArrow points, into lonboard and DuckDB spatial with no GeoPandas; the store's own Parquet files read by DuckDB
+:::
+
+::: {.nb-card}
+[![](thumbs/15.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/15-geo-semantic-search.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[15]{.nb-number} [Geo-semantic search](notebooks/15-geo-semantic-search.qmd) [a scratch copy of `pdx`]{.nb-store}
+
+A vector index over place names and categories combined with walk-shed membership in one statement, with a local lexical embedding (no model)
+:::
+
+::: {.nb-card}
+[![](thumbs/16.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/16-moving-things.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[16]{.nb-number} [Moving things](notebooks/16-moving-things.qmd) [a scratch copy of `pdx`]{.nb-store}
+
+A synthetic position log imported, snapped to the streets, rebuilt as a path and scored against the true one; where the walker was, by traversal
+:::
+
+::: {.nb-card}
+[![](thumbs/17.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/17-rasters-meet-the-graph.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[17]{.nb-number} [Rasters meet the graph](notebooks/17-rasters-meet-the-graph.qmd) [a scratch copy of `pdx`]{.nb-store}
+
+Elevation from a public cloud-optimised GeoTIFF sampled onto street segments and written back, a slope-aware walk from `geo-route --weight`, and a check against a finer model of what a 30 m raster can and cannot say
+:::
+
+::: {.nb-card}
+[![](thumbs/18.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/18-an-agent-with-a-map.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[18]{.nb-number} [An agent with a map](notebooks/18-an-agent-with-a-map.qmd) [`pdx`]{.nb-store}
+
+Four tools over the store called by hand, then handed to a model when an API key is set
+:::
+
+::: {.nb-card}
+[![](thumbs/19.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/19-a-spatial-question-benchmark.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[19]{.nb-number} [A spatial question benchmark](notebooks/19-a-spatial-question-benchmark.qmd) [`pdx`]{.nb-store}
+
+Questions whose answers Cypher computes, and three ways of asking a model; the model arms have not been measured
+:::
+
+::: {.nb-card}
+[![](thumbs/20.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/20-a-graph-neural-network-on-a-city.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[20]{.nb-number} [A graph neural network on a city](notebooks/20-a-graph-neural-network-on-a-city.qmd) [`pdx`]{.nb-store}
+
+Streets exported to PyTorch Geometric, a held-out road class predicted by a small graph network and by a baseline that ignores the graph, the difference between the two, and the misses mapped
+:::
+
+::::
+
+Each picture is a piece of the notebook's own rendered page: a figure or a map where it has
+one, and its first result table where it does not.
 
 ## Beyond the Quarto pages
 
@@ -42,7 +186,8 @@ There is no notebook 17.
   ```
 
 - **[Cypher in this page](live.qmd).** A query box on the `fixtures` store that runs in
-  your browser, with no kernel and no server: the engine as WebAssembly.
+  your browser, with no kernel and no server: the engine as WebAssembly, driven by
+  Observable JS cells, with a small map of the rows that have a location.
 - **The [explorer app](app/index.html).** The same stores on a map, with guided stories.
 
 ## Checking that a notebook runs
@@ -53,6 +198,19 @@ against the built stores; it does not render anything. `quarto render examples/s
 --execute` (with `QUARTO_PYTHON` pointing at the Python that has the dependencies) runs
 them for real and writes this site, which is what the deploy workflow does. Two pages are
 heavy because each lonboard map carries the library's own 4.5 MB of JavaScript: notebook
-03 is about 17 MB and notebook 14 about 13 MB.
+03 is about 17 MB and notebook 14 about 13 MB. Notebook 17 reads two public elevation
+rasters over the network, and notebook 20 needs `torch` and `torch_geometric`.
 
-This gallery has no thumbnails: none are generated.
+## The pictures
+
+The thumbnails are committed in `examples/site/thumbs/`, one `NN.jpg` per notebook, 480
+pixels wide. They are photographs of the rendered pages, taken in Chrome by a script:
+
+```sh
+quarto render examples/site --execute     # the pages to photograph
+node examples/tools/site_thumbs.mjs       # every notebook; or name some: site_thumbs.mjs 17 20
+```
+
+The script needs Playwright from `web/node_modules` (`npm ci` in `web/`) and an installed
+Chrome. A notebook whose page is not in the rendered site is skipped and keeps the picture
+it had. A notebook with no picture yet still gets its card here: the image is left out.

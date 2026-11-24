@@ -1,33 +1,19 @@
-// A Cypher box with no server and no kernel behind it.
+// The part of the live page that is not reactive: load the engine, read a
+// store pack into it, run a statement, and find the geometry in a result.
 //
-// The page loads the Relate engine compiled to WebAssembly
-// (`@relate/relate-wasm`, from jsDelivr), loads the committed `fixtures`
-// store pack into an in-memory database in this tab, and runs the statement
-// in the box each time it changes.
+// `live.qmd` imports this module from its Observable JS cells, which hold
+// everything the reader interacts with (the query box, the examples, the
+// result table and the map).
 //
-// The pack format is the browser app's (ADR 0016; `web/src/store/pack.ts`
-// is its reader). This file carries a small reader of its own for format 1:
-// the site is static and does not build against the app's sources.
+// The engine is Relate compiled to WebAssembly (`@relate/relate-wasm`, from
+// jsDelivr). The pack format is the browser app's (ADR 0016;
+// `web/src/store/pack.ts` is its reader). This file carries a small reader
+// of its own for format 1: the site is static and does not build against
+// the app's sources.
 
-const ENGINE = "https://cdn.jsdelivr.net/npm/@relate/relate-wasm@1.2.0/relate.js";
+export const ENGINE = "https://cdn.jsdelivr.net/npm/@relate/relate-wasm@1.2.0/relate.js";
 const PACK_FORMAT = 1;
 const BATCH = 2000;
-const MAX_ROWS = 200;
-
-const EXAMPLES = [
-  ["What is in the store", "MATCH (n)\nUNWIND labels(n) AS label\nRETURN label, count(*) AS nodes\nORDER BY nodes DESC"],
-  [
-    "Nearest places",
-    "MATCH (p:Place)\nWITH p, point.distance(p.loc, point({longitude: -122.6775, latitude: 45.5189})) AS metres\nRETURN p.name AS place, p.category AS category, round(metres) AS metres\nORDER BY metres\nLIMIT 5",
-  ],
-  ["Buildings by zone", "MATCH (b:Building)-[:WITHIN]->(z:Zone)\nRETURN z.zone AS zone, z.desc AS description, collect(b.name) AS buildings\nORDER BY zone"],
-  [
-    "A street, arc by arc",
-    "MATCH (a:Junction)-[s:SEGMENT {name: 'Main St'}]->(b:Junction)\nRETURN a.key AS from, b.key AS to, round(s.lengthM, 1) AS metres, s.car AS car, s.foot AS foot\nORDER BY from, to",
-  ],
-  ["Up the hierarchy", "MATCH (d:Division)-[:PART_OF*]->(parent)\nWHERE NOT (parent)-[:PART_OF]->()\nRETURN d.name AS division, d.subtype AS subtype, parent.name AS top\nORDER BY subtype, division"],
-  ["How it was built", "MATCH (r:GeoImportRun)\nRETURN r.tool AS tool, r.status AS status, r.written AS written, r.skipped AS skipped\nORDER BY r.startedAtMs"],
-];
 
 const ident = (name) => "`" + String(name).replace(/`/g, "``") + "`";
 
@@ -72,10 +58,22 @@ export function writes(statement) {
   return /\b(CREATE|MERGE|SET|DELETE|REMOVE|DROP|FOREACH|LOAD\s+CSV)\b/i.test(bare);
 }
 
+/** Run a statement and return the engine's envelope (`columns`, `rows`,
+ * `stats`, or `error`). Throws only when the engine itself traps. */
+export function execute(db, statement, params) {
+  return JSON.parse(db.execute(statement, params ? JSON.stringify(params) : null));
+}
+
 function run(db, statement, params) {
-  const envelope = JSON.parse(db.execute(statement, params ? JSON.stringify(params) : null));
+  const envelope = execute(db, statement, params);
   if (envelope.error) throw new Error(envelope.error);
   return envelope;
+}
+
+async function fetchOk(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url.pathname}: HTTP ${response.status}`);
+  return response;
 }
 
 /** Load every part of a pack into `db`: nodes, then key indexes, then relationships. */
@@ -109,197 +107,185 @@ async function loadPack(db, base) {
   return manifest;
 }
 
-async function fetchOk(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url.pathname}: HTTP ${response.status}`);
-  return response;
+/** A fresh in-memory database with the pack at `base` loaded into it:
+ * `{db, name, nodes, relationships, ms}`. Rejects when the engine or the
+ * pack cannot be fetched, or when what loaded is not what the pack lists. */
+export async function openStore(base) {
+  const started = performance.now();
+  const engine = await import(ENGINE);
+  await engine.default();
+  const db = new engine.RelateDb();
+  try {
+    const manifest = await loadPack(db, new URL(base, document.baseURI));
+    const nodes = run(db, "MATCH (n) RETURN count(n) AS n").rows[0].n;
+    const relationships = run(db, "MATCH ()-[r]->() RETURN count(r) AS n").rows[0].n;
+    if (nodes !== manifest.nodes || relationships !== manifest.relationships) {
+      throw new Error(
+        `the pack lists ${manifest.nodes} nodes and ${manifest.relationships} relationships; ${nodes} and ${relationships} loaded`,
+      );
+    }
+    return { db, name: manifest.store, nodes, relationships, ms: Math.round(performance.now() - started) };
+  } catch (error) {
+    db.free();
+    throw error;
+  }
 }
 
-/** A cell's value as text: scalars plainly, everything else as compact JSON. */
-function show(value) {
+/** A cell's value as text: scalars plainly, a point as its pair, a node or
+ * relationship as its labels or type with its key and name, everything
+ * else as compact JSON. */
+export function show(value) {
   if (value === null || value === undefined) return "null";
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return value.length > 160 ? value.slice(0, 157) + "…" : value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const xy = position(value);
+  if (xy) return `(${xy[0]}, ${xy[1]})`;
+  if (value.properties && typeof value.properties === "object" && !Array.isArray(value)) {
+    const { key, name } = value.properties;
+    const what = [key, name].filter((v) => v !== undefined && v !== null).map((v) => JSON.stringify(v)).join(" ");
+    const count = Object.keys(value.properties).length;
+    const rest = `${count} propert${count === 1 ? "y" : "ies"}`;
+    if (Array.isArray(value.labels)) return `(:${value.labels.join(":")} ${what}, ${rest})`;
+    if (typeof value.type === "string") return `[:${value.type} ${what}, ${rest}]`;
+  }
   const text = JSON.stringify(value);
   return text.length > 160 ? text.slice(0, 157) + "…" : text;
 }
 
-const STYLE = `
-.rl { font: 14px/1.45 system-ui, sans-serif; }
-.rl textarea { width: 100%; box-sizing: border-box; min-height: 9.5em; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
-  padding: 8px 10px; border: 1px solid #b9c0c8; border-radius: 6px; resize: vertical; }
-.rl .rl-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
-.rl button { font: inherit; font-size: 13px; padding: 3px 9px; border: 1px solid #b9c0c8; border-radius: 6px; background: #f6f7f8; cursor: pointer; }
-.rl button:hover { background: #e9ecef; }
-.rl .rl-status { margin: 6px 0; color: #4a5560; min-height: 1.5em; }
-.rl .rl-status.rl-error { color: #b42318; white-space: pre-wrap; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
-.rl .rl-result { overflow-x: auto; }
-.rl table { border-collapse: collapse; font-size: 13px; }
-.rl th, .rl td { border: 1px solid #d9dee3; padding: 3px 8px; text-align: left; vertical-align: top; max-width: 34em; overflow-wrap: anywhere; }
-.rl th { background: #f1f3f5; }
-.rl td.rl-num { text-align: right; font-variant-numeric: tabular-nums; }
-`;
-
-/** Build the page inside `root` and start it. */
-export async function mount(root) {
-  const base = new URL(root.dataset.pack || "app/stores/fixtures/", document.baseURI);
-  root.classList.add("rl");
-  root.replaceChildren();
-  const style = document.createElement("style");
-  style.textContent = STYLE;
-  const bar = document.createElement("div");
-  bar.className = "rl-bar";
-  const box = document.createElement("textarea");
-  box.spellcheck = false;
-  box.setAttribute("aria-label", "Cypher statement");
-  const actions = document.createElement("div");
-  actions.className = "rl-bar";
-  actions.style.marginTop = "8px";
-  const runButton = document.createElement("button");
-  runButton.textContent = "Run";
-  runButton.title = "Run the statement (Ctrl-Enter or Cmd-Enter)";
-  const resetButton = document.createElement("button");
-  resetButton.textContent = "Reset the store";
-  resetButton.title = "Throw the in-memory store away and load the pack again";
-  actions.append(runButton, resetButton);
-  const about = document.createElement("div");
-  about.className = "rl-status";
-  const status = document.createElement("div");
-  status.className = "rl-status";
-  status.setAttribute("role", "status");
-  const result = document.createElement("div");
-  result.className = "rl-result";
-  root.append(style, about, bar, box, actions, status, result);
-
-  const say = (text, error = false) => {
-    status.textContent = text;
-    status.classList.toggle("rl-error", error);
-  };
-
-  let db = null;
-
-  async function load() {
-    about.textContent = "Loading the engine and the store…";
-    const started = performance.now();
-    const engine = await import(ENGINE);
-    await engine.default();
-    if (db) db.free();
-    db = new engine.RelateDb();
-    const manifest = await loadPack(db, base);
-    const nodes = run(db, "MATCH (n) RETURN count(n) AS n").rows[0].n;
-    const rels = run(db, "MATCH ()-[r]->() RETURN count(r) AS n").rows[0].n;
-    if (nodes !== manifest.nodes || rels !== manifest.relationships) {
-      throw new Error(`the pack lists ${manifest.nodes} nodes and ${manifest.relationships} relationships; ${nodes} and ${rels} loaded`);
-    }
-    about.textContent = `Store “${manifest.store}”: ${nodes} nodes and ${rels} relationships, loaded into this tab in ${Math.round(performance.now() - started)} ms.`;
-    root.dataset.state = "ready";
+/** The `[longitude, latitude]` of a WGS 84 point value, else null. A point
+ * in a local frame (`x`/`y`) has no place on this page's map. */
+function position(value) {
+  if (value && typeof value === "object" && Number.isFinite(value.longitude) && Number.isFinite(value.latitude)) {
+    return [value.longitude, value.latitude];
   }
-
-  function table(envelope) {
-    const columns = envelope.columns || [];
-    const rows = envelope.rows || [];
-    const el = document.createElement("table");
-    const head = el.createTHead().insertRow();
-    for (const column of columns) {
-      const th = document.createElement("th");
-      th.textContent = column;
-      head.append(th);
-    }
-    const body = el.createTBody();
-    for (const row of rows.slice(0, MAX_ROWS)) {
-      const tr = body.insertRow();
-      for (const column of columns) {
-        const td = tr.insertCell();
-        td.textContent = show(row[column]);
-        if (typeof row[column] === "number") td.className = "rl-num";
-      }
-    }
-    return el;
-  }
-
-  /** Run what is in the box. `live` is a run caused by editing: it does
-   * not execute a statement that would change the store. */
-  function execute(live) {
-    if (!db) return;
-    const statement = box.value.trim();
-    root.dataset.ran = "";
-    if (statement === "") {
-      result.replaceChildren();
-      say("");
-      return;
-    }
-    if (live && writes(statement)) {
-      say("This statement would change the store, so it is not run as you type. Press Run (Ctrl-Enter) to run it once.");
-      return;
-    }
-    const started = performance.now();
-    let envelope;
-    try {
-      envelope = JSON.parse(db.execute(statement, null));
-    } catch (error) {
-      // A trap in the engine, not a query error: the instance is gone.
-      say(`The engine stopped: ${error}. Reset the store to carry on.`, true);
-      return;
-    }
-    const ms = (performance.now() - started).toFixed(1);
-    if (envelope.error) {
-      // Keep the last good result on screen while a statement is half typed.
-      say(envelope.error, true);
-      return;
-    }
-    const rows = envelope.rows || [];
-    result.replaceChildren(table(envelope));
-    const shown = rows.length > MAX_ROWS ? ` (the first ${MAX_ROWS} shown)` : "";
-    const stats = envelope.stats || {};
-    const changed = Object.entries(stats).filter(([, n]) => typeof n === "number" && n > 0).map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`);
-    say(`${rows.length} row${rows.length === 1 ? "" : "s"}${shown} in ${ms} ms.` + (changed.length ? ` Changed: ${changed.join(", ")}.` : ""));
-    root.dataset.ran = statement;
-  }
-
-  for (const [label, statement] of EXAMPLES) {
-    const button = document.createElement("button");
-    button.textContent = label;
-    button.addEventListener("click", () => {
-      box.value = statement;
-      execute(false);
-    });
-    bar.append(button);
-  }
-
-  let timer = 0;
-  box.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => execute(true), 250);
-  });
-  box.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      clearTimeout(timer);
-      execute(false);
-    }
-  });
-  runButton.addEventListener("click", () => execute(false));
-  const start = async () => {
-    root.dataset.state = "loading";
-    try {
-      await load();
-      execute(false);
-    } catch (error) {
-      root.dataset.state = "failed";
-      about.textContent = "";
-      result.replaceChildren();
-      say(
-        `Could not start: ${error.message || error}. The page needs the network for the engine (${new URL(ENGINE).host}) ` +
-          `and the store pack at ${base.pathname}, which is copied in with the app when the site is rendered.`,
-        true,
-      );
-    }
-  };
-  resetButton.addEventListener("click", start);
-
-  box.value = EXAMPLES[0][1];
-  await start();
+  return null;
 }
 
-const root = document.getElementById("relate-live");
-if (root) mount(root);
+/** "x y, x y, …" as positions. */
+function coordinates(text) {
+  const out = [];
+  for (const pair of text.split(",")) {
+    const [x, y] = pair.trim().split(/\s+/).map(Number);
+    if (Number.isFinite(x) && Number.isFinite(y)) out.push([x, y]);
+  }
+  return out;
+}
+
+/** The parenthesised groups at the top level of a WKT body. */
+function groups(body) {
+  const out = [];
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "(") {
+      if (depth === 0) start = i + 1;
+      depth += 1;
+    } else if (body[i] === ")") {
+      depth -= 1;
+      if (depth === 0 && start >= 0) out.push(body.slice(start, i));
+    }
+  }
+  return out;
+}
+
+/** The convention's WKT (lon/lat order) as `{kind, parts}`: `point` with
+ * positions, `line` with lines, `area` with rings (holes are drawn with
+ * the even-odd rule). Null for anything else. */
+export function parseWkt(text) {
+  const match = /^\s*(MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|POINT|LINESTRING|POLYGON)\s*(?:Z\s*)?\(([\s\S]*)\)\s*$/i.exec(text);
+  if (!match) return null;
+  const type = match[1].toUpperCase();
+  const body = match[2];
+  let kind;
+  let parts;
+  if (type === "POINT") [kind, parts] = ["point", coordinates(body).map((p) => [p])];
+  else if (type === "MULTIPOINT") [kind, parts] = ["point", coordinates(body.replace(/[()]/g, "")).map((p) => [p])];
+  else if (type === "LINESTRING") [kind, parts] = ["line", [coordinates(body)]];
+  else if (type === "MULTILINESTRING") [kind, parts] = ["line", groups(body).map(coordinates)];
+  else if (type === "POLYGON") [kind, parts] = ["area", groups(body).map(coordinates)];
+  else [kind, parts] = ["area", groups(body).flatMap((polygon) => groups(polygon).map(coordinates))];
+  parts = parts.filter((part) => part.length > 0);
+  return parts.length ? { kind, parts } : null;
+}
+
+/** What one value has to draw: a point value, a WKT string, or a node or
+ * relationship carrying the convention's `geom` or `loc`. */
+function shapeOf(value) {
+  if (typeof value === "string") return /^\s*(MULTI)?(POINT|LINESTRING|POLYGON)/i.test(value) ? parseWkt(value) : null;
+  const xy = position(value);
+  if (xy) return { kind: "point", parts: [[xy]] };
+  const props = value && typeof value === "object" && value.properties;
+  if (props) {
+    return (typeof props.geom === "string" && parseWkt(props.geom)) || shapeOf(props.loc);
+  }
+  return null;
+}
+
+/** The located rows of a result: one `{row, kind, parts, label}` per row
+ * that has a geometry in any column (the first one found). The label is
+ * the row's first text value that is not itself a geometry. */
+export function shapes(envelope) {
+  const out = [];
+  const columns = envelope.columns || [];
+  (envelope.rows || []).forEach((row, index) => {
+    let shape = null;
+    let label = null;
+    for (const column of columns) {
+      const value = row[column];
+      const found = shape ? null : shapeOf(value);
+      if (found) {
+        shape = found;
+        const props = value && value.properties;
+        if (props && label === null) label = props.name || props.key || null;
+      } else if (label === null && typeof value === "string" && !/^\s*(MULTI)?(POINT|LINESTRING|POLYGON)/i.test(value)) {
+        label = value;
+      }
+    }
+    if (shape) out.push({ row: index, ...shape, label: label === null ? `row ${index + 1}` : String(label) });
+  });
+  return out;
+}
+
+/** A flat projection framed on some shapes: degrees to a drawing at most
+ * `maxWidth` by `maxHeight`, a degree of longitude shortened by the cosine
+ * of the middle latitude. The frame is the shapes' extent with a margin
+ * round it (a share of the extent, and never less than about 70 m), so a
+ * single point still has surroundings. Returns `{width, height, project}`. */
+export function fit(all, maxWidth, maxHeight, margin = 0.3) {
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (const shape of all) {
+    for (const part of shape.parts) {
+      for (const [x, y] of part) {
+        if (x < west) west = x;
+        if (x > east) east = x;
+        if (y < south) south = y;
+        if (y > north) north = y;
+      }
+    }
+  }
+  if (!Number.isFinite(west)) return { width: 0, height: 0, project: () => [0, 0] };
+  const k = Math.cos(((south + north) / 2) * (Math.PI / 180));
+  const least = 0.00065;
+  const padY = Math.max((north - south) * margin, least);
+  const padX = Math.max((east - west) * margin, least / k);
+  west -= padX;
+  east += padX;
+  south -= padY;
+  north += padY;
+  const scale = Math.min(maxWidth / ((east - west) * k), maxHeight / (north - south));
+  return {
+    width: Math.round((east - west) * k * scale),
+    height: Math.round((north - south) * scale),
+    project: ([x, y]) => [(x - west) * k * scale, (north - y) * scale],
+  };
+}
+
+/** An SVG path for a line or the rings of an area. */
+export function path(parts, project, closed) {
+  return parts
+    .map((part) => part.map((p, i) => `${i ? "L" : "M"}${project(p).map((v) => v.toFixed(1)).join(",")}`).join("") + (closed ? "Z" : ""))
+    .join("");
+}

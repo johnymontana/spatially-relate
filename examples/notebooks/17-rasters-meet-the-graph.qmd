@@ -1,0 +1,594 @@
+---
+title: "17 — Rasters meet the graph"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A street network knows how long a street is. It does not know that the street goes up a
+hill. That is in a raster: an elevation model, a grid of heights. This notebook reads a
+window of one over HTTP, samples it onto the street segments of the `pdx` store
+(`sh examples/tools/build_data.sh pdx`), writes the result back as segment properties on a
+scratch copy, and asks `geo-route` for a walk that weighs the climb, next to the shortest
+one.
+
+It then checks the answer against a finer elevation model, because the question that
+matters is whether a 30 m raster can say anything about a city street at all. The short
+version: it knows which side of town is uphill, and it does not know the grade of a block.
+
+Dependencies: `relate-db`, `geopandas`, `rasterio`, `matplotlib`, the `relate` binary on
+`PATH` with the packages the build installed, and the `spatially_relate` helper
+(`pip install -e examples/py`). It needs the network: both rasters are read from public
+buckets, with no key.
+
+```{python}
+import os
+import shutil
+import tempfile
+
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import rasterio
+import relate
+import shapely
+import spatially_relate as sr
+from rasterio.windows import from_bounds
+
+PACKAGES = "../data/xdg"                  # where build_data.sh installed geo-route
+BOX = (-122.70, 45.50, -122.64, 45.54)    # the box the store was built with
+
+conn = relate.connect("../data/pdx", read_only=True)
+segments = sr.relationships(conn, "SEGMENT")
+junctions = sr.layer(conn, "Junction")
+conn.close()
+len(junctions), len(segments), [round(float(v), 4) for v in segments.total_bounds]
+```
+
+A `SEGMENT` is one direction of travel along a piece of street between two junctions
+(ADR 0004), with its line in that direction. The bounds are wider than the box because
+streets that cross its edge were imported whole.
+
+## The raster
+
+The elevation model is the Copernicus DEM GLO-30: one arc-second cells (about 30 m),
+global, published as cloud-optimised GeoTIFFs in one-degree tiles on AWS Open Data. The
+tile that holds Portland:
+
+```{python}
+GLO30 = (
+    "https://copernicus-dem-30m.s3.amazonaws.com/"
+    "Copernicus_DSM_COG_10_N45_00_W123_00_DEM/Copernicus_DSM_COG_10_N45_00_W123_00_DEM.tif"
+)
+```
+
+Licence and attribution: GLO-30 Public is free for the general public under the
+[Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM),
+which asks for this notice on anything derived from it, as the numbers and pictures on
+this page are: *produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus
+Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA;
+all rights reserved.* The bucket is described at
+<https://registry.opendata.aws/copernicus-dem/>.
+
+A cloud-optimised GeoTIFF is tiled inside, with an index at the front, so a reader can
+ask for the header and then only the tiles under a window. `rasterio` does that with HTTP
+range requests. The tile is 3,600 cells square; this reads the part under the network.
+
+```{python}
+class Raster:
+    """A window of a one-band raster in memory, sampled bilinearly."""
+
+    def __init__(self, z, transform):
+        self.z, self.transform = z, transform
+
+    @classmethod
+    def read(cls, url, bounds, pad=0.002):
+        west, south, east, north = bounds
+        with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"), rasterio.open(url) as src:
+            window = from_bounds(west - pad, south - pad, east + pad, north + pad, src.transform)
+            window = window.round_offsets().round_lengths()
+            z = src.read(1, window=window, masked=True)
+            assert not np.ma.is_masked(z), "the window has cells with no data"
+            return cls(np.asarray(z, dtype="float64"), src.window_transform(window))
+
+    def at(self, lon, lat):
+        """Heights at some positions. The transform addresses a cell's corner
+        and a height belongs to its centre, hence the half cell."""
+        t = self.transform
+        col = np.clip((np.asarray(lon) - t.c) / t.a - 0.5, 0, self.z.shape[1] - 1.001)
+        row = np.clip((np.asarray(lat) - t.f) / t.e - 0.5, 0, self.z.shape[0] - 1.001)
+        c, r = np.floor(col).astype(int), np.floor(row).astype(int)
+        fc, fr = col - c, row - r
+        z = self.z
+        return (
+            z[r, c] * (1 - fc) * (1 - fr)
+            + z[r, c + 1] * fc * (1 - fr)
+            + z[r + 1, c] * (1 - fc) * fr
+            + z[r + 1, c + 1] * fc * fr
+        )
+
+    @property
+    def extent(self):
+        t, (rows, cols) = self.transform, self.z.shape
+        return (t.c, t.c + cols * t.a, t.f + rows * t.e, t.f)
+
+
+dem = Raster.read(GLO30, segments.total_bounds)
+cell_ns = 111_132 * -dem.transform.e
+cell_ew = 111_320 * np.cos(np.radians(45.52)) * dem.transform.a
+dem.z.shape, round(float(cell_ew), 1), round(cell_ns, 1), round(float(dem.z.min()), 1), round(float(dem.z.max()), 1)
+```
+
+Rows and columns, the size of a cell in metres east to west and north to south at this
+latitude, and the lowest and highest heights in the window. Under the streets it looks
+like this:
+
+```{python}
+streets = segments[segments["key"].str.endswith("/f")]     # one direction is enough to draw
+
+fig, ax = plt.subplots(figsize=(8, 6.4))
+image = ax.imshow(dem.z, extent=dem.extent, cmap="terrain", vmin=-40, vmax=260, interpolation="nearest")
+streets.plot(ax=ax, color="black", linewidth=0.25, alpha=0.6)
+ax.set_xlim(BOX[0], BOX[2])
+ax.set_ylim(BOX[1], BOX[3])
+ax.set_aspect(1.43)          # a degree of longitude is shorter than one of latitude here
+fig.colorbar(image, ax=ax, shrink=0.7, label="height (m)")
+ax.set_axis_off()
+```
+
+The river runs north through the middle, the West Hills rise in the south-west corner,
+and the east side is nearly flat. A downtown block is about 60 m on a side, so two cells
+span it.
+
+## From cells to segments
+
+A junction gets the height under it. A segment gets more than its two ends: its line is
+sampled about every ten metres, and the rises between consecutive samples are added up.
+That sum is the climb in the direction of travel, so the two arcs of one street get
+different numbers, which is what one relationship per direction is for.
+
+```{python}
+def along(lines, lengths, step=10.0):
+    """Sample positions along each line: about every `step` metres, both ends
+    included. Returns each sample's line index, where each line's samples
+    start, how many it has, and the positions."""
+    n = np.maximum(2, np.ceil(np.asarray(lengths) / step).astype(int) + 1)
+    index = np.repeat(np.arange(len(n)), n)
+    starts = np.cumsum(n) - n
+    fraction = (np.arange(n.sum()) - np.repeat(starts, n)) / np.repeat(n - 1, n)
+    points = shapely.line_interpolate_point(np.asarray(lines)[index], fraction, normalized=True)
+    return index, starts, n, shapely.get_x(points), shapely.get_y(points)
+
+
+LENGTH = segments["lengthM"].to_numpy()
+SAMPLES = along(segments.geometry.values, LENGTH)
+
+
+def on_segments(raster):
+    """Each segment's grade end to end (per cent) and its climb (metres)."""
+    index, starts, n, x, y = SAMPLES
+    z = raster.at(x, y)
+    rise = np.where(np.diff(index) == 0, np.diff(z), 0.0)     # not across two segments
+    climb = np.zeros(len(n))
+    np.add.at(climb, index[1:], np.clip(rise, 0, None))
+    grade = 100 * (z[starts + n - 1] - z[starts]) / LENGTH
+    return grade, climb
+
+
+jx, jy = junctions.geometry.x.to_numpy(), junctions.geometry.y.to_numpy()
+junctions["elevM"] = dem.at(jx, jy)
+grade30, climb30 = on_segments(dem)
+len(SAMPLES[3]), round(float(np.median(LENGTH)), 1), round(float((np.abs(grade30) > 8).mean()), 2)
+```
+
+The number of samples, the median length of a segment in metres, and the share of
+segments steeper than 8 per cent end to end, which is steeper than most streets are
+built. A quarter of downtown Portland is not that steep. Something is wrong with the
+grades, and the next section measures what.
+
+## What a 30 m model can and cannot say
+
+Three things stand between this raster and a street.
+
+- **It is a surface model.** The GLO-30 is a DSM, measured by radar from orbit: it records
+  the top of whatever is there, so roofs and tree canopy are in it. A street between
+  towers is narrower than a cell, and its cell is partly roof.
+- **Its cells are wider than a street** and half as wide as a block. The median segment
+  here is shorter than one cell.
+- **Its heights are good to a few metres.** The product's stated vertical accuracy is
+  better than 4 m absolute, and better than 2 m from one point to another on gentle
+  slopes (both for 90 per cent of points). Two metres of error across a 20 m segment is a
+  10 per cent grade.
+
+For the United States there is something to check against. The USGS 3D Elevation Program
+publishes a bare-earth model at a third of an arc-second (about 10 m), also as a
+cloud-optimised GeoTIFF with no key. It is in the public domain (courtesy of the U.S.
+Geological Survey; <https://www.usgs.gov/3d-elevation-program>).
+
+```{python}
+USGS10 = (
+    "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/"
+    "n46w123/USGS_13_n46w123.tif"
+)
+fine = Raster.read(USGS10, segments.total_bounds)
+grade10, climb10 = on_segments(fine)
+
+difference = junctions["elevM"].to_numpy() - fine.at(jx, jy)
+offset = float(np.median(difference))
+spread = np.abs(difference - offset)
+fine.z.shape, round(offset, 2), round(float(np.median(spread)), 2), round(float(np.percentile(spread, 90)), 2), round(float(spread.max()), 1)
+```
+
+The finer window's size; then, over the junctions, the median difference between the two
+models (30 m minus 10 m, in metres), and the median, 90th percentile and largest departure
+from that. The median difference is partly the two products' vertical datums (EGM2008 and
+NAVD 88) and partly the surface model sitting above the ground. The 10 m model is a better
+model of the ground. It is not the truth either: it is on a slightly different horizontal
+datum (NAD 83, about a metre from WGS 84 here), and like every terrain model it has no
+bridges.
+
+Where the two disagree is not random:
+
+```{python}
+inside = (jx > BOX[0]) & (jx < BOX[2]) & (jy > BOX[1]) & (jy < BOX[3])
+
+fig, ax = plt.subplots(figsize=(8, 6.4))
+streets.plot(ax=ax, color="#c9cdd2", linewidth=0.3)
+dots = ax.scatter(
+    jx[inside], jy[inside], c=(difference - offset)[inside], s=3, cmap="RdBu_r", vmin=-15, vmax=15, linewidths=0
+)
+ax.set_xlim(BOX[0], BOX[2])
+ax.set_ylim(BOX[1], BOX[3])
+ax.set_aspect(1.43)
+fig.colorbar(dots, ax=ax, shrink=0.7, label="30 m model minus 10 m model, at junctions (m)")
+ax.set_axis_off()
+```
+
+Red is where the surface model is higher than the ground: the towers of downtown above
+all, then the Lloyd District across the river and the built-up and wooded slopes to the
+west. The low-rise east side is pale. The largest differences are tens of metres, which is
+a building.
+
+A segment's grade is a difference of two such heights over a short distance, so it
+suffers more:
+
+```{python}
+def agreement(grade):
+    long = LENGTH >= 60
+    return {
+        "grade correlation with the 10 m model": round(float(np.corrcoef(grade, grade10)[0, 1]), 2),
+        "the same, segments of 60 m or more": round(float(np.corrcoef(grade[long], grade10[long])[0, 1]), 2),
+        "share steeper than 8 %": round(float((np.abs(grade) > 8).mean()), 3),
+        "total climb (km)": None,
+    }
+
+
+table = {"30 m, as read": agreement(grade30), "10 m": agreement(grade10)}
+table["30 m, as read"]["total climb (km)"] = round(climb30.sum() / 1000, 1)
+table["10 m"]["total climb (km)"] = round(climb10.sum() / 1000, 1)
+pd.DataFrame(table)
+```
+
+Segment by segment, the 30 m grades are mostly noise: their correlation with the finer
+model is low, they call about eight times as much of the network steep, and they find more
+than twice the climb. Longer segments agree better, because the same height error is spread
+over more distance.
+
+Neither model knows a bridge. Sampled along the arcs of the Hawthorne Bridge, both give
+the river, not the deck:
+
+```{python}
+bridge = (segments["name"] == "Hawthorne Bridge").to_numpy()
+on_bridge = bridge[SAMPLES[0]]
+(
+    int(bridge.sum()),
+    round(float(dem.at(SAMPLES[3][on_bridge], SAMPLES[4][on_bridge]).min()), 1),
+    round(float(fine.at(SAMPLES[3][on_bridge], SAMPLES[4][on_bridge]).min()), 1),
+)
+```
+
+The count of arcs, and the lowest height each model gives along them. A walker crossing
+climbs to the deck; the rasters have them walking down to the water.
+
+### Smoothing to the scale it can speak at
+
+Averaging each cell with its neighbours trades the detail the raster does not have for
+less noise. This is a binomial filter, four passes of `[1, 2, 1] / 4` each way, which
+weights cells out to about one block.
+
+```{python}
+def smooth(z, passes=4):
+    out = z
+    for _ in range(passes):
+        p = np.pad(out, ((1, 1), (0, 0)), mode="edge")
+        out = (p[:-2] + 2 * p[1:-1] + p[2:]) / 4
+        p = np.pad(out, ((0, 0), (1, 1)), mode="edge")
+        out = (p[:, :-2] + 2 * p[:, 1:-1] + p[:, 2:]) / 4
+    return out
+
+
+smoothed = Raster(smooth(dem.z), dem.transform)
+grade30s, climb30s = on_segments(smoothed)
+table["30 m, smoothed"] = agreement(grade30s)
+table["30 m, smoothed"]["total climb (km)"] = round(climb30s.sum() / 1000, 1)
+pd.DataFrame(table)[["30 m, as read", "30 m, smoothed", "10 m"]]
+```
+
+Better, and still not a block's grade: the smoothed grades correlate with the finer
+model's at about 0.5, and twice as many segments come out steep. The amount of smoothing
+is a choice. More passes agree a
+little better still and flatten real hills with the noise; this notebook did not search
+for the best setting.
+
+So, what can a 30 m surface model say about a city street? That the West Hills are up and
+the river is down, and roughly how much height lies between two places a few hundred
+metres apart. What it cannot say: the grade of one block, anything about a street between
+tall buildings or under trees, a bridge, a flight of steps, which side of the street the
+kerb is on.
+
+## Writing it back
+
+Three properties, on a scratch copy of the store (the built stores are never modified):
+each junction's height, and on each segment the climb in its direction and a weight for
+routing. Heights and climbs come from the smoothed 30 m model.
+
+The weight is Naismith's rule from hill walking: an hour for every 5 km on the map plus an
+hour for every 600 m climbed, which makes a metre of climb cost as much as 8.3 m on the
+flat. `effortM` is a segment's length plus 8.3 times its climb, in flat-equivalent metres.
+It is a walker's rule of thumb, not a measurement: descents cost nothing in it, and it
+knows nothing of steps, surfaces or crossings.
+
+```{python}
+NAISMITH = 5000 / 600        # metres on the flat that cost as much as one metre of climb
+
+junctions["elevM"] = smoothed.at(jx, jy)
+segments["climbM"] = climb30s
+segments["effortM"] = LENGTH + NAISMITH * climb30s
+# Two more weights, only so the routes can be compared below.
+segments["effortRawM"] = LENGTH + NAISMITH * climb30
+segments["effortFineM"] = LENGTH + NAISMITH * climb10
+
+scratch = os.path.join(tempfile.mkdtemp(prefix="relate-rasters-"), "pdx")
+shutil.copytree("../data/pdx", scratch)
+store = relate.connect(scratch)
+
+
+def batches(rows, size=5000):
+    for i in range(0, len(rows), size):
+        yield rows[i : i + size]
+
+
+rows = [{"key": key, "z": round(float(z), 2)} for key, z in zip(junctions["key"], junctions["elevM"])]
+for batch in batches(rows):
+    store.execute("UNWIND $rows AS row MATCH (j:Junction {key: row.key}) SET j.elevM = row.z", {"rows": batch})
+# A segment is found from its start junction (which has an index on `key`),
+# then by its own key among that junction's few arcs.
+rows = [
+    {
+        "a": row.source,
+        "key": row.key,
+        "climb": round(float(row.climbM), 2),
+        "effort": round(float(row.effortM), 2),
+        "raw": round(float(row.effortRawM), 2),
+        "fine": round(float(row.effortFineM), 2),
+    }
+    for row in segments.itertuples()
+]
+for batch in batches(rows):
+    store.execute(
+        "UNWIND $rows AS row MATCH (:Junction {key: row.a})-[s:SEGMENT {key: row.key}]->() "
+        "SET s.climbM = row.climb, s.effortM = row.effort, s.effortRawM = row.raw, s.effortFineM = row.fine",
+        {"rows": batch},
+    )
+store.execute(
+    "MATCH (:Junction)-[s:SEGMENT]->(:Junction) "
+    "RETURN count(s) AS arcs, count(s.effortM) AS weighted, round(sum(s.climbM)) AS climbM"
+).to_df()
+```
+
+The height is now something a query can use beside everything else in the graph. Named
+streets by how much of their length is climb, both directions counted:
+
+```{python}
+store.execute(
+    "MATCH (:Junction)-[s:SEGMENT]->(:Junction) WHERE s.name IS NOT NULL "
+    "WITH s.name AS street, sum(s.lengthM) AS metres, sum(s.climbM) AS climb WHERE metres > 800 "
+    "RETURN street, round(metres) AS arcMetres, round(climb) AS climbM, "
+    "round(100 * climb / metres, 1) AS climbPerCent ORDER BY climbPerCent DESC LIMIT 8"
+).to_df()
+```
+
+```{python}
+store.close()
+```
+
+## A walk that weighs the climb
+
+`geo-route --weight <property>` takes any numeric segment property as the cost of an arc.
+The same pair of places, by `distance` and by `effortM`: from the riverside path at South
+Moody Avenue to Northwest 23rd Avenue in Nob Hill, with the foot of the West Hills
+between them.
+
+```{python}
+RIVERSIDE = (-122.6734, 45.5071)     # South River Parkway at South Moody Avenue
+NW_23RD = (-122.6987, 45.5327)       # Northwest 23rd Avenue, Nob Hill
+
+shortest = sr.routes(scratch, [(RIVERSIDE, NW_23RD)], profile="walk", weight="distance", config_home=PACKAGES)
+gentle = sr.routes(scratch, [(RIVERSIDE, NW_23RD)], profile="walk", weight="effortM", config_home=PACKAGES)
+
+
+def profile(line, raster, step=10.0):
+    """Heights every `step` metres along a route, from a raster."""
+    metres = gpd.GeoSeries([line], crs=4326).to_crs(32610).iloc[0]       # UTM zone 10N
+    d = np.arange(0.0, metres.length, step)
+    points = gpd.GeoSeries(shapely.line_interpolate_point(metres, d), crs=32610).to_crs(4326)
+    return d, raster.at(points.x.to_numpy(), points.y.to_numpy())
+
+
+def climb_of(line, raster):
+    return float(np.clip(np.diff(profile(line, raster)[1]), 0, None).sum())
+
+
+def describe(route):
+    line = route.geometry.iloc[0]
+    return {
+        "weight": route["weight"].iloc[0],
+        "cost": round(route["cost"].iloc[0]),
+        "unit": route["unit"].iloc[0],
+        "lengthM": round(route["lengthM"].iloc[0]),
+        "climb, smoothed 30 m model (m)": round(climb_of(line, smoothed)),
+        "climb, 10 m model (m)": round(climb_of(line, fine)),
+    }
+
+
+pd.DataFrame({"shortest": describe(shortest), "slope-aware": describe(gentle)})
+```
+
+A custom weight has the unit `custom`: the package does not know what `effortM` measures,
+so `cost` is only comparable with another `effortM` cost. `lengthM` is comparable, and so
+is the climb, counted here on both models. The 10 m row is the better of the two, with
+one reservation that the profile below shows.
+
+```{python}
+fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4.8), gridspec_kw={"width_ratios": [1, 1.25]})
+
+left.imshow(fine.z, extent=fine.extent, cmap="terrain", vmin=-40, vmax=260, alpha=0.75, interpolation="bilinear")
+streets.plot(ax=left, color="black", linewidth=0.2, alpha=0.35)
+shortest.plot(ax=left, color="#c92a2a", linewidth=2.6)
+gentle.plot(ax=left, color="#1d4f91", linewidth=2.6)
+left.plot(*RIVERSIDE, "o", color="black", markersize=5)
+left.plot(*NW_23RD, "s", color="black", markersize=5)
+left.set_xlim(-122.705, -122.665)
+left.set_ylim(45.503, 45.536)
+left.set_aspect(1.43)
+left.set_axis_off()
+
+for route, colour, label in ((shortest, "#c92a2a", "shortest"), (gentle, "#1d4f91", "slope-aware")):
+    d, z = profile(route.geometry.iloc[0], fine)
+    right.plot(d / 1000, z, color=colour, linewidth=1.8, label=label)
+right.set_xlabel("distance walked (km)")
+right.set_ylabel("height on the 10 m model (m)")
+right.legend(frameon=False)
+right.grid(alpha=0.3)
+fig.tight_layout()
+```
+
+The shortest walk (red) cuts across the foot of the hills and climbs over a shoulder of
+them. The slope-aware one (blue) stays on the flat grid until it has to turn, and is a
+few hundred metres longer. The terrain behind the map and the profile are both the 10 m
+model, which the weight was not built from.
+
+The sharp notch in the red profile is not a hill. Find the deepest one (the sample that
+sits furthest below the highest ground within 150 m on both sides) and ask what is there:
+
+```{python}
+d, z = profile(shortest.geometry.iloc[0], fine)
+reach = 15                   # samples: 150 m
+depth = np.array([min(z[max(0, i - reach) : i + 1].max(), z[i : i + reach + 1].max()) - z[i] for i in range(len(z))])
+deepest = int(np.argmax(depth))
+spot = shapely.line_interpolate_point(gpd.GeoSeries(shortest.geometry, crs=4326).to_crs(32610).iloc[0], d[deepest])
+spot = gpd.GeoSeries([spot], crs=32610).to_crs(4326).iloc[0]
+near = segments[segments.geometry.dwithin(spot, 0.0004)]          # about 30 to 45 m
+round(float(d[deepest])), round(float(depth[deepest])), sorted(set(near["name"].dropna()))
+```
+
+Metres along the walk, the depth of the notch, and the named streets within a few tens of
+metres. The route is on Southwest Vista Avenue, which crosses the ravine of Southwest
+Jefferson Street on a viaduct; the terrain model has the walker go down into the ravine
+and climb out again. That much of the red walk's climb is the raster's and not the
+walker's, so the saving in the table is overstated by about that much. The smaller notch
+in the blue profile is the same kind of thing.
+
+## Is that typical?
+
+No. That pair was chosen: it is the one with the most climb saved out of the sample
+below. A fairer question is what the weight does over many walks, and whether the climb
+it thinks it saves is still saved when counted on the finer model.
+
+300 pairs of junctions inside the store's box, drawn with a fixed seed, each routed by
+distance and by three weights: the 30 m model as read, the 30 m model smoothed (the
+`effortM` above), and the 10 m model. One `geo-route` run per weight takes all the pairs.
+
+```{python}
+walkable = set(segments.loc[segments["foot"], "source"])
+keys = sorted(k for k, ok in zip(junctions["key"], inside) if ok and k in walkable)
+rng = np.random.default_rng(17)
+picked = rng.choice(len(keys), size=(300, 2), replace=False)
+pairs = [(keys[a], keys[b]) for a, b in picked]
+
+
+def routed(weight):
+    out = sr.routes(scratch, pairs, profile="walk", weight=weight, config_home=PACKAGES)
+    out["climb10"] = [climb_of(line, fine) for line in out.geometry]
+    return out.set_index(out["originKey"] + ">" + out["destKey"])
+
+
+by_distance = routed("distance")
+arms = {"30 m, as read": "effortRawM", "30 m, smoothed": "effortM", "10 m": "effortFineM"}
+summary, by_weight = {}, {}
+for label, weight in arms.items():
+    r = routed(weight).loc[by_distance.index]
+    by_weight[label] = r
+    changed = (r["lengthM"] - by_distance["lengthM"]) > 1
+    saved = (by_distance["climb10"] - r["climb10"])[changed]
+    summary[label] = {
+        "routes changed (share)": round(float(changed.mean()), 2),
+        "extra length, all routes (%)": round(100 * (r["lengthM"].sum() / by_distance["lengthM"].sum() - 1), 2),
+        "climb, all routes (%)": round(100 * (r["climb10"].sum() / by_distance["climb10"].sum() - 1), 1),
+        "changed routes that climb less (share)": round(float((saved > 0).mean()), 2),
+        "median climb saved, changed routes (m)": round(float(saved.median()), 1) + 0.0,     # no "-0.0"
+    }
+len(by_distance), by_distance.attrs["run"]["details"]["unreachable"]
+```
+
+Pairs with a path, and pairs without one (the two junctions are in different pieces of
+the walking network). Every climb in this table is counted on the 10 m model, whichever
+model built the weight:
+
+```{python}
+pd.DataFrame(summary)
+```
+
+Read the columns from the left.
+
+- **As read**, the 30 m model changes nearly every route and makes them longer, and the
+  changed routes climb less about as often as a coin lands heads. It is rerouting people
+  around roofs.
+- **Smoothed**, it changes fewer routes, by less, and does a little better than the coin:
+  a small saving in total climb for a small cost in length. Most of what it does to a
+  single route is still noise, and the median changed route saves next to nothing.
+- **The 10 m bare-earth model** is the control: nearly every route it changes does climb
+  less by its own count, as it must, for about the same extra length. That is the saving
+  there was to find. The smoothed 30 m model found part of it.
+
+The pair mapped above is the best case in the sample, as said:
+
+```{python}
+saving = (by_distance["climb10"] - by_weight["30 m, smoothed"]["climb10"]).sort_values(ascending=False)
+best = by_distance.loc[saving.index[0]]
+[round(v, 4) for v in best.geometry.coords[0]], [round(v, 4) for v in best.geometry.coords[-1]], round(float(saving.iloc[0]))
+```
+
+## What this is and is not
+
+The mechanics are general and they work: a window of a cloud-optimised GeoTIFF read over
+HTTP, sampled onto 63,000 arcs in well under a second, written back as properties, and
+used by `geo-route` as a weight with no change to the package. The same steps would put
+tree canopy, noise, air quality or flood depth on a network.
+
+What the result means depends on the raster. From a 30 m surface model a slope-aware
+route in a city is a weak signal: right about hills that are hundreds of metres across,
+wrong about blocks. Where a finer bare-earth model exists, use it; in the United States
+the 10 m model read here is one line away. Neither will get a bridge, a tunnel or a
+stairway right, because those are not terrain. A network that needs them needs heights
+surveyed along the streets themselves.
+
+```{python}
+shutil.rmtree(os.path.dirname(scratch))
+```
+
+Next: [18 — An agent with a map](18-an-agent-with-a-map.qmd).

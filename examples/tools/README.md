@@ -140,3 +140,10 @@ $ relate query -d ../data/fixtures "MATCH (n) RETURN count(n) AS c"
   do not.
 - `GTFS_DATE` must be a service day the feed covers; a feed older or newer
   than the pinned date fails (or imports an empty day).
+
+## The site's pictures
+
+`node examples/tools/site_thumbs.mjs` opens every notebook page of a rendered site
+(`quarto render examples/site --execute` first) in the installed Chrome and saves a 480 px
+picture of its most telling output to `examples/site/thumbs/NN.jpg`, which the gallery page
+shows. The pictures are committed; run it again after a notebook's figures change.

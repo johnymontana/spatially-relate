@@ -78,11 +78,10 @@ using `relate-db` against the built stores, in reading order:
 14. [`14-arrow-all-the-way.qmd`](notebooks/14-arrow-all-the-way.qmd) — the engine's Arrow output into lonboard and DuckDB spatial, with no GeoPandas
 15. [`15-geo-semantic-search.qmd`](notebooks/15-geo-semantic-search.qmd) — a vector index over place text combined with walk-shed membership in one statement (a local lexical embedding, not a model)
 16. [`16-moving-things.qmd`](notebooks/16-moving-things.qmd) — a synthetic position log snapped to the street network and scored against the true path
-
-There is no notebook 17.
-
+17. [`17-rasters-meet-the-graph.qmd`](notebooks/17-rasters-meet-the-graph.qmd) — elevation from a public cloud-optimised GeoTIFF sampled onto street segments, a slope-aware walk with `geo-route --weight`, and what a 30 m raster can and cannot say (needs `rasterio`)
 18. [`18-an-agent-with-a-map.qmd`](notebooks/18-an-agent-with-a-map.qmd) — tools over the store called by hand, then by a model when an API key is set
 19. [`19-a-spatial-question-benchmark.qmd`](notebooks/19-a-spatial-question-benchmark.qmd) — spatial questions with Cypher-computed answers, and three ways of asking a model
+20. [`20-a-graph-neural-network-on-a-city.qmd`](notebooks/20-a-graph-neural-network-on-a-city.qmd) — streets exported to PyTorch Geometric, a held-out road class predicted with and without the graph, and the misses mapped (needs `torch` and `torch_geometric`)
 
 The notebooks use [`py/spatially_relate`](py/), a small helper package that
 turns a store's layers, relationships, street network and timetable into

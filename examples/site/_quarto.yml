@@ -59,10 +59,14 @@ website:
             text: "15 — Geo-semantic search"
           - href: notebooks/16-moving-things.qmd
             text: "16 — Moving things"
+          - href: notebooks/17-rasters-meet-the-graph.qmd
+            text: "17 — Rasters meet the graph"
           - href: notebooks/18-an-agent-with-a-map.qmd
             text: "18 — An agent with a map"
           - href: notebooks/19-a-spatial-question-benchmark.qmd
             text: "19 — A spatial question benchmark"
+          - href: notebooks/20-a-graph-neural-network-on-a-city.qmd
+            text: "20 — A graph neural network on a city"
       - href: gallery.qmd
         text: Gallery
       - href: live.qmd
