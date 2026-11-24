@@ -12,6 +12,7 @@ export const pdxWalkshedTour: Tour = {
     "One geo-route isochrone turns the street network into a polygon, and " +
     "every place and building inside it is one precomputed relationship " +
     "away. This is the raw material of 15-minute-city scoring.",
+  cover: 3,
   steps: [
     {
       title: "Two reachability bands",

@@ -10,6 +10,7 @@ export const fixturesTour: Tour = {
   summary:
     "A first walk around the convention: a handful of downtown Portland " +
     "buildings, zones and POIs as one small knowledge graph.",
+  cover: 2,
   steps: [
     {
       title: "Everything in the store",

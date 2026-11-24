@@ -98,6 +98,9 @@ export interface Tour {
    * is in one: a step's `view.center` and a tool's `at` are then `[x, y]`
    * in that frame's metres, not a longitude and latitude. */
   frame?: string;
+  /** The step photographed for the story's card (`npm run gallery`);
+   * the first when absent. */
+  cover?: number;
   steps: TourStep[];
 }
 

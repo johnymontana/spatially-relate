@@ -365,3 +365,47 @@ test("leaving a floor plan brings the basemap back", async ({ page }) => {
   expect(state).toEqual({ planMode: false, frames: 0, hidden: 0 });
   await expect(page.locator("#map-coords")).not.toContainText("frame");
 });
+
+test("a story scrolls: bringing a step to the reading line runs it", async ({ page }) => {
+  await page.goto("/?tour=warehouse&step=1");
+  await page.waitForFunction(
+    () => (window as unknown as { __app: FramesApp }).__app?.currentStore === "warehouse",
+    null,
+    { timeout: 30_000 },
+  );
+  type TourApp = { tourStep: number };
+  const step = () =>
+    page.evaluate(() => (window as unknown as { __app: TourApp }).__app.tourStep);
+  await expect.poll(step).toBe(0);
+  // Every step's prose is on the page, the active one lit.
+  await expect(page.locator("#tour-steps li")).toHaveCount(10);
+  await expect(page.locator("#tour-steps li.active .step-body p")).toContainText(
+    "geo-import --frame warehouse stored these rooms",
+  );
+  // Let the app's own scroll (to step 1) settle, then scroll like a reader:
+  // the fourth step's heading to a third of the way down the pane.
+  await page.waitForTimeout(1100);
+  await page.evaluate(() => {
+    const pane = document.querySelector<HTMLElement>('.pane[data-pane="stories"]')!;
+    const li = document.querySelectorAll<HTMLElement>("#tour-steps li")[3];
+    const box = pane.getBoundingClientRect();
+    pane.scrollTop += li.getBoundingClientRect().top - (box.top + box.height * 0.33) + 4;
+  });
+  await expect.poll(step, { timeout: 15_000 }).toBe(3);
+  await expect(page.locator("#status")).toContainText("step 4 of 10");
+  await expect(page.locator("#tour-steps li.active button")).toHaveText("The lanes a robot drives");
+  // The step's directives ran: the lanes are on the plan.
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __app: FramesApp }).__app
+          .layers()
+          .find((l) => l.id === "r:LANE")?.visible,
+    ),
+  ).toBe(true);
+
+  // Next still works, and brings its step into view.
+  await page.locator("#step-next").click();
+  await expect.poll(step).toBe(4);
+  await expect(page.locator("#tour-steps li.active")).toBeInViewport();
+});

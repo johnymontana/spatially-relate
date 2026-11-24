@@ -10,7 +10,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test:smoke": "playwright test",
-    "test:tours": "node test/tours.validate.mjs"
+    "test:tours": "node test/tours.validate.mjs",
+    "gallery": "node scripts/gallery.mjs"
   },
   "dependencies": {
     "@deck.gl/core": "~9.4",

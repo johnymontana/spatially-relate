@@ -244,6 +244,8 @@ const app = {
   runs: [] as Run[],
   soloRun: null as string | null,
   containment: null as { label: string; nodes: number; roots: number } | null,
+  /** The step of the open story that is active (-1: none). */
+  tourStep: -1,
   /** The search box: find names, read the hits. */
   find: (text: string) => find(text),
   hits: () => hits,
@@ -1073,6 +1075,15 @@ function renderTours(store: string): void {
     const card = document.createElement("button");
     card.className = "tour-card";
     card.dataset.tour = tour.id;
+    // The story's picture (`npm run gallery`); a card without one is
+    // just its words.
+    const thumb = document.createElement("img");
+    thumb.className = "tour-thumb";
+    thumb.alt = "";
+    thumb.loading = "lazy";
+    thumb.src = new URL(`gallery/${tour.id}.jpg`, document.baseURI).href;
+    thumb.addEventListener("error", () => thumb.remove());
+    card.appendChild(thumb);
     const title = document.createElement("strong");
     title.textContent = tour.title;
     const summary = document.createElement("span");
@@ -1098,19 +1109,83 @@ function showTour(tour: Tour): void {
   tourTitleEl.textContent = tour.title;
   tourSummaryEl.textContent = tour.summary;
   tourStepsEl.textContent = "";
+  // The whole story is on the page: each step its heading, its prose
+  // and its query. Scrolling it drives the view (`watchScroll`); a click
+  // on a heading goes straight to that step.
   tour.steps.forEach((step, i) => {
     const li = document.createElement("li");
     const button = document.createElement("button");
     button.textContent = step.title;
     button.addEventListener("click", () => void runTourStep(tour.id, i));
-    li.appendChild(button);
+    const body = document.createElement("div");
+    body.className = "step-body";
+    const prose = document.createElement("p");
+    prose.textContent = step.prose;
+    const query = document.createElement("pre");
+    query.textContent = step.query;
+    body.append(prose, query);
+    li.append(button, body);
     tourStepsEl.appendChild(li);
   });
+  storiesPaneEl.scrollTop = 0;
+}
+
+// --- A story scrolls: the prose on one side, the view answering on the other ----
+
+const storiesPaneEl = document.querySelector<HTMLElement>('.pane[data-pane="stories"]')!;
+/** Until when scrolling is the app's own (bringing a step into view),
+ * and must not be read as the reader's. */
+let scrollLockUntil = 0;
+let scrollTimer = 0;
+
+/** The step whose heading is nearest the reading line, a third of the
+ * way down the pane. */
+function stepAtReadingLine(): number {
+  const pane = storiesPaneEl.getBoundingClientRect();
+  const line = pane.top + pane.height * 0.33;
+  let best = -1;
+  let distance = Infinity;
+  Array.from(tourStepsEl.children).forEach((li, i) => {
+    const box = li.getBoundingClientRect();
+    // The step the line is inside wins; else the nearest heading.
+    const d = line >= box.top && line <= box.bottom ? 0 : Math.abs(box.top - line);
+    if (d < distance) {
+      distance = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+storiesPaneEl.addEventListener("scroll", () => {
+  if (!activeTour || tourViewEl.hidden || performance.now() < scrollLockUntil) return;
+  window.clearTimeout(scrollTimer);
+  // Wait for the scroll to rest: a step loads layers and moves the camera.
+  scrollTimer = window.setTimeout(() => {
+    const tour = activeTour;
+    const step = stepAtReadingLine();
+    if (!tour || step < 0 || step === activeStep || performance.now() < scrollLockUntil) return;
+    void runTourStep(tour.id, step, true);
+  }, 260);
+});
+
+/** Bring a step's section to the reading line (not read as a scroll). */
+function scrollToStep(step: number): void {
+  const li = tourStepsEl.children[step] as HTMLElement | undefined;
+  if (!li) return;
+  scrollLockUntil = performance.now() + 900;
+  const pane = storiesPaneEl.getBoundingClientRect();
+  const top = li.getBoundingClientRect().top - pane.top + storiesPaneEl.scrollTop;
+  storiesPaneEl.scrollTo({ top: Math.max(0, top - pane.height * 0.2), behavior: "smooth" });
 }
 
 /** Run one tour step: show its prose and query, and execute the query —
  * results land in the console table and on the map. Returns the envelope. */
-async function runTourStep(tourId: string, step: number): Promise<Envelope | null> {
+async function runTourStep(
+  tourId: string,
+  step: number,
+  fromScroll = false,
+): Promise<Envelope | null> {
   const tour = tourById(tourId);
   if (!tour || !tour.steps[step]) return null;
   if (currentStore !== tour.store) await selectStore(tour.store);
@@ -1128,6 +1203,9 @@ async function runTourStep(tourId: string, step: number): Promise<Envelope | nul
   for (const [i, li] of Array.from(tourStepsEl.children).entries()) {
     li.classList.toggle("active", i === step);
   }
+  // The reader's own scroll already has the step where they want it.
+  if (!fromScroll) scrollToStep(step);
+  app.tourStep = step;
   await directView(s);
   const { envelope, elapsedMs } = await runQuery(s.query);
   // What goes on the map: the highlight's rows when the step has one

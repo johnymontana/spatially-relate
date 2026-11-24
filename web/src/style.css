@@ -348,10 +348,51 @@ input[type="text"] {
   background: var(--bg-raised);
 }
 
+/* A story is all on the page: every step's prose and query, the active
+   one lit. Scrolling it drives the map (main.ts, "A story scrolls"). */
+#tour-steps .step-body {
+  padding: 2px 0 14px 10px;
+  border-left: 2px solid var(--line);
+  opacity: 0.45;
+  transition: opacity 0.25s;
+}
+
+#tour-steps li.active .step-body {
+  opacity: 1;
+  border-left-color: var(--accent);
+}
+
+#tour-steps .step-body p {
+  margin: 4px 0 8px;
+}
+
+#tour-steps .step-body pre {
+  margin: 0;
+  font-size: 11px;
+}
+
+/* Room below the last step, so it too can reach the reading line. */
+#tour-steps::after {
+  content: "";
+  display: block;
+  height: 45vh;
+}
+
+/* Previous and next stay in reach while the story scrolls. */
 #step-view {
+  position: sticky;
+  bottom: -16px;
+  margin: 0 -12px -16px;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--line);
-  margin-top: 10px;
-  padding-top: 4px;
+  background: var(--bg);
+}
+
+/* The active step's text is in the story itself now. */
+#step-view h4,
+#step-prose,
+#step-query {
+  display: none;
 }
 
 #step-view h4 {
@@ -1083,6 +1124,11 @@ body.embed #panel {
 #find-input {
   width: 170px;
   padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  color: var(--text);
+  font: inherit;
 }
 
 #console-results td.score {
@@ -1095,4 +1141,16 @@ body.embed #panel {
   border-radius: 3px;
   background: #ff922b;
   vertical-align: middle;
+}
+
+/* --- The gallery: a picture on each story's card ------------------------------- */
+
+.tour-thumb {
+  display: block;
+  width: calc(100% + 24px);
+  margin: -12px -12px 10px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 7px 7px 0 0;
+  background: var(--bg-sunken);
 }

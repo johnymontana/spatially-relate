@@ -16,6 +16,7 @@ export const warehouseTour: Tour = {
     "frame — the rooms, the shelves, the lanes a robot drives and a " +
     "three-robot plan — and every measure is the floor's own.",
   frame: "warehouse",
+  cover: 9,
   steps: [
     {
       title: "A floor, in metres",

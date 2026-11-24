@@ -12,6 +12,7 @@ export const pdxTransitTour: Tour = {
     "Stops, routes and one day of scheduled calls share the store with the " +
     "street network: (:Stop)-[:WALK]->(:Junction) is the seam between the " +
     "two layers, and the timetable itself is traversable.",
+  cover: 5,
   steps: [
     {
       title: "The feed at a glance",

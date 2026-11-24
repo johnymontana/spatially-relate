@@ -198,6 +198,15 @@ statement the app itself issues).
   shown in the viewport and blends their graph between where its nodes
   are and where a force layout puts them: geography to topology, on one
   slider.
+- **A story scrolls** — an open story is all on the page: every step's
+  heading, prose and query, the active one lit. Scrolling the prose
+  drives the view: the step that reaches the reading line (a third of the
+  way down) runs — its camera, layers, styling, query and tool. A click
+  on a heading, Previous and Next still work and bring their step into
+  view. The story list is a **gallery**: each card carries a picture of
+  its story, taken by `npm run gallery` (a real browser opens each tour at
+  its `cover` step; a tour whose pack is not built keeps the picture it
+  had).
 - **Stories** — tours are committed data (`src/tours/`): ordered steps of
   prose and one Cypher query each, whose rows fill the console table. A
   step can also direct the view (`TourStep` in `src/tours.ts`): where the
