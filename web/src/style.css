@@ -1,13 +1,33 @@
-/* The GIS shell: a toolbar on top, the map filling the workspace with
- * the panel docked right, and a status bar along the bottom. */
+/* One app shell: a top bar, a side panel with tabbed panes, the map with
+ * the Cypher dock beneath it, and a status bar. */
+
+:root {
+  --bg: #0d1117;
+  --bg-raised: #161b22;
+  --bg-sunken: #010409;
+  --line: #30363d;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #4dabf7;
+  --accent-ink: #04121f;
+  --result: #ff922b;
+  --error: #ff7b72;
+  --ok: #56d364;
+  --radius: 6px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
 
 html,
 body {
   margin: 0;
   height: 100%;
-  font-family: system-ui, sans-serif;
-  background: #0d1117;
-  color: #e6edf3;
+  font: 13px/1.45 system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
 }
 
 body {
@@ -16,38 +36,116 @@ body {
   overflow: hidden;
 }
 
-/* --- The toolbar ------------------------------------------------------ */
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: #010409;
-  border-bottom: 1px solid #30363d;
-  flex: none;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
-.toolbar .brand {
-  font-weight: 600;
-  font-size: 14px;
-  margin-right: 10px;
-}
-
-.toolbar-spacer {
+.spacer {
   flex: 1;
 }
 
-.toolbar select {
-  background: #161b22;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 5px 8px;
-  font-size: 12px;
+.muted {
+  color: var(--muted);
 }
 
-/* --- The workspace: map + panel --------------------------------------- */
+/* --- Controls --------------------------------------------------------- */
+
+button,
+select,
+input[type="text"],
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 5px 9px;
+}
+
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+#dropzone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* --- The top bar ------------------------------------------------------ */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--bg-sunken);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.brand {
+  font-weight: 650;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+}
+
+#store-select {
+  min-width: 190px;
+  font-weight: 600;
+}
+
+#load-all {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+/* --- The workspace ---------------------------------------------------- */
 
 .workspace {
   display: flex;
@@ -55,313 +153,1044 @@ body {
   min-height: 0;
 }
 
-/* The map fills the viewport; the graph view overlays it. */
-#viewport {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-  display: flex;
-}
-
-#map {
-  flex: 1;
-  min-width: 0;
-}
-
-#graph-view {
-  position: absolute;
-  inset: 0;
-  background: #0d1117;
-}
-
-/* The held-by-another-tab overlay, over the map. */
-#store-lock {
-  position: absolute;
-  inset: 0;
+#panel {
+  width: 340px;
+  flex: none;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  background: rgba(13, 17, 23, 0.92);
-  font-size: 13px;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  min-height: 0;
 }
 
-#store-lock[hidden] {
-  display: none;
-}
-
-#panel {
-  width: 360px;
-  box-sizing: border-box;
-  padding: 14px 16px;
-  overflow-y: auto;
-  background: rgba(13, 17, 23, 0.97);
-  border-left: 1px solid #30363d;
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
   flex: none;
 }
 
-#panel h2 {
-  font-size: 13px;
+.tabs button {
+  flex: 1;
+  font-size: 12px;
+  border: none;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 9px 4px;
+  color: var(--muted);
+}
+
+.tabs button[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.pane {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 16px;
+}
+
+.pane[hidden] {
+  display: none;
+}
+
+.pane h2 {
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #8b949e;
+  letter-spacing: 0.06em;
+  color: var(--muted);
   margin: 16px 0 6px;
 }
 
-#panel section:first-child h2 {
-  margin-top: 0;
+.pane h2:first-child {
+  margin-top: 4px;
 }
 
-/* --- The layer panel --------------------------------------------------- */
-
-#layer-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.pane p.muted {
+  margin: 4px 0 8px;
+  font-size: 12px;
 }
+
+.pane code {
+  font: 12px var(--mono);
+}
+
+.pane select {
+  min-width: 0;
+  flex: 1;
+}
+
+#time-clock {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.clock {
+  font: 600 16px var(--mono);
+  margin-left: auto;
+}
+
+#ask-question {
+  width: 100%;
+  resize: vertical;
+}
+
+.ask-step {
+  border-left: 2px solid var(--line);
+  margin: 8px 0;
+  padding: 2px 0 2px 10px;
+  font-size: 12px;
+}
+
+.ask-step.failed {
+  border-left-color: var(--error);
+}
+
+.ask-step .ask-tool {
+  font: 600 11px var(--mono);
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.ask-step .ask-thought {
+  color: var(--muted);
+  margin: 2px 0;
+}
+
+.ask-step pre {
+  margin: 4px 0;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.ask-step .ask-result {
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.ask-answer {
+  margin: 10px 0;
+  padding: 8px 10px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.blurb {
+  margin: 4px 0 12px;
+  color: var(--muted);
+}
+
+/* --- Stories ---------------------------------------------------------- */
+
+.tour-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+.tour-card strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.tour-card span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tour-card .tour-store {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+#tour-view h3 {
+  margin: 10px 0 4px;
+  font-size: 16px;
+}
+
+#tour-steps {
+  padding-left: 0;
+  list-style: none;
+  counter-reset: step;
+  margin: 10px 0;
+}
+
+#tour-steps li {
+  counter-increment: step;
+}
+
+#tour-steps button {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  border: none;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+  background: none;
+  padding: 5px 10px;
+  color: var(--muted);
+}
+
+#tour-steps button::before {
+  content: counter(step) ". ";
+}
+
+#tour-steps li.active button {
+  color: var(--text);
+  border-left-color: var(--accent);
+  background: var(--bg-raised);
+}
+
+/* A story is all on the page: every step's prose and query, the active
+   one lit. Scrolling it drives the map (main.ts, "A story scrolls"). */
+#tour-steps .step-body {
+  padding: 2px 0 14px 10px;
+  border-left: 2px solid var(--line);
+  opacity: 0.45;
+  transition: opacity 0.25s;
+}
+
+#tour-steps li.active .step-body {
+  opacity: 1;
+  border-left-color: var(--accent);
+}
+
+#tour-steps .step-body p {
+  margin: 4px 0 8px;
+}
+
+#tour-steps .step-body pre {
+  margin: 0;
+  font-size: 11px;
+}
+
+/* Room below the last step, so it too can reach the reading line. */
+#tour-steps::after {
+  content: "";
+  display: block;
+  height: 45vh;
+}
+
+/* Previous and next stay in reach while the story scrolls. */
+#step-view {
+  position: sticky;
+  bottom: -16px;
+  margin: 0 -12px -16px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* The active step's text is in the story itself now. */
+#step-view h4,
+#step-prose,
+#step-query {
+  display: none;
+}
+
+#step-view h4 {
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+
+#step-prose {
+  margin: 0 0 8px;
+}
+
+pre {
+  font: 12px/1.45 var(--mono);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
+  margin: 6px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#summary {
+  max-height: 260px;
+  overflow: auto;
+}
+
+/* --- Layers ----------------------------------------------------------- */
 
 .layer-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  font-size: 13px;
+  padding: 4px 2px;
   cursor: pointer;
 }
 
 .layer-item:hover {
-  background: #161b22;
+  background: var(--bg-raised);
 }
 
-.layer-item .layer-name {
+.layer-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.layer-item[data-kind="rel"] .layer-swatch {
+  height: 3px;
+  border-radius: 2px;
+}
+
+.layer-name {
   flex: 1;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.layer-item .layer-count {
-  color: #8b949e;
-  font-size: 11px;
-  font-family: ui-monospace, monospace;
+.layer-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
 }
 
-.layer-item input[type="checkbox"] {
-  accent-color: #4dabf7;
-  margin: 0;
+.layer-style-toggle {
+  border: none;
+  background: none;
+  padding: 0 4px;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.layer-style-toggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+.layer-style {
+  margin: 2px 0 8px 22px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.layer-style .row {
+  margin: 3px 0;
+  flex-wrap: nowrap;
+}
+
+.layer-style .row span {
+  width: 68px;
+  flex: none;
+}
+
+.legend {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--text);
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0;
 }
 
 .layer-empty {
-  color: #8b949e;
-  font-size: 12px;
-  padding: 4px 6px;
+  color: var(--muted);
+  padding: 4px 2px;
 }
 
-/* --- The feature inspector ---------------------------------------------- */
+/* --- Add data --------------------------------------------------------- */
+
+#dropzone {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 16px 12px;
+  text-align: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+#dropzone.active,
+#dropzone:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* --- The map, the graph view, the inspector --------------------------- */
+
+#center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#viewport {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+#map,
+#graph-view {
+  position: absolute;
+  inset: 0;
+}
+
+#graph-view {
+  background: var(--bg);
+  z-index: 2;
+}
+
+#graph-view[hidden] {
+  display: none;
+}
+
+/* What the graph view is showing, and how it is laid out. */
+#graph-bar {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+#graph-bar[hidden] {
+  display: none;
+}
+
+/* A result row whose node is in the shared selection. */
+#console-results tr.selected td {
+  background: color-mix(in srgb, #22d3ee 16%, transparent);
+}
+
+#console-results tr[data-ref] {
+  cursor: pointer;
+}
+
+.card {
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
+}
+
+#inspector {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 300px;
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  padding: 8px 10px;
+  font-size: 12px;
+}
 
 #inspector .inspector-empty {
-  color: #8b949e;
-  font-size: 12px;
-  padding: 4px 6px;
   margin: 0;
+  color: var(--muted);
 }
 
-#inspector .inspector-head {
+#inspector:has(> .inspector-empty) {
+  width: auto;
+}
+
+.inspector-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  margin-bottom: 6px;
 }
 
-#inspector .inspector-label {
-  font-weight: 600;
-  font-size: 13px;
-  color: #4dabf7;
+.inspector-label {
+  font: 600 13px var(--mono);
+  color: var(--accent);
 }
 
-#inspector .inspector-head button {
-  margin: 0;
-  padding: 2px 8px;
+#inspector-close {
+  padding: 0 6px;
 }
 
 #inspector table {
-  border-collapse: collapse;
-  font-size: 12px;
-  font-family: ui-monospace, monospace;
   width: 100%;
-  margin-top: 6px;
+  border-collapse: collapse;
+  table-layout: fixed;
 }
 
-#inspector th,
 #inspector td {
-  border: 1px solid #30363d;
-  padding: 4px 8px;
-  text-align: left;
-  max-width: 110px;
+  padding: 2px 4px;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 #inspector td:first-child {
-  background: #161b22;
-  color: #8b949e;
+  width: 35%;
+  color: var(--muted);
 }
 
-#inspector .error {
-  color: #f85149;
-  white-space: pre-wrap;
+#inspector h5 {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
 }
 
-/* --- The status bar ----------------------------------------------------- */
+#inspector details {
+  border-top: 1px solid var(--line);
+  padding: 3px 0;
+}
 
-#statusbar {
+#inspector summary {
+  cursor: pointer;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 10px;
-  background: #010409;
-  border-top: 1px solid #30363d;
-  font-size: 12px;
+  gap: 6px;
+}
+
+#inspector summary .swatch {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
   flex: none;
 }
 
-#status.ready {
-  color: #3fb950;
+#inspector summary .count {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
-#status.error {
-  color: #f85149;
-}
-
-#map-coords {
-  color: #8b949e;
-  font-family: ui-monospace, monospace;
-  white-space: nowrap;
-}
-
-/* --- The panel's controls ------------------------------------------------ */
-
-#dropzone {
-  border: 2px dashed #30363d;
-  border-radius: 8px;
-  padding: 14px;
-  text-align: center;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-#dropzone.active,
-#dropzone:hover {
-  border-color: #4dabf7;
-}
-
-#dropzone small {
-  color: #8b949e;
-}
-
-.row {
+#inspector .neighbours {
   display: flex;
-  gap: 6px;
-  margin-top: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0 2px;
 }
 
-.row input {
-  flex: 1;
-  min-width: 0;
-  background: #161b22;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 12px;
-}
-
-#area-label {
-  color: #8b949e;
-  font-size: 12px;
-  margin: 6px 0 0;
-}
-
-pre#summary {
-  background: #161b22;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 8px;
+#inspector .neighbours button {
+  padding: 1px 6px;
   font-size: 11px;
-  max-height: 220px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#morph {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+}
+
+#morph[hidden] {
+  display: none;
+}
+
+#morph input[type="range"] {
+  width: 260px;
+  accent-color: var(--accent);
+}
+
+#morph-play {
+  padding: 2px 8px;
+}
+
+button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#store-lock {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgb(1 4 9 / 0.85);
+}
+
+#store-lock[hidden] {
+  display: none;
+}
+
+/* --- The dock: the Cypher console ------------------------------------- */
+
+#dock {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  max-height: 45%;
+}
+
+.dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  background: var(--bg-sunken);
+  border-bottom: 1px solid var(--line);
+}
+
+.dock-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.dock-body {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 0;
+  height: 200px;
+}
+
+#dock.collapsed .dock-body {
+  display: none;
 }
 
 #console-input {
-  width: 100%;
-  box-sizing: border-box;
-  background: #161b22;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 8px;
-  font-family: ui-monospace, monospace;
-  font-size: 12px;
-}
-
-button {
-  margin: 6px 6px 0 0;
-  background: #21262d;
-  color: #e6edf3;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 6px 12px;
-  cursor: pointer;
-}
-
-.toolbar button {
-  margin: 0;
-}
-
-button:hover {
-  background: #30363d;
+  width: 38%;
+  min-width: 260px;
+  resize: none;
+  font: 12px/1.45 var(--mono);
 }
 
 #console-results {
-  margin-top: 8px;
-  overflow-x: auto;
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
 #console-results table {
   border-collapse: collapse;
-  font-size: 12px;
-  font-family: ui-monospace, monospace;
+  width: 100%;
+  font: 12px var(--mono);
+}
+
+#console-results th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-raised);
+  text-align: left;
 }
 
 #console-results th,
 #console-results td {
-  border: 1px solid #30363d;
-  padding: 4px 8px;
-  text-align: left;
-  max-width: 220px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line);
+  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-#console-results th {
-  background: #161b22;
+.error {
+  color: var(--error);
+  padding: 8px;
+  font-family: var(--mono);
 }
 
-#console-results .error {
-  color: #f85149;
-  white-space: pre-wrap;
+/* --- The status bar --------------------------------------------------- */
+
+#statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 12px;
+  background: var(--bg-sunken);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
 }
 
-#console-results .stats {
+#status.ready {
+  color: var(--ok);
+}
+
+#status.error {
+  color: var(--error);
+}
+
+#load-row[hidden] {
+  display: none;
+}
+
+#load-row progress {
+  width: 140px;
+  vertical-align: middle;
+}
+
+#map-coords {
+  font-family: var(--mono);
+}
+
+/* --- Embedded: one story and the map, for a page that frames the app --- */
+
+body.embed .topbar,
+body.embed #dock,
+body.embed #statusbar,
+body.embed .tabs,
+body.embed #inspector,
+body.embed #tour-back,
+body.embed #store-blurb {
+  display: none;
+}
+
+body.embed #panel {
+  width: 300px;
+}
+
+/* --- The schema as a graph (schema.ts) ------------------------------------- */
+
+.schema-graph {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 70%, #000);
+}
+
+.schema-node,
+.schema-edge {
+  cursor: pointer;
+  opacity: 0.38;
+}
+
+.schema-node.on,
+.schema-edge.on {
+  opacity: 1;
+}
+
+.schema-node.inert,
+.schema-edge.inert {
+  cursor: default;
+  opacity: 0.3;
+}
+
+.schema-edge {
+  color: #8b98a9;
+}
+
+.schema-edge.on {
+  color: #e6edf3;
+}
+
+.schema-node circle {
+  stroke: #0d1117;
+  stroke-width: 1.5;
+}
+
+.schema-label,
+.schema-type {
+  font-size: 9px;
+  text-anchor: middle;
+  fill: #c9d1d9;
+  stroke: none;
+  paint-order: stroke;
+}
+
+.schema-type {
+  font-size: 7.5px;
+  fill: currentColor;
+  stroke: #0d1117;
+  stroke-width: 2.5px;
+  paint-order: stroke;
+}
+
+/* --- How the store was built ------------------------------------------------ */
+
+.pane details {
+  margin-top: 14px;
+}
+
+.pane details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted, #8b949e);
+}
+
+.lineage {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  counter-reset: run;
+}
+
+.lineage-run {
+  counter-increment: run;
+  position: relative;
+  margin: 0 0 8px 14px;
+  padding: 7px 9px 7px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid #4dabf7;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.lineage-run::before {
+  content: counter(run);
+  position: absolute;
+  left: -19px;
+  top: 7px;
+  font-size: 10px;
+  color: #8b949e;
+}
+
+.lineage-run.solo {
+  border-color: #22d3ee;
+  background: color-mix(in srgb, #22d3ee 9%, transparent);
+}
+
+.lineage-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.lineage-wrote {
+  margin-left: auto;
   color: #8b949e;
   font-size: 11px;
-  margin-top: 4px;
+}
+
+.lineage-status {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #1f6f43;
+  color: #d3f9d8;
+}
+
+.lineage-status.failed,
+.lineage-status.capacity {
+  background: #7d2a2a;
+  color: #ffe3e3;
+}
+
+.lineage-run p {
+  margin: 4px 0;
+  color: #c9d1d9;
+  overflow-wrap: anywhere;
+}
+
+.lineage-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.chip {
+  font-size: 10px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: #c9d1d9;
+}
+
+/* --- Containment as nesting -------------------------------------------------- */
+
+.icicle-row {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
+.icicle {
+  margin-top: 8px;
+}
+
+.icicle-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-basis: 0;
+  min-width: 3px;
+}
+
+.icicle-cell {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
+  background: #1d4f7a;
+  color: #e6edf3;
+  font-size: 10px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.icicle-node .icicle-node > .icicle-cell {
+  background: #23618f;
+}
+
+.icicle-node .icicle-node .icicle-node > .icicle-cell {
+  background: #2f7db3;
+}
+
+.icicle-cell:hover,
+.icicle-cell.picked {
+  outline: 2px solid #22d3ee;
+}
+
+/* --- Recipes: the runs of a one-click sequence, as they land ----------------- */
+
+.recipe-log {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #c9d1d9;
+}
+
+.recipe-log li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.recipe-log li.failed {
+  color: #ffa8a8;
+}
+
+/* --- Reach by transit: stops reached leaving at each hour --------------------- */
+
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 46px;
+  margin-top: 8px;
+}
+
+.bars:empty {
+  display: none;
+}
+
+.bars button {
+  flex: 1 1 0;
+  min-width: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px 2px 0 0;
+  background: #3b82bd;
+  cursor: pointer;
+}
+
+.bars button.now {
+  background: #fde757;
+}
+
+/* --- The search box: names in the store ---------------------------------------- */
+
+#find-input {
+  width: 170px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  color: var(--text);
+  font: inherit;
+}
+
+#console-results td.score {
+  width: 64px;
+}
+
+#console-results .score-bar {
+  display: inline-block;
+  height: 6px;
+  border-radius: 3px;
+  background: #ff922b;
+  vertical-align: middle;
+}
+
+/* --- The gallery: a picture on each story's card ------------------------------- */
+
+.tour-thumb {
+  display: block;
+  width: calc(100% + 24px);
+  margin: -12px -12px 10px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 7px 7px 0 0;
+  background: var(--bg-sunken);
+}
+
+/* --- Small multiples: the reach at each hour, side by side --------------------- */
+
+.multiples {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.multiples:empty {
+  display: none;
+}
+
+.multiples figure {
+  margin: 0;
+  padding: 3px 3px 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-sunken);
+  cursor: pointer;
+}
+
+.multiples figure.now {
+  border-color: #fde757;
+}
+
+.multiples canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.multiples figcaption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }

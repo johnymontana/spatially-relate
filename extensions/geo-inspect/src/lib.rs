@@ -29,6 +29,7 @@ use relate_geo::budget::row_bytes;
 use relate_geo::crs::{Crs, Transformer};
 use relate_geo::model::{is_reserved_prop, storable, stored_props, Feature, StoredGeometry};
 use relate_geo::wkt_io;
+use relate_geo::Space;
 use relate_geo_child::run::shell_quote;
 use relate_geo_child::Session;
 use relate_geo_io::{
@@ -70,6 +71,10 @@ pub struct Envelope {
     /// would.
     #[serde(default)]
     pub srid: i64,
+    /// Read the coordinates as metres in the local frame of this key, as
+    /// `geo-import --frame` would: no reprojection, no range check.
+    #[serde(default)]
+    pub frame: String,
     /// How many features to scan.
     #[serde(default = "default_sample")]
     pub sample: i64,
@@ -100,6 +105,8 @@ pub struct Opts {
     /// The path as it was given (a file, a directory, a glob, a URL).
     pub file: String,
     pub srid: Option<i64>,
+    /// The local frame the file is read into (`--frame`), if any.
+    pub frame: Option<String>,
     /// What the reader is told: exactly what `geo-import` would tell it.
     pub read: ReadOptions,
     pub sample: u64,
@@ -122,6 +129,14 @@ impl Envelope {
             s if s > 0 => Some(s),
             s => return Err(format!("invalid --srid {s}")),
         };
+        let frame = (!self.frame.trim().is_empty()).then(|| self.frame.trim().to_string());
+        if frame.is_some() && srid.is_some() {
+            return Err(
+                "--frame and --srid do not go together: a frame's coordinates are stored as \
+                 they are, so there is no CRS to read them in"
+                    .into(),
+            );
+        }
         if self.sample < 1 {
             return Err("--sample must be at least 1".into());
         }
@@ -143,6 +158,7 @@ impl Envelope {
         Ok(Opts {
             file: file.clone(),
             srid,
+            frame,
             read,
             sample: self.sample as u64,
             full: self.full,
@@ -476,6 +492,9 @@ pub struct Scan {
     pub first_unencodable: Option<String>,
     /// Columns whose values `geo-import` would store as JSON strings.
     json_props: BTreeSet<String>,
+    /// The space the features are read into: WGS 84, or (with `--frame`)
+    /// a local frame's metres.
+    pub space: Space,
 }
 
 impl Scan {
@@ -510,7 +529,8 @@ impl Scan {
         self.first_reproject_failure.get_or_insert(reason);
     }
 
-    /// Take one feature: `geometry` is its geometry in WGS 84. With
+    /// Take one feature: `geometry` is its geometry in WGS 84 (or, in a
+    /// local frame, in the frame's metres as the file has them). With
     /// `measure`, the row `geo-import` would send is built and sized.
     pub fn observe(
         &mut self,
@@ -552,7 +572,7 @@ impl Scan {
         if !measure {
             return;
         }
-        match StoredGeometry::encode(geometry) {
+        match StoredGeometry::encode_in(geometry, self.space) {
             Ok(stored) => {
                 let key = if feature.key.is_empty() {
                     HASH_KEY
@@ -641,6 +661,21 @@ pub fn crs_report(declared: &Option<Crs>, srid: Option<i64>) -> CrsReport {
             used: Crs::Wgs84,
             source: "assumed",
         },
+    }
+}
+
+/// How a file read into a local frame is handled: its coordinates are
+/// the frame's metres and are stored as they are, whatever it declares.
+pub fn frame_report(declared: &Option<Crs>, frame: &str) -> CrsReport {
+    CrsReport {
+        declared: declared.as_ref().map(Crs::label),
+        handling: format!(
+            "none — the local frame '{frame}' (from --frame): coordinates are metres from the \
+             frame's origin, stored as they are"
+        ),
+        // Read as they are: the identity transform.
+        used: Crs::Wgs84,
+        source: "frame",
     }
 }
 
@@ -786,6 +821,7 @@ pub fn suggested_command(
     flag("layer", layer);
     flag("key", key);
     flag("srid", opts.srid.map(|s| s.to_string()).as_deref());
+    flag("frame", opts.frame.as_deref());
     flag("wkt-column", opts.read.wkt_column.as_deref());
     flag("lon-column", opts.read.lon_column.as_deref());
     flag("lat-column", opts.read.lat_column.as_deref());
@@ -891,7 +927,10 @@ pub fn analyse_source(
     files: Vec<std::path::PathBuf>,
 ) -> Result<Report, String> {
     let schema = source.schema().map_err(|e| source_err(&opts.file, e))?;
-    let crs = crs_report(&schema.crs, opts.srid);
+    let crs = match &opts.frame {
+        Some(frame) => frame_report(&schema.crs, frame),
+        None => crs_report(&schema.crs, opts.srid),
+    };
     let transformer = Transformer::new(&crs.used).map_err(|e| {
         format!(
             "{e}: geo-import cannot reproject {}; convert it to WGS 84 first, or pass --srid \
@@ -906,6 +945,9 @@ pub fn analyse_source(
     }
 
     let mut scan = Scan::new(&schema);
+    if opts.frame.is_some() {
+        scan.space = Space::Planar;
+    }
     {
         let mut features = source.features().map_err(|e| source_err(&opts.file, e))?;
         loop {
@@ -942,7 +984,12 @@ pub fn analyse_source(
                 }
             }
             let measure = scan.measured + scan.unencodable < opts.sample;
-            scan.observe(feature, &geometry, measure, crs.used.epsg());
+            // A framed feature carries no source SRID: it was never in a CRS.
+            let source_srid = match opts.frame {
+                Some(_) => None,
+                None => crs.used.epsg(),
+            };
+            scan.observe(feature, &geometry, measure, source_srid);
         }
     }
     let stats = source.stats();
@@ -1064,8 +1111,12 @@ fn compose(
     }
 
     // CRS, and whether the coordinates agree with it.
-    let scan_in_range = scan.extent.as_ref().is_none_or(in_wgs84_range);
-    let declared_in_range = declared_extent.as_ref().is_none_or(in_wgs84_range);
+    // A local frame has no range to be inside: only an unstorable
+    // geometry (an empty one, a non-finite coordinate) fails the check.
+    let framed = opts.frame.is_some();
+    let in_range = |e: &[f64; 4]| framed || in_wgs84_range(e);
+    let scan_in_range = scan.extent.as_ref().is_none_or(in_range);
+    let declared_in_range = declared_extent.as_ref().is_none_or(in_range);
     let plausible =
         scan_in_range && declared_in_range && scan.reproject_failures == 0 && scan.unencodable == 0;
     let mut crs_line = format!("CRS: {}", crs.handling);
@@ -1074,14 +1125,31 @@ fn compose(
     }
     lines.push(crs_line);
     let mut crs_note: Option<String> = None;
+    // GeoJSON "declares" WGS 84 by its standard alone; only a real
+    // projection is worth a word (as in geo-import).
+    let declares_other = schema.crs.as_ref().is_some_and(|c| *c != Crs::Wgs84);
+    if let (Some(frame), Some(declared), true) = (&opts.frame, &crs.declared, declares_other) {
+        let text = format!(
+            "the file declares {declared}; --frame {frame} stores its coordinates as they are, \
+             without reprojecting them"
+        );
+        lines.push(format!("CRS note: {text}"));
+        warnings.push(text);
+    }
     if n == 0 {
         lines.push("CRS check: no feature was read, so the coordinates were not checked".into());
+    } else if plausible && framed {
+        lines.push(format!(
+            "CRS check: none to make — {sample_words} {} read as metres in the frame, which has \
+             no range to be outside",
+            if n == 1 { "is" } else { "are" }
+        ));
     } else if plausible {
         lines.push(format!(
             "CRS check: {sample_words} land{s} inside lon ±180 / lat ±90 once read as {used}"
         ));
     } else {
-        let mut why = match scan.extent.filter(|e| !in_wgs84_range(e)) {
+        let mut why = match scan.extent.filter(|e| !in_range(e)) {
             Some(e) => format!(
                 "read as {used}, {sample_words} span{s} x {} to {} and y {} to {}, outside lon \
                  ±180 / lat ±90",
@@ -1107,9 +1175,17 @@ fn compose(
         why.push_str(match crs.source {
             "assumed" => {
                 ": the coordinates do not look like WGS 84 — the file is in another CRS; pass \
-                 --srid <EPSG code>"
+                 --srid <EPSG code>, or --frame <key> if they are metres from a local origin (a \
+                 floor plan, a robot's map)"
             }
+            "frame" => "",
             "flag" => ": the coordinates do not look like the CRS --srid names",
+            // A GeoJSON floor plan: WGS 84 by the standard, metres in fact.
+            _ if crs.used == Crs::Wgs84 => {
+                ": the coordinates do not look like the CRS the file declares; pass --srid \
+                 <EPSG code> to override it, or --frame <key> if they are metres from a local \
+                 origin (a floor plan, a robot's map)"
+            }
             _ => {
                 ": the coordinates do not look like the CRS the file declares; pass --srid \
                  <EPSG code> to override it"
@@ -1128,6 +1204,7 @@ fn compose(
             "source": crs.source,
             "handling": crs.handling,
             "reprojected": crs.used != Crs::Wgs84,
+            "frame": opts.frame,
             "plausible": if n == 0 { Value::Null } else { json!(plausible) },
             "note": crs_note,
         }),
@@ -1194,8 +1271,20 @@ fn compose(
     } else {
         (declared_extent, "metadata")
     };
-    let shown_extent = extent.filter(in_wgs84_range);
+    let shown_extent = extent.filter(in_range);
+    let finite = |e: &[f64; 4]| e.iter().all(|v| v.is_finite());
     match (&shown_extent, &extent) {
+        (Some(e), _) if framed && finite(e) => lines.push(format!(
+            "extent (the frame's metres): {} — {:.1} m by {:.1} m, {}",
+            extent_json(e),
+            e[2] - e[0],
+            e[3] - e[1],
+            match extent_basis {
+                "scan" => "of every feature",
+                "metadata" => "declared by the file",
+                _ => "of the features scanned only",
+            }
+        )),
         (Some(e), _) => lines.push(format!(
             "extent (WGS 84): {} — {}",
             extent_json(e),
@@ -1483,6 +1572,10 @@ fn compose(
 
     let crs_words = match crs.source {
         "assumed" => "CRS undeclared (WGS 84 assumed)".to_string(),
+        "frame" => format!(
+            "local frame '{}' (metres)",
+            opts.frame.as_deref().unwrap_or_default()
+        ),
         _ => match &crs.used {
             Crs::Proj(_) => "a projection without an EPSG code".to_string(),
             other => other.label(),
@@ -2166,6 +2259,65 @@ mod tests {
             r.warnings
         );
         assert_eq!(r.details["key"]["use"], "hash");
+    }
+
+    /// A floor plan in metres: without `--frame` its coordinates are read
+    /// as degrees (and here happen to be in range, so nothing warns);
+    /// with it the report says metres, skips the range check and repeats
+    /// the flag in the import command.
+    #[test]
+    fn a_file_in_a_local_frame_is_described_in_its_metres() {
+        let file = fixture("warehouse/rooms.geojson");
+        let report = analyse(&opts(&file, json!({"frame": "wh"}))).unwrap();
+        assert!(
+            report.headline.contains("local frame 'wh' (metres)"),
+            "{}",
+            report.headline
+        );
+        let text = report.lines.join("\n");
+        assert!(text.contains("CRS: none — the local frame 'wh'"), "{text}");
+        assert!(text.contains("CRS check: none to make"), "{text}");
+        assert!(
+            text.contains("extent (the frame's metres): [0.0,-8.0,56.0,48.0] — 56.0 m by 56.0 m"),
+            "{text}"
+        );
+        assert!(text.contains("--frame wh"), "{text}");
+        assert_eq!(report.details["crs"]["source"], "frame");
+        assert_eq!(report.details["crs"]["frame"], "wh");
+        assert_eq!(report.details["crs"]["plausible"], true);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        // Coordinates far outside ±180 are fine in a frame and a failed
+        // CRS check without one — whose advice now names --frame.
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("hall.geojson");
+        std::fs::write(
+            &big,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+               "geometry":{"type":"Point","coordinates":[412.5,-250.25]}}]}"#,
+        )
+        .unwrap();
+        let big = big.to_string_lossy().to_string();
+        let framed = analyse(&opts(&big, json!({"frame": "hall"}))).unwrap();
+        assert_eq!(framed.details["crs"]["plausible"], true);
+        assert_eq!(framed.details["features"]["unencodable"], 0);
+        let unframed = analyse(&opts(&big, json!({}))).unwrap();
+        assert_eq!(unframed.details["crs"]["plausible"], false);
+        assert!(
+            unframed
+                .warnings
+                .iter()
+                .any(|w| w.contains("--frame <key>")),
+            "{:?}",
+            unframed.warnings
+        );
+        // A frame has no CRS to read its coordinates in.
+        let e = serde_json::from_value::<Envelope>(
+            json!({"FILE": "x.geojson", "frame": "wh", "srid": 2913}),
+        )
+        .unwrap()
+        .opts()
+        .unwrap_err();
+        assert!(e.contains("--frame and --srid"), "{e}");
     }
 
     #[test]

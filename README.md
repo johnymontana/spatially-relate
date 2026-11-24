@@ -41,7 +41,7 @@ recorded output.
 | [`geo-export`](extensions/geo-export/README.md) | Labels or relationships → GeoJSON, newline-delimited GeoJSON or CSV. Read-only |
 | [`geo-describe`](extensions/geo-describe/README.md) | What a store holds and how it got there: labels, extents, relationship types, run records. Read-only |
 
-All are version 0.2.0 and need relate 1.2.0 or newer. `geo-enrich-py` (GEOS/PROJ-grade
+All are version 0.3.0 and need relate 1.2.0 or newer. `geo-enrich-py` (GEOS/PROJ-grade
 enrichment through Shapely) is a design only: [docs/geo-enrich-py.md](docs/geo-enrich-py.md).
 
 ## Install
@@ -77,8 +77,10 @@ $ for p in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
 
 Every imported node carries `key`, `loc` (POINT, WGS 84), `geom` (WKT, 7-decimal
 coordinates, rings oriented per RFC 7946), `geomType`, `bbox`, and geodesic
-`lengthM`/`areaM2`/`perimeterM` where they apply. Geometry is always reprojected to WGS 84
-on import. Street networks, transit and routing results have fixed shapes too.
+`lengthM`/`areaM2`/`perimeterM` where they apply. Geometry is reprojected to WGS 84 on
+import — unless it is imported into a **local frame** (`geo-import --frame`), for indoor and
+robotics data in metres: then it is stored as it is, on a plane, and `geo-route` routes on
+it in metres. Street networks, transit and routing results have fixed shapes too.
 [docs/conventions.md](docs/conventions.md) is the contract to write your own Cypher against.
 
 ## For agents

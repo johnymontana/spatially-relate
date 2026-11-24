@@ -37,6 +37,7 @@ Booleans are bare flags (`--steps`, never `--steps true`). Values follow a space
 | `--edge-type` | `SEGMENT` | The network's relationship type |
 | `--profile` | `walk` | `walk`, `bike` or `drive`: which arcs may be used, and how fast |
 | `--weight` | `distance` | `distance` (metres), `time` (seconds), or the name of a numeric relationship property |
+| `--speed-mps` | | With `--weight time`: one constant speed in metres per second for every arc, in place of the profile's speeds |
 | `--pairs` | | CSV with `fromKey,toKey` (node keys) or `fromLon,fromLat,toLon,toLat` columns (mode `pairs`) |
 | `--steps` | off | Also write `ROUTE_STEP` relationships (mode `pairs`) |
 | `--origin` | | A node key, or `lon,lat` to snap (mode `isochrone`) |
@@ -88,6 +89,31 @@ Paths are found with A* for `distance` and `time` and with Dijkstra for a custom
 The A* bound is `0.995 x haversine` (divided by the profile's top speed for `time`), less
 the total by which any arc of the loaded network undercuts that bound, so it never
 overestimates whatever the data says.
+
+## Networks in a local frame
+
+A network whose nodes carry `frame` (`docs/conventions.md`, "Local frames": a warehouse's
+waypoints and lanes, say) is routed on a plane: lengths, the A* bound and snapping are in
+the frame's metres. Name it with `--node-label` and `--edge-type`; its arcs need a
+`lengthM`, and none of the access properties, so every profile may use them.
+
+```console
+$ relate run geo-route --mode pairs --pairs jobs.csv --node-label Waypoint --edge-type LANE \
+    --weight time --speed-mps 1.2 -d ./store
+$ relate run geo-route --mode isochrone --origin 8,-3 --bands 30 --node-label Waypoint \
+    --edge-type LANE -d ./store
+```
+
+An `--origin` or a pairs file given as coordinates is read in the frame's metres. A
+longitude and latitude given there by mistake would snap to whichever corner of the floor
+is nearest those numbers, so the package checks what it can: on a georeferenced frame
+(`geo-import --frame-origin --frame-bearing`) a position that lands on the network when
+read as WGS 84, and not when read as metres, is refused with the frame coordinates to pass
+instead; on a frame with no georeference the two cannot be told apart, and a position
+outside the network's extent is a warning. Results
+are stored in the frame and name it. A network whose nodes are in more than one space is
+refused, and so is a label of features in another space than the network's (a WGS 84 label
+snapped to a framed network). `--mode transit` reads the timetable and is not affected.
 
 ## Results
 

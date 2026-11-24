@@ -320,6 +320,334 @@ async fn an_overture_places_import_reads_ranges_not_files() {
     assert_eq!(record["nodesCreated"].as_f64().unwrap(), places);
 }
 
+/// A few blocks of downtown Portland: the size of area a user draws.
+const DOWNTOWN_BOX: &str = "-122.685,45.515,-122.675,45.522";
+
+/// One phase of a summary, by name.
+fn phase<'a>(summary: &'a Value, name: &str) -> &'a Value {
+    summary["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap_or_else(|| panic!("no phase {name}: {summary}"))
+}
+
+/// What one reader of a several-pass import cost, for the test log.
+fn cost(reader: &Value) -> String {
+    format!(
+        "{} requests ({} footers), {:.1} MB fetched ({:.1} MB footers), {} of {} row groups in {} of {} files",
+        reader["requests"],
+        reader["footerRequests"],
+        reader["bytesFetched"].as_f64().unwrap_or(0.0) / 1e6,
+        reader["footerBytes"].as_f64().unwrap_or(0.0) / 1e6,
+        reader["rowGroupsRead"],
+        reader["rowGroups"],
+        reader["filesRead"],
+        reader["files"],
+    )
+}
+
+#[wasm_bindgen_test]
+async fn an_overture_transportation_import_writes_the_street_network() {
+    let db = memory_db();
+    let started = js_sys::Date::now();
+    let text = relate_geo_web::import_overture(
+        db.clone().into(),
+        "transportation".into(),
+        "latest".into(),
+        Some(DOWNTOWN_BOX.into()),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let seconds = (js_sys::Date::now() - started) / 1000.0;
+    let summary: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(summary["tool"], "overture-to-graph");
+    let details = &summary["details"];
+    assert_eq!(details["theme"], "transportation");
+    assert!(
+        summary["source"]
+            .as_str()
+            .unwrap()
+            .ends_with("/theme=transportation/type=segment/"),
+        "the source is named as the CLI names it: {summary}"
+    );
+
+    // Both directories were read over ranges: a footer per part file,
+    // then the row groups of the few part files the box touches — the
+    // connectors in the box of the segments, which is wider than the
+    // box drawn.
+    for kind in ["segments", "connectors"] {
+        let reader = &details["reader"][kind];
+        let files = reader["files"].as_u64().unwrap_or(0);
+        let files_read = reader["filesRead"].as_u64().unwrap_or(0);
+        assert!(
+            files_read >= 1 && files_read < files,
+            "{kind}: {files_read} of {files} part files: {reader}"
+        );
+        let groups = reader["rowGroups"].as_u64().unwrap_or(0);
+        let read = reader["rowGroupsRead"].as_u64().unwrap_or(0);
+        assert!(
+            read >= 1 && read < groups,
+            "{kind}: {read} of {groups} row groups: {reader}"
+        );
+        assert!(
+            reader["footerRequests"].as_u64().unwrap_or(0) >= files,
+            "{kind}: one footer per part file: {reader}"
+        );
+    }
+    let planned = details["plannedReadBytes"].as_u64().unwrap();
+    assert!(
+        planned > 0 && planned < 64 * 1024 * 1024,
+        "a few blocks plan a few megabytes of row groups, not {planned} bytes"
+    );
+
+    // The network the store then holds: junctions that are connectors,
+    // and arcs between them that carry their length.
+    let junctions = count(&db, "MATCH (j:Junction) RETURN count(j) AS c");
+    let connectors = count(&db, "MATCH (j:Connector:Junction) RETURN count(j) AS c");
+    let arcs = count(&db, "MATCH ()-[s:SEGMENT]->() RETURN count(s) AS c");
+    assert!(junctions > 100.0 && arcs > 200.0, "{summary}");
+    assert_eq!(junctions, connectors, "every junction is a connector");
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (j:Junction) WHERE j.loc IS NOT NULL AND j.geomType = 'Point' \
+             RETURN count(j) AS c"
+        ),
+        junctions,
+        "a junction is a point of the convention"
+    );
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (:Junction)-[s:SEGMENT]->(:Junction) WHERE s.lengthM > 0 \
+             AND s.geom STARTS WITH 'LINESTRING' AND s.sourceKey IS NOT NULL \
+             RETURN count(s) AS c"
+        ),
+        arcs,
+        "every arc joins two junctions and has a length and a line"
+    );
+
+    // One relationship per direction of travel: an arc is the forward or
+    // the reverse of one piece of one segment, no key twice; a two-way
+    // street has both, each the other's ends swapped, and a one-way
+    // street does not get a drivable arc against its direction.
+    assert_eq!(
+        count(
+            &db,
+            "MATCH ()-[s:SEGMENT]->() WHERE s.key ENDS WITH '/f' OR s.key ENDS WITH '/r' \
+             RETURN count(DISTINCT s.key) AS c"
+        ),
+        arcs
+    );
+    let forward = count(
+        &db,
+        "MATCH ()-[s:SEGMENT]->() WHERE s.key ENDS WITH '/f' RETURN count(s) AS c",
+    );
+    let reverse = count(
+        &db,
+        "MATCH ()-[s:SEGMENT]->() WHERE s.key ENDS WITH '/r' RETURN count(s) AS c",
+    );
+    assert!(forward > 0.0 && reverse > 0.0, "{forward} + {reverse}");
+    assert_eq!(forward + reverse, arcs);
+    let paired = count(
+        &db,
+        "MATCH (a:Junction)-[f:SEGMENT]->(b:Junction), (b)-[r:SEGMENT]->(a) \
+         WHERE f.key ENDS WITH '/f' AND r.key ENDS WITH '/r' \
+         AND f.sourceKey = r.sourceKey AND f.lengthM = r.lengthM \
+         RETURN count(DISTINCT r.key) AS c",
+    );
+    // (All of them in the release this was written against; a street
+    // open one way only to walkers against its digitised direction
+    // would be a reverse arc without a forward one.)
+    assert!(
+        paired > 0.0 && paired >= reverse * 0.9 && paired <= reverse,
+        "{paired} of {reverse} reverse arcs run back along their forward arc"
+    );
+    assert_eq!(
+        count(
+            &db,
+            "MATCH ()-[s:SEGMENT {oneway: true}]->() WHERE s.key ENDS WITH '/r' AND s.car = true \
+             RETURN count(s) AS c"
+        ),
+        0.0,
+        "nobody drives a one-way street backwards"
+    );
+
+    // The summary's counts are the store's.
+    assert_eq!(
+        phase(&summary, "junctions")["nodesCreated"]
+            .as_f64()
+            .unwrap(),
+        junctions
+    );
+    assert_eq!(
+        phase(&summary, "segments")["relationshipsCreated"]
+            .as_f64()
+            .unwrap(),
+        arcs
+    );
+    assert_eq!(summary["nodesCreated"].as_f64().unwrap(), junctions);
+    assert_eq!(summary["relationshipsCreated"].as_f64().unwrap(), arcs);
+    let record = run_record(&db, summary["run"].as_str().unwrap());
+    assert_eq!(record["tool"], "overture-to-graph");
+    assert_eq!(record["status"], "complete");
+    assert_eq!(record["nodesCreated"].as_f64().unwrap(), junctions);
+    assert_eq!(record["relationshipsCreated"].as_f64().unwrap(), arcs);
+
+    console_log!(
+        "transportation {DOWNTOWN_BOX}: {junctions} junctions, {arcs} arcs from {} segments in \
+         {seconds:.1} s; {planned} data bytes planned; segments: {}; connectors: {}",
+        details["segmentsWritten"],
+        cost(&details["reader"]["segments"]),
+        cost(&details["reader"]["connectors"]),
+    );
+
+    // The network routes: the package the bridge already runs finds a
+    // way between two of its junctions.
+    let reachable = count(
+        &db,
+        "MATCH (a:Junction)-[:SEGMENT {foot: true}]->(b:Junction) RETURN count(DISTINCT a) AS c",
+    );
+    assert!(reachable > 100.0, "{reachable} junctions to walk from");
+}
+
+#[wasm_bindgen_test]
+async fn an_overture_divisions_import_writes_the_hierarchy() {
+    let db = memory_db();
+    let started = js_sys::Date::now();
+    let text = relate_geo_web::import_overture(
+        db.clone().into(),
+        "divisions".into(),
+        "latest".into(),
+        Some(DOWNTOWN_BOX.into()),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let seconds = (js_sys::Date::now() - started) / 1000.0;
+    let summary: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(summary["tool"], "overture-to-graph");
+    let details = &summary["details"];
+    assert_eq!(details["theme"], "divisions");
+    for kind in ["areas", "divisions"] {
+        let reader = &details["reader"][kind];
+        let groups = reader["rowGroups"].as_u64().unwrap_or(0);
+        let read = reader["rowGroupsRead"].as_u64().unwrap_or(0);
+        assert!(
+            read >= 1 && read < groups,
+            "{kind}: {read} of {groups} row groups: {reader}"
+        );
+    }
+
+    // Divisions with polygons (the areas over the box: the city, its
+    // county, its state, its country), and the chain up to the country.
+    let divisions = count(&db, "MATCH (d:Division) RETURN count(d) AS c");
+    let polygons = count(
+        &db,
+        "MATCH (d:Division) WHERE d.geomType IN ['Polygon', 'MultiPolygon'] \
+         RETURN count(d) AS c",
+    );
+    let part_of = count(
+        &db,
+        "MATCH (:Division)-[r:PART_OF]->(:Division) RETURN count(r) AS c",
+    );
+    assert!(
+        divisions >= 4.0 && polygons >= 3.0 && part_of >= 3.0,
+        "{summary}"
+    );
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (d:Division {name: 'Portland'})-[:PART_OF*1..6]->(c:Division {subtype: 'country'}) \
+             RETURN count(DISTINCT c) AS c"
+        ),
+        1.0,
+        "Portland hangs from its country: {summary}"
+    );
+    assert!(
+        count(
+            &db,
+            "MATCH (d:Division)-[:PART_OF]->(:Division)-[:PART_OF]->(:Division) \
+             RETURN count(DISTINCT d) AS c"
+        ) >= 1.0,
+        "a chain, not a star"
+    );
+
+    // The summary's counts are the store's.
+    assert_eq!(summary["nodesCreated"].as_f64().unwrap(), divisions);
+    assert_eq!(summary["relationshipsCreated"].as_f64().unwrap(), part_of);
+    assert_eq!(
+        phase(&summary, "part-of")["relationshipsCreated"]
+            .as_f64()
+            .unwrap(),
+        part_of
+    );
+    let record = run_record(&db, summary["run"].as_str().unwrap());
+    assert_eq!(record["status"], "complete");
+    assert_eq!(record["nodesCreated"].as_f64().unwrap(), divisions);
+    assert_eq!(record["relationshipsCreated"].as_f64().unwrap(), part_of);
+
+    let largest = count(&db, "MATCH (d:Division) RETURN max(size(d.geom)) AS c");
+    console_log!(
+        "divisions {DOWNTOWN_BOX}: {divisions} divisions ({polygons} with a polygon, the largest \
+         {largest} bytes of WKT), {part_of} PART_OF in {seconds:.1} s; {} data bytes planned; {} \
+         skipped; areas: {}; divisions: {}",
+        details["plannedReadBytes"],
+        summary["skipped"],
+        cost(&details["reader"]["areas"]),
+        cost(&details["reader"]["divisions"]),
+    );
+}
+
+#[wasm_bindgen_test]
+async fn an_area_too_large_for_a_tab_is_refused_before_its_rows_are_fetched() {
+    let db = memory_db();
+    // The planet: the first part file's row groups alone pass the bound,
+    // so the read stops on its first few footers.
+    let e = error_of(relate_geo_web::import_overture(
+        db.clone().into(),
+        "transportation".into(),
+        "latest".into(),
+        Some("-180,-85,180,85".into()),
+        None,
+        None,
+    ))
+    .await;
+    assert!(
+        e.contains("too large for a browser import of --theme transportation"),
+        "{e}"
+    );
+    assert!(e.contains("more than 192 MiB of row groups"), "{e}");
+    assert!(e.contains("draw a smaller area"), "{e}");
+    assert!(!e.contains(". "), "one sentence: {e}");
+    assert_eq!(
+        count_all(&db),
+        (0.0, 0.0),
+        "nothing was written, and no run was started"
+    );
+
+    // And like the feature themes, the several-pass ones need an area.
+    for theme in ["transportation", "divisions"] {
+        let e = error_of(relate_geo_web::import_overture(
+            db.clone().into(),
+            theme.into(),
+            "latest".into(),
+            None,
+            None,
+            None,
+        ))
+        .await;
+        assert!(e.contains("--release needs --bbox"), "{theme}: {e}");
+    }
+}
+
 #[wasm_bindgen_test]
 async fn a_remote_read_without_an_area_is_refused_in_one_sentence() {
     let db = memory_db();
@@ -398,4 +726,492 @@ async fn a_geojson_url_import_fetches_the_document() {
     .await;
     close(&server);
     assert!(err.contains("remote reads take GeoParquet"), "{err}");
+}
+
+const ZONING: &[u8] = include_bytes!("../../../fixtures/downtown-zoning.geojson");
+
+/// A bridge call's JSON answer.
+fn answer(text: Result<String, JsError>) -> Value {
+    match text {
+        Ok(t) => serde_json::from_str(&t).unwrap(),
+        Err(e) => {
+            let v: JsValue = e.into();
+            panic!("{:?}", js_sys::Reflect::get(&v, &"message".into()))
+        }
+    }
+}
+
+/// The contract network's Main Street / Oak Avenue junction (node 3 of
+/// fixtures/osm/README.md), as an `--origin`.
+const NODE_3: &str = "-122.678,45.521";
+
+#[wasm_bindgen_test]
+fn enrich_writes_the_relationships_the_store_then_holds() {
+    let db = memory_db();
+    for (bytes, name, label) in [
+        (BUILDINGS, "downtown-buildings.geojson", "Building"),
+        (ZONING, "downtown-zoning.geojson", "Zone"),
+    ] {
+        let opts = json!({"label": label}).to_string();
+        let summary = import(&db, "geojson", bytes.to_vec(), name, Some(opts));
+        assert_eq!(summary["status"], "complete", "{summary}");
+    }
+
+    // A dry run counts the pairs and writes nothing, run record included.
+    let dry = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Building", "to": "Zone", "predicate": "within", "dry-run": true}"#,
+    ));
+    assert_eq!(dry["status"], "dry-run", "{dry}");
+    assert_eq!(dry["recorded"], false, "{dry}");
+    assert_eq!(
+        count(&db, "MATCH (:Building)-[r]->(:Zone) RETURN count(r) AS c"),
+        0.0
+    );
+
+    let summary = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Building", "to": "Zone", "predicate": "within"}"#,
+    ));
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(summary["tool"], "geo-enrich");
+    let rels = count(&db, "MATCH (:Building)-[r]->(:Zone) RETURN count(r) AS c");
+    assert!(rels > 0.0, "{summary}");
+    assert_eq!(summary["relationshipsCreated"].as_f64().unwrap(), rels);
+    let record = run_record(&db, summary["run"].as_str().unwrap());
+    assert_eq!(record["tool"], "geo-enrich");
+    assert_eq!(record["status"], "complete");
+    assert_eq!(record["relationshipsCreated"].as_f64().unwrap(), rels);
+
+    // A second run merges on the same keys: nothing new.
+    let again = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Building", "to": "Zone", "predicate": "within"}"#,
+    ));
+    assert_eq!(again["relationshipsCreated"], 0, "{again}");
+}
+
+#[wasm_bindgen_test]
+fn an_isochrone_comes_back_in_memory_and_then_lands_in_the_store() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+
+    // `no-write`: the bands come back as GeoJSON and the store is untouched.
+    let opts = json!({
+        "mode": "isochrone", "origin": NODE_3, "bands": ["150", "300"], "no-write": true,
+    });
+    let dry = answer(relate_geo_web::route(
+        db.clone().into(),
+        &opts.to_string(),
+        None,
+    ));
+    assert_eq!(dry["status"], "dry-run", "{dry}");
+    assert_eq!(dry["recorded"], false, "{dry}");
+    assert_eq!(dry["out"]["type"], "FeatureCollection", "{dry}");
+    let bands = dry["out"]["features"].as_array().unwrap();
+    assert_eq!(bands.len(), 2, "one feature per band: {dry}");
+    assert_eq!(bands[0]["geometry"]["type"], "Polygon", "{dry}");
+    assert_eq!(count(&db, "MATCH (i:Isochrone) RETURN count(i) AS c"), 0.0);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (r:GeoImportRun {tool: 'geo-route'}) RETURN count(r) AS c"
+        ),
+        0.0
+    );
+
+    // Written: the bands are nodes, every reached junction points at one.
+    let opts = json!({
+        "mode": "isochrone", "origin": NODE_3, "bands": ["150", "300"], "reachable": true,
+    });
+    let stored = answer(relate_geo_web::route(
+        db.clone().into(),
+        &opts.to_string(),
+        None,
+    ));
+    assert_eq!(stored["status"], "complete", "{stored}");
+    assert_eq!(stored["tool"], "geo-route");
+    assert!(
+        stored.get("out").is_none(),
+        "no --out was asked for: {stored}"
+    );
+    assert_eq!(count(&db, "MATCH (i:Isochrone) RETURN count(i) AS c"), 2.0);
+    let reached = count(
+        &db,
+        "MATCH (:Junction)-[r:REACHABLE]->(:Isochrone) RETURN count(r) AS c",
+    );
+    assert!(reached > 0.0, "{stored}");
+    let record = run_record(&db, stored["run"].as_str().unwrap());
+    assert_eq!(record["tool"], "geo-route");
+    assert_eq!(record["status"], "complete");
+}
+
+#[wasm_bindgen_test]
+fn route_pairs_are_read_from_text() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+    // Main Street end to end: node 1 to node 5.
+    let pairs = "fromLon,fromLat,toLon,toLat\n-122.680,45.521,-122.676,45.521\n";
+    let summary = answer(relate_geo_web::route(
+        db.clone().into(),
+        r#"{"mode": "pairs", "steps": true}"#,
+        Some(pairs.into()),
+    ));
+    assert_eq!(summary["status"], "complete", "{summary}");
+    assert_eq!(
+        count(&db, "MATCH (p:RoutePath) RETURN count(p) AS c"),
+        1.0,
+        "{summary}"
+    );
+    assert!(
+        count(
+            &db,
+            "MATCH (:RoutePath)-[s:ROUTE_STEP]->(:Junction) RETURN count(s) AS c"
+        ) >= 2.0
+    );
+
+    // Pairs mode without the text is refused by name.
+    let err = relate_geo_web::route(db.into(), r#"{"mode": "pairs"}"#, None).err();
+    assert!(err.is_some(), "pairs mode needs its pairs");
+}
+
+#[wasm_bindgen_test]
+fn describe_reports_labels_relationships_and_runs() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+    let report = answer(relate_geo_web::describe(db.clone().into(), ""));
+    assert_eq!(report["tool"], "geo-describe", "{report}");
+    assert_eq!(
+        report["recorded"], false,
+        "describe stores no run: {report}"
+    );
+    let labels = report["details"]["labels"].as_array().unwrap();
+    let junction = labels
+        .iter()
+        .find(|l| l["label"] == "Junction")
+        .unwrap_or_else(|| panic!("no Junction label in {report}"));
+    assert_eq!(
+        junction["nodes"].as_f64().unwrap(),
+        count(&db, "MATCH (j:Junction) RETURN count(j) AS c")
+    );
+    assert_eq!(junction["followsConvention"], true, "{report}");
+    let rels = report["details"]["relationships"].as_array().unwrap();
+    assert!(rels.iter().any(|r| r["type"] == "SEGMENT"), "{report}");
+    assert_eq!(
+        report["details"]["runs"].as_array().unwrap().len(),
+        1,
+        "the osm-to-graph run: {report}"
+    );
+}
+
+#[wasm_bindgen_test]
+fn the_router_answers_from_memory_and_writes_nothing() {
+    let db = memory_db();
+    import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
+    let before = count(&db, "MATCH (n) RETURN count(n) AS c");
+
+    let router = match relate_geo_web::Router::load(
+        db.clone().into(),
+        r#"{"profile": "walk", "weight": "distance"}"#,
+    ) {
+        Ok(router) => router,
+        Err(e) => {
+            let v: JsValue = e.into();
+            panic!("{:?}", js_sys::Reflect::get(&v, &"message".into()))
+        }
+    };
+    let info: Value = serde_json::from_str(&router.describe()).unwrap();
+    assert_eq!(
+        info["nodes"].as_f64().unwrap(),
+        count(&db, "MATCH (j:Junction) RETURN count(j) AS c"),
+        "{info}"
+    );
+    assert_eq!(info["unit"], "m", "{info}");
+
+    // Bands come back ascending whatever order they were asked in, with
+    // the search behind them as [lon, lat, cost] triples.
+    let iso = answer(router.isochrone(-122.678, 45.521, vec![300.0, 150.0]));
+    let bands = iso["bands"]["features"].as_array().unwrap();
+    assert_eq!(bands.len(), 2, "{iso}");
+    assert_eq!(bands[0]["properties"]["band"], 150.0, "{iso}");
+    assert_eq!(bands[1]["properties"]["band"], 300.0, "{iso}");
+    assert_eq!(bands[0]["geometry"]["type"], "Polygon");
+    let reached = iso["reached"].as_array().unwrap();
+    assert!(!reached.is_empty() && reached.len() % 3 == 0, "{iso}");
+    assert!(
+        reached.chunks(3).all(|t| t[2].as_f64().unwrap() <= 300.0),
+        "every reached junction is inside the widest band: {iso}"
+    );
+    assert!(iso["origin"]["key"].is_string(), "{iso}");
+
+    // Main Street end to end.
+    let path = answer(router.path(-122.680, 45.521, -122.676, 45.521));
+    assert_eq!(path["geometry"]["type"], "LineString", "{path}");
+    assert!(path["properties"]["cost"].as_f64().unwrap() > 0.0, "{path}");
+    assert!(path["properties"]["junctions"].as_f64().unwrap() >= 2.0);
+
+    // A point nowhere near the network is refused by name.
+    assert!(router.isochrone(0.0, 0.0, vec![300.0]).is_err());
+
+    // Nothing was written: no result nodes, no run record.
+    assert_eq!(count(&db, "MATCH (n) RETURN count(n) AS c"), before);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (r:GeoImportRun {tool: 'geo-route'}) RETURN count(r) AS c"
+        ),
+        0.0
+    );
+}
+
+const ROOMS: &[u8] = include_bytes!("../../../fixtures/warehouse/rooms.geojson");
+const WAYPOINTS: &[u8] = include_bytes!("../../../fixtures/warehouse/waypoints.geojson");
+const LANES: &str = include_str!("../../../fixtures/warehouse/lanes.csv");
+
+/// The warehouse fixture in a store: rooms and waypoints through the
+/// bridge's `geo-import --frame`, the lanes with plain Cypher.
+fn warehouse(db: &RelateDb) {
+    for (bytes, name, label) in [
+        (ROOMS, "rooms.geojson", "Room"),
+        (WAYPOINTS, "waypoints.geojson", "Waypoint"),
+    ] {
+        let opts = json!({"label": label, "frame": "warehouse", "floor": "0"}).to_string();
+        let summary = import(db, "geojson", bytes.to_vec(), name, Some(opts));
+        assert_eq!(summary["status"], "complete", "{summary}");
+        assert_eq!(summary["details"]["frame"], "warehouse", "{summary}");
+    }
+    let rows: Vec<Value> = LANES
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let p: Vec<&str> = line.split(',').collect();
+            json!({"a": p[0], "b": p[1], "m": p[2].parse::<f64>().unwrap()})
+        })
+        .collect();
+    let envelope: Value = serde_json::from_str(&db.execute(
+        "UNWIND $rows AS l MATCH (a:Waypoint {key: l.a}), (b:Waypoint {key: l.b}) \
+         CREATE (a)-[:LANE {key: l.a + '>' + l.b, lengthM: l.m}]->(b)",
+        Some(json!({"rows": rows}).to_string()),
+    ))
+    .unwrap();
+    assert!(envelope["error"].is_null(), "{envelope}");
+}
+
+#[wasm_bindgen_test]
+fn a_local_frame_imports_and_routes_in_metres_in_the_browser() {
+    let db = memory_db();
+    warehouse(&db);
+
+    // A Cartesian point and planar measures, not a patch of the globe.
+    let hall: Value = serde_json::from_str(&db.execute(
+        "MATCH (r:Room {key: 'hall'}) RETURN r.loc.x AS x, r.areaM2 AS area, r.frame AS frame",
+        None,
+    ))
+    .unwrap();
+    assert_eq!(
+        hall["rows"][0],
+        json!({"x": 28.0, "area": 2016.0, "frame": "warehouse"})
+    );
+
+    // The in-memory router reads the frame and answers in metres.
+    let router = match relate_geo_web::Router::load(
+        db.clone().into(),
+        r#"{"node-label": "Waypoint", "edge-type": "LANE"}"#,
+    ) {
+        Ok(router) => router,
+        Err(e) => {
+            let v: JsValue = e.into();
+            panic!("{:?}", js_sys::Reflect::get(&v, &"message".into()))
+        }
+    };
+    let path = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    assert_eq!(path["properties"]["cost"].as_f64(), Some(88.0), "{path}");
+    assert_eq!(path["properties"]["lengthM"].as_f64(), Some(88.0), "{path}");
+    let reach = answer(router.isochrone(8.0, -3.0, vec![12.0]));
+    assert!(
+        (reach["origin"]["snapM"].as_f64().unwrap() - 1.0).abs() < 1e-9,
+        "{reach}"
+    );
+
+    // And a stored route names the frame it is in.
+    let stored = answer(relate_geo_web::route(
+        db.clone().into(),
+        r#"{"mode": "pairs", "node-label": "Waypoint", "edge-type": "LANE",
+            "weight": "time", "speed-mps": "0.5"}"#,
+        Some("fromKey,toKey\ndock1,cold-in\n".into()),
+    ));
+    assert_eq!(stored["details"]["frame"], "warehouse", "{stored}");
+    let route: Value = serde_json::from_str(&db.execute(
+        "MATCH (p:RoutePath) RETURN p.cost AS cost, p.unit AS unit, p.frame AS frame",
+        None,
+    ))
+    .unwrap();
+    assert_eq!(
+        route["rows"][0],
+        json!({"cost": 176.0, "unit": "s", "frame": "warehouse"})
+    );
+
+    // The description lists the frame.
+    let report = answer(relate_geo_web::describe(db.into(), ""));
+    assert_eq!(
+        report["details"]["frames"][0]["key"], "warehouse",
+        "{report}"
+    );
+}
+
+/// A refusal's text.
+fn message(e: JsError) -> String {
+    let v: JsValue = e.into();
+    js_sys::Reflect::get(&v, &"message".into())
+        .ok()
+        .and_then(|m| m.as_string())
+        .unwrap_or_default()
+}
+
+#[wasm_bindgen_test]
+fn a_local_frame_is_enriched_exported_and_inspected_in_the_browser() {
+    let db = memory_db();
+    warehouse(&db);
+
+    // The join is on the floor's metres: every waypoint inside the hall's
+    // 56 m by 36 m is WITHIN it.
+    let within = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Waypoint", "to": "Room", "predicate": "within"}"#,
+    ));
+    assert_eq!(within["details"]["frame"], "warehouse", "{within}");
+    let expected = count(
+        &db,
+        "MATCH (w:Waypoint) WHERE w.loc.x > 0 AND w.loc.x < 56 AND w.loc.y > 0 AND w.loc.y < 36 \
+         RETURN count(w) AS c",
+    );
+    assert!(expected > 0.0);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (:Waypoint)-[r:WITHIN]->(:Room {key: 'hall'}) RETURN count(r) AS c"
+        ),
+        expected
+    );
+
+    // GeoJSON is longitude and latitude; an unplaced frame has none.
+    let refusal = message(
+        relate_geo_web::export_store(db.clone().into(), r#"{"label": "Room"}"#).unwrap_err(),
+    );
+    assert!(
+        refusal.contains("has no origin and bearing on record"),
+        "{refusal}"
+    );
+    // CSV keeps the frame's metres.
+    let csv_text =
+        relate_geo_web::export_store(db.clone().into(), r#"{"label": "Room", "format": "csv"}"#)
+            .unwrap();
+    assert!(
+        csv_text.contains("POLYGON((0 0,56 0,56 36,0 36,0 0))"),
+        "{csv_text}"
+    );
+
+    // Placed on the globe, the same label converts on the way out.
+    let opts = json!({
+        "label": "Room", "frame": "warehouse", "floor": "0",
+        "frame-origin": "-122.6794,45.5189", "frame-bearing": "0",
+    })
+    .to_string();
+    import(&db, "geojson", ROOMS.to_vec(), "rooms.geojson", Some(opts));
+    let geojson = relate_geo_web::export_store(db.into(), r#"{"label": "Room"}"#).unwrap();
+    let fc: Value = serde_json::from_str(&geojson).unwrap();
+    let corner = &fc["features"][0]["geometry"]["coordinates"][0][0];
+    let (lon, lat) = (corner[0].as_f64().unwrap(), corner[1].as_f64().unwrap());
+    assert!(
+        (lon + 122.679).abs() < 0.01 && (lat - 45.519).abs() < 0.01,
+        "{corner}"
+    );
+
+    // The inspection of a floor plan says metres when told the frame.
+    let report: Value = serde_json::from_str(
+        &relate_geo_web::inspect(
+            "geojson",
+            ROOMS.to_vec(),
+            JsValue::UNDEFINED,
+            "rooms.geojson",
+            Some(r#"{"frame": "warehouse"}"#.into()),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["details"]["crs"]["source"], "frame", "{report}");
+    assert!(
+        report["details"]["suggestedCommand"]
+            .as_str()
+            .unwrap()
+            .contains("--frame warehouse"),
+        "{report}"
+    );
+}
+
+#[wasm_bindgen_test]
+fn the_router_answers_what_if_a_street_is_closed_and_shows_its_search() {
+    let db = memory_db();
+    warehouse(&db);
+    let mut router = relate_geo_web::Router::load(
+        db.clone().into(),
+        r#"{"node-label": "Waypoint", "edge-type": "LANE"}"#,
+    )
+    .unwrap_or_else(|e| panic!("{}", message(e)));
+
+    // The search behind a path: what it expanded, in order, the origin first.
+    let path = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    let p = &path["properties"];
+    assert_eq!(p["cost"].as_f64(), Some(88.0), "{path}");
+    let explored = p["explored"].as_array().unwrap();
+    let count = p["exploredCount"].as_u64().unwrap() as usize;
+    assert_eq!(explored.len(), count * 2, "{path}");
+    assert!(count >= 2 && count <= 59, "{count} of 59 junctions");
+    assert_eq!(
+        (explored[0].as_f64(), explored[1].as_f64()),
+        (Some(8.0), Some(-4.0)),
+        "the origin is expanded first"
+    );
+    assert_eq!(p["search"], "astar");
+    assert_eq!(p["networkJunctions"], 59);
+
+    // Close the lane inside the cold room's door: nothing is written, the
+    // waypoint beyond it is cut off, and a route to it now ends at the
+    // door (a position snaps to the main network, as in `geo-route`).
+    let before = count_all(&db);
+    let state = answer(router.close(48.0, 39.0));
+    assert_eq!(state["closed"].as_array().unwrap().len(), 1, "{state}");
+    assert!(state["cutOff"].as_u64().unwrap() >= 1, "{state}");
+    assert_eq!(
+        state["cutOffAt"].as_array().unwrap().len() as u64,
+        state["cutOff"].as_u64().unwrap() * 2
+    );
+    assert!(
+        state["components"].as_u64().unwrap() > state["componentsBefore"].as_u64().unwrap(),
+        "{state}"
+    );
+    assert_eq!(
+        state["cutOffAt"],
+        json!([48.0, 44.0]),
+        "the waypoint inside the cold room: {state}"
+    );
+    let blocked = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    assert_eq!(blocked["properties"]["toKey"], "cold-door", "{blocked}");
+    assert_eq!(blocked["properties"]["cost"].as_f64(), Some(82.0));
+    assert_eq!(count_all(&db), before, "a what-if writes nothing");
+
+    // Reopened, the way in is back.
+    let state: Value = serde_json::from_str(&router.reopen()).unwrap();
+    assert_eq!(state["cutOff"], 0, "{state}");
+    assert_eq!(state["closed"].as_array().unwrap().len(), 0);
+    let again = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    assert_eq!(again["properties"]["cost"].as_f64(), Some(88.0));
+}
+
+/// Every node and relationship in the store.
+fn count_all(db: &RelateDb) -> (f64, f64) {
+    (
+        count(db, "MATCH (n) RETURN count(n) AS c"),
+        count(db, "MATCH ()-[r]->() RETURN count(r) AS c"),
+    )
 }

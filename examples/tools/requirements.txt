@@ -1,2 +1,3 @@
 relate-db>=1.2.0
 pytest
+defusedxml  # make_trace.py reads a downloaded GPX

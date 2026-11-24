@@ -17,6 +17,15 @@
 //!    columns, or the `--props` subset, or with `--no-props` only `key`;
 //! 3. the feature is written, and counted once it is on the file.
 //!
+//! A label in a **local frame** (`docs/conventions.md`, "Local frames")
+//! holds metres from the frame's own origin, not longitude and latitude.
+//! GeoJSON is WGS 84 by its standard, so a framed label is written to
+//! GeoJSON only when the frame is georeferenced (`origin` and
+//! `bearingDeg` on its `(:Frame)`), converted on the way out; otherwise
+//! the export is refused and CSV, whose WKT column carries the frame's
+//! metres as they are stored, is the format to ask for. `--bbox` is read
+//! in the label's own coordinates.
+//!
 //! The file is written beside its destination as `<out>.partial` and
 //! renamed when complete, so a failed run never leaves half a document
 //! under the name asked for. The run stores no `GeoImportRun`.
@@ -24,8 +33,8 @@
 #![deny(unused_must_use)]
 
 use geo::Geometry;
-use relate_geo::{wire, wkt_io};
-use relate_geo_child::statements::export as stmts;
+use relate_geo::{wire, wkt_io, Georeference};
+use relate_geo_child::statements::{self, export as stmts};
 use relate_geo_child::{check_fragment, Session};
 use relate_geo_io::csv_writer::CsvWriter;
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
@@ -190,7 +199,8 @@ pub struct Opts {
     pub target: Target,
     /// The checked `--where` fragment.
     pub filter: Option<String>,
-    /// `[minLon, minLat, maxLon, maxLat]`.
+    /// `[minLon, minLat, maxLon, maxLat]`, or `[minX, minY, maxX, maxY]`
+    /// in the metres of the local frame the target is in.
     pub bbox: Option<[f64; 4]>,
     pub limit: Option<u64>,
     pub select: Select,
@@ -509,6 +519,109 @@ fn window_label(opts: &Opts) -> String {
     parts.join(" ")
 }
 
+/// What an export put on its writer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Written {
+    pub features: u64,
+    /// `--limit` stopped the scan.
+    pub limit_reached: bool,
+    /// The coordinates the file holds, when they are not simply the
+    /// stored WGS 84 ones: said in the headline.
+    pub coordinates: Option<String>,
+}
+
+/// The space an export's target is in, and how its geometry leaves it.
+#[derive(Debug, Clone, PartialEq)]
+enum Coordinates {
+    /// WGS 84, written as stored.
+    Wgs84,
+    /// A local frame's metres, written as stored (CSV).
+    Frame(String),
+    /// A georeferenced local frame, converted to WGS 84 (GeoJSON).
+    Converted(String, Georeference),
+}
+
+impl Coordinates {
+    fn frame(&self) -> Option<&str> {
+        match self {
+            Self::Wgs84 => None,
+            Self::Frame(k) | Self::Converted(k, _) => Some(k),
+        }
+    }
+}
+
+fn space_name(frame: Option<&str>) -> String {
+    match frame {
+        Some(k) => format!("the local frame '{k}'"),
+        None => "WGS 84".to_string(),
+    }
+}
+
+/// Read the target's space from the store and decide how its geometry is
+/// written; a framed target with no georeference is refused for GeoJSON.
+fn coordinates<S: Session>(session: &mut S, opts: &Opts) -> Result<Coordinates, String> {
+    let stmt = match &opts.target {
+        Target::Label(l) => statements::label_frame(l),
+        Target::RelType(r) => stmts::rel_frame(r),
+    }
+    .map_err(|e| e.to_string())?;
+    let rows = session.read_rows(&stmt, json!({})).map_err(String::from)?;
+    let Some(frame) = rows
+        .first()
+        .and_then(|r| r.get("frame"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return Ok(Coordinates::Wgs84);
+    };
+    if opts.format == Format::Csv {
+        return Ok(Coordinates::Frame(frame));
+    }
+    let rows = session
+        .read_rows(statements::frame_georeference(), json!({"key": frame}))
+        .map_err(String::from)?;
+    let georeference = rows.first().and_then(|r| {
+        Some(Georeference::new(
+            r.get("origin").and_then(wire::decode_point)?,
+            r.get("bearingDeg").and_then(Value::as_f64)?,
+        ))
+    });
+    match georeference {
+        Some(g) => Ok(Coordinates::Converted(frame, g)),
+        None => Err(format!(
+            "{} is in the local frame '{frame}', which has no origin and bearing on record: \
+             {} is longitude and latitude (RFC 7946), and metres from an unplaced origin cannot \
+             be turned into them. Export CSV instead (--format csv keeps the geometry as WKT in \
+             the frame's metres), or place the frame on the globe with geo-import --frame \
+             {frame} --frame-origin <lon,lat> --frame-bearing <degrees> and export again",
+            opts.target.pattern(),
+            opts.format.label(),
+        )),
+    }
+}
+
+/// The frame one row is in: a node's `frame`; a relationship's own, else
+/// its endpoints' (which must agree when it is drawn between them).
+fn row_frame(row: &Value, is_rel: bool, as_lines: bool) -> Result<Option<String>, String> {
+    let own = row
+        .get("props")
+        .and_then(|p| p.get("frame"))
+        .and_then(Value::as_str);
+    if !is_rel || own.is_some() {
+        return Ok(own.map(str::to_string));
+    }
+    let end = |name: &str| row.get(name).and_then(Value::as_str);
+    let (from, to) = (end("fromFrame"), end("toFrame"));
+    if as_lines && from != to {
+        return Err(format!(
+            "its start is in {} and its end in {}",
+            space_name(from),
+            space_name(to)
+        ));
+    }
+    Ok(from.map(str::to_string))
+}
+
 /// One export run: the file, then [`export_sink`].
 pub fn export<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
     // Read-only from the first line: a refused invocation must not leave
@@ -525,7 +638,11 @@ pub fn export<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), Str
     }
 
     let (partial, file) = Partial::create(&opts.out)?;
-    let (written, limit_reached) = export_sink(session, &opts, BufWriter::new(file))?;
+    let Written {
+        features: written,
+        limit_reached,
+        coordinates,
+    } = export_sink(session, &opts, BufWriter::new(file))?;
     let bytes = partial.commit()?;
 
     let pattern = opts.target.pattern();
@@ -533,9 +650,10 @@ pub fn export<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), Str
     run.detail("out", opts.out.display().to_string());
     run.detail("bytes", bytes);
     let headline = format!(
-        "exported {written} features from {pattern} to {} ({}, {bytes} bytes){}",
+        "exported {written} features from {pattern} to {} ({}, {bytes} bytes){}{}",
         opts.out.display(),
         opts.format.label(),
+        coordinates.map(|c| format!(", {c}")).unwrap_or_default(),
         if limit_reached {
             " — stopped at --limit"
         } else {
@@ -547,20 +665,24 @@ pub fn export<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), Str
 
 /// The store-to-writer half of an export: the CSV header read, the paged
 /// scan, one feature written as it is read. Warnings and the run's
-/// details ride the run record; the pair returned is the features written
-/// and whether `--limit` stopped the scan. `geo-export` writes a file;
-/// the wasm bridge writes an in-memory buffer.
+/// details ride the run record; what is returned is the features
+/// written, whether `--limit` stopped the scan, and what coordinates the
+/// file holds. `geo-export` writes a file; the wasm bridge writes an
+/// in-memory buffer.
 pub fn export_sink<S: Session, W: Write>(
     session: &mut S,
     opts: &Opts,
     out: W,
-) -> Result<(u64, bool), String> {
+) -> Result<Written, String> {
     let is_rel = matches!(opts.target, Target::RelType(_));
+    // The target's space first: a refusal must come before the header.
+    let coordinates = coordinates(session, opts)?;
+    let cartesian = coordinates.frame().is_some();
     let bbox = opts.bbox.map(|b| {
         if is_rel {
-            stmts::rel_in_bbox(b, opts.rels_as_lines)
+            stmts::rel_in_bbox(b, opts.rels_as_lines, cartesian)
         } else {
-            stmts::node_in_bbox(b)
+            stmts::node_in_bbox(b, cartesian)
         }
     });
     let filters: Vec<&str> = [opts.filter.as_deref(), bbox.as_deref()]
@@ -607,6 +729,7 @@ pub fn export_sink<S: Session, W: Write>(
     let mut sink = Sink::new(out, opts.format, &columns).map_err(io_err)?;
 
     let mut rows_read = 0u64;
+    let mut other_space = 0u64;
     let mut without_geometry = 0u64;
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut limit_reached = false;
@@ -628,13 +751,45 @@ pub fn export_sink<S: Session, W: Write>(
         let got = rows.len();
         for row in &rows {
             rows_read += 1;
+            // A row in another space than its label would be drawn in the
+            // wrong place: it is left out and named.
+            let named = || {
+                row.get("props")
+                    .and_then(|p| p.get("key"))
+                    .map(|k| k.to_string())
+                    .unwrap_or_else(|| "?".into())
+            };
+            match row_frame(row, is_rel, opts.rels_as_lines) {
+                Ok(f) if f.as_deref() == coordinates.frame() => {}
+                Ok(f) => {
+                    other_space += 1;
+                    session.run().skip(format!(
+                        "{} {}: it is in {}, where the rest is in {}",
+                        opts.target.pattern(),
+                        named(),
+                        space_name(f.as_deref()),
+                        space_name(coordinates.frame())
+                    ));
+                    continue;
+                }
+                Err(e) => {
+                    other_space += 1;
+                    session
+                        .run()
+                        .skip(format!("{} {}: {e}", opts.target.pattern(), named()));
+                    continue;
+                }
+            }
             let made = if is_rel {
                 rel_row(row, &opts.select, opts.rels_as_lines)
             } else {
                 node_row(row, &opts.select)
             };
             match made {
-                Row::Feature(f) => {
+                Row::Feature(mut f) => {
+                    if let Coordinates::Converted(_, g) = &coordinates {
+                        f.geometry = g.geometry_to_wgs84(&f.geometry);
+                    }
                     sink.write(&f).map_err(io_err)?;
                     if let Select::Named(names) = &opts.select {
                         for n in names {
@@ -731,6 +886,22 @@ pub fn export_sink<S: Session, W: Write>(
     run.detail("features", written);
     run.detail("rowsRead", rows_read);
     run.detail("withoutGeometry", without_geometry);
+    if other_space > 0 {
+        run.detail("inAnotherSpace", other_space);
+    }
+    let said = match &coordinates {
+        Coordinates::Wgs84 => None,
+        Coordinates::Frame(k) => {
+            run.detail("frame", k.clone());
+            run.detail("coordinates", "frame");
+            Some(format!("in the metres of the local frame '{k}'"))
+        }
+        Coordinates::Converted(k, _) => {
+            run.detail("frame", k.clone());
+            run.detail("coordinates", "wgs84");
+            Some(format!("converted from the local frame '{k}' to WGS 84"))
+        }
+    };
     run.detail("format", opts.format.name());
     run.detail("limitReached", limit_reached);
     match &opts.target {
@@ -741,7 +912,11 @@ pub fn export_sink<S: Session, W: Write>(
         run.detail("columns", json!(columns));
     }
 
-    Ok((written, limit_reached))
+    Ok(Written {
+        features: written,
+        limit_reached,
+        coordinates: said,
+    })
 }
 
 #[cfg(test)]

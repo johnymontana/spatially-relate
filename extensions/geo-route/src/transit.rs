@@ -12,7 +12,7 @@
 use geo::Coord;
 use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::wire;
-use relate_geo_child::{statements, RealSession, Session};
+use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -444,7 +444,7 @@ pub fn decode_call(row: &Value) -> Option<Call> {
 }
 
 pub fn run(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     from: &str,
     to: &str,
@@ -534,7 +534,7 @@ pub fn run(
             )?;
         }
         if let Some(out) = &opts.out {
-            write_out(out, Vec::new())?;
+            write_out(opts, out, Vec::new())?;
         }
         session.run().detail("found", false);
         return Ok((
@@ -589,6 +589,7 @@ pub fn run(
         .detail("transfers", journey.transfers() as u64);
     if let Some(out) = &opts.out {
         write_out(
+            opts,
             out,
             vec![Feature {
                 key: key.clone(),

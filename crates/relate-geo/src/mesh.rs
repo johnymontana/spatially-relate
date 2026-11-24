@@ -6,7 +6,7 @@ use geo::Coord;
 use spade::{DelaunayTriangulation, Point2, Triangulation};
 
 use crate::error::{Error, Result};
-use crate::measure;
+use crate::space::Space;
 
 /// One adjacency: indexes into the caller's point array plus the geodesic
 /// distance between the sites.
@@ -24,9 +24,16 @@ pub struct Adjacency {
 /// edges and each duplicate is joined to it by a zero-length adjacency,
 /// so no input point is left out of the graph.
 pub fn delaunay(points: &[Coord<f64>]) -> Result<Vec<Adjacency>> {
+    delaunay_in(points, Space::Geographic)
+}
+
+/// [`delaunay`] in `space`: points in a local frame are triangulated on
+/// their own plane and the distances are straight lines.
+pub fn delaunay_in(points: &[Coord<f64>], space: Space) -> Result<Vec<Adjacency>> {
     if points.is_empty() {
         return Ok(Vec::new());
     }
+    let planar = space == Space::Planar;
     // Centre the frame on the mean position, unwrapping longitudes so a
     // set that straddles the antimeridian stays contiguous.
     let lon0 = points[0].x;
@@ -41,10 +48,14 @@ pub fn delaunay(points: &[Coord<f64>]) -> Result<Vec<Adjacency>> {
     let mut site_point: Vec<usize> = Vec::new();
     let mut out = Vec::new();
     for (i, p) in points.iter().enumerate() {
-        let m = frame.forward(Coord {
-            x: unwrap(p.x),
-            y: p.y,
-        });
+        let m = if planar {
+            *p
+        } else {
+            frame.forward(Coord {
+                x: unwrap(p.x),
+                y: p.y,
+            })
+        };
         let handle = tri
             .insert(Point2::new(m.x, m.y))
             .map_err(|e| Error::msg(format!("delaunay: {e}")))?;
@@ -69,7 +80,7 @@ pub fn delaunay(points: &[Coord<f64>]) -> Result<Vec<Adjacency>> {
         out.push(Adjacency {
             a: ia.min(ib),
             b: ia.max(ib),
-            distance_m: measure::geodesic_distance_m(points[ia], points[ib]),
+            distance_m: space.distance_m(points[ia], points[ib]),
         });
     }
     out.sort_by_key(|e| (e.a, e.b));
@@ -83,6 +94,11 @@ pub fn delaunay(points: &[Coord<f64>]) -> Result<Vec<Adjacency>> {
 /// emit cell polygons.
 pub fn voronoi(points: &[Coord<f64>]) -> Result<Vec<Adjacency>> {
     delaunay(points)
+}
+
+/// [`voronoi`] in `space`.
+pub fn voronoi_in(points: &[Coord<f64>], space: Space) -> Result<Vec<Adjacency>> {
+    delaunay_in(points, space)
 }
 
 /// The Voronoi cell polygons of a point set's interior sites (hull sites

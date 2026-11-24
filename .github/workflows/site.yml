@@ -35,7 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-pack (the app's wasm bridge is built by its prebuild hook)
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
       - uses: ./.github/actions/install-relate
         with:
           version: ${{ env.RELATE_VERSION }}
@@ -50,16 +54,21 @@ jobs:
       - name: Notebooks' Python environment
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install relate-db jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn
+          .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+          .venv/bin/pip install relate-db jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck anywidget anthropic defusedxml rasterio torch_geometric
+          .venv/bin/pip install -e examples/py
+
+      - name: GDAL (two story stores cut their sources with ogr2ogr)
+        run: sudo apt-get update && sudo apt-get install -y gdal-bin
 
       - name: Build the datasets
         # One invocation builds all three stores and dumps each to the app's
-        # replay scripts (examples/app/public/stores/, via dump_replay.py —
+        # store packs (web/public/stores/, via dump_pack.py —
         # hence the notebooks' venv, which has relate-db, on PATH).
         run: PATH="$PWD/.venv/bin:$PATH" sh examples/tools/build_data.sh
 
       - name: Build the app
-        working-directory: examples/app
+        working-directory: web
         run: |
           npm ci
           npm run build

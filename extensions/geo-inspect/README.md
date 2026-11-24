@@ -44,6 +44,7 @@ GeoParquet, 13,043 features (exact), EPSG:4326, 24 columns, extent [-122.7,45.5,
 | `--full` | boolean | off | Scan every feature: the count and the extent are then exact for any format. Row sizes are still measured on the first `--sample` features |
 | `--layer` | string | the first layer | The layer of a GeoPackage to inspect |
 | `--srid` | integer | — | Read the coordinates as this EPSG code instead of what the file declares, as `geo-import --srid` would |
+| `--frame` | string | — | Read the coordinates as metres in the local frame of this key, as `geo-import --frame` would: no reprojection, no range check, the extent in metres. Not with `--srid` |
 | `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` in WGS 84: inspect only the features inside it. Tested after reprojection, as in `geo-import` |
 | `--wkt-column`, `--lon-column`, `--lat-column` | string | sniffed | CSV: the geometry column(s), as in `geo-import` |
 | `--types` | string | — | Column type overrides (`zip:string,pop:int`), as in `geo-import` |
@@ -69,6 +70,11 @@ metadata, no scan) or what the **scan** of its first features showed.
   lat ±90. When they do not — projected metres in a CSV with no CRS, the wrong `--srid` —
   the report says so in a `CRS check FAILED` line and a warning, and gives no extent.
   The check cannot catch a wrong CRS whose coordinates still happen to fall in range.
+  When a file that is WGS 84 by declaration or by default fails it, the advice names both
+  ways out: `--srid`, or `--frame <key>` for metres from a local origin (a floor plan, a
+  robot's map). With `--frame` there is no range to check: the report says so, gives the
+  extent in the frame's metres with its width and height, and repeats `--frame` in the
+  import command.
 - **Feature count**, with how sure it is: `exact` when every feature was read or the file
   declares its count (shapefile, GeoParquet, FlatGeobuf, GeoPackage); `at least N` when the
   scan stopped at `--sample` and the format does not say (GeoJSON, CSV, GPX). `--full`

@@ -10,49 +10,60 @@ following the geometry-as-properties convention (`docs/conventions.md`), then
 reused two ways from the same directory store:
 
 - **The [explorer app](app/index.html)** — a Vite + MapLibre app that loads
-  prebuilt stores into the browser through `@relate/relate-wasm` (replayed
-  from generated Cypher scripts), explores them on a map and in a free Cypher
+  prebuilt stores into the browser through `@relate/relate-wasm` (loaded
+  part by part from generated store packs), explores them on a map and in a free Cypher
   console, and walks them through guided tours.
 - **The notebooks** — executed Python notebooks using `relate-db` against the
   same stores, from first queries to integrations with the wider geospatial
-  ecosystem (GeoPandas, lonboard, folium, H3, DuckDB).
+  ecosystem (GeoPandas, lonboard, folium, H3, DuckDB). The [gallery](gallery.qmd)
+  lists them all.
 
 ## The stores
 
-Three stores, all built by `examples/tools/build_data.sh` into
-`examples/data/` (generated, never committed):
+Five stores, all built by `examples/tools/build_data.sh` into `examples/data/`
+(generated, never committed):
 
 | Store | What is in it |
 | --- | --- |
-| `fixtures` | the committed tiny stores — synthetic Overture-shaped places, buildings, divisions and a street network on a downtown-Portland lattice; offline demos and tests |
-| `pdx` | downtown Portland in one graph: Overture places/buildings/streets/divisions, one TriMet GTFS service day, Metro RLIS parcels, ten- and fifteen-minute walk-sheds with enrichment — cross-domain queries join without leaving the store |
+| `fixtures` | the committed tiny data: synthetic Overture-shaped places, buildings, divisions and a street network on a downtown-Portland lattice; offline demos and tests |
+| `pdx` | downtown Portland in one graph: Overture places, buildings, streets and divisions, one TriMet GTFS service day, Metro RLIS parcels, ten- and fifteen-minute walk-sheds with enrichment, so cross-domain queries join without leaving the store |
 | `h3-fusion` | unrelated Overture themes compared cell by cell on one H3 res-9 lattice |
+| `warehouse` | a synthetic warehouse in a local frame of metres: rooms, shelves, a navigation graph and a three-robot plan; offline |
+| `borders` | Natural Earth's 177 countries and the 314 borders between them, each a relationship with the length shared; one small download |
 
 ## The notebooks
 
-01. [First queries: relate-db basics](notebooks/01-first-queries.qmd) — open a
-    directory store, run Cypher, read the convention's properties back.
-02. [GeoPandas/Shapely round-trip](notebooks/02-geopandas-shapely-round-trip.qmd) —
-    WKT geometry properties become GeoDataFrames and back.
-03. [lonboard/deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) — query
-    results on interactive GPU-rendered maps.
-04. [folium + contextily basemaps](notebooks/04-folium-contextily-basemaps.qmd) —
-    leaflet maps over tiled basemaps.
-05. [H3 + networkx/osmnx analytics](notebooks/05-h3-networkx-osmnx-analytics.qmd) —
-    the stored graph meets the wider analytics stack.
-06. [DuckDB/GeoParquet interchange](notebooks/06-duckdb-geoparquet-interchange.qmd) —
-    the store's Parquet shards in SQL.
-07. [Cross-domain PDX](notebooks/07-cross-domain-pdx.qmd) — a parcel, its
-    walk-shed, the stop inside it, the county it sits in: one Cypher query.
-08. [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) — the
-    CLI loop the build scripts automate.
+The [gallery](gallery.qmd) lists every notebook with the store it runs on and what it
+shows. In brief:
+
+- **01 to 08, the basics and the ecosystem.** First queries, the GeoPandas round trip,
+  lonboard and folium maps, H3 and networkx, DuckDB and GeoParquet, cross-domain queries,
+  and rebuilding a store by hand.
+- **09 to 12, the graph as a spatial object.** Relationships on the map, a day of
+  transit, network science on streets, and a building in a local frame.
+- **13 to 17, working with it.** A routing lab, Arrow without GeoPandas, text search
+  combined with a walk-shed, a trajectory on the street network, and elevation from a
+  raster as a routing weight.
+- **18 to 20, models.** A language model with tools over the store, a benchmark of spatial
+  questions, and a small graph neural network measured against a baseline that ignores
+  the graph.
+
+Two of them (13 and 15) also ship as reactive [marimo](https://marimo.io) apps under
+`examples/notebooks/marimo/`.
+
+## Cypher in the page
+
+[Live Cypher](live.qmd) is a query box on the `fixtures` store that runs in your
+browser: the engine as WebAssembly, no kernel and no server. The page is Observable JS
+cells: the result table and a small map of the located rows follow the statement as you
+edit it.
 
 ## Run it yourself
 
 ```sh
-sh examples/tools/build_data.sh        # the three stores (fixtures is offline)
-cd examples/app && npm ci && npm run build
-quarto render examples/site            # this site, into examples/site/_site/
+sh examples/tools/build_data.sh      # the five stores
+cd web && npm ci && npm run build   # the app (builds the wasm bridge first)
+quarto render examples/site         # this site, into examples/site/_site/
 ```
 
 The notebooks run against the built stores with the

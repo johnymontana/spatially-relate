@@ -1,0 +1,464 @@
+{
+ "bytes": 69182,
+ "format": 1,
+ "nodes": 205,
+ "parts": [
+  {
+   "bytes": 310,
+   "count": 2,
+   "file": "n-Charger.jsonl",
+   "id": "n:Charger",
+   "kind": "node",
+   "labels": [
+    "Charger"
+   ],
+   "located": 2,
+   "points": {
+    "loc": "cartesian"
+   },
+   "properties": [
+    "bbox",
+    "floor",
+    "frame",
+    "geom",
+    "geomType",
+    "key",
+    "loc",
+    "name"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 437,
+   "count": 3,
+   "file": "n-Dock.jsonl",
+   "id": "n:Dock",
+   "kind": "node",
+   "labels": [
+    "Dock"
+   ],
+   "located": 3,
+   "points": {
+    "loc": "cartesian"
+   },
+   "properties": [
+    "bbox",
+    "floor",
+    "frame",
+    "geom",
+    "geomType",
+    "key",
+    "loc",
+    "name"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 50,
+   "count": 1,
+   "file": "n-Frame.jsonl",
+   "id": "n:Frame",
+   "kind": "node",
+   "labels": [
+    "Frame"
+   ],
+   "located": 0,
+   "points": {},
+   "properties": [
+    "key",
+    "name",
+    "unit"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 15359,
+   "count": 13,
+   "file": "n-GeoImportRun.jsonl",
+   "id": "n:GeoImportRun",
+   "kind": "node",
+   "labels": [
+    "GeoImportRun"
+   ],
+   "located": 0,
+   "points": {},
+   "properties": [
+    "args",
+    "elapsedMs",
+    "finishedAt",
+    "hostVersion",
+    "key",
+    "message",
+    "nodesCreated",
+    "phases",
+    "propertiesSet",
+    "relationshipsCreated",
+    "skipped",
+    "source",
+    "startedAtMs",
+    "status",
+    "tool",
+    "toolVersion",
+    "warnings",
+    "window",
+    "written"
+   ],
+   "temporals": {
+    "finishedAt": "datetime"
+   }
+  },
+  {
+   "bytes": 701,
+   "count": 3,
+   "file": "n-Room.jsonl",
+   "id": "n:Room",
+   "kind": "node",
+   "labels": [
+    "Room"
+   ],
+   "located": 3,
+   "points": {
+    "loc": "cartesian"
+   },
+   "properties": [
+    "areaM2",
+    "bbox",
+    "floor",
+    "frame",
+    "geom",
+    "geomType",
+    "key",
+    "kind",
+    "loc",
+    "name",
+    "perimeterM"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 13548,
+   "count": 84,
+   "file": "n-Shelf.jsonl",
+   "id": "n:Shelf",
+   "kind": "node",
+   "labels": [
+    "Shelf"
+   ],
+   "located": 84,
+   "points": {
+    "loc": "cartesian"
+   },
+   "properties": [
+    "bbox",
+    "floor",
+    "frame",
+    "geom",
+    "geomType",
+    "key",
+    "loc",
+    "sku",
+    "units"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 3973,
+   "count": 40,
+   "file": "n-StopTime.jsonl",
+   "id": "n:StopTime",
+   "kind": "node",
+   "labels": [
+    "StopTime"
+   ],
+   "located": 0,
+   "points": {},
+   "properties": [
+    "arrivesS",
+    "departsS",
+    "key",
+    "routeKey",
+    "seq",
+    "stopKey",
+    "tripKey"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 9450,
+   "count": 59,
+   "file": "n-Waypoint.jsonl",
+   "id": "n:Waypoint",
+   "kind": "node",
+   "labels": [
+    "Waypoint"
+   ],
+   "located": 59,
+   "points": {
+    "loc": "cartesian"
+   },
+   "properties": [
+    "bbox",
+    "floor",
+    "frame",
+    "geom",
+    "geomType",
+    "key",
+    "kind",
+    "loc",
+    "room"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 1256,
+   "count": 40,
+   "drawable": false,
+   "file": "r-StopTime-AT-Waypoint.jsonl",
+   "from": "StopTime",
+   "id": "r:StopTime-AT-Waypoint",
+   "kind": "rel",
+   "needs": [
+    "n:StopTime",
+    "n:Waypoint"
+   ],
+   "points": {},
+   "properties": [],
+   "temporals": {},
+   "to": "Waypoint",
+   "type": "AT",
+   "withGeom": 0
+  },
+  {
+   "bytes": 7876,
+   "count": 126,
+   "drawable": true,
+   "file": "r-Waypoint-LANE-Waypoint.jsonl",
+   "from": "Waypoint",
+   "id": "r:Waypoint-LANE-Waypoint",
+   "kind": "rel",
+   "needs": [
+    "n:Waypoint"
+   ],
+   "points": {},
+   "properties": [
+    "key",
+    "lengthM"
+   ],
+   "temporals": {},
+   "to": "Waypoint",
+   "type": "LANE",
+   "withGeom": 0
+  },
+  {
+   "bytes": 251,
+   "count": 2,
+   "drawable": true,
+   "file": "r-Charger-NEAREST_NODE-Waypoint.jsonl",
+   "from": "Charger",
+   "id": "r:Charger-NEAREST_NODE-Waypoint",
+   "kind": "rel",
+   "needs": [
+    "n:Charger",
+    "n:Waypoint"
+   ],
+   "points": {},
+   "properties": [
+    "alongM",
+    "distanceM",
+    "profile",
+    "segmentKey"
+   ],
+   "temporals": {},
+   "to": "Waypoint",
+   "type": "NEAREST_NODE",
+   "withGeom": 0
+  },
+  {
+   "bytes": 303,
+   "count": 3,
+   "drawable": true,
+   "file": "r-Dock-NEAREST_NODE-Waypoint.jsonl",
+   "from": "Dock",
+   "id": "r:Dock-NEAREST_NODE-Waypoint",
+   "kind": "rel",
+   "needs": [
+    "n:Dock",
+    "n:Waypoint"
+   ],
+   "points": {},
+   "properties": [
+    "alongM",
+    "distanceM",
+    "profile",
+    "segmentKey"
+   ],
+   "temporals": {},
+   "to": "Waypoint",
+   "type": "NEAREST_NODE",
+   "withGeom": 0
+  },
+  {
+   "bytes": 8736,
+   "count": 84,
+   "drawable": true,
+   "file": "r-Shelf-NEAREST_NODE-Waypoint.jsonl",
+   "from": "Shelf",
+   "id": "r:Shelf-NEAREST_NODE-Waypoint",
+   "kind": "rel",
+   "needs": [
+    "n:Shelf",
+    "n:Waypoint"
+   ],
+   "points": {},
+   "properties": [
+    "alongM",
+    "distanceM",
+    "profile",
+    "segmentKey"
+   ],
+   "temporals": {},
+   "to": "Waypoint",
+   "type": "NEAREST_NODE",
+   "withGeom": 0
+  },
+  {
+   "bytes": 403,
+   "count": 6,
+   "drawable": true,
+   "file": "r-Shelf-NEAR_CHARGER-Charger.jsonl",
+   "from": "Shelf",
+   "id": "r:Shelf-NEAR_CHARGER-Charger",
+   "kind": "rel",
+   "needs": [
+    "n:Charger",
+    "n:Shelf"
+   ],
+   "points": {},
+   "properties": [
+    "distanceM"
+   ],
+   "temporals": {},
+   "to": "Charger",
+   "type": "NEAR_CHARGER",
+   "withGeom": 0
+  },
+  {
+   "bytes": 1577,
+   "count": 37,
+   "drawable": false,
+   "file": "r-StopTime-RIDE-StopTime.jsonl",
+   "from": "StopTime",
+   "id": "r:StopTime-RIDE-StopTime",
+   "kind": "rel",
+   "needs": [
+    "n:StopTime"
+   ],
+   "points": {},
+   "properties": [
+    "seconds"
+   ],
+   "temporals": {},
+   "to": "StopTime",
+   "type": "RIDE",
+   "withGeom": 0
+  },
+  {
+   "bytes": 105,
+   "count": 2,
+   "drawable": true,
+   "file": "r-Room-TOUCHES-Room.jsonl",
+   "from": "Room",
+   "id": "r:Room-TOUCHES-Room",
+   "kind": "rel",
+   "needs": [
+    "n:Room"
+   ],
+   "points": {},
+   "properties": [
+    "sharedBoundaryM"
+   ],
+   "temporals": {},
+   "to": "Room",
+   "type": "TOUCHES",
+   "withGeom": 0
+  },
+  {
+   "bytes": 70,
+   "count": 2,
+   "drawable": true,
+   "file": "r-Charger-WITHIN-Room.jsonl",
+   "from": "Charger",
+   "id": "r:Charger-WITHIN-Room",
+   "kind": "rel",
+   "needs": [
+    "n:Charger",
+    "n:Room"
+   ],
+   "points": {},
+   "properties": [],
+   "temporals": {},
+   "to": "Room",
+   "type": "WITHIN",
+   "withGeom": 0
+  },
+  {
+   "bytes": 84,
+   "count": 3,
+   "drawable": true,
+   "file": "r-Dock-WITHIN-Room.jsonl",
+   "from": "Dock",
+   "id": "r:Dock-WITHIN-Room",
+   "kind": "rel",
+   "needs": [
+    "n:Dock",
+    "n:Room"
+   ],
+   "points": {},
+   "properties": [],
+   "temporals": {},
+   "to": "Room",
+   "type": "WITHIN",
+   "withGeom": 0
+  },
+  {
+   "bytes": 2856,
+   "count": 84,
+   "drawable": true,
+   "file": "r-Shelf-WITHIN-Room.jsonl",
+   "from": "Shelf",
+   "id": "r:Shelf-WITHIN-Room",
+   "kind": "rel",
+   "needs": [
+    "n:Room",
+    "n:Shelf"
+   ],
+   "points": {},
+   "properties": [],
+   "temporals": {},
+   "to": "Room",
+   "type": "WITHIN",
+   "withGeom": 0
+  },
+  {
+   "bytes": 1837,
+   "count": 59,
+   "drawable": true,
+   "file": "r-Waypoint-WITHIN-Room.jsonl",
+   "from": "Waypoint",
+   "id": "r:Waypoint-WITHIN-Room",
+   "kind": "rel",
+   "needs": [
+    "n:Room",
+    "n:Waypoint"
+   ],
+   "points": {},
+   "properties": [],
+   "temporals": {},
+   "to": "Room",
+   "type": "WITHIN",
+   "withGeom": 0
+  }
+ ],
+ "relationships": 448,
+ "store": "warehouse"
+}

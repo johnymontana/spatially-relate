@@ -1,0 +1,309 @@
+---
+title: "Live: Cypher in this page"
+toc: false
+execute:
+  echo: false
+resources:
+  - live/live.js
+---
+
+The box below is a Cypher prompt on a real store, and there is nothing behind it: no
+server, no notebook kernel. The page loads the Relate engine compiled to WebAssembly, loads
+the `fixtures` example store into memory in this tab, and runs the statement each time you
+edit it.
+
+```{=html}
+<style>
+.rl-status { margin: 6px 0; color: #4a5560; min-height: 1.5em; font-size: 14px; }
+.rl-status.rl-error { color: #b42318; white-space: pre-wrap; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+.rl-bar form { margin: 0 0 6px; --input-width: auto; flex-wrap: wrap; gap: 6px; }
+.rl-bar form button, .rl-bar form button:focus, .rl-bar form button:active {
+  font-size: 13px; padding: 3px 9px; border: 1px solid #b9c0c8; border-radius: 6px; background: #f6f7f8; color: #1f2933; cursor: pointer; margin: 0; }
+.rl-bar form button:hover { background: #e9ecef; color: #1f2933; }
+.rl-actions { display: flex; gap: 6px; }
+.rl-actions .cell { margin: 0; }
+.rl-box form { width: 100%; }
+.rl-box textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  padding: 8px 10px; border: 1px solid #b9c0c8; border-radius: 6px; resize: vertical; }
+.rl-result table { font-size: 13px; }
+.rl-result td, .rl-result th { max-width: 30em; overflow: hidden; text-overflow: ellipsis; }
+.rl-map svg { max-width: 100%; height: auto; border: 1px solid #d9dee3; border-radius: 6px; background: #fbfbfa; }
+.rl-map svg text { font: 600 10.5px system-ui, sans-serif; fill: white; text-anchor: middle; pointer-events: none; }
+.rl-map .rl-note { color: #4a5560; font-size: 14px; }
+</style>
+```
+
+```{ojs}
+import { ENGINE, openStore, execute, writes, show, shapes, fit, path } from "./live/live.js"
+
+PACK = "app/stores/fixtures/"
+
+EXAMPLES = [
+  ["What is in the store", "MATCH (n)\nUNWIND labels(n) AS label\nRETURN label, count(*) AS nodes\nORDER BY nodes DESC"],
+  [
+    "Nearest places",
+    "MATCH (p:Place)\nWITH p, point.distance(p.loc, point({longitude: -122.6775, latitude: 45.5189})) AS metres\nRETURN p.name AS place, p.category AS category, round(metres) AS metres, p.loc AS loc\nORDER BY metres\nLIMIT 5"
+  ],
+  ["Buildings by zone", "MATCH (b:Building)-[:WITHIN]->(z:Zone)\nRETURN z.zone AS zone, z.desc AS description, collect(b.name) AS buildings, z.geom AS geom\nORDER BY zone"],
+  [
+    "A street, arc by arc",
+    "MATCH (a:Junction)-[s:SEGMENT {name: 'Main St'}]->(b:Junction)\nRETURN a.key AS from, b.key AS to, round(s.lengthM, 1) AS metres, s.car AS car, s.foot AS foot, s.geom AS geom\nORDER BY from, to"
+  ],
+  ["Whole nodes", "MATCH (b:Building)\nWHERE b.height > 20\nRETURN b.name AS building, b.height AS height, b\nORDER BY height DESC"],
+  ["Up the hierarchy", "MATCH (d:Division)-[:PART_OF*]->(parent)\nWHERE NOT (parent)-[:PART_OF]->()\nRETURN d.name AS division, d.subtype AS subtype, parent.name AS top\nORDER BY subtype, division"],
+  ["How it was built", "MATCH (r:GeoImportRun)\nRETURN r.tool AS tool, r.status AS status, r.written AS written, r.skipped AS skipped\nORDER BY r.startedAtMs"]
+]
+
+// Put a value in an input and tell the cells that read it.
+function set(input, value) {
+  input.value = value;
+  input.dispatchEvent(new Event("input", {bubbles: true}));
+}
+```
+
+```{ojs}
+// The store: loading, then ready or failed. Reset makes this cell run
+// again, which throws the old database away and loads the pack afresh.
+store = {
+  reset;
+  yield {state: "loading"};
+  let opened;
+  try {
+    opened = await openStore(PACK);
+  } catch (error) {
+    yield {state: "failed", reason: String((error && error.message) || error)};
+    return;
+  }
+  invalidation.then(() => opened.db.free());
+  yield {state: "ready", ...opened};
+}
+```
+
+```{ojs}
+htl.html`<div class="rl-status" id="rl-about">${
+  store.state === "ready"
+    ? `Store “${store.name}”: ${store.nodes} nodes and ${store.relationships} relationships, loaded into this tab in ${store.ms} ms.`
+    : store.state === "loading"
+      ? "Loading the engine and the store…"
+      : ""
+}</div>`
+```
+
+::: {.rl-bar}
+
+```{ojs}
+viewof example = Inputs.button(
+  EXAMPLES.map(([label, cypher]) => [label, () => (set(viewof statement, cypher), label)]),
+  {value: null}
+)
+```
+
+:::
+
+::: {.rl-box}
+
+```{ojs}
+viewof statement = {
+  const input = Inputs.textarea({value: EXAMPLES[0][1], rows: 7, spellcheck: false, width: "100%"});
+  const box = input.querySelector("textarea");
+  box.setAttribute("aria-label", "Cypher statement");
+  // Ctrl-Enter or Cmd-Enter is the Run button.
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      viewof run.querySelector("button").click();
+    }
+  });
+  return input;
+}
+```
+
+:::
+
+::: {.rl-bar .rl-actions}
+
+```{ojs}
+viewof run = Inputs.button("Run")
+```
+
+```{ojs}
+viewof reset = Inputs.button("Reset the store")
+```
+
+:::
+
+```{ojs}
+// What survives from one run of `outcome` to the next: how many Run clicks
+// it has acted on, and the last result that was not an error.
+memory = ({runs: 0, store: null, kept: null})
+
+// One evaluation per edit, per Run click and per store. A statement that
+// would change the store is executed only when Run was clicked since the
+// last evaluation; a failed statement keeps the table that was there.
+outcome = {
+  const asked = run > memory.runs;
+  memory.runs = run;
+  if (memory.store !== store) {
+    memory.store = store;
+    memory.kept = null;
+  }
+  if (store.state === "loading") return {said: "", envelope: null};
+  if (store.state === "failed") {
+    return {
+      error: true,
+      said:
+        `Could not start: ${store.reason}. The page needs the network for the engine (${new URL(ENGINE).host}) ` +
+        `and the store pack at ${new URL(PACK, document.baseURI).pathname}, which is copied in with the app when the site is rendered.`,
+      envelope: null
+    };
+  }
+  const text = statement.trim();
+  if (text === "") {
+    memory.kept = null;
+    return {said: "", envelope: null};
+  }
+  if (!asked && writes(text)) {
+    return {
+      said: "This statement would change the store, so it is not run as you type. Press Run (Ctrl-Enter) to run it once.",
+      envelope: memory.kept
+    };
+  }
+  const started = performance.now();
+  let envelope;
+  try {
+    envelope = execute(store.db, text);
+  } catch (error) {
+    // A trap in the engine, not a query error: the instance is gone.
+    return {error: true, said: `The engine stopped: ${error}. Reset the store to carry on.`, envelope: memory.kept};
+  }
+  const ms = (performance.now() - started).toFixed(1);
+  if (envelope.error) return {error: true, said: envelope.error, envelope: memory.kept};
+  memory.kept = envelope;
+  const rows = (envelope.rows || []).length;
+  const changed = Object.entries(envelope.stats || {})
+    .filter(([, n]) => typeof n === "number" && n > 0)
+    .map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`);
+  return {
+    said: `${rows} row${rows === 1 ? "" : "s"} in ${ms} ms.` + (changed.length ? ` Changed: ${changed.join(", ")}.` : ""),
+    envelope,
+    ran: text
+  };
+}
+```
+
+```{ojs}
+htl.html`<div class="rl-status ${outcome.error ? "rl-error" : ""}" id="rl-status" role="status" data-ran=${outcome.ran || ""}>${outcome.said}</div>`
+```
+
+::: {.rl-result}
+
+```{ojs}
+{
+  const envelope = outcome.envelope;
+  if (!envelope || !(envelope.columns || []).length) return htl.html`<div hidden></div>`;
+  return Inputs.table(envelope.rows || [], {
+    columns: envelope.columns,
+    format: Object.fromEntries(envelope.columns.map((column) => [column, show])),
+    select: false,
+    rows: 18,
+    layout: "auto"
+  });
+}
+```
+
+:::
+
+::: {.rl-map}
+
+```{ojs}
+// The streets, zones and buildings of the store, drawn pale behind every
+// result so that a few dots have something to be among.
+backdrop = store.state !== "ready"
+  ? []
+  : [
+      "MATCH (z:Zone) RETURN z.geom AS geom",
+      "MATCH (b:Building) RETURN b.geom AS geom",
+      "MATCH (:Junction)-[s:SEGMENT]->(:Junction) RETURN s.geom AS geom"
+    ].flatMap((cypher) => shapes(execute(store.db, cypher)))
+
+{
+  const located = outcome.envelope ? shapes(outcome.envelope) : [];
+  if (!outcome.envelope) return htl.html`<div hidden></div>`;
+  if (located.length === 0) {
+    return htl.html`<p class="rl-note">Nothing to map: no row of this result has a location. Return a node, a <code>loc</code> or a <code>geom</code> to see it here.</p>`;
+  }
+  const {width, height, project} = fit(located, 760, 400);
+  const numbered = located.length < 100;      // few enough to number by row
+  const pale = backdrop.map((shape) =>
+    shape.kind === "area"
+      ? htl.svg`<path d=${path(shape.parts, project, true)} fill="#eceff1" stroke="#d3d8dd" stroke-width="0.8" fill-rule="evenodd" />`
+      : shape.kind === "line"
+        ? htl.svg`<path d=${path(shape.parts, project, false)} fill="none" stroke="#c3c9cf" stroke-width="1.2" />`
+        : null
+  );
+  const drawn = located.flatMap((shape) => {
+    const title = htl.svg`<title>${shape.label}</title>`;
+    if (shape.kind === "area") {
+      return htl.svg`<path d=${path(shape.parts, project, true)} fill="#1d4f91" fill-opacity="0.22" stroke="#1d4f91" stroke-width="1.5" fill-rule="evenodd">${title}</path>`;
+    }
+    if (shape.kind === "line") {
+      return htl.svg`<path d=${path(shape.parts, project, false)} fill="none" stroke="#1d4f91" stroke-width="3" stroke-linecap="round">${title}</path>`;
+    }
+    return shape.parts.flatMap(([p]) => {
+      const [x, y] = project(p);
+      const dot = htl.svg`<circle cx=${x.toFixed(1)} cy=${y.toFixed(1)} r=${numbered ? 9 : 4} fill="#e8590c" stroke="white" stroke-width="1.5">${title}</circle>`;
+      return numbered ? [dot, htl.svg`<text x=${x.toFixed(1)} y=${(y + 4).toFixed(1)}>${shape.row + 1}</text>`] : [dot];
+    });
+  });
+  return htl.html`<svg viewBox="0 0 ${width} ${height}" width=${width} height=${height} role="img" aria-label="The located rows of the result, drawn over the store's streets, zones and buildings">${pale}${drawn}</svg>
+    <p class="rl-note">${located.length} located row${located.length === 1 ? "" : "s"}, over the store's streets, zones and buildings.${numbered && located.some((s) => s.kind === "point") ? " A dot's number is its row in the result as returned." : ""} Hover a shape for its row's label.</p>`;
+}
+```
+
+:::
+
+## What you are querying
+
+`fixtures` is the tiny offline store the [first notebook](notebooks/01-first-queries.qmd)
+uses: synthetic places, buildings, divisions and a street network on a lattice in downtown
+Portland, plus two zoning polygons and four points of interest. It follows the
+geometry-as-properties convention, so every feature has a `key`, a `loc` point and its
+geometry as WKT in `geom`.
+
+| Label | Worth knowing |
+| --- | --- |
+| `Place` | `name`, `category`, `loc` |
+| `Building` | `name`, `height` or `floors`, `areaM2`; `(:Building)-[:WITHIN]->(:Zone)` |
+| `Zone` | `zone`, `desc` |
+| `Junction` | joined by `SEGMENT` relationships, one per direction of travel, with `lengthM`, `name`, `foot`, `bike`, `car` |
+| `Division` | `name`, `subtype`; `(child)-[:PART_OF]->(parent)` |
+| `Poi` | `name`, `kind` |
+| `GeoImportRun` | one node per package run that built the store |
+
+## How it works, and what it does not do
+
+- The page is written in [Observable JS](https://quarto.org/docs/interactive/ojs/), which
+  Quarto compiles into the page: the query box, the example buttons, the table and the map
+  are reactive cells, so the table and the map are recomputed whenever the statement, the
+  Run button or the store changes. The cells are in `examples/site/live.qmd`. What is not
+  reactive (loading the engine, reading the store pack, finding the geometry in a result)
+  is a plain module the cells import, `live/live.js`.
+- The engine is [`@relate/relate-wasm`](https://www.npmjs.com/package/@relate/relate-wasm)
+  1.2.0, fetched from the jsDelivr CDN, as are Observable's input and HTML libraries. The
+  store is the pack the browser app loads (`web/public/stores/fixtures/`: a manifest and
+  one JSON Lines file per label and per relationship pattern), read from this site's copy
+  of the app. Both need the network, and the pack is only there once the site has been
+  rendered with the app copied in; when either is missing the page says so in place of a
+  result.
+- A statement that would change the store (`CREATE`, `MERGE`, `SET`, `DELETE`, …) is not
+  run as you type. **Run** executes it once. The change lives in this tab's memory; **Reset
+  the store** or a reload puts the store back, and Reset does not run a writing statement
+  again.
+- A statement that fails shows the engine's error and leaves the last table and map where
+  they were, so a half-typed statement does not blank the page.
+- The map is a small SVG drawn by the page, with no map library and no tiles. It shows the
+  rows of the result that have a location (a point value, a WKT string, or a whole node or
+  relationship that carries `geom` or `loc`), framed on those rows, over the store's own
+  streets, zones and buildings in grey. Only WGS 84 is drawn, on a flat projection that is
+  good for a neighbourhood and wrong for a continent. The
+  [explorer app](app/index.html) has the real map and a graph view, on the same engine.

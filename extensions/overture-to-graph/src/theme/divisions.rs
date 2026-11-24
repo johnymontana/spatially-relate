@@ -20,19 +20,38 @@
 //! 5. divisions again, for `PART_OF` (`part-of`).
 //!
 //! Nothing but ids and the ancestors' names is held between passes.
+//!
+//! Every pass opens its [`Input`] afresh with the run's `--bbox` as the
+//! clip; [`run`] gives [`run_inputs`] paths, and a caller with its own
+//! reader (the browser bridge) gives it inputs it has already fetched
+//! the clip's byte ranges of ([`area_columns`], [`division_columns`]).
 
 use geo::Area;
 use relate_geo::Feature;
 use relate_geo_child::statements::{self, overture};
-use relate_geo_child::{RealSession, Session};
+use relate_geo_child::Session;
 use relate_geo_io::is_remote;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{feature_row, open, present_columns};
+use super::{feature_row, input_err, open, present_columns, Input, PathInput};
 use crate::window::{Skip, Windowed};
-use crate::{flatten, has_typed_dir, source_err, typed_path, Opts, Theme};
+use crate::{flatten, has_typed_dir, typed_path, Opts, Theme};
+
+/// The area columns a run decodes: the flattened ones, or with
+/// `--raw-props` all of them (`None`). The scan that chooses each
+/// division's area reads two of them.
+pub fn area_columns(opts: &Opts) -> Option<&'static [&'static str]> {
+    (!opts.raw_props).then_some(flatten::AREA_COLUMNS)
+}
+
+/// The division columns a run decodes: the flattened ones, or with
+/// `--raw-props` all of them (`None`). The `PART_OF` pass reads one of
+/// them.
+pub fn division_columns(opts: &Opts) -> Option<&'static [&'static str]> {
+    (!opts.raw_props).then_some(flatten::DIVISION_COLUMNS)
+}
 
 /// The area chosen to be a division's geometry.
 #[derive(Debug, Clone, PartialEq)]
@@ -206,10 +225,9 @@ struct Pass {
     reader: Value,
 }
 
-/// One writing pass: which source, which of its columns, into which
-/// phase through which statement.
+/// One writing pass: which of its input's columns, into which phase
+/// through which statement.
 struct Spec<'a> {
-    path: &'a Path,
     /// The columns to decode; `None` is all of them (`--raw-props`).
     wanted: Option<&'a [&'a str]>,
     phase: &'a str,
@@ -219,20 +237,20 @@ struct Spec<'a> {
     quiet: bool,
 }
 
-/// Stream the features of a source that `select` keeps and the bbox
+/// Stream the features of `input` that `select` keeps and the bbox
 /// admits through `row` into one write phase.
-fn pass(
-    session: &mut RealSession,
+fn pass<S: Session>(
+    session: &mut S,
     opts: &Opts,
+    input: &mut dyn Input,
     spec: &Spec<'_>,
     select: impl FnMut(&Feature) -> bool,
     row: impl FnMut(Feature) -> Result<Value, String>,
 ) -> Result<Pass, String> {
-    let path = spec.path;
-    let (mut source, schema) = open(path, opts.bbox, None)?;
+    let (mut source, schema) = input.open(opts.bbox, None)?;
     source.set_columns(spec.wanted.map(|w| present_columns(&schema, w)));
     let (report, mut skips, outside_bbox, fatal) = {
-        let features = source.features().map_err(|e| source_err(path, e))?;
+        let features = source.features().map_err(|e| input_err(input, e))?;
         let mut rows = Windowed::new(features, opts.bbox, 0, None, select, row);
         let report = session.write(spec.phase, spec.statement, &mut rows);
         (
@@ -244,7 +262,7 @@ fn pass(
     };
     let report = report.map_err(String::from)?;
     if let Some(e) = fatal {
-        return Err(source_err(path, e));
+        return Err(input_err(input, e));
     }
     if spec.quiet {
         skips.retain(|s| s.counted);
@@ -261,13 +279,35 @@ fn pass(
 }
 
 /// Import the divisions theme. Returns the headline and the starters.
-pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+pub fn run<S: Session>(session: &mut S, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let base = opts
         .path
         .as_deref()
         .ok_or("the PATH_OR_URL positional is required")?;
     let found = inputs(base)?;
-    session.run().source = base.display().to_string();
+    let (mut areas, mut divisions) = (found.areas.map(PathInput), found.divisions.map(PathInput));
+    run_inputs(
+        session,
+        opts,
+        areas.as_mut().map(|a| a as &mut dyn Input),
+        divisions.as_mut().map(|d| d as &mut dyn Input),
+        &base.display().to_string(),
+    )
+}
+
+/// Import the divisions theme from its two inputs, either of which may
+/// be absent ([`inputs`] says which a path holds). `source` names the
+/// whole in the run record and the headline. Returns the headline and
+/// the starters.
+pub fn run_inputs<S: Session>(
+    session: &mut S,
+    opts: &Opts,
+    areas: Option<&mut dyn Input>,
+    divisions: Option<&mut dyn Input>,
+    source: &str,
+) -> Result<(String, Vec<String>), String> {
+    session.run().source = source.to_string();
+    let has_divisions = divisions.is_some();
 
     let geo = |e: relate_geo::Error| e.to_string();
     session
@@ -284,19 +324,19 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
     let mut parts: Vec<String> = Vec::new();
     let mut outside_bbox = 0u64;
 
-    if let Some(path) = &found.areas {
+    if let Some(input) = areas {
         // 1. Choose each division's area.
         let mut chosen: HashMap<String, Chosen> = HashMap::new();
         let mut areas_read = 0u64;
         {
-            let (mut source, schema) = open(path, opts.bbox, None)?;
+            let (mut source, schema) = input.open(opts.bbox, None)?;
             source.set_columns(Some(present_columns(&schema, &["division_id", "is_land"])));
-            for item in source.features().map_err(|e| source_err(path, e))? {
+            for item in source.features().map_err(|e| input_err(input, e))? {
                 let f = match item {
                     Ok(f) => f,
                     // Reported by the writing pass below.
                     Err(e) if relate_geo_io::is_record_error(&e) => continue,
-                    Err(e) => return Err(source_err(path, e)),
+                    Err(e) => return Err(input_err(input, e)),
                 };
                 if !crate::window::in_bbox(&f, opts.bbox.as_ref()) {
                     continue;
@@ -318,9 +358,9 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
         let done = pass(
             session,
             opts,
+            input,
             &Spec {
-                path,
-                wanted: (!opts.raw_props).then_some(flatten::AREA_COLUMNS),
+                wanted: area_columns(opts),
                 phase: "areas",
                 statement: &statements::merge_feature("Division", false).map_err(geo)?,
                 quiet: false,
@@ -374,15 +414,15 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
     }
 
     let mut ancestors: BTreeMap<String, Ancestor> = BTreeMap::new();
-    if let Some(path) = found.divisions.as_ref().filter(|_| !session.stopped()) {
+    if let Some(input) = divisions.filter(|_| !session.stopped()) {
         // 3. The divisions themselves.
         let mut written: Vec<String> = Vec::new();
         let done = pass(
             session,
             opts,
+            input,
             &Spec {
-                path,
-                wanted: (!opts.raw_props).then_some(flatten::DIVISION_COLUMNS),
+                wanted: division_columns(opts),
                 phase: "divisions",
                 statement: overture::merge_division_point(),
                 quiet: false,
@@ -443,8 +483,8 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
                 let done = pass(
                     session,
                     opts,
+                    input,
                     &Spec {
-                        path,
                         wanted: Some(&["parent_division_id"]),
                         phase: "part-of",
                         statement: overture::merge_part_of(),
@@ -477,14 +517,14 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
             .run()
             .detail("jsonProps", json!(json_props.iter().collect::<Vec<_>>()));
     }
-    if found.divisions.is_none() {
+    if !has_divisions {
         session.run().warn(
             "no type=division data was given: the divisions have their areas and no PART_OF \
              hierarchy (import type=division too, in this run or another)",
         );
     }
 
-    let headline = format!("merged {} from {}", parts.join(", "), base.display());
+    let headline = format!("merged {} from {source}", parts.join(", "));
     let starters = vec![
         "MATCH (d:Division) RETURN d.subtype AS subtype, d.geomType AS geometry, \
          count(*) AS divisions ORDER BY divisions DESC"

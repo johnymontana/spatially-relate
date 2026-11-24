@@ -1,14 +1,16 @@
 //! `--mode pairs`: one shortest path per row of a CSV, written as
 //! `(:RoutePath)` nodes (and `ROUTE_STEP` relationships with `--steps`).
 
-use relate_geo::model::{Feature, StoredGeometry};
+use relate_geo::model::Feature;
 use relate_geo::network::{Network, Path as NetPath, Snapper};
-use relate_geo_child::{statements, RealSession, Session};
+use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::{exec_keyed, fmt_num, parse_endpoint, write_out, Endpoint, Opts, Outcome, Street};
+use crate::{
+    exec_keyed, fmt_num, parse_endpoint, write_out, Endpoint, Files, Opts, Outcome, Street,
+};
 
 /// Paths computed between flushes to the store.
 const BATCH: usize = 500;
@@ -16,8 +18,21 @@ const BATCH: usize = 500;
 /// Read a `--pairs` CSV: `fromKey,toKey` or
 /// `fromLon,fromLat,toLon,toLat` columns (header names case-insensitive).
 pub fn read_pairs(path: &Path) -> Result<Vec<(Endpoint, Endpoint)>, String> {
-    let mut rdr =
+    let rdr =
         csv::Reader::from_path(path).map_err(|e| format!("--pairs {}: {e}", path.display()))?;
+    parse_pairs(rdr, path)
+}
+
+/// The same read over CSV text a host supplied in memory; `path` is the
+/// `--pairs` value, used as the name in messages.
+pub fn read_pairs_text(text: &str, path: &Path) -> Result<Vec<(Endpoint, Endpoint)>, String> {
+    parse_pairs(csv::Reader::from_reader(text.as_bytes()), path)
+}
+
+fn parse_pairs<R: std::io::Read>(
+    mut rdr: csv::Reader<R>,
+    path: &Path,
+) -> Result<Vec<(Endpoint, Endpoint)>, String> {
     let headers: Vec<String> = rdr
         .headers()
         .map_err(|e| format!("--pairs {}: {e}", path.display()))?
@@ -75,10 +90,11 @@ fn resolve(
             })
             .ok_or_else(|| {
                 format!(
-                    "{},{} is farther than {} m from the network",
+                    "{},{} is farther than {} m from the network{}",
                     c.x,
                     c.y,
-                    fmt_num(opts.max_snap_m)
+                    fmt_num(opts.max_snap_m),
+                    Street::frame_hint(opts)
                 )
             }),
     }
@@ -120,7 +136,7 @@ struct Batch {
 
 /// Ship one batch; `Ok(false)` when the store ran out of room.
 fn flush(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     batch: &mut Batch,
     write_steps: bool,
@@ -138,8 +154,7 @@ fn flush(
         &b.gone,
         &Map::new(),
     )?;
-    let stmt = statements::merge_feature(statements::route::ROUTE_PATH, false)
-        .map_err(|e| e.to_string())?;
+    let stmt = opts.result_statement(statements::route::ROUTE_PATH)?;
     let report = session
         .write("paths", &stmt, b.rows.into_iter())
         .map_err(String::from)?;
@@ -160,13 +175,19 @@ fn flush(
 }
 
 pub fn run(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     street: &Street,
     csv: &Path,
     steps: bool,
 ) -> Result<Outcome, String> {
-    let pairs = read_pairs(csv)?;
+    let pairs = match &opts.files {
+        Files::Disk => read_pairs(csv)?,
+        Files::Memory(files) => match &files.borrow().pairs {
+            Some(text) => read_pairs_text(text, csv)?,
+            None => return Err(format!("--pairs {}: no pairs were supplied", csv.display())),
+        },
+    };
     let net = &street.net;
     let snapper = street.snapper(opts);
     let heuristic = opts.costing.metres_per_unit().map(|m| net.heuristic(m));
@@ -184,8 +205,26 @@ pub fn run(
     let mut features = Vec::new();
     let mut computed = 0u64;
     let mut unreachable = 0u64;
+    // Positions outside a framed network's extent: one warning for all.
+    let mut outside: Vec<String> = Vec::new();
     for (i, (from, to)) in pairs.iter().enumerate() {
         let n = i + 1;
+        // A longitude and latitude on a network in a frame is refused
+        // where the frame can tell (`Street::check_position`).
+        let mut refused = None;
+        for end in [from, to] {
+            if let Endpoint::At(c) = end {
+                match street.check_position(&snapper, *c) {
+                    Ok(Some(note)) => outside.push(note),
+                    Ok(None) => {}
+                    Err(why) => refused = Some(why),
+                }
+            }
+        }
+        if let Some(why) = refused {
+            session.run().skip(format!("pair {n}: {why}"));
+            continue;
+        }
         let (a, b) = match (
             resolve(net, &snapper, from, opts),
             resolve(net, &snapper, to, opts),
@@ -238,7 +277,13 @@ pub fn run(
         let _room = flush(session, opts, &mut batch, steps)?;
     }
     if let Some(out) = &opts.out {
-        write_out(out, features)?;
+        write_out(opts, out, features)?;
+    }
+    if let Some(first) = outside.first() {
+        session.run().warn(match outside.len() {
+            1 => first.clone(),
+            n => format!("{n} positions are outside the network's extent; the first: {first}"),
+        });
     }
     session.run().detail("pairs", pairs.len() as u64);
     session.run().detail("paths", computed);
@@ -297,7 +342,7 @@ fn compute(
     opts: &Opts,
 ) -> Result<Computed, String> {
     let geometry = path_geometry(net, path);
-    let stored = StoredGeometry::encode(&geometry).map_err(|e| e.to_string())?;
+    let stored = opts.stored(&geometry)?;
     let (origin, dest) = (net.key(a.node), net.key(b.node));
     let mut props = opts.costing.props(path.cost);
     props.insert("originKey".into(), json!(origin));
@@ -321,7 +366,7 @@ fn compute(
     }
     Ok(Computed {
         key: key.to_string(),
-        row: stored.row(key, None, props, Map::new()),
+        row: opts.result_row(&stored, key, props),
         steps,
         feature: Feature {
             key: key.to_string(),

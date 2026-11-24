@@ -7,7 +7,10 @@
 //! - [`window`]: one `--bbox`/`--offset`/`--max-rows` window over one
 //!   stream of features (no session).
 //! - [`theme`]: the runners, one per theme, each reading through
-//!   `relate_geo_io::open` and writing through the session.
+//!   `relate_geo_io::open` and writing through the session. The passes
+//!   of the several-pass themes read through [`theme::Input`], so a
+//!   caller that must fetch before it reads (the browser bridge) runs
+//!   the same passes over its own reader.
 //! - this module: the envelope, where a theme's files are, the summary.
 //!
 //! Every count in the summary is the host's (`WriteReport`s folded into
@@ -28,7 +31,7 @@ pub mod window;
 mod fixture;
 
 use geo::Rect;
-use relate_geo_child::{RealSession, Session};
+use relate_geo_child::Session;
 use relate_geo_io::{is_remote, Window};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -393,7 +396,7 @@ pub fn source_err(path: &Path, e: impl std::fmt::Display) -> String {
 }
 
 /// One import over the session.
-pub fn import(session: &mut RealSession, mut envelope: Envelope) -> Result<(), String> {
+pub fn import(session: &mut impl Session, mut envelope: Envelope) -> Result<(), String> {
     if envelope.release.trim() == "latest" {
         envelope.release = latest_release()?;
     }

@@ -43,8 +43,10 @@ pub mod network;
 pub mod predicate;
 pub mod profile;
 pub mod simplify;
+pub mod space;
 pub mod wire;
 pub mod wkt_io;
 
 pub use error::{Error, Result};
 pub use model::{Feature, StoredGeometry};
+pub use space::{Georeference, Space};

@@ -4,7 +4,7 @@ Spatial extensions for Relate on the shipped T3 command-extension mechanism.
 
 Three documents bind the work, in this order when they disagree:
 
-1. `docs/conventions.md` — the contract users write Cypher against (the 0.2 convention).
+1. `docs/conventions.md` — the contract users write Cypher against (the 0.3 convention).
 2. `relate-spatial-remediation-plan.md` — the plan that followed the adversarial review
    (`relate-spatial-adversarial-review.md`); its §3 decisions are settled and recorded as
    ADRs 0002 to 0009.
@@ -42,7 +42,8 @@ the owner's to accept or reject; do not treat it as settled.
 ## Hard rules
 
 - **The convention is the contract** (`docs/conventions.md`): `loc`/`geom`/`geomType`/`bbox`/
-  measures, WGS 84 only, WKT only, 7-decimal coordinates, RFC 7946 ring orientation, the
+  measures, WGS 84 or one local frame per label (never mixed in a spatial operation), WKT
+  only, 7-decimal degrees or millimetres in a frame, RFC 7946 ring orientation, the
   network and transit shapes, the run record. Every package writes and reads it. Changing it
   is a major version and needs an ADR.
 - **Summaries are the host's counts.** Every write goes through `Session::write`, whose
@@ -99,17 +100,25 @@ crates/relate-geo-child   the session layer: the `Session` trait (counted writes
                           the capacity guard, paged reads, the run record, the
                           statements); `McpSession` implements it over relate-wire
 crates/relate-geo-web     the browser bridge: the packages' inspect/import/export
-                          pipelines over the byte sources, plus remote reads (Overture
-                          and URLs over fetch range requests), compiled to wasm32,
+                          pipelines over the byte sources, remote reads (Overture
+                          and URLs over fetch range requests), and enrich, route
+                          and describe over the stored graph, compiled to wasm32,
                           with statements executed through a JS `@relate/relate-wasm`
                           RelateDb (build/test in crates/relate-geo-web/README.md)
 vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
                           wasm32 entry point (see its README)
-examples/                 the showcase: dataset build scripts, the explorer app, the
-                          notebooks and the Quarto site (deployed; see examples/README.md)
-web/                      the Vite + MapLibre app that runs the bridge: drag-and-drop and
-                          remote imports into an OPFS store, a Cypher console, export
-                          (dev/test in web/README.md)
+examples/                 the showcase: dataset build scripts, the Python helper
+                          package and its notebooks, the Quarto site (deployed), and
+                          a spatial question benchmark for agents (examples/bench;
+                          see examples/README.md)
+web/                      the one browser app (Vite + MapLibre, static, no backend):
+                          curated stores loaded from packs into OPFS with guided
+                          stories (one a floor plan in a local frame, one the world
+                          on a globe), and imports of your own data through the
+                          bridge; layers and a schema graph, one selection across
+                          the map, a graph view and the result table, routing and
+                          what-if in the tab, a timetable view, a Cypher console,
+                          export (dev/test in web/README.md)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary
 fixtures/                 small, original or synthetic test data
@@ -119,9 +128,18 @@ fixtures/                 small, original or synthetic test data
 
 Shipped: `geo-import`, `geo-enrich`, `geo-inspect`, `geo-describe`, `osm-to-graph`,
 `gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`, and the browser app
-(`web/` over the `crates/relate-geo-web` bridge). Deliberately deferred, with
-the deferral noted in the relevant package docs: contraction hierarchies (`fast_paths`),
-OSM boundary relations (ring assembly) and multipolygon relations, turn restrictions in
-routing (stored, not honoured), `geo-enrich-py` (docs/geo-enrich-py.md is the design),
-GeoParquet/FlatGeobuf *writers*. Release automation exists but is untested until the first
-tag.
+(`web/` over the `crates/relate-geo-web` bridge, which also runs enrich, route and describe
+and holds an in-memory router; ADR 0015). Curated stores reach the browser as packs
+(ADR 0016). Deliberately deferred, with the deferral noted in the relevant package docs:
+contraction hierarchies (`fast_paths`), OSM boundary relations (ring assembly) and
+multipolygon relations, turn restrictions in routing (stored, not honoured),
+`geo-enrich-py` (docs/geo-enrich-py.md is the design), GeoParquet/FlatGeobuf *writers*.
+Release automation exists but is untested until the first tag.
+
+`relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent
+and robotics work, and says what of it is not built. Two things to know before relying on
+it: local coordinate frames (ADR 0019, the 0.3 convention) are implemented in the kernel
+and in every package that reads or writes features (`geo-import`, `geo-inspect`,
+`geo-enrich`, `geo-route`, `geo-export`, `geo-describe`); the dataset importers only write
+WGS 84, and the browser app draws a framed store as a floor plan. And the changes to
+`ci.yml` and `site.yml` that build the wasm bridge in CI have not run on GitHub yet.

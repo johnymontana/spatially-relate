@@ -4,8 +4,10 @@
 use geo::Coord;
 use relate_geo::network::{ArcInput, Network};
 use relate_geo::{wire, wkt_io};
-use relate_geo_child::{statements, RealSession, Session};
+use relate_geo::{Georeference, Space};
+use relate_geo_child::{statements, Session};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 use crate::{Opts, Street, Weight};
 
@@ -49,7 +51,7 @@ const ARC_PAGE: usize = 16_384;
 /// one response allows. When a page will not fit, the session halves it,
 /// and the smaller size is kept for the pages that follow.
 pub fn read_all(
-    session: &mut RealSession,
+    session: &mut impl Session,
     statement: &str,
     page: usize,
     mut each: impl FnMut(&Value),
@@ -74,7 +76,7 @@ pub fn read_all(
 /// Read every feature of a label that has a key and a location. Nodes
 /// without either are skipped and counted.
 pub fn read_places(
-    session: &mut RealSession,
+    session: &mut impl Session,
     label: &str,
     filter: Option<&str>,
 ) -> Result<Vec<Place>, String> {
@@ -107,17 +109,38 @@ fn line_coords(wkt: &str) -> Option<Vec<Coord<f64>>> {
 /// label, when no arc is usable by the profile, or when no arc carries
 /// what the weight needs (F-10: `--weight time` used to read a `time`
 /// property, find none and build an edgeless network).
-pub fn read_network(session: &mut RealSession, opts: &Opts) -> Result<Street, String> {
-    let node_stmt =
-        statements::paged_read(&opts.node_label, &["loc"], None).map_err(|e| e.to_string())?;
+pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, String> {
+    let node_stmt = statements::paged_read(&opts.node_label, &["loc", "frame"], None)
+        .map_err(|e| e.to_string())?;
     let mut junctions: Vec<(String, Coord<f64>)> = Vec::new();
     let mut unusable_nodes = 0u64;
+    // The frames the junctions are in (`None`: WGS 84). One network is in
+    // one space; distances between two would mean nothing.
+    let mut frames: BTreeSet<Option<String>> = BTreeSet::new();
     read_all(session, &node_stmt, NODE_PAGE, |row| {
         match decode_place(row, &opts.node_label) {
-            Ok(p) => junctions.push((p.key, p.at)),
+            Ok(p) => {
+                junctions.push((p.key, p.at));
+                if frames.len() < 3 {
+                    frames.insert(row.get("frame").and_then(Value::as_str).map(str::to_string));
+                }
+            }
             Err(_) => unusable_nodes += 1,
         }
     })?;
+    if frames.len() > 1 {
+        let named: Vec<String> = frames
+            .iter()
+            .map(|f| f.clone().unwrap_or_else(|| "WGS 84".into()))
+            .collect();
+        return Err(format!(
+            ":{} nodes are in more than one space ({}): a network is routed in one. Give each \
+             frame's network its own --node-label",
+            opts.node_label,
+            named.join(", ")
+        ));
+    }
+    let frame = frames.into_iter().next().flatten();
     if junctions.is_empty() {
         return Err(format!(
             "no :{} nodes with a key and a loc found: import a street network first \
@@ -173,7 +196,32 @@ pub fn read_network(session: &mut RealSession, opts: &Opts) -> Result<Street, St
                 .and_then(line_coords),
         });
     })?;
-    let net = Network::build(junctions, arcs);
+    let extent = junctions.iter().fold(None, |e: Option<[f64; 4]>, (_, c)| {
+        Some(match e {
+            None => [c.x, c.y, c.x, c.y],
+            Some(e) => [e[0].min(c.x), e[1].min(c.y), e[2].max(c.x), e[3].max(c.y)],
+        })
+    });
+    // A georeferenced frame can tell a longitude and latitude from its
+    // own metres (`Street::check_position`).
+    let georeference = match &frame {
+        Some(key) => session
+            .read_rows(statements::frame_georeference(), json!({"key": key}))
+            .map_err(String::from)?
+            .first()
+            .and_then(|r| {
+                Some(Georeference::new(
+                    r.get("origin").and_then(wire::decode_point)?,
+                    r.get("bearingDeg").and_then(Value::as_f64)?,
+                ))
+            }),
+        None => None,
+    };
+    let net = Network::build(junctions, arcs).in_space(if frame.is_some() {
+        Space::Planar
+    } else {
+        Space::Geographic
+    });
 
     let needs = match &opts.costing.weight {
         Weight::Distance | Weight::Time => "a positive `lengthM`".to_string(),
@@ -204,12 +252,47 @@ pub fn read_network(session: &mut RealSession, opts: &Opts) -> Result<Street, St
         "largestComponentJunctions",
         comps.sizes[comps.largest as usize] as u64,
     );
-    Ok(Street { net, comps })
+    Ok(Street {
+        net,
+        comps,
+        frame,
+        georeference,
+        extent,
+    })
+}
+
+/// Refuse a label whose features are not in the network's space: snapping
+/// a WGS 84 feature to a network in a local frame (or the reverse) would
+/// compare degrees with metres.
+pub fn same_space(session: &mut impl Session, label: &str, opts: &Opts) -> Result<(), String> {
+    let rows = session
+        .read_rows(
+            &statements::label_frame(label).map_err(|e| e.to_string())?,
+            serde_json::json!({}),
+        )
+        .map_err(String::from)?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    let theirs = row.get("frame").and_then(Value::as_str);
+    if theirs == opts.frame.as_deref() {
+        return Ok(());
+    }
+    let say = |f: Option<&str>| match f {
+        Some(k) => format!("the local frame '{k}'"),
+        None => "WGS 84".to_string(),
+    };
+    Err(format!(
+        ":{label} features are in {} and the :{} network is in {}: they cannot be routed together",
+        say(theirs),
+        opts.node_label,
+        say(opts.frame.as_deref())
+    ))
 }
 
 /// Why the network came out with no arcs, as the error to fail with.
 fn empty_network(
-    session: &mut RealSession,
+    session: &mut impl Session,
     opts: &Opts,
     read: u64,
     unweighted: u64,

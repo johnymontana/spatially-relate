@@ -1,7 +1,7 @@
 {
-  "name": "spatial-web-import",
+  "name": "spatially-relate-web",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "predev": "node scripts/ensure-bridge.mjs",
@@ -9,18 +9,29 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:smoke": "playwright test"
+    "test:smoke": "playwright test",
+    "test:tours": "node test/tours.validate.mjs",
+    "gallery": "node scripts/gallery.mjs"
   },
   "dependencies": {
+    "@deck.gl/core": "~9.4",
+    "@deck.gl/geo-layers": "~9.4",
+    "@deck.gl/layers": "~9.4",
+    "@deck.gl/maplibre": "~9.4",
+    "@luma.gl/core": "~9.4",
+    "@mlc-ai/web-llm": "^0.2.89",
     "@neo4j-nvl/base": "^2.1.0",
     "@neo4j-nvl/interaction-handlers": "^2.1.0",
     "@protomaps/basemaps": "^5.7.2",
     "@relate/relate-wasm": "1.2.0",
-    "maplibre-gl": "^4.7.1",
+    "d3-force": "^3.0.1",
+    "maplibre-gl": "^6.19.0",
     "pmtiles": "^4.5.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
+    "@types/d3-force": "^3.0.10",
+    "@types/geojson": "^7946.0.16",
     "typescript": "^5.6.3",
     "vite": "^6.0.7"
   }

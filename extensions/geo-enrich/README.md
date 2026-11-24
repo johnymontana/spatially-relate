@@ -24,10 +24,10 @@ relate run geo-enrich --from <Label> --predicate <name> [flags] -d <store>
 | `--geometry` | boolean | off | `dwithin` measures edge to edge between full geometries instead of between representative points |
 | `--directed` | boolean | off | On a symmetric self-join, write both directions instead of one relationship per pair |
 | `--from-where`, `--to-where` | string | — | A Cypher predicate over `n` applied to that side's read, for example `"n.floors > 10"`. Predicates only: no `;`, comments or writing keywords |
-| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat`: only from-side features whose `loc` is inside |
+| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` (`minX,minY,maxX,maxY` in a local frame's metres): only from-side features whose `loc` is inside |
 | `--from-cursor` | integer | `0` | Start at this from-node (a previous run's `nextOffset`) |
 | `--from-limit` | integer | `0` (all) | Process at most this many from-nodes, then print how to continue |
-| `--dry-run` | boolean | off | Count what would be written; write and record nothing |
+| `--dry-run` | boolean | off | Count what would be written; write and record nothing. `--json` adds `details.samplePairs`: the first 300 pairs found, as `[fromKey, toKey]` (not for `h3`) |
 | `--json` | boolean | off | Print the run summary as one JSON object |
 
 Booleans are bare flags. Write `--flag value`, never `--flag=value`; a value that starts
@@ -49,6 +49,24 @@ sphere and are ranked by geodesic distance, so the answer is right at any latitu
 across the antimeridian. `--geometry` makes `dwithin` measure between the full geometries
 (a parcel's edge to a river, not its centroid to the river's midpoint); it reads `geom` on
 both sides.
+
+## Local frames
+
+Both labels are in one space (`docs/conventions.md`, "Local frames"): WGS 84, or the same
+local frame. The package reads which before the join. In a frame everything is measured on
+the frame's plane, in its metres: `--distance-m`, `--tolerance-m`, the `knn` ranking, the
+mesh, and the `distanceM`, `overlapAreaM2` and `sharedBoundaryM` it writes. The summary
+names the frame in `details.frame`.
+
+```console
+$ relate run geo-enrich --from Shelf --to Room --predicate within -d ./store
+$ relate run geo-enrich --from Shelf --to Charger --predicate dwithin --distance-m 8 \
+    --type NEAR_CHARGER --props distanceM -d ./store
+```
+
+A join between a framed label and a WGS 84 one, or between two frames, is refused before
+anything is read: metres from one origin have no distance to degrees. `--predicate h3` is
+refused in a frame, since H3 cells are on the globe.
 
 ## Scale and resuming
 

@@ -164,6 +164,14 @@ fn symmetric_self_joins_write_one_relationship_per_pair() {
     );
     assert_eq!(dry["status"], "dry-run");
     assert_eq!(dry["details"]["pairs"], 2);
+    // A dry run shows what it found: the pairs, by key, smaller key first
+    // on a symmetric self-join.
+    let sample = dry["details"]["samplePairs"].as_array().unwrap();
+    assert_eq!(sample.len(), 2, "{dry}");
+    for pair in sample {
+        let (a, b) = (pair[0].as_str().unwrap(), pair[1].as_str().unwrap());
+        assert!(a < b, "{pair}");
+    }
     let s = env.run_checked(
         "geo-enrich",
         &store,

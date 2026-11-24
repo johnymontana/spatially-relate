@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "e2e"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -781,8 +781,9 @@ dependencies = [
 
 [[package]]
 name = "geo-describe"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "relate-geo",
  "relate-geo-child",
  "serde",
  "serde_json",
@@ -790,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "geo-enrich"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geo",
  "h3o",
@@ -802,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "geo-export"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geo",
  "relate-geo",
@@ -815,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "geo-import"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geo",
  "h3o",
@@ -828,7 +829,7 @@ dependencies = [
 
 [[package]]
 name = "geo-inspect"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geo",
  "relate-geo",
@@ -841,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "geo-route"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "csv",
  "geo",
@@ -966,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "gtfs-to-graph"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "csv",
  "geo",
@@ -1434,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "osm-to-graph"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geo",
  "osmpbf",
@@ -1461,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "overture-to-graph"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -1760,7 +1761,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "relate-geo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crs-definitions",
  "geo",
@@ -1780,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "relate-geo-child"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "relate-geo",
@@ -1793,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "relate-geo-io"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -1820,15 +1821,18 @@ dependencies = [
 
 [[package]]
 name = "relate-geo-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "csv",
  "futures-util",
  "geo",
+ "geo-describe",
+ "geo-enrich",
  "geo-export",
  "geo-import",
  "geo-inspect",
+ "geo-route",
  "geojson",
  "gtfs-to-graph",
  "js-sys",

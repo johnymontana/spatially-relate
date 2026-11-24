@@ -1,0 +1,270 @@
+---
+title: "14 — Arrow all the way"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+The earlier notebooks turn query results into GeoDataFrames. This one does not. It takes
+the `pdx` store's features out as [Arrow](https://arrow.apache.org) tables with
+[GeoArrow](https://geoarrow.org) geometry columns and hands them, as they are, to two
+tools that read that form: [lonboard](https://developmentseed.org/lonboard/) for a map
+and [DuckDB](https://duckdb.org)'s spatial extension for joins. GeoPandas is not imported
+anywhere in it.
+
+It is also a record of what `relate-db` 1.2.0 does and does not do with Arrow, checked
+by running it, because the two routes it offers behave differently.
+
+Dependencies: `relate-db`, `pyarrow`, `duckdb` (its `spatial` extension is downloaded on
+first use), `lonboard`, `shapely`, and the `spatially_relate` helper
+(`pip install -e examples/py`).
+
+```{python}
+import time
+
+import pyarrow as pa
+import relate
+import spatially_relate as sr
+
+STORE = "../data/pdx"
+conn = relate.connect(STORE, read_only=True)
+```
+
+## Two Arrow routes out of the engine
+
+**`cursor.to_arrow()`** is the one on the DB-API cursor. It builds a table from the
+cursor's rows, which are Python objects by then:
+
+```{python}
+conn.execute("MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category LIMIT 3").to_arrow()
+```
+
+It stops at a point: there is no Arrow type it knows for a `relate.Point`.
+
+```{python}
+try:
+    conn.execute("MATCH (p:Place) RETURN p.key AS key, p.loc AS loc LIMIT 3").to_arrow()
+except pa.ArrowInvalid as error:
+    print(str(error)[:110])
+```
+
+**`Database.execute_arrow()`** is the other. `relate.Database` is the native handle
+under a connection, and its `execute_arrow` returns the result as the bytes of an Arrow
+IPC stream, encoded by the engine:
+
+```{python}
+db = relate.Database(STORE, read_only=True)
+
+QUERY = "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, p.loc AS loc"
+buffer = db.execute_arrow(QUERY)
+table = pa.ipc.open_stream(buffer).read_all()
+type(buffer).__name__, len(buffer), table.num_rows
+```
+
+```{python}
+table.schema
+```
+
+The point column arrives as WKB, tagged with the GeoArrow extension name `geoarrow.wkb`
+and a CRS. Anything that reads GeoArrow knows it is a geometry column without being
+told.
+
+Other kinds of value are less finished. A list comes as a JSON string with the engine's
+own type tags, and a whole node as a struct whose properties are one such string, so
+return the properties you want by name:
+
+```{python}
+odd = pa.ipc.open_stream(
+    db.execute_arrow("MATCH (p:Place) RETURN p.bbox AS bbox, p AS node LIMIT 1")
+).read_all()
+{field.name: str(field.type) for field in odd.schema}, odd["bbox"][0].as_py()[:60]
+```
+
+It is not faster than fetching rows at this size. Both take a few hundredths of a second
+for the 19,690 places; what Arrow buys is the form of the result, not the time:
+
+```{python}
+def clock(run):
+    started = time.perf_counter()
+    run()
+    return round(time.perf_counter() - started, 3)
+
+clock(lambda: conn.execute(QUERY).fetchall()), clock(lambda: pa.ipc.open_stream(db.execute_arrow(QUERY)).read_all())
+```
+
+## A layer as a GeoArrow table
+
+`sr.to_geoarrow` is the Arrow counterpart of `sr.layer`: every node of a label that has
+geometry, through `execute_arrow`. It returns `key`, the properties you name, `loc` (the
+representative point, as the engine tags it) and `geometry` (the node's `geom`).
+
+```{python}
+places = sr.to_geoarrow(db, "Place", ["name", "category"])
+buildings = sr.to_geoarrow(db, "Building", ["name", "height", "numFloors"])
+bands = sr.to_geoarrow(db, "Isochrone", ["band"])
+places.num_rows, buildings.num_rows, bands.num_rows
+```
+
+```{python}
+{f.name: (str(f.type), (f.metadata or {}).get(b"ARROW:extension:name")) for f in buildings.schema}
+```
+
+One step in there is not Arrow. The convention stores `geom` as WKT text, so the engine
+has a string to give, not a geometry. The helper parses that column to WKB with Shapely's
+vectorised reader, so that `geometry` is `geoarrow.wkb` like `loc`. The rows never
+become Python dicts or a DataFrame, but it is a pass over the data that a store holding
+WKB would not need.
+
+## lonboard, from the tables
+
+lonboard's layers are built on Arrow tables, and its `table=` argument takes one
+directly. It wants exactly one geometry column, so each layer drops the one it does not
+draw:
+
+```{python}
+import numpy as np
+from lonboard import Map, PolygonLayer, ScatterplotLayer
+
+height = buildings["height"].to_numpy(zero_copy_only=False)
+floors = buildings["numFloors"].to_numpy(zero_copy_only=False).astype("float64")
+elevation = np.where(np.isnan(height), np.where(np.isnan(floors), 4.0, floors * 3.0), height).astype("float32")
+
+building_layer = PolygonLayer(
+    table=buildings.drop_columns(["loc"]),
+    get_fill_color=[90, 140, 220, 200],
+    get_elevation=elevation,
+    extruded=True,
+)
+place_layer = ScatterplotLayer(
+    table=places.drop_columns(["geometry"]),
+    get_fill_color=[220, 80, 60],
+    get_radius=5,
+    radius_min_pixels=1.5,
+)
+Map(
+    [building_layer, place_layer],
+    view_state={"longitude": -122.6794, "latitude": 45.5189, "zoom": 14.5, "pitch": 50},
+)
+```
+
+That is 13,150 footprints and 19,690 points, from the store to the GPU without a
+GeoDataFrame in between.
+
+## DuckDB spatial, on the same tables
+
+DuckDB scans an Arrow table that is in scope by its Python name, and with the spatial
+extension loaded it reads a `geoarrow.wkb` column as its `GEOMETRY` type:
+
+```{python}
+import duckdb
+
+con = duckdb.connect()
+con.install_extension("spatial")
+con.load_extension("spatial")
+con.sql("SELECT typeof(loc) AS loc, typeof(geometry) AS geometry FROM buildings LIMIT 1").fetchall()
+```
+
+So a spatial join is plain SQL over the two tables. Which buildings hold the most
+places?
+
+```{python}
+busiest = con.sql("""
+SELECT b.key, any_value(b.name) AS name, any_value(b.height) AS height,
+       count(*) AS places, any_value(b.geometry) AS geometry
+FROM buildings b JOIN places p ON ST_Contains(b.geometry, p.loc)
+GROUP BY b.key
+ORDER BY places DESC
+""").arrow().read_all()
+busiest.num_rows, busiest.drop_columns(["geometry"]).slice(0, 5).to_pylist()
+```
+
+The result leaves DuckDB as Arrow with its geometry column still tagged, so it goes
+straight back to lonboard. Buildings coloured by how many places they hold:
+
+```{python}
+count = busiest["places"].to_numpy()
+shade = np.clip(np.log1p(count) / np.log1p(count.max()), 0, 1)
+colour = np.column_stack(
+    [255 * np.ones_like(shade), 235 - 190 * shade, 200 - 190 * shade, 230 * np.ones_like(shade)]
+).astype(np.uint8)
+
+Map(
+    [PolygonLayer(table=busiest, get_fill_color=colour, get_line_color=[80, 80, 80], line_width_min_pixels=0.5)],
+    view_state={"longitude": -122.6794, "latitude": 45.5189, "zoom": 14.5},
+)
+```
+
+### A check against the graph
+
+The store already knows which places are inside the fifteen-minute walk-shed: `geo-enrich`
+wrote one `IN_WALKSHED` relationship per place. The same question asked of DuckDB as
+geometry should give the same count:
+
+```{python}
+by_geometry = con.sql(
+    "SELECT count(*) FROM places p JOIN bands i ON ST_Within(p.loc, i.geometry) WHERE i.band = 900"
+).fetchall()[0][0]
+by_relationship = conn.execute(
+    "MATCH (:Place)-[r:IN_WALKSHED]->(:Isochrone {band: 900.0}) RETURN count(r) AS n"
+).single()["n"]
+by_geometry, by_relationship
+```
+
+The graph answers by following relationships it stored once. DuckDB answers by testing
+every point against the polygon now. For a join asked once, the second is less work to
+set up; for one asked in every query, the first is.
+
+## Reading the store's own Parquet files
+
+A directory store keeps its checkpoint as Parquet: one set of files for nodes and one
+for relationships, with a column per property (`p_<name>`) and the rest in a JSON
+column. DuckDB can read those files with no engine in between:
+
+```{python}
+import json
+
+manifest = json.load(open(f"{STORE}/manifest.json"))
+manifest["codec"], manifest["format_version"], [part["rows"] for part in manifest["node_parts"]]
+```
+
+```{python}
+con.sql(f"""
+WITH nodes AS (SELECT * FROM read_parquet('{STORE}/nodes/*.parquet')),
+     b AS (SELECT p_key AS key, ST_GeomFromText(p_geom) AS geometry FROM nodes WHERE list_contains(labels, 'Building')),
+     p AS (SELECT ST_GeomFromText(p_geom) AS geometry FROM nodes WHERE list_contains(labels, 'Place'))
+SELECT count(DISTINCT b.key) AS buildings_with_places, count(*) AS places_in_buildings
+FROM b JOIN p ON ST_Contains(b.geometry, p.geometry)
+""").fetchall()
+```
+
+```{python}
+con.sql("SELECT count(*) AS buildings_with_places, sum(places) AS places_in_buildings FROM busiest").fetchall()
+```
+
+The two agree. Treat this route as a way to look inside a store, not as an interface.
+The layout is the engine's own and is not documented as stable (this is format version 5).
+The files hold what was checkpointed, so writes still in the write-ahead log are missing
+from them. Points are inside the JSON column, which is why the query above parses `p_geom`
+instead. And it only reads: anything written this way would bypass the engine entirely.
+
+## What is and is not Arrow here
+
+- The engine encodes results as Arrow itself (`Database.execute_arrow`), and points come
+  out as GeoArrow. That part involves no Python objects.
+- `cursor.to_arrow()` is a convenience over Python rows and does not handle points.
+- Full geometries are WKT strings in the store, so getting a GeoArrow geometry column
+  costs one parse. Lists and whole nodes come as JSON strings.
+- Nothing here writes. The packages read GeoParquet and do not write it; to hand a
+  layer to another tool as a file, `pyarrow.parquet.write_table(buildings, …)` writes
+  these tables as they are (the geometry column stays WKB with its GeoArrow field
+  metadata; the file-level GeoParquet `geo` metadata is not added by that call).
+
+```{python}
+conn.close()
+db.close()
+```
+
+Next: [15 — Geo-semantic search](15-geo-semantic-search.qmd).

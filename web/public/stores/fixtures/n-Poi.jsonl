@@ -1,0 +1,4 @@
+{"bbox":[-122.6818,45.5186,-122.6818,45.5186],"geom":"POINT(-122.6818 45.5186)","geomType":"Point","key":"Director Park","kind":"park","loc":[-122.6818,45.5186],"name":"Director Park","srid":4326}
+{"bbox":[-122.6779,45.5184,-122.6779,45.5184],"geom":"POINT(-122.6779 45.5184)","geomType":"Point","key":"Pioneer Courthouse","kind":"civic","loc":[-122.6779,45.5184],"name":"Pioneer Courthouse","srid":4326}
+{"bbox":[-122.6775,45.5189,-122.6775,45.5189],"geom":"POINT(-122.6775 45.5189)","geomType":"Point","key":"Pioneer Square","kind":"plaza","loc":[-122.6775,45.5189],"name":"Pioneer Square","srid":4326}
+{"bbox":[-122.6815,45.5231,-122.6815,45.5231],"geom":"POINT(-122.6815 45.5231)","geomType":"Point","key":"Powell's City of Books","kind":"shop","loc":[-122.6815,45.5231],"name":"Powell's City of Books","srid":4326}

@@ -1,0 +1,25 @@
+[project]
+name = "spatially-relate"
+version = "0.3.0"
+description = "Notebook helpers for spatially-relate stores: GeoDataFrames, networks and timetables from a Relate store"
+requires-python = ">=3.10"
+dependencies = ["relate-db>=1.2.0"]
+
+[project.optional-dependencies]
+# What the functions that return frames and graphs import.
+geo = ["geopandas", "shapely>=2", "pandas", "networkx"]
+# to_geoarrow: the engine's Arrow output as a pyarrow table.
+arrow = ["pyarrow", "shapely>=2"]
+# GraphMap: the map widget (its JavaScript loads from CDNs at run time).
+widget = ["anywidget", "traitlets", "geopandas", "shapely>=2"]
+test = ["pytest", "pyarrow", "anywidget", "geopandas", "shapely>=2", "pandas", "networkx"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["spatially_relate"]
+
+[tool.setuptools.package-data]
+spatially_relate = ["*.js"]

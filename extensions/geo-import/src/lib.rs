@@ -26,7 +26,8 @@ use geo::BoundingRect;
 use relate_geo::crs::{Crs, Transformer};
 use relate_geo::grid;
 use relate_geo::model::{is_reserved_prop, Feature, StoredGeometry};
-use relate_geo::simplify::{enforce_vertex_cap, simplify_m};
+use relate_geo::simplify::{enforce_vertex_cap_in, simplify_in};
+use relate_geo::Space;
 use relate_geo_child::{statements, Session};
 use relate_geo_io::{
     is_record_error, parse_types, rects_intersect, FeatureIter, ReadOptions, Schema, Window,
@@ -89,6 +90,19 @@ pub struct Envelope {
     /// all of it is downloaded.
     #[serde(default)]
     pub allow_full_remote: bool,
+    /// Import into the local frame of this key (ADR 0019): the source's
+    /// coordinates are the frame's metres and are stored as they are.
+    #[serde(default)]
+    pub frame: String,
+    /// The storey every feature of this file is on (with `--frame`).
+    #[serde(default)]
+    pub floor: String,
+    /// Where the frame's origin is on the globe, `lon,lat` (optional).
+    #[serde(default)]
+    pub frame_origin: String,
+    /// The direction of the frame's +y axis, degrees clockwise from north.
+    #[serde(default)]
+    pub frame_bearing: String,
     /// Print the run summary as one JSON object (handled by the session).
     #[serde(default)]
     pub json: bool,
@@ -122,15 +136,101 @@ pub struct Opts {
     pub props: Vec<String>,
     pub flatten: bool,
     pub strict: bool,
+    /// The local frame the features go into (`--frame`), if any.
+    pub frame: Option<Frame>,
+}
+
+/// A local frame an import writes into.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub key: String,
+    /// The storey of every feature of the file (`--floor`).
+    pub floor: Option<i64>,
+    /// The frame's origin on the globe, `(lon, lat)`.
+    pub origin: Option<(f64, f64)>,
+    /// The direction of its +y axis, degrees clockwise from north.
+    pub bearing_deg: Option<f64>,
 }
 
 impl Envelope {
+    /// `--frame` and the flags that only mean something with it.
+    fn frame(&self) -> Result<Option<Frame>, String> {
+        let given = |v: &String| !v.trim().is_empty();
+        if !given(&self.frame) {
+            for (flag, v) in [
+                ("floor", &self.floor),
+                ("frame-origin", &self.frame_origin),
+                ("frame-bearing", &self.frame_bearing),
+            ] {
+                if given(v) {
+                    return Err(format!("--{flag} needs --frame <key>"));
+                }
+            }
+            return Ok(None);
+        }
+        // A frame's coordinates are stored as they are: nothing to
+        // reproject from, and the tools that work in degrees do not apply.
+        if self.srid != 0 {
+            return Err(
+                "--frame and --srid do not go together: a frame's coordinates are stored as \
+                 they are, in metres, and are not reprojected"
+                    .into(),
+            );
+        }
+        if !self.h3.is_empty() {
+            return Err("--h3 does not apply in a local frame: H3 cells are on the globe".into());
+        }
+        let floor = given(&self.floor)
+            .then(|| {
+                self.floor
+                    .trim()
+                    .parse::<i64>()
+                    .map_err(|_| format!("--floor '{}' is not a whole number", self.floor))
+            })
+            .transpose()?;
+        let origin = given(&self.frame_origin)
+            .then(|| {
+                let parts: Vec<f64> = self
+                    .frame_origin
+                    .split(',')
+                    .filter_map(|p| p.trim().parse().ok())
+                    .collect();
+                match parts[..] {
+                    [lon, lat] if lon.abs() <= 180.0 && lat.abs() <= 90.0 => Ok((lon, lat)),
+                    _ => Err(format!(
+                        "--frame-origin expects lon,lat in degrees, got '{}'",
+                        self.frame_origin
+                    )),
+                }
+            })
+            .transpose()?;
+        let bearing_deg = given(&self.frame_bearing)
+            .then(|| {
+                self.frame_bearing
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|b| b.is_finite())
+                    .ok_or_else(|| {
+                        format!("--frame-bearing '{}' is not a number", self.frame_bearing)
+                    })
+            })
+            .transpose()?;
+        Ok(Some(Frame {
+            key: self.frame.trim().to_string(),
+            floor,
+            origin,
+            bearing_deg,
+        }))
+    }
+
     pub fn opts(&self) -> Result<Opts, String> {
         let file = self
             .file
             .as_ref()
             .filter(|f| !f.is_empty())
             .ok_or_else(|| "the FILE positional is required".to_string())?;
+        let frame = self.frame()?;
         let srid = match self.srid {
             0 => None,
             s if s > 0 => Some(s),
@@ -193,6 +293,7 @@ impl Envelope {
             max_vertices: self.max_vertices as usize,
             h3_res,
             window,
+            frame,
             point_index: !self.no_point_index,
             props: self
                 .props
@@ -319,6 +420,29 @@ impl Pipeline<'_> {
         }
     }
 
+    /// The row for a feature in a local frame: planar measures, millimetre
+    /// precision, the frame's key, and the storey when one was given. A
+    /// source property called `frame` gives way to the convention's.
+    fn framed_row(
+        &mut self,
+        key: &str,
+        frame: &Frame,
+        geom: &geo::Geometry<f64>,
+        mut props: Map<String, Value>,
+    ) -> Result<Value, String> {
+        let stored = StoredGeometry::encode_in(geom, Space::Planar).map_err(|e| e.to_string())?;
+        if let Some(theirs) = props.remove("frame") {
+            props.insert("src_frame".into(), theirs);
+            self.renamed.insert("frame".into());
+        }
+        if let Some(floor) = frame.floor {
+            props.insert("floor".into(), json!(floor));
+        }
+        let mut row = stored.row(key, None, props, Map::new());
+        row["frame"] = json!(frame.key);
+        Ok(row)
+    }
+
     fn row(&mut self, mut f: Feature, geom: geo::Geometry<f64>) -> Result<Value, String> {
         let opts = self.opts;
         let props = stored_props(
@@ -331,9 +455,20 @@ impl Pipeline<'_> {
             self.renamed.insert(name.clone());
         }
         let named = |e: String| format!("feature '{}': {e}", f.key);
-        let geom = simplify_m(&geom, opts.simplify_m);
-        let geom =
-            enforce_vertex_cap(&geom, &f.key, opts.max_vertices).map_err(|e| e.to_string())?;
+        // A frame's geometry is simplified on its own plane, where the
+        // tolerance is the frame's metres.
+        let space = match opts.frame {
+            Some(_) => Space::Planar,
+            None => Space::Geographic,
+        };
+        let geom = simplify_in(&geom, opts.simplify_m, space);
+        let geom = enforce_vertex_cap_in(&geom, &f.key, opts.max_vertices, space)
+            .map_err(|e| e.to_string())?;
+        if let Some(frame) = &opts.frame {
+            return self
+                .framed_row(f.key.as_str(), frame, &geom, props)
+                .map_err(named);
+        }
         let stored = StoredGeometry::encode(&geom).map_err(|e| named(e.to_string()))?;
         let mut h3 = Map::new();
         for res in &opts.h3_res {
@@ -527,10 +662,47 @@ pub fn import_source<S: Session>(
     // `--srid` overrides whatever the file declares; an undeclared CRS is
     // taken as WGS 84 (out-of-range coordinates then refuse per feature).
     let (crs, crs_source) = match (opts.srid, &schema.crs) {
+        // A frame's coordinates are stored as they are, whatever the
+        // file says about them (the identity transform).
+        _ if opts.frame.is_some() => (Crs::Wgs84, "frame"),
         (Some(s), _) => (Crs::from_epsg(Some(s)), "flag"),
         (None, Some(c)) => (c.clone(), "file"),
         (None, None) => (Crs::Wgs84, "assumed"),
     };
+    if let (Some(frame), Some(declared)) = (&opts.frame, &schema.crs) {
+        if *declared != Crs::Wgs84 {
+            session.run().warn(format!(
+                "the source declares {}; --frame {} stores its coordinates as they are, \
+                 without reprojecting",
+                declared.label(),
+                frame.key
+            ));
+        }
+    }
+    // A label is in one space throughout: WGS 84, or one frame.
+    let theirs = session
+        .read_rows(
+            &statements::label_frame(&opts.label).map_err(|e| e.to_string())?,
+            json!({}),
+        )
+        .map_err(String::from)?;
+    if let Some(row) = theirs.first() {
+        let stored = row.get("frame").and_then(Value::as_str);
+        let ours = opts.frame.as_ref().map(|f| f.key.as_str());
+        if stored != ours {
+            let say = |f: Option<&str>| match f {
+                Some(k) => format!("the local frame '{k}'"),
+                None => "WGS 84".to_string(),
+            };
+            return Err(format!(
+                ":{} already holds features in {}, and this import is in {}: a label is in one \
+                 space throughout (use another --label)",
+                opts.label,
+                say(stored),
+                say(ours)
+            ));
+        }
+    }
     let transformer = Transformer::new(&crs).map_err(|e| e.to_string())?;
     source.set_columns(projection(opts, &schema));
     if let Some(bbox) = &opts.window.bbox {
@@ -543,7 +715,13 @@ pub fn import_source<S: Session>(
     session.run().window = window_label(opts);
     session.run().detail("label", opts.label.clone());
     session.run().detail("format", schema.format);
-    session.run().detail("sourceCrs", crs.label());
+    match &opts.frame {
+        Some(frame) => {
+            session.run().detail("frame", frame.key.clone());
+            session.run().detail("unit", "m");
+        }
+        None => session.run().detail("sourceCrs", crs.label()),
+    }
     session.run().detail("crsSource", crs_source);
     if let Some(layer) = &schema.layer {
         session.run().detail("layer", layer.clone());
@@ -578,8 +756,26 @@ pub fn import_source<S: Session>(
         ddl.push(statements::point_index(&opts.label).map_err(|e| e.to_string())?);
     }
     session.ensure_schema(&ddl).map_err(String::from)?;
-    let statement = statements::merge_feature(&opts.label, !opts.h3_res.is_empty())
-        .map_err(|e| e.to_string())?;
+    let statement = match &opts.frame {
+        Some(frame) => {
+            session
+                .exec(
+                    "frame",
+                    statements::merge_frame(),
+                    json!({
+                        "key": frame.key,
+                        "name": frame.key,
+                        "originLon": frame.origin.map(|o| o.0),
+                        "originLat": frame.origin.map(|o| o.1),
+                        "bearingDeg": frame.bearing_deg,
+                    }),
+                )
+                .map_err(String::from)?;
+            statements::merge_framed_feature(&opts.label)
+        }
+        None => statements::merge_feature(&opts.label, !opts.h3_res.is_empty()),
+    }
+    .map_err(|e| e.to_string())?;
 
     let offset = opts.window.offset as u64;
     let limit = opts.window.limit.map(|l| l as u64);

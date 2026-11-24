@@ -137,6 +137,9 @@ the space (`--bbox -122.70,45.50,-122.64,45.54`). Repeatable flags are given onc
 | `--layer` | string | first layer | The GeoPackage layer. An error for a format without layers |
 | `--key` | string | — | The property to use as the merge key (else the native id, else a content hash). An error if the source declares its columns and has none by that name |
 | `--srid` | integer | — | The source CRS as an EPSG code; overrides what the file declares |
+| `--frame` | string | — | Import into the local frame of this key (see below). Not with `--srid` or `--h3` |
+| `--floor` | string | — | With `--frame`: the storey (a whole number) of every feature of the file |
+| `--frame-origin`, `--frame-bearing` | string | — | With `--frame`: where the frame's origin is on the globe (`lon,lat`) and the direction of its +y axis in degrees clockwise from north |
 | `--wkt-column`, `--lon-column`, `--lat-column` | string | sniffed | CSV geometry columns |
 | `--types` | string | — | Column types as one comma list: `zip:string,pop:int,ratio:float,open:bool`. CSV cells are read as that type from their text; other formats convert the typed value. A value that cannot be the type skips the feature |
 | `--simplify-m` | integer | `0` | Simplification tolerance in metres |
@@ -150,6 +153,28 @@ the space (`--bbox -122.70,45.50,-122.64,45.54`). Repeatable flags are given onc
 | `--strict` | boolean | off | Fail at the first feature that cannot be imported instead of skipping it |
 | `--allow-full-remote` | boolean | off | Read a remote `FILE` without `--bbox` (or one with no covering `bbox` column): all of it is downloaded. No effect on a local file |
 | `--json` | boolean | off | Print the run summary as one JSON object |
+
+## Local frames
+
+Indoor and robotics data is in metres from an origin of its own, not in longitude and
+latitude. `--frame <key>` imports such a file as it is (`docs/conventions.md`, "Local
+frames"): nothing is reprojected, `loc` is a Cartesian point, `geom` and `bbox` are in the
+frame's metres at millimetre precision, the measures are planar, and every feature carries
+`frame: <key>`. A `(:Frame {key, unit: 'm'})` node records the frame.
+
+```console
+$ relate run geo-import rooms.geojson --label Room --frame warehouse --floor 0 -d ./store
+$ relate run geo-import shelves.csv --label Shelf --key key --frame warehouse --floor 0 -d ./store
+```
+
+A label is in one space throughout: an import that would put WGS 84 features and framed
+ones under one label, or two frames, is refused. `--bbox` and `--simplify-m` are read in
+the frame's metres (a tolerance of 1 is one metre of floor, under the same guards). A
+file that declares a CRS is still stored as it is, with a warning that says so.
+`--frame-origin` and `--frame-bearing` record where the frame sits on the globe. They
+change nothing about what is stored for the features; `geo-export` needs them to write the
+frame as GeoJSON, and `geo-route` uses them to catch a longitude and latitude given where
+the frame's metres were meant.
 
 ## The summary
 

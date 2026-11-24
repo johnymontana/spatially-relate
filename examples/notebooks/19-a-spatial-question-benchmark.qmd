@@ -1,0 +1,297 @@
+---
+title: "19 — A spatial question benchmark"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+The claim behind the agent work in this repository is that geometry precomputed into
+relationships is what lets a language model answer spatial questions: it follows an edge
+where it would otherwise have to compute a polygon or a shortest path. This notebook is
+the instrument for testing that, not the test result.
+
+The benchmark (`examples/bench/`) is a set of questions over the `pdx` store whose answers
+are computed by Cypher, and three ways of asking a model:
+
+| arm | the model gets |
+| --- | --- |
+| `alone` | the question and nothing else |
+| `raw` | `get_schema` and `read_cypher` over the store as the importers left it |
+| `enriched` | the same two tools over the built store, with what `geo-enrich` and `geo-route` added |
+
+The number of interest is the gap between the last two. **It has not been measured.** The
+model arms call a paid API and no key was available when this was written, so this
+notebook shows the questions, how the ground truth is made, how the raw store is derived,
+and two fixed arms that check the scoring. If a run with a model exists under
+`examples/bench/runs/latest/`, the last section shows it.
+
+Store: `pdx`. Dependencies: `relate-db`, `pandas`, and the `relate` binary on `PATH`.
+
+```{python}
+import json
+import os
+import sys
+
+sys.path.insert(0, "../bench")
+
+import pandas as pd
+import relate
+
+import ground_truth
+import harness
+import questions as qs
+import raw_store
+import report
+import scorer
+from tools import StoreTools, ToolRefusal
+
+STORE = "../data/pdx"
+data = qs.load()
+truth = qs.load_ground_truth()
+questions = pd.DataFrame(data["questions"])
+len(questions), truth["computed"]
+```
+
+## The questions
+
+Each question is data: an id, a category, the text, the Cypher that computes its answer,
+the answer's type and a tolerance.
+
+```{python}
+questions["needs enrichment"] = questions["enrichment"].map(bool)
+by_category = questions.groupby("category", sort=False).agg(
+    questions=("id", "count"),
+    needs_enrichment=("needs enrichment", "sum"),
+    answer_types=("answer_type", lambda s: ", ".join(sorted(set(s)))),
+)
+by_category.loc["total"] = [by_category["questions"].sum(), by_category["needs_enrichment"].sum(), ""]
+by_category
+```
+
+"Needs enrichment" is read off the Cypher: the question's ground truth uses a relationship
+or a label that `geo-enrich` or `geo-route` wrote (`IN_WALKSHED`, `WITHIN`, `REACHABLE`,
+`Isochrone`). The rest are controls. Division hierarchies and the timetable are written by
+the importers, so both stores hold them, and the two tool arms should do equally well
+there. If they do not, the difference is noise or a fault in the harness.
+
+One question from each category, with its ground truth:
+
+```{python}
+for _, q in questions.groupby("category", sort=False).head(1).iterrows():
+    print(f"[{q['id']}] {q['category']} · {q['answer_type']} · tolerance {q['tolerance'] or 'exact'}")
+    print("  Q:", q["question"])
+    print("  Cypher:", q["cypher"])
+    answer = truth["answers"][q["id"]]
+    print("  Answer:", qs.clock(answer) if q["answer_type"] == "time" else answer)
+    print()
+```
+
+Every question is asked under the same definitions, because "a fifteen-minute walk" is not
+a fact until the speed, the origin and the meaning of "inside" are fixed:
+
+```{python}
+for definition in data["definitions"]:
+    print("-", definition)
+```
+
+## The ground truth is what the store says
+
+`ground_truth.py` runs each question's Cypher on the store and keeps the answers in
+`ground_truth.json`. The check below runs them again and compares:
+
+```{python}
+problems = ground_truth.check(STORE)
+problems or f"all {len(truth['answers'])} answers on file match the store"
+```
+
+That makes the ground truth exactly as good as the store. Overture lists 104 places as
+`coffee_shop` inside the walk-shed; whether there are 104 coffee shops there is a
+different question, and not the one being scored.
+
+## The raw store
+
+The raw arm needs a store that holds the features and none of the enrichment.
+`raw_store.py` makes one: it clones the built store and deletes from the clone everything
+`geo-enrich` and `geo-route` wrote. The built store is not touched.
+
+```{python}
+import shutil
+import tempfile
+
+workdir = tempfile.mkdtemp(prefix="bench-")
+RAW = os.path.join(workdir, "pdx-raw")
+derived = raw_store.derive(STORE, RAW)
+print(raw_store.describe(derived))
+```
+
+What is kept matters as much as what is removed. Street arcs, division `PART_OF`, the
+timetable and the stop-to-junction `WALK` are all structure an importer derived, and they
+stay: the raw store is the store before the first `geo-enrich` or `geo-route` run. It is
+not "geometry only". A harsher baseline would strip those too; it would also no longer be
+something any user of these packages has.
+
+The same Cypher on both stores, for one question that needs the enrichment and one
+control:
+
+```{python}
+enriched_conn = relate.connect(STORE, read_only=True)
+raw_conn = relate.connect(RAW, read_only=True)
+by_id = {q["id"]: q for q in data["questions"]}
+for qid in ("wc02", "ea01"):
+    q = by_id[qid]
+    print(f"[{qid}] {q['question']}")
+    print("  enriched:", ground_truth.answer(enriched_conn, q), "  raw:", ground_truth.answer(raw_conn, q))
+enriched_conn.close()
+raw_conn.close()
+```
+
+Across the whole set (this is the check that the raw store is what it claims to be: a
+control must keep its answer, and no other question may):
+
+```{python}
+compared = ground_truth.compare_raw(RAW)
+same = sum(compared["same"].values())
+print(f"{same} of {len(compared['same'])} questions give the ground truth on the raw store by the same Cypher")
+print("problems:", compared["problems"] or "none")
+```
+
+## What the two tool arms face
+
+Both get the same two tools, served by `relate serve --mcp stdio --read-only`. Here they
+are called by hand. Nothing in this section is a model's doing; the statements are
+hand-written stand-ins for what an agent might send.
+
+```{python}
+question = by_id["wc02"]
+statement = question["cypher"]
+print(question["question"])
+with StoreTools(STORE) as enriched, StoreTools(RAW) as raw:
+    print("enriched:", enriched.read_cypher(statement))
+    print("raw:     ", raw.read_cypher(statement))
+    try:
+        enriched.read_cypher("MATCH (i:Isochrone) DETACH DELETE i")
+    except ToolRefusal as refusal:
+        print("a write: ", refusal)
+```
+
+On the raw store the traversal has nothing to follow, so it counts zero. An agent there
+has to find another way. The obvious one is a straight line: fifteen minutes at 5 km/h is
+1,250 m.
+
+```{python}
+straight_line = (
+    "MATCH (p:Place) WHERE p.category = 'coffee_shop' "
+    "AND point.distance(p.loc, point({longitude: -122.6794, latitude: 45.5189})) <= 1250 "
+    "RETURN count(p) AS answer"
+)
+with StoreTools(RAW) as raw:
+    reply = raw.read_cypher(straight_line)
+guess = json.loads(reply)["rows"][0]["answer"]
+graded = scorer.grade(question, truth["answers"]["wc02"], guess)
+print(f"straight-line answer {guess}, ground truth {truth['answers']['wc02']}, graded {graded.status} ({graded.detail})")
+```
+
+That is one hand-written attempt, shown to make the gap concrete. What a model does with
+the raw store, and how often it lands inside the tolerance, is what the benchmark would
+measure.
+
+## Scoring
+
+An answer is graded `correct`, `wrong`, `no_answer` (the arm declined) or `unparseable`.
+Only the first counts. Counts drawn from the walk-shed polygon are allowed 5 %, because
+the polygon is itself an approximation; names, lists and containment chains are exact;
+timetable times are allowed 59 seconds, so that an answer to the minute passes.
+
+```{python}
+count = by_id["wc01"]            # places in the walk-shed, rel 0.05
+arrival = by_id["ea01"]          # an arrival time, abs 59 s
+examples = [
+    (count, truth["answers"]["wc01"], "7,669"),
+    (count, truth["answers"]["wc01"], 8000),
+    (count, truth["answers"]["wc01"], 8100),
+    (count, truth["answers"]["wc01"], "between 7,000 and 8,000"),
+    (count, truth["answers"]["wc01"], None),
+    (arrival, truth["answers"]["ea01"], "08:27"),
+    (arrival, truth["answers"]["ea01"], "08:29:00"),
+    (by_id["wa01"], truth["answers"]["wa01"], "Legal service"),
+    (by_id["ct02"], truth["answers"]["ct02"], list(reversed(truth["answers"]["ct02"]))),
+]
+pd.DataFrame(
+    [{"question": q["id"], "truth": t, "answer": a, "graded": scorer.grade(q, t, a).status} for q, t, a in examples]
+)
+```
+
+## Two arms that need no model
+
+`oracle` replays the ground truth, written the way a model is asked to write it. `null`
+answers a constant for each answer type (0, "unknown", an empty list, 00:00:00). The first
+must score everything and the second nothing. If either fails, the scorer or the question
+file is broken and nothing else here could be believed.
+
+```{python}
+rows = harness.run(["oracle", "null"], out=None)
+fixed = pd.DataFrame(rows)
+fixed.groupby("arm", sort=False).agg(questions=("id", "count"), correct=("correct", "sum"))
+```
+
+```{python}
+fixed.pivot_table(index="category", columns="arm", values="correct", aggfunc="sum", sort=False)
+```
+
+## Results
+
+The table below is written by `examples/bench/report.py` from graded rows. It uses the
+rows of a model run if one exists under `examples/bench/runs/latest/`; otherwise it has
+only the two fixed arms above, and it says so.
+
+```{python}
+#| output: asis
+run_dir = "../bench/runs/latest"
+recorded = harness.read_rows(os.path.join(run_dir, "results.jsonl"))
+errors = harness.read_rows(os.path.join(run_dir, "errors.jsonl"))
+have_model_rows = any(r["arm"] in harness.MODEL_ARMS for r in recorded)
+table = report.render(recorded if have_model_rows else rows, errors if have_model_rows else [])
+# The report is a page of its own; here it sits under this section's heading.
+print(table.replace("\n## ", "\n### ").replace("# Spatial question benchmark: results\n", "", 1))
+```
+
+```{python}
+have_model_rows
+```
+
+`False` there means what the table's first line says: no model arm has been run, and this
+page holds no model result.
+
+## Running it
+
+```console
+$ export ANTHROPIC_API_KEY=...          # read by the SDK; never printed or stored
+$ python examples/bench/raw_store.py    # the raw store, at examples/bench/stores/pdx-raw
+$ python examples/bench/harness.py --arms alone raw enriched --limit 3     # a smoke run; read its transcripts
+$ python examples/bench/harness.py --arms alone raw enriched --reps 3
+$ python examples/bench/report.py       # rewrites examples/bench/RESULTS.md
+```
+
+The harness uses `claude-opus-5-5` with adaptive thinking through the Anthropic Python
+SDK's tool runner, asks for the answer as JSON of the question's type, and records every
+message and tool call. Its tests (`pytest` in `examples/bench/`) drive that path through
+the SDK with a scripted transport, so the loop, the tools, the read-only refusal and the
+grading are exercised without a model.
+
+What to keep in mind when there is a number to read:
+
+- One repetition per question has no error bar. With about fifty questions that need the
+  enrichment, a gap of a few questions between two arms is within what a re-run could
+  produce.
+- It is one store and one walk-shed origin. The enrichment in `pdx` is two bands from one
+  point, three joins to them, and tax lots within their county.
+- Sixteen questions are controls on purpose. A benchmark with only enrichment questions
+  would not show whether the two tool arms differ for some other reason.
+- The ground truth is the store's. A model that knows a newer Portland is marked wrong.
+
+```{python}
+shutil.rmtree(workdir, ignore_errors=True)
+```

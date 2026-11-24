@@ -13,6 +13,10 @@
 //! - **Distance.** Nearest-neighbour and radius candidates come from an
 //!   index on the sphere and are ranked by geodesic distance; degree
 //!   space is never used as a metric.
+//! - **Space.** Both sides are in one space: WGS 84, or one local frame
+//!   (`docs/conventions.md`, "Local frames"). In a frame every distance,
+//!   tolerance and search window is the frame's own metres on a plane; a
+//!   join across two spaces is refused, never computed.
 //! - **Counts.** Every number in the summary is the host's count of what
 //!   was written, and a run that stops early says where to resume.
 
@@ -25,7 +29,8 @@ use relate_geo::measure;
 use relate_geo::predicate::{self, Predicate};
 use relate_geo::wire;
 use relate_geo::wkt_io;
-use relate_geo_child::{check_fragment, statements, RealSession, Session, SessionError};
+use relate_geo::Space;
+use relate_geo_child::{check_fragment, statements, Session, SessionError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -135,6 +140,14 @@ pub struct Opts {
     pub directed: bool,
     pub from_where: Option<String>,
     pub to_where: Option<String>,
+    /// `--bbox` over the from-side's `loc`, in the label's own
+    /// coordinates: `[minX, minY, maxX, maxY]`.
+    pub bbox: Option<[f64; 4]>,
+    /// The space both sides are in; read from the store before the join
+    /// ([`spaces`]), WGS 84 until then.
+    pub space: Space,
+    /// The local frame both sides are in, when they are in one.
+    pub frame: Option<String>,
     pub from_cursor: i64,
     pub from_limit: Option<u64>,
     pub tolerance_m: f64,
@@ -143,6 +156,19 @@ pub struct Opts {
 }
 
 impl Opts {
+    /// The from-side's filter: `--from-where` and the `--bbox` clip, the
+    /// box read in the space the label is in.
+    fn filter_from(&self) -> Option<String> {
+        let clip = self
+            .bbox
+            .map(|b| statements::loc_in_bbox("n", b, self.space == Space::Planar));
+        match (&self.from_where, clip) {
+            (Some(w), Some(clip)) => Some(format!("({w}) AND {clip}")),
+            (Some(w), None) => Some(w.clone()),
+            (None, clip) => clip,
+        }
+    }
+
     fn self_join(&self) -> bool {
         self.from == self.to
     }
@@ -195,7 +221,7 @@ impl Envelope {
             self.r#type.clone()
         };
         let opt = |s: &String| (!s.is_empty()).then(|| s.clone());
-        let mut from_where = opt(&self.from_where);
+        let from_where = opt(&self.from_where);
         if let Some(w) = &from_where {
             check_fragment("from-where", w)?;
         }
@@ -203,22 +229,12 @@ impl Envelope {
         if let Some(w) = &to_where {
             check_fragment("to-where", w)?;
         }
-        if !self.bbox.is_empty() {
+        let bbox = if self.bbox.is_empty() {
+            None
+        } else {
             let r = parse_bbox(&self.bbox)?;
-            // Built from parsed numbers only, so safe to splice.
-            let clip = format!(
-                "point.withinBBox(n.loc, point({{longitude: {}, latitude: {}}}), \
-                 point({{longitude: {}, latitude: {}}}))",
-                r.min().x,
-                r.min().y,
-                r.max().x,
-                r.max().y
-            );
-            from_where = Some(match from_where {
-                Some(w) => format!("({w}) AND {clip}"),
-                None => clip,
-            });
-        }
+            Some([r.min().x, r.min().y, r.max().x, r.max().y])
+        };
         if self.from_cursor < 0 || self.from_limit < 0 {
             return Err("--from-cursor and --from-limit must be non-negative".into());
         }
@@ -259,6 +275,9 @@ impl Envelope {
             directed: self.directed,
             from_where,
             to_where,
+            bbox,
+            space: Space::Geographic,
+            frame: None,
             from_cursor: self.from_cursor,
             from_limit: (self.from_limit > 0).then_some(self.from_limit as u64),
             tolerance_m,
@@ -279,7 +298,8 @@ fn parse_bbox(s: &str) -> Result<Rect<f64>, String> {
         .collect::<Result<_, _>>()?;
     if parts.len() != 4 || parts.iter().any(|v| !v.is_finite()) {
         return Err(format!(
-            "--bbox expects minLon,minLat,maxLon,maxLat, got '{s}'"
+            "--bbox expects minLon,minLat,maxLon,maxLat (minX,minY,maxX,maxY in a local frame), \
+             got '{s}'"
         ));
     }
     if parts[0] > parts[2] || parts[1] > parts[3] {
@@ -366,10 +386,11 @@ fn columns(need: Need) -> &'static [&'static str] {
 
 /// Read a whole label into memory.
 fn read_side(
-    session: &mut RealSession,
+    session: &mut impl Session,
     label: &str,
     extra_where: Option<&String>,
     need: Need,
+    space: Space,
 ) -> Result<Side, String> {
     let stmt = statements::paged_read(label, columns(need), extra_where.map(String::as_str))
         .map_err(|e| e.to_string())?;
@@ -396,16 +417,25 @@ fn read_side(
         }
     }
     match need {
-        Need::Points => side.sphere = PointIndex::bulk_load(&side.points),
+        Need::Points => side.sphere = PointIndex::bulk_load_in(&side.points, space),
         Need::Geometries => side.boxes = SpatialIndex::bulk_load(&side.geoms),
     }
     Ok(side)
 }
 
 /// One enrichment run.
-pub fn enrich(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
-    let opts = envelope.opts()?;
+pub fn enrich(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    // Said before the flags are checked: a dry run that is refused, or
+    // that fails, must leave the store as it found it.
+    session.run().dry_run = envelope.dry_run;
+    let mut opts = envelope.opts()?;
     session.run().source = format!("{} → {}", opts.from, opts.to);
+    // Refuse a join across two spaces before anything is read or written.
+    opts.frame = spaces(session, &opts)?;
+    if let Some(frame) = &opts.frame {
+        opts.space = Space::Planar;
+        session.run().detail("frame", frame.clone());
+    }
     session.run().window = window_label(&opts);
     session.run().dry_run = opts.dry_run;
     session.run().detail("predicate", opts.mode.name());
@@ -418,6 +448,55 @@ pub fn enrich(session: &mut RealSession, envelope: Envelope) -> Result<(), Strin
     session.finish(&message, &starters).map_err(String::from)
 }
 
+/// The local frame a label's features are in (`None`: WGS 84, or the
+/// label is empty). A label is in one space throughout, so one node
+/// answers for all of them.
+fn label_frame(session: &mut impl Session, label: &str) -> Result<Option<String>, String> {
+    let stmt = statements::label_frame(label).map_err(|e| e.to_string())?;
+    let rows = session.read_rows(&stmt, json!({})).map_err(String::from)?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.get("frame"))
+        .and_then(Value::as_str)
+        .map(str::to_string))
+}
+
+/// The frame both sides of the join are in, `None` for WGS 84. Two
+/// spaces are a refusal: metres from one origin and degrees (or metres
+/// from another origin) have no distance between them.
+fn spaces(session: &mut impl Session, opts: &Opts) -> Result<Option<String>, String> {
+    let from = label_frame(session, &opts.from)?;
+    let needs_to = matches!(opts.mode, Mode::De9im(_) | Mode::DWithin(_) | Mode::Knn(_));
+    let to = if opts.self_join() || !needs_to {
+        from.clone()
+    } else {
+        label_frame(session, &opts.to)?
+    };
+    if from != to {
+        let name = |f: &Option<String>| match f {
+            Some(k) => format!("the local frame '{k}'"),
+            None => "WGS 84".to_string(),
+        };
+        return Err(format!(
+            ":{} is in {} and :{} is in {}: a spatial relationship never joins two spaces \
+             (docs/conventions.md, \"Local frames\")",
+            opts.from,
+            name(&from),
+            opts.to,
+            name(&to)
+        ));
+    }
+    if from.is_some() && matches!(opts.mode, Mode::H3(_)) {
+        return Err(format!(
+            "--predicate h3 does not apply to :{}, which is in the local frame '{}': H3 cells \
+             are on the globe",
+            opts.from,
+            from.as_deref().unwrap_or_default()
+        ));
+    }
+    Ok(from)
+}
+
 fn window_label(opts: &Opts) -> String {
     let mut s = format!("predicate={}", opts.mode.name());
     if opts.from_cursor > 0 {
@@ -426,11 +505,15 @@ fn window_label(opts: &Opts) -> String {
     if let Some(l) = opts.from_limit {
         s.push_str(&format!(" from-limit={l}"));
     }
-    if opts.from_where.is_some() || opts.to_where.is_some() {
+    if opts.from_where.is_some() || opts.to_where.is_some() || opts.bbox.is_some() {
         s.push_str(" filtered");
     }
     s
 }
+
+/// How many pairs a dry run names in `details.samplePairs`: enough to
+/// draw what the predicate would link, not the whole answer.
+const SAMPLE_PAIRS: usize = 300;
 
 /// One match against the to-side: its index there, and the relationship
 /// properties.
@@ -447,8 +530,8 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
                 .ok_or_else(|| format!("from-node '{}' has an empty geometry", a.key))?;
             let tolerant = pred == Predicate::Touches && opts.tolerance_m > 0.0;
             let candidates = if tolerant {
-                let (w, s, e, n) = measure::expand_rect_m(&abox, opts.tolerance_m);
-                to.boxes.candidates_wrapping(w, s, e, n)
+                to.boxes
+                    .candidates_near(&abox, opts.tolerance_m, opts.space)
             } else {
                 to.boxes.candidates(&abox).collect()
             };
@@ -458,7 +541,7 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
                 }
                 let gb = &to.geoms[j];
                 let holds = if tolerant {
-                    predicate::touches_within(ga, gb, opts.tolerance_m)
+                    predicate::touches_within_in(ga, gb, opts.tolerance_m, opts.space)
                 } else {
                     predicate::eval(pred, ga, gb)
                 };
@@ -472,12 +555,11 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
             let abox = ga
                 .bounding_rect()
                 .ok_or_else(|| format!("from-node '{}' has an empty geometry", a.key))?;
-            let (w, s, e, n) = measure::expand_rect_m(&abox, radius);
-            for j in to.boxes.candidates_wrapping(w, s, e, n) {
+            for j in to.boxes.candidates_near(&abox, radius, opts.space) {
                 if to.ids[j] == a.id {
                     continue;
                 }
-                let Some(d) = measure::geometry_distance_m(ga, &to.geoms[j]) else {
+                let Some(d) = measure::geometry_distance_in(ga, &to.geoms[j], opts.space) else {
                     continue;
                 };
                 if d <= radius {
@@ -530,7 +612,7 @@ fn measure_props(
     let mut props = Map::new();
     let wants = |n: &str| opts.props.iter().any(|r| r == n);
     if wants("overlapAreaM2") || wants("overlapFraction") || wants("sharedBoundaryM") {
-        let o = predicate::overlap_with(a, b, opts.tolerance_m);
+        let o = predicate::overlap_in(a, b, opts.tolerance_m, opts.space);
         if wants("overlapAreaM2") {
             if let Some(v) = o.area_m2 {
                 props.insert("overlapAreaM2".into(), json!(v));
@@ -548,7 +630,7 @@ fn measure_props(
         }
     }
     if wants("distanceM") {
-        if let Some(d) = distance_m.or_else(|| measure::geometry_distance_m(a, b)) {
+        if let Some(d) = distance_m.or_else(|| measure::geometry_distance_in(a, b, opts.space)) {
             props.insert("distanceM".into(), json!(d));
         }
     }
@@ -559,21 +641,25 @@ fn measure_props(
 /// memory with its index; the from-side streams a page at a time so
 /// reads and writes interleave through the one session. Endpoints are
 /// written by node id.
-fn run_pairs(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let need = match opts.mode {
         Mode::De9im(_) => Need::Geometries,
         Mode::DWithin(_) if opts.geometry => Need::Geometries,
         _ => Need::Points,
     };
-    let to = read_side(session, &opts.to, opts.to_where.as_ref(), need)?;
+    let to = read_side(session, &opts.to, opts.to_where.as_ref(), need, opts.space)?;
     let undirected = opts.undirected();
     let stmt = statements::merge_rel_by_id(&opts.from, &opts.to, &opts.rel_type)
         .map_err(|e| e.to_string())?;
-    let from_stmt = statements::paged_read(&opts.from, columns(need), opts.from_where.as_deref())
+    let filter_from = opts.filter_from();
+    let from_stmt = statements::paged_read(&opts.from, columns(need), filter_from.as_deref())
         .map_err(|e| e.to_string())?;
 
     let mut pairs: u64 = 0;
     let mut from_nodes: u64 = 0;
+    // A dry run writes nothing, so it shows instead: the first pairs it
+    // found, by key, for whoever wants to look before writing.
+    let mut sample: Vec<Value> = Vec::new();
     let mut after = opts.from_cursor - 1;
     let mut resume: Option<i64> = None;
     'pages: loop {
@@ -606,6 +692,9 @@ fn run_pairs(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<Stri
                         continue;
                     }
                 }
+                if opts.dry_run && sample.len() < SAMPLE_PAIRS {
+                    sample.push(json!([a.key, to.keys[j]]));
+                }
                 rows.push(json!({"a": a.id, "b": to.ids[j], "props": props}));
             }
         }
@@ -634,6 +723,9 @@ fn run_pairs(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<Stri
     }
     session.run().detail("pairs", pairs);
     session.run().detail("fromNodes", from_nodes);
+    if opts.dry_run {
+        session.run().detail("samplePairs", json!(sample));
+    }
 
     let how = match opts.mode {
         Mode::DWithin(r) if opts.geometry => format!(", within {r} m edge to edge"),
@@ -683,12 +775,13 @@ fn run_pairs(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<Stri
 }
 
 /// The H3 lattice mode: `IN_CELL` edges plus `ADJACENT` cell edges.
-fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+fn run_h3(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let Mode::H3(res) = opts.mode else {
         unreachable!()
     };
     let res_u8 = u8::from(res);
-    let from_stmt = statements::paged_read(&opts.from, &["loc"], opts.from_where.as_deref())
+    let filter_from = opts.filter_from();
+    let from_stmt = statements::paged_read(&opts.from, &["loc"], filter_from.as_deref())
         .map_err(|e| e.to_string())?;
 
     // Pass 1: feature → cell edges, collecting the cells.
@@ -767,17 +860,36 @@ fn run_h3(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>
 /// `loc` points, written as `ADJACENT {distanceM}` relationships. The
 /// mesh is a property of one set, so `--to` is ignored and the
 /// relationship is symmetric (one per pair, smaller key to larger).
-fn run_mesh(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
-    let from = read_side(session, &opts.from, opts.from_where.as_ref(), Need::Points)?;
+fn run_mesh(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String>), String> {
+    let filter_from = opts.filter_from();
+    let from = read_side(
+        session,
+        &opts.from,
+        filter_from.as_ref(),
+        Need::Points,
+        opts.space,
+    )?;
     let (adjacency, which) = match opts.mode {
-        Mode::Delaunay => (relate_geo::mesh::delaunay(&from.points), "delaunay"),
-        Mode::Voronoi => (relate_geo::mesh::voronoi(&from.points), "voronoi"),
+        Mode::Delaunay => (
+            relate_geo::mesh::delaunay_in(&from.points, opts.space),
+            "delaunay",
+        ),
+        Mode::Voronoi => (
+            relate_geo::mesh::voronoi_in(&from.points, opts.space),
+            "voronoi",
+        ),
         _ => unreachable!(),
     };
     let adjacency = adjacency.map_err(|e| e.to_string())?;
     let pairs = adjacency.len() as u64;
     session.run().detail("pairs", pairs);
     if opts.dry_run {
+        let sample: Vec<Value> = adjacency
+            .iter()
+            .take(SAMPLE_PAIRS)
+            .map(|e| json!([from.keys[e.a], from.keys[e.b]]))
+            .collect();
+        session.run().detail("samplePairs", json!(sample));
         return Ok((
             format!(
                 "dry run: {pairs} :{} relationships would be written over :{} ({which} adjacency)",
@@ -920,8 +1032,18 @@ mod tests {
             "bbox": "-123,45,-122,46", "tolerance-m": "0.5", "from-cursor": 40, "from-limit": 10
         }))
         .unwrap();
-        let w = o.from_where.unwrap();
-        assert!(w.starts_with("(n.x > 1) AND point.withinBBox(n.loc"), "{w}");
+        let w = o.filter_from().unwrap();
+        assert!(
+            w.starts_with("(n.x > 1) AND point.withinBBox(n.loc, point({longitude: -123.0"),
+            "{w}"
+        );
+        // The same box on a label in a local frame is read in its metres.
+        let framed = Opts {
+            space: Space::Planar,
+            ..o
+        };
+        let w = framed.filter_from().unwrap();
+        assert!(w.contains("point({x: -123.0, y: 45.0})"), "{w}");
         assert_eq!(o.tolerance_m, 0.5);
         assert_eq!((o.from_cursor, o.from_limit), (40, Some(10)));
         assert!(opts(json!({"from": "A", "predicate": "touches", "bbox": "1,2,3"})).is_err());

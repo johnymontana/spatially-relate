@@ -1,0 +1,4 @@
+key,name,wkt
+d1,Dock 1,POINT(8.0 -7.0)
+d2,Dock 2,POINT(32.0 -7.0)
+d3,Dock 3,POINT(48.0 -7.0)

@@ -9,7 +9,7 @@
 
 #![deny(unused_must_use)]
 
-use relate_geo_child::{statements::admin, RealSession, Session};
+use relate_geo_child::{statements::admin, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -43,7 +43,7 @@ fn round5(v: &Value) -> Value {
 }
 
 /// One description run.
-pub fn describe(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
+pub fn describe(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
     if envelope.runs < 0 {
         return Err("--runs must be non-negative".into());
     }
@@ -117,6 +117,13 @@ pub fn describe(session: &mut RealSession, envelope: Envelope) -> Result<(), Str
                 .collect();
             line.push_str(&format!(" ({})", kinds.join(", ")));
             entry.insert("geometryTypes".into(), Value::Array(types));
+            // A label is in one space: WGS 84, or one local frame, whose
+            // extent is then in metres.
+            let frame = geoms.iter().find_map(|g| g["frame"].as_str());
+            if let Some(frame) = frame {
+                entry.insert("frame".into(), json!(frame));
+                line.push_str(&format!(", in the local frame '{frame}'"));
+            }
             if w.is_finite() {
                 let extent = json!([
                     round5(&json!(w)),
@@ -124,7 +131,10 @@ pub fn describe(session: &mut RealSession, envelope: Envelope) -> Result<(), Str
                     round5(&json!(e)),
                     round5(&json!(n))
                 ]);
-                line.push_str(&format!(", extent {extent}"));
+                line.push_str(&format!(
+                    ", extent {extent}{}",
+                    if frame.is_some() { " m" } else { "" }
+                ));
                 entry.insert("extent".into(), extent);
             }
         }
@@ -204,6 +214,40 @@ pub fn describe(session: &mut RealSession, envelope: Envelope) -> Result<(), Str
         lines.push(line);
     }
 
+    // The local frames the store records, and where each sits on the
+    // globe when it says.
+    let mut frames_out: Vec<Value> = Vec::new();
+    if only.is_none() {
+        for f in session
+            .read_rows(admin::frames(), json!({}))
+            .map_err(String::from)?
+        {
+            let key = f["key"].as_str().unwrap_or("?");
+            let origin = relate_geo::wire::decode_point(&f["origin"]);
+            let mut line = format!("frame {key}: unit {}", f["unit"].as_str().unwrap_or("m"));
+            match origin {
+                Some(o) => line.push_str(&format!(
+                    ", origin at {}, {}{}",
+                    o.x,
+                    o.y,
+                    f["bearingDeg"]
+                        .as_f64()
+                        .map(|b| format!(", +y bearing {b}°"))
+                        .unwrap_or_default()
+                )),
+                None => line.push_str(", not georeferenced"),
+            }
+            lines.push(line);
+            frames_out.push(json!({
+                "key": key,
+                "name": f["name"],
+                "unit": f["unit"],
+                "origin": origin.map(|o| json!([o.x, o.y])),
+                "bearingDeg": f["bearingDeg"],
+            }));
+        }
+    }
+    session.run().detail("frames", Value::Array(frames_out));
     session
         .run()
         .detail("labels", Value::Array(labels_out.clone()));

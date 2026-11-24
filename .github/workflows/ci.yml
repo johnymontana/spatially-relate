@@ -121,7 +121,7 @@ jobs:
           SPATIALLY_RELATE_NETWORK_TESTS: "1"
 
   # The examples (docs/design/spatial-showcase/design.md, D14): the cheap,
-  # hermetic layers only — replay-script tests, the app smoke suite, and the
+  # hermetic layers only — store-pack tests, the app smoke suite, and the
   # site build (notebooks render unexecuted; the site workflow executes them).
   examples:
     if: github.event_name != 'schedule'
@@ -131,22 +131,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Hermetic replay tests
+      - name: Hermetic store-pack tests
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r examples/tools/requirements.txt
-          (cd examples/tools && ../../.venv/bin/python -m pytest test_dump_replay.py -q)
+          (cd examples/tools && ../../.venv/bin/python -m pytest test_dump_pack.py -q)
+      - name: Hermetic helper tests (examples/py, on in-memory stores)
+        run: |
+          .venv/bin/pip install -e "examples/py[test]"
+          .venv/bin/python -m pytest examples/py/tests -q
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: App smoke suite
-        working-directory: examples/app
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-pack (the app's wasm bridge is built by its predev hook)
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: App checks (the hermetic ones — no Overture bucket, no basemap asserts)
+        working-directory: web
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" # the suite drives system Chrome
         run: |
           npm ci
           npm run test:tours
-          npm run test:smoke
+          # Build the wasm bridge here, not inside the browser suite's dev
+          # server: a cold build outlasts the time Playwright gives a server
+          # to come up.
+          node scripts/ensure-bridge.mjs
+          npx playwright test test/stories.spec.ts test/smoke.spec.ts test/frames.spec.ts \
+            test/selection.spec.ts test/schema.spec.ts test/build.spec.ts test/borders.spec.ts
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
         run: quarto render examples/site

@@ -13,31 +13,48 @@ use geo::algorithm::validation::Validation;
 use geo::{Area, BoundingRect, Coord, Geometry, LineString, Polygon, Simplify};
 
 use crate::error::{Error, Result};
+use crate::space::Space;
 use crate::wkt_io::vertex_count;
 
 /// The largest relative area change a polygon may suffer from
 /// simplification before the original is kept instead.
 pub const MAX_AREA_CHANGE: f64 = 0.05;
 
-/// A local equirectangular frame: metres east and north of an origin.
-/// Accurate to well under a percent across a single feature, which is
-/// all a simplification tolerance needs.
+/// A local equirectangular frame: metres east and north of an origin,
+/// with the length of a degree taken on the WGS 84 ellipsoid at the
+/// origin's latitude. Over a feature or a pair of neighbours (a few
+/// kilometres) a length measured in it agrees with the geodesic to a few
+/// parts in a hundred thousand, which is what `sharedBoundaryM` and the
+/// edge-to-edge `distanceM` are measured in.
 #[derive(Debug, Clone, Copy)]
 pub struct LocalFrame {
     lon0: f64,
     lat0: f64,
     m_per_deg_lon: f64,
+    m_per_deg_lat: f64,
 }
 
-const M_PER_DEG_LAT: f64 = 110_574.0;
+/// The length of a degree of longitude and of latitude, in metres, on the
+/// WGS 84 ellipsoid at a latitude (the standard series). A degree of
+/// latitude is 110,574 m at the equator and 111,694 m at the poles: one
+/// fixed value is half a percent wrong somewhere.
+fn metres_per_degree(lat: f64) -> (f64, f64) {
+    let phi = lat.to_radians();
+    let lat_m = 111_132.92 - 559.82 * (2.0 * phi).cos() + 1.175 * (4.0 * phi).cos()
+        - 0.0023 * (6.0 * phi).cos();
+    let lon_m = 111_412.84 * phi.cos() - 93.5 * (3.0 * phi).cos() + 0.118 * (5.0 * phi).cos();
+    (lon_m.abs().max(1e-6), lat_m)
+}
 
 impl LocalFrame {
     /// A frame centred on `(lon0, lat0)`.
     pub fn at(lon0: f64, lat0: f64) -> Self {
+        let (m_per_deg_lon, m_per_deg_lat) = metres_per_degree(lat0);
         Self {
             lon0,
             lat0,
-            m_per_deg_lon: 111_320.0 * lat0.to_radians().cos().abs().max(1e-6),
+            m_per_deg_lon,
+            m_per_deg_lat,
         }
     }
 
@@ -52,7 +69,7 @@ impl LocalFrame {
     pub fn forward(&self, c: Coord<f64>) -> Coord<f64> {
         Coord {
             x: (c.x - self.lon0) * self.m_per_deg_lon,
-            y: (c.y - self.lat0) * M_PER_DEG_LAT,
+            y: (c.y - self.lat0) * self.m_per_deg_lat,
         }
     }
 
@@ -60,7 +77,7 @@ impl LocalFrame {
     pub fn inverse(&self, c: Coord<f64>) -> Coord<f64> {
         Coord {
             x: c.x / self.m_per_deg_lon + self.lon0,
-            y: c.y / M_PER_DEG_LAT + self.lat0,
+            y: c.y / self.m_per_deg_lat + self.lat0,
         }
     }
 
@@ -73,7 +90,39 @@ impl LocalFrame {
     }
 }
 
-fn simplify_line(ls: &LineString<f64>, frame: &LocalFrame, tol_m: f64) -> LineString<f64> {
+/// How a geometry's coordinates become metres on a plane and back: a
+/// local equirectangular frame for WGS 84, nothing at all for a geometry
+/// that is in a local frame's metres already.
+#[derive(Debug, Clone, Copy)]
+enum Plane {
+    Projected(LocalFrame),
+    Native,
+}
+
+impl Plane {
+    fn of(geom: &Geometry<f64>, space: Space) -> Option<Self> {
+        match space {
+            Space::Geographic => LocalFrame::of(geom).map(Self::Projected),
+            Space::Planar => geom.bounding_rect().map(|_| Self::Native),
+        }
+    }
+
+    fn line(&self, ls: &LineString<f64>) -> LineString<f64> {
+        match self {
+            Self::Projected(f) => f.line(ls),
+            Self::Native => ls.clone(),
+        }
+    }
+
+    fn line_back(&self, ls: &LineString<f64>) -> LineString<f64> {
+        match self {
+            Self::Projected(f) => f.line_back(ls),
+            Self::Native => ls.clone(),
+        }
+    }
+}
+
+fn simplify_line(ls: &LineString<f64>, frame: &Plane, tol_m: f64) -> LineString<f64> {
     let s = frame.line(ls).simplify(tol_m);
     if s.0.len() < 2 {
         return ls.clone();
@@ -83,7 +132,7 @@ fn simplify_line(ls: &LineString<f64>, frame: &LocalFrame, tol_m: f64) -> LineSt
 
 /// Simplify one polygon under the guards; the original comes back when
 /// any guard trips.
-fn simplify_polygon(p: &Polygon<f64>, frame: &LocalFrame, tol_m: f64) -> Polygon<f64> {
+fn simplify_polygon(p: &Polygon<f64>, frame: &Plane, tol_m: f64) -> Polygon<f64> {
     let metric = Polygon::new(
         frame.line(p.exterior()),
         p.interiors().iter().map(|r| frame.line(r)).collect(),
@@ -112,10 +161,16 @@ fn simplify_polygon(p: &Polygon<f64>, frame: &LocalFrame, tol_m: f64) -> Polygon
 /// Simplify a geometry with a metre tolerance. `0.0` is a no-op. Points
 /// and collections pass through unchanged.
 pub fn simplify_m(geom: &Geometry<f64>, tol_m: f64) -> Geometry<f64> {
+    simplify_in(geom, tol_m, Space::Geographic)
+}
+
+/// [`simplify_m`] in `space`: a geometry in a local frame is simplified
+/// on its own plane, with the same guards.
+pub fn simplify_in(geom: &Geometry<f64>, tol_m: f64, space: Space) -> Geometry<f64> {
     if tol_m <= 0.0 {
         return geom.clone();
     }
-    let Some(frame) = LocalFrame::of(geom) else {
+    let Some(frame) = Plane::of(geom, space) else {
         return geom.clone();
     };
     match geom {
@@ -142,12 +197,26 @@ pub fn simplify_m(geom: &Geometry<f64>, tol_m: f64) -> Geometry<f64> {
 /// cannot be reduced without changing its area by more than 5 % refuses
 /// rather than being stored distorted.
 pub fn enforce_vertex_cap(geom: &Geometry<f64>, key: &str, cap: usize) -> Result<Geometry<f64>> {
+    enforce_vertex_cap_in(geom, key, cap, Space::Geographic)
+}
+
+/// [`enforce_vertex_cap`] in `space`. A local frame holds things the
+/// size of a room, so its escalation starts at a centimetre, not a metre.
+pub fn enforce_vertex_cap_in(
+    geom: &Geometry<f64>,
+    key: &str,
+    cap: usize,
+    space: Space,
+) -> Result<Geometry<f64>> {
     if cap == 0 || vertex_count(geom) <= cap {
         return Ok(geom.clone());
     }
-    let mut tol_m = 1.0;
-    for _ in 0..17 {
-        let s = simplify_m(geom, tol_m);
+    let (mut tol_m, steps) = match space {
+        Space::Geographic => (1.0, 17),
+        Space::Planar => (0.01, 24),
+    };
+    for _ in 0..steps {
+        let s = simplify_in(geom, tol_m, space);
         if vertex_count(&s) <= cap {
             return Ok(s);
         }
@@ -226,6 +295,60 @@ mod tests {
         assert_eq!(simplify_m(&g, 50.0), g);
     }
 
+    /// In a local frame the tolerance is the frame's metres: 2 cm of
+    /// wobble on a 20 m wall goes at 0.1 m and stays at 0.01 m, and the
+    /// area of the room does not move.
+    #[test]
+    fn a_floor_plan_is_simplified_on_its_own_plane() {
+        let room = parse("POLYGON((0 0,10 0.02,20 0,20 6,8 6,8 12,0 12,0 0))").unwrap();
+        let s = simplify_in(&room, 0.1, Space::Planar);
+        assert_eq!(vertex_count(&s), 7, "only the redundant vertex goes");
+        assert_eq!(vertex_count(&simplify_in(&room, 0.01, Space::Planar)), 8);
+        let (before, after) = (
+            Space::Planar.measures(&room).area_m2.unwrap(),
+            Space::Planar.measures(&s).area_m2.unwrap(),
+        );
+        assert!(
+            (after - before).abs() / before < 0.01,
+            "{before} -> {after}"
+        );
+        // Read as degrees, a tenth of a metre moves nothing in a shape
+        // that would be two thousand kilometres across.
+        assert_eq!(vertex_count(&simplify_m(&room, 0.1)), 8);
+        // A lane with a kink smaller than the tolerance straightens.
+        let lane = parse("LINESTRING(0 0,5 0.004,10 0)").unwrap();
+        assert_eq!(vertex_count(&simplify_in(&lane, 0.05, Space::Planar)), 2);
+        // A room that would collapse is kept.
+        let closet = parse("POLYGON((0 0,2 0,2 2,0 2,0 0))").unwrap();
+        assert_eq!(simplify_in(&closet, 50.0, Space::Planar), closet);
+    }
+
+    /// A length measured in the frame is the geodesic's, at any latitude:
+    /// the fixed 110,574 m a degree of latitude this used to assume was
+    /// half a percent short at mid-latitudes.
+    #[test]
+    fn a_length_in_the_frame_is_the_geodesic_length() {
+        for lat in [0.0, 30.0, 45.5, 60.0, 75.0] {
+            let f = LocalFrame::at(-122.6, lat);
+            for (dx, dy) in [(0.01, 0.0), (0.0, 0.01), (0.008, 0.006)] {
+                let (a, b) = (
+                    Coord { x: -122.6, y: lat },
+                    Coord {
+                        x: -122.6 + dx,
+                        y: lat + dy,
+                    },
+                );
+                let (pa, pb) = (f.forward(a), f.forward(b));
+                let in_frame = ((pb.x - pa.x).powi(2) + (pb.y - pa.y).powi(2)).sqrt();
+                let geodesic = measure::geodesic_distance_m(a, b);
+                assert!(
+                    (in_frame - geodesic).abs() / geodesic < 2e-4,
+                    "at {lat}: {in_frame} in the frame, {geodesic} on the ellipsoid"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_frame_round_trips() {
         let f = LocalFrame::at(-122.6765, 60.0);
@@ -235,14 +358,15 @@ mod tests {
         };
         let back = f.inverse(f.forward(c));
         assert!((back.x - c.x).abs() < 1e-12 && (back.y - c.y).abs() < 1e-12);
-        // At 60°N a degree of longitude is about half a degree of latitude.
+        // At 60°N a degree of longitude is about half a degree of latitude:
+        // 55,800 m on the ellipsoid.
         let east = f
             .forward(Coord {
                 x: -121.6765,
                 y: 60.0,
             })
             .x;
-        assert!((east - 55_660.0).abs() < 100.0, "{east}");
+        assert!((east - 55_800.0).abs() < 10.0, "{east}");
     }
 
     #[test]

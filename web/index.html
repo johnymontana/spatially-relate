@@ -3,53 +3,109 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>spatially-relate — web import</title>
+    <title>spatially-relate</title>
+    <!-- An inline icon: the app is static, so no favicon request to miss. -->
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='4' cy='12' r='2.5' fill='%234dabf7'/%3E%3Ccircle cx='12' cy='4' r='2.5' fill='%23ff922b'/%3E%3Cpath d='M5.5 10.5l5-5' stroke='%23e6edf3' stroke-width='1.5'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <!-- The toolbar: the drawing and remote-import actions that act on
-         the map. Layout container, styled as .toolbar. -->
-    <header class="toolbar">
+    <!-- The top bar: which store is open, and the view switches. -->
+    <header class="topbar">
       <span class="brand">spatially-relate</span>
-      <button id="draw-bbox" title="drag a rectangle on the map">Draw bbox</button>
-      <button id="draw-polygon" title="click vertices on the map; click the first to close">
-        Draw polygon
+      <label class="store-picker">
+        <span class="sr-only">Store</span>
+        <select id="store-select" disabled></select>
+      </label>
+      <span id="store-meta" class="muted"></span>
+      <button id="load-all" hidden title="load every part of this store's pack"></button>
+      <span class="spacer"></span>
+      <select id="basemap-flavor" aria-label="Basemap style" title="basemap style"></select>
+      <button id="globe-toggle" aria-pressed="false" title="show the map on a globe">
+        Globe
       </button>
-      <button id="clear-area">Clear area</button>
-      <button id="graph-toggle" title="the store's nodes and relationships as a graph">
+      <button
+        id="morph-toggle"
+        title="blend the relationships in view between where they are and how they connect"
+      >
+        Morph
+      </button>
+      <button
+        id="lasso-toggle"
+        title="draw around features to select them (shift-click a feature adds or removes it)"
+      >
+        Lasso
+      </button>
+      <button id="selection-clear" hidden title="clear the selection"></button>
+      <button id="share-view" title="copy a link to this view: camera, layers, styling and query">
+        Share
+      </button>
+      <button
+        id="graph-toggle"
+        title="the selection and its relationships as a graph; with nothing selected, the nodes the map has in view"
+      >
         Graph view
       </button>
-      <span class="toolbar-spacer"></span>
-      <select id="overture-theme" aria-label="Overture theme">
-        <option value="places">places</option>
-        <option value="buildings">buildings</option>
-      </select>
-      <select id="overture-release" aria-label="Overture release">
-        <option value="latest">latest release</option>
-        <option value="2026-11-18.0">2026-11-18.0</option>
-      </select>
-      <button id="overture-import">Import Overture</button>
     </header>
 
-    <!-- The workspace: the map fills the shell, the panel docks right.
-         Layout container, styled as .workspace. -->
     <main class="workspace">
-      <div id="viewport">
-        <div id="map"></div>
-        <!-- The graph view: the store's nodes and relationships on an NVL
-             canvas, over the map (the panel stays docked beside it). -->
-        <div id="graph-view" hidden></div>
-        <!-- Another tab holds the store: offer the take-over. -->
-        <div id="store-lock" hidden>
-          <p>The store is held by another tab of this app.</p>
-          <button id="store-take-over">Take over in this tab</button>
-        </div>
-      </div>
-
+      <!-- The side panel: one pane per tab. -->
       <aside id="panel">
-        <section>
-          <h2>Layers</h2>
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="stories" aria-selected="true">Stories</button>
+          <button role="tab" data-tab="layers" aria-selected="false">Layers</button>
+          <button role="tab" data-tab="data" aria-selected="false">Add data</button>
+          <button role="tab" data-tab="build" aria-selected="false">Build</button>
+          <button role="tab" data-tab="time" aria-selected="false">Time</button>
+          <button role="tab" data-tab="ask" aria-selected="false">Ask</button>
+        </nav>
+
+        <section class="pane" data-pane="stories">
+          <p id="store-blurb" class="blurb"></p>
+          <div id="tour-list"></div>
+          <div id="tour-view" hidden>
+            <button id="tour-back" class="link">← all stories</button>
+            <h3 id="tour-title"></h3>
+            <p id="tour-summary" class="muted"></p>
+            <ol id="tour-steps"></ol>
+            <div id="step-view" hidden>
+              <h4 id="step-title"></h4>
+              <p id="step-prose"></p>
+              <pre id="step-query"></pre>
+              <div class="row">
+                <button id="step-prev">← Previous</button>
+                <button id="step-next" class="primary">Next →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="pane" data-pane="layers" hidden>
+          <h2>Schema</h2>
+          <p class="muted">
+            The store's labels and relationship types. Click one to show or hide its layer.
+          </p>
+          <div id="schema-graph"></div>
+          <h2>Features</h2>
           <div id="layer-list"></div>
+          <h2>Relationships</h2>
+          <div id="rel-list"></div>
+          <details id="containment" hidden>
+            <summary>Containment</summary>
+            <p class="muted" id="containment-info"></p>
+            <div id="icicle"></div>
+          </details>
+          <details id="lineage-section">
+            <summary>How this store was built</summary>
+            <p class="muted">
+              Every package run left a record in the store. Click one to see only the layers
+              it names.
+            </p>
+            <div id="lineage"></div>
+          </details>
+          <h2>Basemap</h2>
           <div class="row">
             <input
               id="basemap-url"
@@ -57,7 +113,7 @@
               placeholder="pmtiles://… or https://… .pmtiles"
               spellcheck="false"
             />
-            <button id="basemap-url-apply">Set basemap</button>
+            <button id="basemap-url-apply">Set</button>
           </div>
           <div class="row">
             <button id="basemap-file-button">Use a local .pmtiles file</button>
@@ -65,24 +121,49 @@
           </div>
         </section>
 
-        <section>
-          <h2>Inspector</h2>
-          <div id="inspector">
-            <p class="inspector-empty">click a feature on the map to inspect it</p>
-          </div>
-        </section>
-
-        <section>
-          <h2>Import</h2>
+        <section class="pane" data-pane="data" hidden>
+          <h2>Import a file</h2>
           <div id="dropzone" tabindex="0">
-            Drop a file on the map to import it, or click to browse.<br />
+            Drop a file on the map, or click to browse.<br />
             <small>
-              .geojson .csv .shp (+ .shx/.dbf/.prj) .fgb .parquet .gpx .pbf .zip
-              (GTFS)
+              .geojson .csv .shp (+ .shx/.dbf/.prj) .fgb .parquet .gpx .pbf .zip (GTFS)
             </small>
             <input id="file-input" type="file" multiple hidden />
           </div>
-          <p id="area-label">no import area — draw one on the map or search a place below</p>
+
+          <h2>Import from the web</h2>
+          <p id="area-label" class="muted">
+            no import area — draw one on the map or search a place below
+          </p>
+          <div class="row">
+            <button id="draw-bbox" title="drag a rectangle on the map">Draw bbox</button>
+            <button id="draw-polygon" title="click vertices; click the first to close">
+              Draw polygon
+            </button>
+            <button id="clear-area">Clear</button>
+          </div>
+          <div class="row">
+            <input
+              id="search-input"
+              type="text"
+              placeholder="place name (Nominatim)"
+              spellcheck="false"
+            />
+            <button id="search-go">Find</button>
+          </div>
+          <div class="row">
+            <select id="overture-theme" aria-label="Overture theme">
+              <option value="places">places</option>
+              <option value="buildings">buildings</option>
+              <option value="transportation">transportation (a street network)</option>
+              <option value="divisions">divisions (the admin hierarchy)</option>
+            </select>
+            <select id="overture-release" aria-label="Overture release">
+              <option value="latest">latest release</option>
+              <option value="2026-11-18.0">2026-11-18.0</option>
+            </select>
+            <button id="overture-import">Import Overture</button>
+          </div>
           <div class="row">
             <input
               id="url-input"
@@ -92,45 +173,287 @@
             />
             <button id="url-import">Import URL</button>
           </div>
+
+          <h2>Last run</h2>
+          <pre id="summary">no run yet</pre>
+
+          <h2>Export</h2>
           <div class="row">
-            <input
-              id="search-input"
-              type="text"
-              placeholder="place name (Nominatim)"
-              spellcheck="false"
-            />
-            <button id="search-go">Search</button>
+            <button id="export-geojson">Download GeoJSON</button>
+            <button id="export-csv">Download CSV</button>
           </div>
         </section>
+        <section class="pane" data-pane="build" hidden>
+          <h2>Reach</h2>
+          <p class="muted">
+            How far does the street network reach from a point? Drop an origin, then drag
+            it: the bands are computed in this tab.
+          </p>
+          <div class="row">
+            <select id="reach-profile" aria-label="Travel profile">
+              <option value="walk">walk</option>
+              <option value="bike">bike</option>
+              <option value="drive">drive</option>
+            </select>
+            <select id="reach-weight" aria-label="Band unit">
+              <option value="time">minutes</option>
+              <option value="distance">metres</option>
+            </select>
+            <input id="reach-bands" type="text" value="5, 10, 15" aria-label="Bands" />
+          </div>
+          <div class="row">
+            <button id="reach-drop" class="primary">Drop an origin</button>
+            <button id="reach-play" disabled title="replay the search spreading along the streets">
+              Play the search
+            </button>
+            <button id="reach-clear" disabled>Clear</button>
+          </div>
+          <p id="reach-info" class="muted"></p>
+          <div class="row">
+            <button id="reach-store" disabled title="geo-route --mode isochrone --reachable">
+              Store these bands
+            </button>
+          </div>
 
-        <section>
-          <h2>Run summary</h2>
-          <pre id="summary">no import yet</pre>
+          <h2>Route</h2>
+          <div class="row">
+            <button id="route-pick">Pick two points</button>
+            <button id="route-clear" disabled>Clear</button>
+          </div>
+          <p id="route-info" class="muted"></p>
+          <h2>What if</h2>
+          <p class="muted">
+            Close a street in the network held in memory. The reach and the route are
+            recomputed without it, and the junctions that lose their way to the rest of the
+            network are marked. Nothing is written to the store.
+          </p>
+          <div class="row">
+            <button id="closure-pick">Close a street</button>
+            <button id="closure-clear" disabled>Reopen all</button>
+          </div>
+          <p id="closure-info" class="muted"></p>
+
+          <h2>Relate</h2>
+          <p class="muted">
+            Turn geometry into relationships (<code>geo-enrich</code>): every pair of
+            features the predicate holds for gets one.
+          </p>
+          <div class="row">
+            <select id="enrich-from" aria-label="From label"></select>
+            <select id="enrich-predicate" aria-label="Predicate">
+              <option value="within">within</option>
+              <option value="intersects">intersects</option>
+              <option value="touches">touches</option>
+              <option value="contains">contains</option>
+              <option value="overlaps">overlaps</option>
+              <option value="crosses">crosses</option>
+              <option value="dwithin">within distance</option>
+              <option value="knn">nearest</option>
+              <option value="h3">H3 cells</option>
+              <option value="delaunay">Delaunay mesh</option>
+            </select>
+            <select id="enrich-to" aria-label="To label"></select>
+          </div>
+          <div class="row">
+            <input id="enrich-param" type="text" hidden />
+          </div>
+          <div class="row">
+            <button id="enrich-preview" title="a dry run: counts, writes nothing">Preview</button>
+            <button id="enrich-run" class="primary">Write relationships</button>
+          </div>
+          <p id="enrich-info" class="muted"></p>
+
+          <h2>Hexagons</h2>
+          <p class="muted">
+            Two labels that share no key, compared cell by cell on one H3 lattice
+            (<code>geo-enrich --predicate h3</code>): each hexagon stands as tall as it holds of
+            the first and is coloured by how many it holds of the second.
+          </p>
+          <div class="row">
+            <select id="hex-height" aria-label="Height: features of this label"></select>
+            <select id="hex-color" aria-label="Colour: features of this label"></select>
+            <select id="hex-res" aria-label="H3 resolution">
+              <option value="8">res 8 · 460 m</option>
+              <option value="9" selected>res 9 · 175 m</option>
+              <option value="10">res 10 · 65 m</option>
+              <option value="11">res 11 · 25 m</option>
+            </select>
+          </div>
+          <div class="row">
+            <button id="hex-show" class="primary">Show</button>
+            <button id="hex-clear" disabled>Clear</button>
+          </div>
+          <p id="hex-info" class="muted"></p>
+
+          <h2>Recipes</h2>
+          <p class="muted">
+            A recorded recipe as one click on the open store. Each step is a package run; its
+            record is listed as it lands.
+          </p>
+          <div class="row">
+            <button id="recipe-walkshed" title="docs/recipes/walkshed.md">
+              Walk-shed from a point
+            </button>
+          </div>
+          <ol id="recipe-log" class="recipe-log"></ol>
         </section>
-
-        <section>
-          <h2>Cypher console</h2>
+        <section class="pane" data-pane="time" hidden>
+          <h2>The service day</h2>
+          <p class="muted">
+            A time-expanded timetable is in the graph call by call
+            (<code>StopTime</code>, <code>RIDE</code>, <code>WAIT</code>). Read it, and watch
+            it run.
+          </p>
+          <div class="row">
+            <button id="time-load" class="primary">Read the timetable</button>
+          </div>
+          <p id="time-info" class="muted"></p>
+          <div id="time-controls" hidden>
+            <div class="row">
+              <button id="time-play">▶ Play</button>
+              <select id="time-speed" aria-label="Playback speed">
+                <option value="60">1 min / s</option>
+                <option value="300" selected>5 min / s</option>
+                <option value="900">15 min / s</option>
+              </select>
+              <strong id="time-now" class="clock"></strong>
+            </div>
+            <input id="time-clock" type="range" step="30" aria-label="Time of day" />
+            <p id="time-moving" class="muted"></p>
+            <h2>The space-time cube</h2>
+            <p class="muted">
+              The same graph with time as height: a ride slants upward along the street, a
+              wait is a vertical step at a stop. A journey is a path that only climbs.
+            </p>
+            <div class="row">
+              <button id="time-cube" aria-pressed="false">Show the cube</button>
+              <select id="time-window" aria-label="Window of time shown" hidden>
+                <option value="30">30 minutes</option>
+                <option value="60" selected>1 hour</option>
+                <option value="120">2 hours</option>
+              </select>
+            </div>
+            <h2>Reach by transit</h2>
+            <p class="muted">
+              Where a rider leaving a stop at the clock's time can be within a budget: an
+              earliest-arrival scan over the stored timetable and its transfers, in this tab.
+              Move the clock and the reach breathes with the service; the bars are the stops
+              reached leaving at each hour.
+            </p>
+            <div class="row">
+              <button id="transit-pick">Pick a stop</button>
+              <select id="transit-budget" aria-label="Travel time budget">
+                <option value="15">15 min</option>
+                <option value="30" selected>30 min</option>
+                <option value="45">45 min</option>
+                <option value="60">60 min</option>
+              </select>
+              <button id="transit-journey" disabled>Journey to…</button>
+              <button id="transit-clear" disabled>Clear</button>
+            </div>
+            <div id="transit-day" class="bars"></div>
+            <p id="transit-info" class="muted"></p>
+            <div id="transit-multiples" class="multiples"></div>
+          </div>
+        </section>
+        <section class="pane" data-pane="ask" hidden>
+          <h2>Ask the store</h2>
+          <p class="muted">
+            A language model that runs in this tab answers by querying the open store.
+            Nothing leaves your browser: the model is downloaded once, then cached.
+            Small models make mistakes: every step shows its query, so check it.
+          </p>
+          <div class="row">
+            <select id="ask-model" aria-label="Model"></select>
+            <button id="ask-load">Load</button>
+          </div>
+          <p id="ask-model-info" class="muted"></p>
           <textarea
-            id="console-input"
+            id="ask-question"
             rows="3"
-            spellcheck="false"
-          >MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea>
-          <button id="console-run">Run</button>
-          <div id="console-results"></div>
-        </section>
-
-        <section>
-          <h2>Export</h2>
-          <button id="export-geojson">Download GeoJSON</button>
-          <button id="export-csv">Download CSV</button>
+            placeholder="How many coffee shops are within a fifteen-minute walk?"
+          ></textarea>
+          <div class="row">
+            <button id="ask-go" class="primary" disabled>Ask</button>
+          </div>
+          <div id="ask-transcript"></div>
         </section>
       </aside>
+
+      <div id="center">
+        <div id="viewport">
+          <div id="map"></div>
+          <!-- The graph view: the store's nodes and relationships on an NVL
+               canvas, over the map. -->
+          <div id="graph-view" hidden></div>
+          <div id="graph-bar" class="card" hidden>
+            <span id="graph-info"></span>
+            <label title="hold located nodes where the map draws them; the rest float on their relationships">
+              <input id="graph-pin" type="checkbox" checked /> pinned to the map
+            </label>
+          </div>
+          <!-- The inspector: the stored node behind a clicked feature. -->
+          <div id="inspector" class="card">
+            <p class="inspector-empty">click a feature on the map to inspect it</p>
+          </div>
+          <!-- The morph: the relationships in view, between geography and
+               topology. -->
+          <div id="morph" class="card" hidden>
+            <span>Geography</span>
+            <input
+              id="morph-slider"
+              type="range"
+              min="0"
+              max="100"
+              value="0"
+              aria-label="blend between geography and topology"
+            />
+            <span>Topology</span>
+            <button id="morph-play" title="play the morph there and back">▶</button>
+            <span id="morph-info" class="muted"></span>
+          </div>
+          <!-- Another tab holds the store: offer the take-over. -->
+          <div id="store-lock" hidden>
+            <p>The store is held by another tab of this app.</p>
+            <button id="store-take-over">Take over in this tab</button>
+          </div>
+        </div>
+
+        <!-- The dock: the Cypher console and its results. -->
+        <section id="dock">
+          <div class="dock-bar">
+            <span class="dock-title">Cypher</span>
+            <span id="console-stats" class="muted"></span>
+            <span class="spacer"></span>
+            <input
+              id="find-input"
+              type="search"
+              placeholder="find by name…"
+              spellcheck="false"
+              title="search the names in the store; the hits are drawn, larger the better they match"
+            />
+            <button id="find-select" hidden title="select every hit, to see how they connect"></button>
+            <button id="console-run" class="primary" disabled>Run</button>
+            <button id="dock-toggle" title="collapse the console">▾</button>
+          </div>
+          <div class="dock-body">
+            <textarea id="console-input" rows="3" spellcheck="false">
+MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea
+            >
+            <div id="console-results"></div>
+          </div>
+        </section>
+      </div>
     </main>
 
-    <!-- The status bar: run messages on the left, the map's viewport
-         readout on the right. -->
+    <!-- The status bar: run messages, load progress, the viewport readout. -->
     <footer id="statusbar">
       <span id="status">starting…</span>
+      <span id="load-row" hidden>
+        <progress id="load-progress" max="1" value="0"></progress>
+        <span id="load-label"></span>
+      </span>
+      <span class="spacer"></span>
       <span id="map-coords"></span>
     </footer>
 

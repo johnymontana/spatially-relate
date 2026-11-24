@@ -9,7 +9,7 @@ import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Envelope } from "../src/bridge";
+import type { Envelope } from "../src/store/client";
 
 const fixture = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -27,9 +27,11 @@ function app(page: import("@playwright/test").Page) {
         (c) =>
           (
             window as unknown as {
-              __app: { query: (q: string) => Promise<Envelope> };
+              __app: { query: (q: string) => Promise<{ envelope: Envelope }> };
             }
-          ).__app.query(c),
+          ).__app
+            .query(c)
+            .then((r) => r.envelope),
         cypher,
       ),
     setArea: (area: { bbox?: string; polygon?: string; label: string } | null) =>
@@ -45,8 +47,9 @@ function app(page: import("@playwright/test").Page) {
   };
 }
 
+/** Open the app on the visitor's own (empty) store. */
 async function waitReady(page: import("@playwright/test").Page) {
-  await page.goto("/");
+  await page.goto("/?store=workspace");
   await expect(page.locator("#status")).toContainText("ready", {
     timeout: 60_000,
   });
@@ -143,6 +146,89 @@ test("an Overture places import for one block stores :Place nodes", async ({ pag
   expect(loc.srid).toBe(4326);
 });
 
+test("an Overture transportation import for a few blocks stores a street network the tab can route on", async ({
+  page,
+}) => {
+  test.setTimeout(600_000); // about 300 MB of footers before the first row
+  await waitReady(page);
+  await app(page).setArea({ bbox: "-122.685,45.515,-122.675,45.522", label: "a few blocks" });
+  await page.locator("#overture-release").selectOption("2026-11-18.0");
+  await page.locator("#overture-theme").selectOption("transportation");
+  await page.locator("#overture-import").click();
+  await expect(page.locator("#status")).toContainText("imported Overture transportation", {
+    timeout: 580_000,
+  });
+  await expect(page.locator("#summary")).toContainText('"complete"');
+
+  // The street-network shape: junctions, and one SEGMENT per direction of
+  // travel with its length.
+  const net = await app(page).query(
+    "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) " +
+      "RETURN count(s) AS arcs, count(DISTINCT a) AS junctions, min(s.lengthM) AS shortest, " +
+      "count(s.lengthM) AS withLength",
+  );
+  expect(net.error).toBeNull();
+  const row = net.rows[0] as Record<string, number>;
+  expect(row.arcs).toBeGreaterThan(1000);
+  expect(row.junctions).toBeGreaterThan(500);
+  expect(row.withLength).toBe(row.arcs);
+  expect(row.shortest).toBeGreaterThan(0);
+  // The summary's counts are the store's.
+  const summary = JSON.parse((await page.locator("#summary").textContent()) ?? "{}");
+  expect(summary.relationshipsCreated).toBe(row.arcs);
+
+  // And the tab routes on what it just imported: a reach from a junction.
+  const reach = await page.evaluate(async () => {
+    const a = (window as unknown as {
+      __app: {
+        query: (c: string) => Promise<{ envelope: { rows: Array<Record<string, number>> } }>;
+        client: {
+          loadNetwork: (o: Record<string, unknown>) => Promise<{ nodes: number; arcs: number }>;
+          isochrone: (lon: number, lat: number, limits: number[]) => Promise<{ reached: number[] }>;
+        };
+      };
+    }).__app;
+    const at = (
+      await a.query("MATCH (j:Junction) RETURN j.loc.longitude AS lon, j.loc.latitude AS lat LIMIT 1")
+    ).envelope.rows[0];
+    const network = await a.client.loadNetwork({ profile: "walk", weight: "distance" });
+    const found = await a.client.isochrone(at.lon, at.lat, [300]);
+    return { junctions: network.nodes, reached: found.reached.length / 3 };
+  });
+  expect(reach.junctions).toBe(row.junctions);
+  expect(reach.reached).toBeGreaterThan(5);
+});
+
+test("an Overture divisions import stores the hierarchy the area sits in", async ({ page }) => {
+  test.setTimeout(600_000);
+  await waitReady(page);
+  await app(page).setArea({ bbox: "-122.685,45.515,-122.675,45.522", label: "a few blocks" });
+  await page.locator("#overture-release").selectOption("2026-11-18.0");
+  await page.locator("#overture-theme").selectOption("divisions");
+  await page.locator("#overture-import").click();
+  await expect(page.locator("#status")).toContainText("imported Overture divisions", {
+    timeout: 580_000,
+  });
+  const chain = await app(page).query(
+    "MATCH p = (d:Division)-[:PART_OF*]->(top:Division) WHERE NOT (top)-[:PART_OF]->() " +
+      "RETURN [n IN nodes(p) | n.name] AS chain, length(p) AS hops ORDER BY hops DESC LIMIT 1",
+  );
+  expect(chain.error).toBeNull();
+  const longest = chain.rows[0] as { chain: string[]; hops: number };
+  expect(longest.hops).toBeGreaterThanOrEqual(3);
+  expect(longest.chain).toContain("Portland");
+  expect(longest.chain[longest.chain.length - 1]).toBe("United States");
+  // The country at the top of the chain has its outline.
+  const top = await app(page).query(
+    "MATCH (d:Division {name: 'United States'}) RETURN d.geom IS NOT NULL AS outlined, d.areaM2 AS area",
+  );
+  expect((top.rows[0] as Record<string, unknown>).outlined).toBe(true);
+  // Simplifying must not have changed what it is: about 9.8 million km².
+  expect(Number((top.rows[0] as Record<string, number>).area) / 1e12).toBeGreaterThan(9);
+  const summary = JSON.parse((await page.locator("#summary").textContent()) ?? "{}");
+  expect(summary.skipped ?? 0).toBe(0);
+});
+
 test("export downloads a GeoJSON FeatureCollection that parses", async ({ page }) => {
   await waitReady(page);
   await page.locator("#file-input").setInputFiles(fixture);
@@ -190,16 +276,10 @@ function shellMap(page: import("@playwright/test").Page) {
           ).__app.map.panBy([x, y], { duration: 0 }),
         [dx, dy],
       ),
+    // Store features only: the basemap's own rendered features do not count.
     renderedCount: () =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __app: {
-                map: { queryRenderedFeatures: () => unknown[] };
-              };
-            }
-          ).__app.map.queryRenderedFeatures().length,
+      page.evaluate(() =>
+        (window as unknown as { __app: { renderedCount: () => number } }).__app.renderedCount(),
       ),
   };
 }
@@ -217,6 +297,7 @@ test("the shell: the status bar follows a pan and the layer list toggles a label
     .toBeGreaterThan(0);
 
   // One layer per imported geometry label, with a visibility checkbox.
+  await page.locator('[data-tab="layers"]').click();
   const layer = page
     .locator("#layer-list .layer-item")
     .filter({ hasText: "Feature" });
@@ -277,10 +358,13 @@ test("the basemap: the pmtiles source ships by default and a dead URL falls back
   const ids = style.layers.map((l) => l.id);
   const basemapLayer = ids.findIndex((id) => id.startsWith("basemap-"));
   expect(basemapLayer).toBeGreaterThanOrEqual(0);
-  expect(ids.indexOf("features-fill")).toBeGreaterThan(basemapLayer);
+  // Every basemap layer sits beneath the anchor the store's layers follow.
+  const lastBasemap = ids.reduce((at, id, i) => (id.startsWith("basemap-") ? i : at), -1);
+  expect(ids.indexOf("anchor-store")).toBeGreaterThan(lastBasemap);
 
   // The layer panel's basemap control: a pmtiles:// URL input and a
   // local .pmtiles file picker.
+  await page.locator('[data-tab="layers"]').click();
   await expect(page.locator("#basemap-url")).toBeVisible();
   await expect(page.locator("#basemap-file")).toHaveCount(1);
 
@@ -445,11 +529,13 @@ test("the graph view: the imported nodes render and leaving it destroys the inst
     timeout: 120_000,
   });
 
-  // Opening the graph view renders the store's nodes on an NVL canvas:
-  // all 5 of them — the 4 :Feature nodes plus the import's run record.
+  // Opening the graph view with nothing selected renders the nodes the
+  // map has in view on an NVL canvas: the 4 :Feature nodes. (The import's
+  // run record has no place and no relationship to them, so it is not
+  // part of that picture.)
   await page.locator("#graph-toggle").click();
   await expect(page.locator("#graph-view canvas").first()).toBeVisible();
-  await expect.poll(() => graph(page).nodeCount()).toBe(5);
+  await expect.poll(() => graph(page).nodeCount()).toBe(4);
   const labels = await graph(page).nodeLabels();
   expect(labels.filter((l) => l === "Feature")).toHaveLength(4);
 
@@ -504,7 +590,7 @@ test("the store lock: a second tab takes the store over from the first", async (
 
   // The second tab finds the store held and offers the take-over.
   const two = await context.newPage();
-  await two.goto("/");
+  await two.goto("/?store=workspace");
   await expect(two.locator("#store-lock")).toBeVisible();
   await expect(two.locator("#status")).toContainText("held by another tab");
 

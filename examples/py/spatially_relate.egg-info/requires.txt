@@ -1,0 +1,7 @@
+relate-db>=1.2.0
+
+[geo]
+geopandas
+shapely>=2
+pandas
+networkx

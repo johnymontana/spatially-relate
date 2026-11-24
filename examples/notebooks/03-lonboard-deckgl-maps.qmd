@@ -9,89 +9,153 @@ execute:
 ---
 
 [lonboard](https://developmentseed.org/lonboard/) renders GeoDataFrames as GPU-accelerated
-[deck.gl](https://deck.gl) layers — a good fit for convention stores, whose WKT geometries
-become GeoDataFrames in one step (see [02](02-geopandas-shapely-round-trip.qmd)).
+[deck.gl](https://deck.gl) layers, and it takes tens of thousands of features without
+slowing down. That makes it the map for a real store, so this notebook runs on `pdx`
+(downtown Portland; `sh examples/tools/build_data.sh pdx`), not on the toy fixtures.
+
+Dependencies: `relate-db`, `geopandas`, `lonboard`, `numpy`, and the `spatially_relate`
+helper (`pip install -e examples/py`).
 
 ```{python}
 import relate
-import geopandas as gpd
+import spatially_relate as sr
 
-conn = relate.connect("../data/fixtures", read_only=True)
-
-def read_features(cypher):
-    rows = conn.execute(cypher).fetchall()
-    geometry = gpd.GeoSeries.from_wkt([r.pop("geom") for r in rows])
-    return gpd.GeoDataFrame(rows, geometry=geometry, crs=4326)
-
-buildings = read_features(
-    "MATCH (b:Building) WHERE b.floors IS NOT NULL RETURN b.key AS key, b.name AS name, b.floors AS floors, b.geom AS geom"
-)
-places = read_features(
-    "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, p.geom AS geom"
-)
+conn = relate.connect("../data/pdx", read_only=True)
 ```
 
-## One map, three deck.gl layers
+## Three layers from one store
 
-Buildings as extruded `PolygonLayer` columns, places as a `ScatterplotLayer`, and the
-street network's `SEGMENT` arcs as a `PathLayer` — every layer straight from a Cypher
-query:
+The helper returns each as a GeoDataFrame: `sr.layer` for a label, `sr.relationships`
+for a relationship type (a street `SEGMENT` carries its own line), `sr.features` for a
+query of your own.
+
+```{python}
+buildings = sr.layer(conn, "Building")
+streets = sr.relationships(conn, "SEGMENT")
+places = sr.features(conn, "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone) RETURN p")
+len(buildings), len(streets), len(places)
+```
+
+`places` are the ones inside the fifteen-minute walk-shed of Pioneer Courthouse Square,
+found by following the `IN_WALKSHED` relationships `geo-enrich` wrote: no geometry is
+tested to pick them.
+
+A two-way street is two `SEGMENT` relationships, one per direction of travel, with the
+same line reversed. For drawing, one is enough. The forward arc's key ends in `/f`:
+
+```{python}
+streets = streets[streets["key"].str.endswith("/f")]
+len(streets)
+```
+
+lonboard ships its data inside the page, so the maps below take the core of downtown, not
+the whole extract; that saves about 4 MB. (Most of this page's weight is not data: each
+lonboard map also carries the library's own 4.5 MB of JavaScript, three times over here.)
+
+```{python}
+import shapely
+
+core = shapely.box(-122.693, 45.508, -122.662, 45.531)
+buildings = buildings[buildings.intersects(core)]
+streets = streets[streets.intersects(core)]
+len(buildings), len(streets)
+```
+
+## One map
+
+Buildings as extruded polygons, streets as paths, places as points. About four fifths of
+the buildings carry a `height`; for the rest the map uses three metres a floor where
+`numFloors` is known and a flat four metres where nothing is.
 
 ```{python}
 from lonboard import Map, PathLayer, PolygonLayer, ScatterplotLayer
 
-segments = read_features(
-    "MATCH ()-[s:SEGMENT]->() RETURN DISTINCT s.key AS key, s.name AS name, s.class AS class, s.geom AS geom"
-)
-
-building_layer = PolygonLayer.from_geopandas(
-    buildings,
-    get_fill_color=[90, 140, 220, 180],
-    get_elevation=(buildings["floors"] * 3).to_numpy(),  # one deck.gl storey ≈ 3 m
-    extruded=True,
-    auto_highlight=True,
-)
-place_layer = ScatterplotLayer.from_geopandas(
-    places,
-    get_fill_color=[220, 80, 60],
-    get_radius=12,
-    radius_min_pixels=4,
-)
-street_layer = PathLayer.from_geopandas(segments, get_color=[80, 80, 80], width_min_pixels=1)
+height = buildings["height"].fillna(buildings["numFloors"] * 3).fillna(4).astype("float32")
+buildings["height"].notna().mean().round(2), height.max()
 ```
 
 ```{python}
-m = Map(
-    [street_layer, building_layer, place_layer],
-    view_state={"longitude": -122.6785, "latitude": 45.5195, "zoom": 15.5, "pitch": 45},
+building_layer = PolygonLayer.from_geopandas(
+    buildings[["key", "name", "class", "geometry"]],
+    get_fill_color=[90, 140, 220, 200],
+    get_elevation=height.to_numpy(),
+    extruded=True,
+    pickable=True,
 )
+street_layer = PathLayer.from_geopandas(
+    streets[["key", "name", "class", "geometry"]], get_color=[110, 110, 110], width_min_pixels=1
+)
+place_layer = ScatterplotLayer.from_geopandas(
+    places[["key", "name", "category", "geometry"]],
+    get_fill_color=[220, 80, 60],
+    get_radius=6,
+    radius_min_pixels=2,
+)
+view = {"longitude": -122.6794, "latitude": 45.5189, "zoom": 14.5, "pitch": 50, "bearing": 20}
+m = Map([street_layer, building_layer, place_layer], view_state=view)
 m
 ```
 
-Hover a footprint for its tooltip; drag to pan, right-drag to rotate.
+Drag to pan; right-drag (or ctrl-drag) to tilt and rotate.
 
 ## Colour by attribute
 
-deck.gl accessors take per-row values, so a category palette is a column lookup:
+deck.gl accessors take per-row values, so styling by a property is an array computed
+from a column. Streets by what may use them: the network contract's `car` and `foot`
+flags (`docs/conventions.md`, "Network").
 
 ```{python}
 import numpy as np
 
-palette = {"cafe": [160, 60, 160], "bookstore": [40, 160, 80], "bank": [200, 160, 40]}
+streets["class"].value_counts().head(6)
+```
+
+```{python}
+colour = np.where(
+    streets["car"].to_numpy(dtype=bool)[:, None],
+    np.array([70, 70, 70], dtype=np.uint8),          # open to cars
+    np.array([40, 160, 80], dtype=np.uint8),         # footways, paths, steps
+).astype(np.uint8)
+by_mode = PathLayer.from_geopandas(
+    streets[["key", "class", "geometry"]], get_color=colour, width_min_pixels=1.5
+)
+Map([by_mode], view_state={**view, "pitch": 0, "bearing": 0})
+```
+
+And the walk-shed's places by their broad category, the six most common in colour:
+
+```{python}
+top = places["basic_category"].value_counts().head(6)
+top
+```
+
+```{python}
+palette = np.array(
+    [[228, 26, 28], [55, 126, 184], [77, 175, 74], [152, 78, 163], [255, 127, 0], [166, 86, 40]],
+    dtype=np.uint8,
+)
+index = {category: i for i, category in enumerate(top.index)}
+codes = places["basic_category"].map(index)
+place_colour = np.where(
+    codes.notna().to_numpy()[:, None],
+    palette[codes.fillna(0).astype(int).to_numpy()],
+    np.array([150, 150, 150], dtype=np.uint8),
+).astype(np.uint8)
 by_category = ScatterplotLayer.from_geopandas(
-    places,
-    get_fill_color=np.array([palette.get(c, [120, 120, 120]) for c in places["category"]], dtype=np.uint8),
-    get_radius=15,
-    radius_min_pixels=5,
+    places[["key", "name", "basic_category", "geometry"]],
+    get_fill_color=place_colour,
+    get_radius=8,
+    radius_min_pixels=3,
 )
-Map(
-    [building_layer, by_category],
-    view_state={"longitude": -122.6785, "latitude": 45.5195, "zoom": 15.5},
-)
+Map([street_layer, by_category], view_state={**view, "pitch": 0, "bearing": 0, "zoom": 15})
 ```
 
 ```{python}
 conn.close()
 ```
 
-Next: [04 — folium/ipyleaflet + contextily basemaps](04-folium-contextily-basemaps.qmd).
+lonboard's layers are built on Arrow tables. Going through GeoPandas, as here, is the
+convenient route; [notebook 14](14-arrow-all-the-way.qmd) hands lonboard the engine's
+own Arrow output and leaves GeoPandas out.
+
+Next: [04 — folium + contextily basemaps](04-folium-contextily-basemaps.qmd).

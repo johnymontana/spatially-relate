@@ -29,14 +29,18 @@ pub mod places;
 pub mod transit;
 
 use geo::Coord;
-use relate_geo::model::Feature;
+use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::network::{Components, Network, Snapper};
 use relate_geo::profile::Profile;
-use relate_geo_child::{check_fragment, ident, statements, RealSession, Session};
+use relate_geo::{Georeference, Space};
+use relate_geo_child::run::now_ms;
+use relate_geo_child::{check_fragment, ident, statements, Session};
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// The request envelope (flag names verbatim, kebab-case).
 #[derive(Debug, Deserialize, Serialize)]
@@ -52,6 +56,10 @@ pub struct Envelope {
     pub profile: String,
     #[serde(default = "d_weight")]
     pub weight: String,
+    /// One constant speed in metres per second for `--weight time`, in
+    /// place of the profile's speeds (a robot, a cart).
+    #[serde(default)]
+    pub speed_mps: String,
     #[serde(default)]
     pub pairs: String,
     #[serde(default)]
@@ -129,6 +137,8 @@ pub enum Weight {
 /// the speeds, the weight picks the unit. Every result carries both.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Costing {
+    /// A constant speed (m/s) that replaces the profile's for time costs.
+    pub speed_mps: Option<f64>,
     pub profile: Profile,
     pub weight: Weight,
 }
@@ -152,7 +162,11 @@ impl Costing {
                 Weight::Custom(other.to_string())
             }
         };
-        Ok(Self { profile, weight })
+        Ok(Self {
+            speed_mps: None,
+            profile,
+            weight,
+        })
     }
 
     /// The `weight` value results carry.
@@ -184,11 +198,14 @@ impl Costing {
     ) -> Option<f64> {
         let cost = match self.weight {
             Weight::Distance => length_m?,
-            Weight::Time => self.profile.seconds(
-                length_m?,
-                relate_geo::profile::normalize_class(class),
-                maxspeed_kph,
-            ),
+            Weight::Time => match self.speed_mps {
+                Some(speed) => length_m? / speed,
+                None => self.profile.seconds(
+                    length_m?,
+                    relate_geo::profile::normalize_class(class),
+                    maxspeed_kph,
+                ),
+            },
             Weight::Custom(_) => custom?,
         };
         (cost.is_finite() && cost > 0.0).then_some(cost)
@@ -201,7 +218,7 @@ impl Costing {
     pub fn metres_per_unit(&self) -> Option<f64> {
         match self.weight {
             Weight::Distance => Some(1.0),
-            Weight::Time => Some(self.profile.top_speed_kph() / 3.6),
+            Weight::Time => Some(self.speed_mps.unwrap_or(self.profile.top_speed_kph() / 3.6)),
             Weight::Custom(_) => None,
         }
     }
@@ -320,6 +337,70 @@ pub struct Opts {
     /// Write results to the store (`--no-write` turns it off).
     pub write: bool,
     pub out: Option<PathBuf>,
+    /// Where `--pairs` is read from and `--out` is written to.
+    pub files: Files,
+    /// The local frame the network turned out to be in (set once it is
+    /// read; `None` is WGS 84). Results are written in the same space.
+    pub frame: Option<String>,
+}
+
+impl Opts {
+    /// The space the network, and so every result, is in.
+    pub fn space(&self) -> Space {
+        if self.frame.is_some() {
+            Space::Planar
+        } else {
+            Space::Geographic
+        }
+    }
+
+    /// A result's geometry at the stored precision of that space.
+    pub fn stored(&self, geometry: &geo::Geometry<f64>) -> Result<StoredGeometry, String> {
+        StoredGeometry::encode_in(geometry, self.space()).map_err(|e| e.to_string())
+    }
+
+    /// The row a result's merge statement takes: in a frame it names it.
+    pub fn result_row(
+        &self,
+        stored: &StoredGeometry,
+        key: &str,
+        props: Map<String, Value>,
+    ) -> Value {
+        let mut row = stored.row(key, None, props, Map::new());
+        if let Some(frame) = &self.frame {
+            row["frame"] = json!(frame);
+        }
+        row
+    }
+
+    /// The statement that merges result features of `label`.
+    pub fn result_statement(&self, label: &str) -> Result<String, String> {
+        match self.frame {
+            Some(_) => statements::merge_framed_feature(label),
+            None => statements::merge_feature(label, false),
+        }
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// Where a run's two files live. The CLI reads `--pairs` and writes
+/// `--out` on disk; a host without a file system (the browser bridge)
+/// hands the pairs in as text and takes the output back as bytes, with
+/// the flag values standing as names in messages and the run record.
+#[derive(Debug, Clone, Default)]
+pub enum Files {
+    #[default]
+    Disk,
+    Memory(Rc<RefCell<MemoryFiles>>),
+}
+
+/// The in-memory stand-ins for `--pairs` and `--out`.
+#[derive(Debug, Default)]
+pub struct MemoryFiles {
+    /// The `--pairs` CSV text.
+    pub pairs: Option<String>,
+    /// The `--out` GeoJSON FeatureCollection, once the run wrote it.
+    pub out: Option<Vec<u8>>,
 }
 
 const MODES: &str = "pairs|isochrone|snap|matrix|nearest-facility|transit";
@@ -525,11 +606,34 @@ impl Envelope {
             mode,
             edge_type: self.edge_type.clone(),
             node_label: self.node_label.clone(),
-            costing: Costing::parse(&self.profile, &self.weight)?,
+            costing: {
+                let mut costing = Costing::parse(&self.profile, &self.weight)?;
+                if !self.speed_mps.trim().is_empty() {
+                    if costing.weight != Weight::Time {
+                        return Err("--speed-mps sets a travel time: it needs --weight time".into());
+                    }
+                    let speed = self
+                        .speed_mps
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .ok_or_else(|| {
+                            format!(
+                                "--speed-mps '{}' is not a positive number of metres per second",
+                                self.speed_mps
+                            )
+                        })?;
+                    costing.speed_mps = Some(speed);
+                }
+                costing
+            },
             max_snap_m: self.max_snap_m as f64,
             any_component: self.any_component,
             write: !self.no_write,
             out: (!self.out.is_empty()).then(|| PathBuf::from(&self.out)),
+            files: Files::Disk,
+            frame: None,
         })
     }
 
@@ -596,9 +700,99 @@ impl Envelope {
 pub struct Street {
     pub net: Network,
     pub comps: Components,
+    /// The local frame the junctions are in, if they are in one.
+    pub frame: Option<String>,
+    /// Where that frame sits on the globe, when its `(:Frame)` says.
+    pub georeference: Option<Georeference>,
+    /// The junctions' extent, `[minX, minY, maxX, maxY]` in the
+    /// network's own coordinates.
+    pub extent: Option<[f64; 4]>,
 }
 
 impl Street {
+    /// Check a position given as coordinates against the network's
+    /// space. On a network in a local frame the numbers are read as the
+    /// frame's metres, and a longitude and latitude given by mistake
+    /// would snap to whatever corner of the network is nearest to those
+    /// numbers. Two things can be said about that:
+    ///
+    /// - a **georeferenced** frame can test the other reading: when the
+    ///   position, read as WGS 84 and converted into the frame, lands on
+    ///   the network and the metre reading does not (or lands farther
+    ///   off), the position is refused, with the frame coordinates to
+    ///   pass instead;
+    /// - a frame with no georeference cannot tell the two apart by their
+    ///   numbers, so a position outside the network's extent comes back
+    ///   as a note for the run's warnings.
+    ///
+    /// `Ok(None)`: nothing to say (always, for a WGS 84 network).
+    pub fn check_position(
+        &self,
+        snapper: &Snapper<'_>,
+        at: Coord<f64>,
+    ) -> Result<Option<String>, String> {
+        let Some(frame) = &self.frame else {
+            return Ok(None);
+        };
+        if let Some(g) = &self.georeference {
+            if at.x.abs() > 180.0 || at.y.abs() > 90.0 {
+                return Ok(None);
+            }
+            let as_metres = snapper.snap(at).map(|s| s.offset_m);
+            let converted = g.from_wgs84(at);
+            let Some(as_wgs84) = snapper.snap(converted).map(|s| s.offset_m) else {
+                return Ok(None);
+            };
+            if as_metres.is_none_or(|m| as_wgs84 < m) {
+                return Err(format!(
+                    "{},{} is a longitude and latitude: converted into the local frame \
+                     '{frame}' it is {} m from the network, and read as the frame's metres it \
+                     is {}. Positions on a network in a frame are given in the frame's metres: \
+                     pass {},{}",
+                    at.x,
+                    at.y,
+                    fmt_num(as_wgs84),
+                    match as_metres {
+                        Some(m) => format!("{} m from it", fmt_num(m)),
+                        None => "not on it at all".to_string(),
+                    },
+                    Space::Planar.round(converted.x),
+                    Space::Planar.round(converted.y),
+                ));
+            }
+            return Ok(None);
+        }
+        let Some([w, s, e, n]) = self.extent else {
+            return Ok(None);
+        };
+        if at.x >= w && at.x <= e && at.y >= s && at.y <= n {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{},{} lies outside the network's extent (x {} to {}, y {} to {}). Positions on \
+             this network are read as metres in the local frame '{frame}', not as longitude \
+             and latitude; the frame has no origin and bearing on record, so the two cannot \
+             be told apart",
+            at.x,
+            at.y,
+            fmt_num(w),
+            fmt_num(e),
+            fmt_num(s),
+            fmt_num(n)
+        )))
+    }
+
+    /// Words for a position that did not snap, on a network in a frame.
+    pub fn frame_hint(opts: &Opts) -> String {
+        match &opts.frame {
+            Some(frame) => format!(
+                " (positions on this network are metres in the local frame '{frame}', not \
+                 longitude and latitude)"
+            ),
+            None => String::new(),
+        }
+    }
+
     /// The snapper the run's flags ask for: the largest component only,
     /// unless `--any-component`.
     pub fn snapper(&self, opts: &Opts) -> Snapper<'_> {
@@ -627,7 +821,7 @@ impl Unsnapped {
     }
 
     /// Report the tally: one warning and a `details` entry.
-    pub fn report(&self, session: &mut RealSession, what: &str, total: u64, opts: &Opts) {
+    pub fn report(&self, session: &mut impl Session, what: &str, total: u64, opts: &Opts) {
         session.run().detail("unsnapped", self.count);
         if self.count == 0 {
             return;
@@ -662,27 +856,41 @@ pub fn out_feature(key: &str, geometry: geo::Geometry<f64>, props: &Map<String, 
     }
 }
 
-/// Write the run's features to `--out` as a GeoJSON FeatureCollection.
-pub fn write_out(path: &Path, features: Vec<Feature>) -> Result<(), String> {
+/// Write the run's features to `--out` as a GeoJSON FeatureCollection:
+/// the file on disk, or the run's in-memory output (see [`Files`]).
+pub fn write_out(opts: &Opts, path: &Path, features: Vec<Feature>) -> Result<(), String> {
     let err = |e: std::io::Error| format!("--out {}: {e}", path.display());
-    let file = std::fs::File::create(path).map_err(err)?;
-    let mut w =
-        GeoJsonWriter::new(std::io::BufWriter::new(file), Framing::Collection).map_err(err)?;
-    for f in &features {
+    match &opts.files {
+        Files::Disk => {
+            let file = std::fs::File::create(path).map_err(err)?;
+            encode_out(std::io::BufWriter::new(file), &features).map_err(err)
+        }
+        Files::Memory(files) => {
+            let mut buf = Vec::new();
+            encode_out(&mut buf, &features).map_err(err)?;
+            files.borrow_mut().out = Some(buf);
+            Ok(())
+        }
+    }
+}
+
+fn encode_out<W: std::io::Write>(sink: W, features: &[Feature]) -> std::io::Result<()> {
+    let mut w = GeoJsonWriter::new(sink, Framing::Collection)?;
+    for f in features {
         // The key is the feature id and, as before, also a property.
         let mut props = f.props.clone();
         props
             .entry("key".to_string())
             .or_insert_with(|| Value::String(f.key.clone()));
-        w.write(Some(&f.key), &f.geometry, &props).map_err(err)?;
+        w.write(Some(&f.key), &f.geometry, &props)?;
     }
-    w.finish().map(|_| ()).map_err(err)
+    w.finish().map(|_| ())
 }
 
 /// Run one writing statement over `keys` in chunks (the deletes that
 /// make a re-run replace), with `extra` parameters beside `$keys`.
 pub fn exec_keyed(
-    session: &mut RealSession,
+    session: &mut impl Session,
     statement: &str,
     keys: &[String],
     extra: &Map<String, Value>,
@@ -704,8 +912,16 @@ pub const REPLACED: &str = "replaced";
 pub type Outcome = (String, Vec<String>);
 
 /// One routing run.
-pub fn route(session: &mut RealSession, envelope: Envelope) -> Result<(), String> {
-    let opts = envelope.opts()?;
+pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    // Said before the flags are checked: a `--no-write` run that is
+    // refused, or that fails, must leave the store as it found it.
+    session.run().dry_run = envelope.no_write;
+    run_opts(session, envelope.opts()?)
+}
+
+/// One routing run over already-validated options (a host that swaps
+/// [`Opts::files`] calls this in place of [`route`]).
+pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String> {
     // `--no-write` computes and writes `--out` only: nothing reaches the
     // store, not even a run record, which is what a dry run is.
     session.run().dry_run = !opts.write;
@@ -742,11 +958,31 @@ pub fn route(session: &mut RealSession, envelope: Envelope) -> Result<(), String
             .detail("profile", opts.costing.profile.as_str());
         session.run().detail("weight", opts.costing.weight_name());
         session.run().detail("unit", opts.costing.unit());
-        let started = std::time::Instant::now();
+        let started = now_ms();
         let street = load::read_network(session, &opts)?;
         session
             .run()
-            .detail("loadMs", started.elapsed().as_millis() as u64);
+            .detail("loadMs", now_ms().saturating_sub(started));
+        // The network's space is the run's: results are stored in it, and
+        // the features a mode reads must be in it too.
+        opts.frame = street.frame.clone();
+        if let Some(frame) = &opts.frame {
+            session.run().detail("frame", frame.clone());
+        }
+        let labels: Vec<&str> = match &opts.mode {
+            Mode::Snap { label } | Mode::Matrix { label, .. } => vec![label],
+            Mode::NearestFacility {
+                places, facilities, ..
+            } => vec![places, facilities],
+            Mode::Isochrone {
+                origins: Origins::Label { label, .. },
+                ..
+            } => vec![label],
+            _ => Vec::new(),
+        };
+        for label in labels {
+            load::same_space(session, label, &opts)?;
+        }
         match &opts.mode {
             Mode::Pairs { csv, steps } => pairs::run(session, &opts, &street, csv, *steps),
             Mode::Isochrone {

@@ -1,0 +1,198 @@
+{
+  "computed": "2026-11-23",
+  "questions_version": 1,
+  "store": {
+    "node_count": 157403,
+    "relationship_count": 304059,
+    "nodes": {
+      "Building": 13150,
+      "Connector": 21652,
+      "Division": 43,
+      "GeoImportRun": 11,
+      "Isochrone": 2,
+      "Junction": 21652,
+      "Parcel": 31686,
+      "Place": 19690,
+      "Route": 82,
+      "Stop": 6029,
+      "StopTime": 58900,
+      "Trip": 6158
+    },
+    "relationships": {
+      "AT": 58900,
+      "IN_WALKSHED": 15227,
+      "ISOCHRONE_OF": 2,
+      "NEXT_STOP": 7589,
+      "PART_OF": 168,
+      "REACHABLE": 5714,
+      "RIDE": 57900,
+      "SEGMENT": 63507,
+      "TRANSFER": 15658,
+      "WAIT": 47113,
+      "WALK": 595,
+      "WITHIN": 31686
+    },
+    "runs": [
+      {
+        "tool": "overture-to-graph",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "overture-to-graph",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "overture-to-graph",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "overture-to-graph",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "gtfs-to-graph",
+        "toolVersion": "0.2.0",
+        "status": "window"
+      },
+      {
+        "tool": "geo-import",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "geo-route",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "geo-enrich",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "geo-enrich",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "geo-enrich",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      },
+      {
+        "tool": "geo-enrich",
+        "toolVersion": "0.2.0",
+        "status": "complete"
+      }
+    ]
+  },
+  "answers": {
+    "wc01": 7669,
+    "wc02": 104,
+    "wc03": 585,
+    "wc04": 62,
+    "wc05": 4624,
+    "wc06": 472,
+    "wc07": 39,
+    "wc08": 7086,
+    "wc09": 728,
+    "wc10": 174,
+    "wc11": 768,
+    "wc12": 737,
+    "wa01": "legal_service",
+    "wa02": 167.0,
+    "wa03": "Wells Fargo Center",
+    "wa04": 24.749298312040402,
+    "wa05": 9202509890.0,
+    "wa06": 0.47058823529411764,
+    "wa07": [
+      "CVS Pharmacy",
+      "Central Drugs",
+      "Hi-School Pharmacy",
+      "Rite Aid",
+      "Safeway Pharmacy"
+    ],
+    "wa08": "1621 SW TAYLOR ST",
+    "wa09": 1870,
+    "wa10": 2.7283265032898933,
+    "wa11": "US Bancorp Tower",
+    "nd01": 3064,
+    "nd02": 5714,
+    "nd03": 825,
+    "nd04": 43.63394631304715,
+    "nd05": "Pioneer Square South MAX Station",
+    "nd06": 33,
+    "nd07": 88,
+    "nd08": 149,
+    "nd09": 156.12102539778286,
+    "nd10": 388.85583717377597,
+    "nd11": "Galleria/SW 10th Ave MAX Station",
+    "nd12": 17,
+    "nd13": "SW Jefferson & 17th",
+    "nd14": 354.9404370520843,
+    "ct01": "Downtown",
+    "ct02": [
+      "Downtown",
+      "Portland",
+      "Multnomah County",
+      "Oregon",
+      "United States"
+    ],
+    "ct03": 12,
+    "ct04": [
+      "Ankeny Square",
+      "Darcelle XV Plaza",
+      "Director Park",
+      "Pioneer Courthouse Square",
+      "University District"
+    ],
+    "ct05": "Old Town",
+    "ct06": [
+      "Downtown",
+      "Old Town"
+    ],
+    "ct07": 5,
+    "ct08": "Multnomah County",
+    "ct09": [
+      "Multnomah County",
+      "Oregon",
+      "United States"
+    ],
+    "ct10": 31686,
+    "ct11": 23.409585524242438,
+    "ct12": 9,
+    "ea01": 30420,
+    "ea02": 30646,
+    "ea03": 45008,
+    "ea04": 27560,
+    "ea05": 1935,
+    "ea06": 21,
+    "ea07": 17460,
+    "ea08": 30800,
+    "ea09": [
+      "1",
+      "12",
+      "2"
+    ],
+    "wr01": 29212,
+    "wr02": 61571,
+    "wr03": [
+      "1",
+      "10",
+      "12",
+      "2",
+      "4",
+      "8",
+      "9"
+    ],
+    "wr04": 239,
+    "wr05": "SW 6th & Taylor",
+    "wr06": 34,
+    "wr07": 30420,
+    "wr08": 65301
+  }
+}

@@ -33,24 +33,18 @@ out/
 # Committed test fixtures are exempt from the geodata rules above
 !/fixtures/**/*.pbf
 
-# The examples' built stores and generated replay scripts (rebuilt by
-# examples/tools; the one committed script is examples/app/public/stores/)
+# The examples' built stores (rebuilt by examples/tools)
 /examples/data/
 
 # Python bytecode
 __pycache__/
 
-# Generated showcase replay scripts — the last step of build_data.sh, dumped
-# by examples/tools/dump_replay.py; the one committed script is fixtures.cypher
-examples/app/public/stores/*.cypher
-!examples/app/public/stores/fixtures.cypher
-
-# The showcase app's build output (vite)
-examples/app/dist/
-
-# The showcase app's Playwright artifacts (smoke suite)
-examples/app/test-results/
-examples/app/playwright-report/
+# Generated store packs — the last step of build_data.sh, dumped by
+# examples/tools/dump_pack.py; the one committed pack is fixtures/
+web/public/stores/*
+!web/public/stores/fixtures/
+!web/public/stores/warehouse/
+!web/public/stores/borders/
 
 # The showcase site: Quarto output, the notebooks copied in by the pre-render
 # hook (examples/site/_notebooks.py), and the app bundle copied in by the
@@ -59,3 +53,9 @@ examples/site/.quarto/
 examples/site/_site/
 examples/site/notebooks/
 examples/site/app/
+
+# Python build metadata (pip install -e examples/py)
+*.egg-info/
+
+# Agent worktrees
+.claude/worktrees/

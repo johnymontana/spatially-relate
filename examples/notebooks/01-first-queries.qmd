@@ -11,28 +11,42 @@ execute:
 The showcase stores are ordinary [Relate](https://relate.run) directory stores, written by
 this repository's spatial extension packages following the geometry-as-properties
 convention (`docs/conventions.md`). The Python package [`relate-db`](https://pypi.org/project/relate-db/)
-(import name `relate`) opens one directly — no server, no driver setup:
+(import name `relate`) opens one in-process: there is no server to start.
+
+This notebook is about plain Cypher, so most of it uses `relate` directly. The
+`spatially_relate` helper package (`pip install -e examples/py`), which the later
+notebooks lean on, appears where it saves a step. Dependencies: `relate-db`, `pandas`,
+`geopandas`.
 
 ```{python}
 import relate
+import spatially_relate as sr
 
 STORE = "../data/fixtures"   # built by: sh ../tools/build_data.sh fixtures
 conn = relate.connect(STORE, read_only=True)
 ```
 
 `fixtures` is the tiny offline store: synthetic Overture-shaped places, buildings,
-divisions and a street network, plus the committed downtown GeoJSON/CSV fixtures —
-all placed on a 0.001° lattice in downtown Portland.
+divisions and a street network, plus the committed downtown GeoJSON and CSV fixtures,
+all placed on a 0.001° lattice in downtown Portland. It is small enough to read every
+result in full, which is why this notebook uses it.
 
 ## What is in the store?
 
-`conn.execute` runs a Cypher statement and returns a cursor of dict rows:
+`conn.execute` runs a Cypher statement and returns a cursor of dict-like rows:
 
 ```{python}
-labels = conn.execute(
+conn.execute(
     "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS n ORDER BY n DESC"
 ).fetchall()
-labels
+```
+
+That count by label is the first thing to ask of any store, so the helper has it as
+`sr.labels(conn)`. A junction of the street network carries two labels, `Connector` and
+`Junction`, and is counted under both.
+
+```{python}
+sr.labels(conn)
 ```
 
 ```{python}
@@ -49,16 +63,19 @@ geodesic measures (`areaM2`, `perimeterM`, `lengthM`) where they apply.
 conn.execute("MATCH (p:Place) RETURN p.key, p.name, p.category, p.geom ORDER BY p.key LIMIT 5").fetchall()
 ```
 
-`loc` comes back as a `relate.Point`; `geom` is the WKT string:
+`loc` comes back as a `relate.Point` with `x` (longitude) and `y` (latitude); `geom` is
+the WKT string:
 
 ```{python}
-row = conn.execute("MATCH (z:Zone {key: 'z-cx'}) RETURN z.geomType, z.bbox, z.areaM2, z.srid").single()
-row
+row = conn.execute(
+    "MATCH (z:Zone {key: 'z-cx'}) RETURN z.loc AS loc, z.geomType AS geomType, z.bbox AS bbox, z.areaM2 AS areaM2, z.srid AS srid"
+).single()
+row["loc"].x, row["loc"].y, row["geomType"], row["bbox"], round(row["areaM2"])
 ```
 
 ## Spatial patterns in plain Cypher
 
-A bounding-box pre-filter without parsing any WKT — the convention's documented pattern:
+A bounding-box filter on `loc`, with no WKT parsed:
 
 ```{python}
 conn.execute("""
@@ -70,8 +87,8 @@ RETURN p.name AS name, p.category AS category ORDER BY name
 """).fetchall()
 ```
 
-Everything is WGS 84, so `point.distance` answers in metres — the nearest places to
-Pioneer Square:
+Everything in this store is WGS 84, so `point.distance` answers in metres. The nearest
+places to Pioneer Square:
 
 ```{python}
 conn.execute("""
@@ -82,8 +99,8 @@ RETURN p.name AS name, p.category AS category, round(d) AS metres LIMIT 5
 """).fetchall()
 ```
 
-The street network is `(:Junction)` nodes joined by directed `SEGMENT` arcs, one per
-direction of travel:
+The street network is `(:Junction)` nodes joined by directed `SEGMENT` relationships,
+one per direction of travel:
 
 ```{python}
 conn.execute("""
@@ -93,23 +110,34 @@ ORDER BY street, from LIMIT 8
 """).fetchall()
 ```
 
+A relationship written by `geo-enrich` is a spatial join done once. Which buildings are
+inside which zone is a traversal, and no geometry is touched to answer it:
+
+```{python}
+conn.execute("""
+MATCH (b:Building)-[:WITHIN]->(z:Zone)
+RETURN z.zone AS zone, collect(b.name) AS buildings ORDER BY zone
+""").fetchall()
+```
+
 ## Provenance: every import recorded itself
 
-Each run that wrote to the store left one `(:GeoImportRun)` node with its tool,
-status, counts and full arguments — the summary a package prints is rendered from that
-same record:
+Each run that wrote to the store left one `(:GeoImportRun)` node with its tool, status,
+counts and full arguments. The summary a package prints is rendered from that same
+record. One of the eight runs here skipped a record: the places fixture contains a row
+that cannot be decoded, on purpose.
 
 ```{python}
 conn.execute("""
 MATCH (r:GeoImportRun)
-RETURN r.tool AS tool, r.status AS status, r.written AS written, r.source AS source
+RETURN r.tool AS tool, r.status AS status, r.written AS written, r.skipped AS skipped
 ORDER BY r.startedAtMs
 """).fetchall()
 ```
 
-## pandas out of the box
+## pandas and GeoPandas
 
-`cursor.to_df()` hands the result to pandas (install the `pandas` extra):
+`cursor.to_df()` hands a result to pandas:
 
 ```{python}
 df = conn.execute("""
@@ -120,11 +148,21 @@ ORDER BY key
 df
 ```
 
+A geometry needs one more step, parsing `geom`, and that step is the same for every
+label. `sr.layer` does it and returns a GeoDataFrame: one row per node, its properties
+as columns, its geometry parsed, the CRS set. [Notebook 02](02-geopandas-shapely-round-trip.qmd)
+picks up from there.
+
+```{python}
+buildings = sr.layer(conn, "Building")
+buildings[["key", "name", "areaM2", "geometry"]].head()
+```
+
 ## Write something yourself
 
-A store is not read-only by nature — `fixtures` is opened read-only here only because
-it is a shared artifact. A convention-shaped node just needs a `key` and a `loc`;
-an in-memory store is a good scratch pad:
+`fixtures` is opened read-only here because every notebook shares it. A store you open
+without `read_only=True` takes writes, and an in-memory one is a scratch pad. A node
+follows the convention as soon as it has a `key` and a `loc`:
 
 ```{python}
 mem = relate.connect(":memory:")
@@ -135,11 +173,15 @@ SET p.name = 'Somewhere New',
     p.geom = 'POINT(-122.677 45.5195)', p.geomType = 'Point',
     p.bbox = [-122.677, 45.5195, -122.677, 45.5195], p.srid = 4326
 """)
-conn.execute("""
-MATCH (p:Place)
-WITH p, point.distance(p.loc, point({longitude: -122.677, latitude: 45.5195})) AS d
-ORDER BY d RETURN p.name AS nearest_fixture_place, round(d) AS metres LIMIT 1
-""").fetchall()
+sr.layer(mem, "Place")
+```
+
+That node was written by hand, not by a package, and the helper reads it like any
+other. `MERGE` on the key makes the statement safe to run twice:
+
+```{python}
+mem.execute("MERGE (p:Place {key: 'my-place'}) SET p.name = 'Somewhere New'")
+mem.execute("MATCH (p:Place) RETURN count(p) AS places").single()["places"]
 ```
 
 ```{python}

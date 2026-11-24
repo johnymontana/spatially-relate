@@ -19,15 +19,7 @@ fn riders(filters: &[&str]) -> String {
     out
 }
 
-/// A float as a Cypher literal: always with a decimal point, never in
-/// exponent form.
-fn num(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 {
-        format!("{v:.1}")
-    } else {
-        format!("{v}")
-    }
-}
+use super::{loc_in_bbox, num};
 
 /// One page of a label: `id` and `props` (the node's property map).
 /// `filters` are predicates over `n`.
@@ -53,7 +45,7 @@ pub fn rel_page(
     let r = ident(rel_type)?;
     let w = riders(filters);
     let locs = if endpoint_locs {
-        ", a.loc AS fromLoc, b.loc AS toLoc"
+        ", a.loc AS fromLoc, b.loc AS toLoc, a.frame AS fromFrame, b.frame AS toFrame"
     } else {
         ""
     };
@@ -84,29 +76,29 @@ pub fn rel_property_names(rel_type: &str, filters: &[&str]) -> Result<String, re
     ))
 }
 
-fn within(var: &str, [min_lon, min_lat, max_lon, max_lat]: [f64; 4]) -> String {
-    format!(
-        "point.withinBBox({var}.loc, point({{longitude: {}, latitude: {}}}), \
-         point({{longitude: {}, latitude: {}}}))",
-        num(min_lon),
-        num(min_lat),
-        num(max_lon),
-        num(max_lat)
-    )
+/// The node `--bbox` predicate: the node's `loc` (its representative
+/// point) lies in `[minLon, minLat, maxLon, maxLat]` — or, for a label in
+/// a local frame (`cartesian`), in `[minX, minY, maxX, maxY]` metres.
+/// Index-backed where the label has a `POINT INDEX`.
+pub fn node_in_bbox(bbox: [f64; 4], cartesian: bool) -> String {
+    loc_in_bbox("n", bbox, cartesian)
 }
 
-/// The node `--bbox` predicate: the node's `loc` (its representative
-/// point) lies in `[minLon, minLat, maxLon, maxLat]`. Index-backed where
-/// the label has a `POINT INDEX`.
-pub fn node_in_bbox(bbox: [f64; 4]) -> String {
-    within("n", bbox)
+/// The space a relationship type's features are in, from one of them: a
+/// relationship's own `frame` (a stored route or reach carries one), else
+/// its start node's. Null for WGS 84; no rows when there are none.
+pub fn rel_frame(rel_type: &str) -> Result<String, relate_geo::Error> {
+    let r = ident(rel_type)?;
+    Ok(format!(
+        "MATCH (a)-[r:{r}]->(b) RETURN coalesce(r.frame, a.frame, b.frame) AS frame LIMIT 1"
+    ))
 }
 
 /// The relationship `--bbox` predicate: the relationship's own `bbox`
 /// property overlaps the box. With `endpoint_locs` a relationship that
 /// carries no `bbox` (one drawn as a line between its endpoints) passes
 /// when either endpoint's `loc` lies in the box.
-pub fn rel_in_bbox(bbox: [f64; 4], endpoint_locs: bool) -> String {
+pub fn rel_in_bbox(bbox: [f64; 4], endpoint_locs: bool, cartesian: bool) -> String {
     let [min_lon, min_lat, max_lon, max_lat] = bbox;
     let overlaps = format!(
         "r.bbox[0] <= {} AND r.bbox[2] >= {} AND r.bbox[1] <= {} AND r.bbox[3] >= {}",
@@ -118,8 +110,8 @@ pub fn rel_in_bbox(bbox: [f64; 4], endpoint_locs: bool) -> String {
     if endpoint_locs {
         format!(
             "({overlaps}) OR (r.bbox IS NULL AND ({} OR {}))",
-            within("a", bbox),
-            within("b", bbox)
+            loc_in_bbox("a", bbox, cartesian),
+            loc_in_bbox("b", bbox, cartesian)
         )
     } else {
         overlaps
@@ -149,6 +141,10 @@ mod tests {
         assert!(!s.contains("fromLoc"));
         let s = rel_page("NEAR", &[], true).unwrap();
         assert!(s.contains("a.loc AS fromLoc, b.loc AS toLoc"), "{s}");
+        assert!(
+            s.contains("a.frame AS fromFrame, b.frame AS toFrame"),
+            "{s}"
+        );
     }
 
     #[test]
@@ -173,22 +169,36 @@ mod tests {
 
     #[test]
     fn bbox_predicates_are_built_from_numbers() {
-        let s = node_in_bbox([-122.7, 45.0, -122.0, 45.55]);
+        let s = node_in_bbox([-122.7, 45.0, -122.0, 45.55], false);
         assert_eq!(
             s,
             "point.withinBBox(n.loc, point({longitude: -122.7, latitude: 45.0}), \
              point({longitude: -122.0, latitude: 45.55}))"
         );
-        let s = rel_in_bbox([-1.0, -2.0, 3.0, 0.0000001], false);
+        let s = rel_in_bbox([-1.0, -2.0, 3.0, 0.0000001], false, false);
         assert_eq!(
             s,
             "r.bbox[0] <= 3.0 AND r.bbox[2] >= -1.0 AND r.bbox[1] <= 0.0000001 AND r.bbox[3] >= -2.0"
         );
-        let s = rel_in_bbox([0.0, 0.0, 1.0, 1.0], true);
+        let s = rel_in_bbox([0.0, 0.0, 1.0, 1.0], true, false);
         assert!(
             s.contains("OR (r.bbox IS NULL AND (point.withinBBox(a.loc"),
             "{s}"
         );
         assert!(s.contains("OR point.withinBBox(b.loc"), "{s}");
+        // A label in a local frame is clipped in its own metres.
+        assert_eq!(
+            node_in_bbox([0.0, 0.0, 56.0, 36.0], true),
+            "point.withinBBox(n.loc, point({x: 0.0, y: 0.0}), point({x: 56.0, y: 36.0}))"
+        );
+        let s = rel_in_bbox([0.0, 0.0, 1.0, 1.0], true, true);
+        assert!(
+            s.contains("point.withinBBox(a.loc, point({x: 0.0, y: 0.0})"),
+            "{s}"
+        );
+        assert!(rel_frame("LANE")
+            .unwrap()
+            .contains("coalesce(r.frame, a.frame, b.frame)"));
+        assert!(rel_frame("a b").is_err());
     }
 }

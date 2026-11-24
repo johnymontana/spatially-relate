@@ -1,0 +1,3 @@
+{"a":"d1","b":"dock1","p":{"alongM":0.0,"distanceM":3.0,"profile":"walk","segmentKey":"dock1>a0b0"}}
+{"a":"d2","b":"dock2","p":{"alongM":0.0,"distanceM":3.0,"profile":"walk","segmentKey":"dock2>a3b0"}}
+{"a":"d3","b":"dock3","p":{"alongM":0.0,"distanceM":3.0,"profile":"walk","segmentKey":"dock3>a5b0"}}

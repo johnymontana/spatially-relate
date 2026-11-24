@@ -1,0 +1,322 @@
+---
+title: "15 — Geo-semantic search"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+"Somewhere for Vietnamese food within a fifteen-minute walk" is two questions. One is
+about text: which places are like *Vietnamese food*. The other is about space: which
+places are inside the walk-shed. A vector index answers the first and the graph already
+holds the second, as `IN_WALKSHED` relationships. This notebook puts both in one Cypher
+statement.
+
+**About the embedding.** No embedding model is used here. The notebook's `embed` function
+is a small deterministic one written below: hashed counts of words and character
+trigrams. It matches spelling, so *coffee* finds "Coffee Co" and `coffee_shop`, and it
+does not know that an espresso bar is a coffee shop. That keeps the notebook runnable
+with no download and no GPU. Everything after `embed` (storing vectors, the index, the
+combined query) is what it would be with a real sentence-embedding model; only the
+quality of the matches would change.
+
+The example store is read-only, so the vectors go into a scratch copy of `pdx`
+(`sh examples/tools/build_data.sh pdx`). Dependencies: `relate-db`, `numpy`, `geopandas`,
+`matplotlib`, and the `spatially_relate` helper (`pip install -e examples/py`).
+
+```{python}
+import os
+import shutil
+import tempfile
+
+import relate
+import spatially_relate as sr
+
+scratch = os.path.join(tempfile.mkdtemp(prefix="relate-semantic-"), "pdx")
+shutil.copytree("../data/pdx", scratch)
+conn = relate.connect(scratch)
+conn.execute(
+    "MATCH (p:Place) RETURN count(p) AS places, count(p.category) AS with_category"
+).single().data()
+```
+
+## A small local embedding
+
+Each word of the text, and each three-letter piece of each word, is hashed to one of 256
+slots with a sign; the vector is the normalised sum. Two texts that share words or pieces
+of words point in similar directions.
+
+```{python}
+import re
+import zlib
+
+import numpy as np
+
+DIM = 256
+
+def embed(text: str) -> list[float]:
+    vector = np.zeros(DIM)
+    for word in re.findall(r"[a-z0-9]+", text.lower().replace("_", " ")):
+        pieces = [("w:" + word, 1.0)]
+        padded = f"<{word}>"
+        pieces += [("g:" + padded[i : i + 3], 0.5) for i in range(len(padded) - 2)]
+        for piece, weight in pieces:
+            h = zlib.crc32(piece.encode())          # the same on every run and machine
+            vector[h % DIM] += weight if (h >> 16) & 1 else -weight
+    norm = np.linalg.norm(vector)
+    return (vector / norm if norm else vector).tolist()
+
+def cosine(a: str, b: str) -> float:
+    return round(float(np.dot(embed(a), embed(b))), 2)
+
+cosine("coffee", "Coffee Co coffee_shop"), cosine("coffee", "espresso bar"), cosine("coffee", "law firm")
+```
+
+The middle number is the limitation stated above: to this function an espresso bar has
+almost nothing to do with coffee.
+
+## Store the vectors, index them
+
+A place's text is its name with its Overture categories, underscores read as spaces. The
+vector is stored as a list property:
+
+```{python}
+rows = conn.execute(
+    "MATCH (p:Place) RETURN p.key AS key, p.name AS name, p.category AS category, p.basic_category AS basic"
+).fetchall()
+vectors = [
+    {"key": r["key"], "v": embed(" ".join(part for part in (r["name"], r["category"], r["basic"]) if part))}
+    for r in rows
+]
+for start in range(0, len(vectors), 2000):
+    conn.execute(
+        "UNWIND $rows AS row MATCH (p:Place {key: row.key}) SET p.embedding = row.v",
+        {"rows": vectors[start : start + 2000]},
+    )
+conn.execute("MATCH (p:Place) WHERE p.embedding IS NOT NULL RETURN count(p) AS embedded").single()["embedded"]
+```
+
+```{python}
+conn.execute(
+    "CREATE VECTOR INDEX place_text FOR (p:Place) ON (p.embedding) "
+    "OPTIONS {indexConfig: {`vector.dimensions`: 256, `vector.similarity_function`: 'cosine'}}"
+)
+[
+    (row["name"], row["type"], row["labelsOrTypes"], row["properties"])
+    for row in conn.execute("SHOW INDEXES").fetchall()
+    if row["type"] == "VECTOR"
+]
+```
+
+## Search by text
+
+The `SEARCH` clause asks the index for the nearest vectors to a query vector. The query
+text is embedded in Python and passed as a parameter:
+
+```{python}
+def ask(statement, text, **params):
+    return conn.execute(statement, {"q": embed(text), **params}).to_df()
+
+ask(
+    """
+    MATCH (p:Place)
+    SEARCH p IN (VECTOR INDEX place_text FOR $q LIMIT 8) SCORE AS score
+    RETURN p.name AS name, p.category AS category, round(score, 3) AS score
+    """,
+    "vietnamese restaurant",
+)
+```
+
+`score` is the engine's cosine similarity, rescaled to run from 0 to 1 (0.5 is
+unrelated).
+
+## Search by text, inside the walk-shed: one statement
+
+`SEARCH` binds `p` like any other clause, so the next `MATCH` can carry on from it. The
+walk-shed test is a relationship the store already has:
+
+```{python}
+IN_SHED = """
+MATCH (p:Place)
+SEARCH p IN (VECTOR INDEX place_text FOR $q LIMIT $k) SCORE AS score
+MATCH (p)-[:IN_WALKSHED]->(i:Isochrone {band: 900.0})-[:ISOCHRONE_OF]->(origin)
+RETURN p.name AS name, p.category AS category, round(score, 3) AS score,
+       round(point.distance(p.loc, origin.loc)) AS metres
+ORDER BY score DESC LIMIT 8
+"""
+ask(IN_SHED, "vietnamese restaurant", k=200)
+```
+
+That is the whole of it: the index ranks by text, the relationship filters by a
+fifteen-minute walk, and `ISOCHRONE_OF` reaches the origin of the walk-shed (the junction
+at Pioneer Courthouse Square) for a straight-line distance to report. No polygon is
+tested.
+
+The order of the two steps matters. The index returns its `k` nearest first, and the
+`MATCH` then drops those outside the walk-shed. How many survive depends on `k` and on
+where the best matches happen to be:
+
+```{python}
+SURVIVORS = """
+MATCH (p:Place)
+SEARCH p IN (VECTOR INDEX place_text FOR $q LIMIT $k) SCORE AS score
+MATCH (p)-[:IN_WALKSHED]->(:Isochrone {band: 900.0})
+RETURN count(p) AS n
+"""
+{
+    text: {k: conn.execute(SURVIVORS, {"q": embed(text), "k": k}).single()["n"] for k in (8, 50, 200)}
+    for text in ("vietnamese restaurant", "bike repair")
+}
+```
+
+Ask for eight and fewer than eight come back, because some of the eight best matches in
+the city are outside the walk-shed.
+
+When the spatial filter is strict, the other order is the safe one. Start from the
+walk-shed's members and score only those, with the similarity function instead of the
+index:
+
+```{python}
+SHED_FIRST = """
+MATCH (origin)<-[:ISOCHRONE_OF]-(i:Isochrone {band: $band})<-[:IN_WALKSHED]-(p:Place)
+WITH p, origin, vector.similarity.cosine(p.embedding, $q) AS score
+RETURN p.name AS name, p.category AS category, round(score, 3) AS score,
+       round(point.distance(p.loc, origin.loc)) AS metres
+ORDER BY score DESC LIMIT 8
+"""
+ask(SHED_FIRST, "vietnamese restaurant", band=900.0)
+```
+
+Both are exhaustive here. A vector index in Relate 1.2.0 is an exact scan over the
+indexed vectors, not an approximate structure, so the index and the function rank
+identically. A check: the index's fifty nearest are the fifty highest by the function.
+
+```{python}
+q = embed("bike repair")
+by_index = conn.execute(
+    "MATCH (p:Place) SEARCH p IN (VECTOR INDEX place_text FOR $q LIMIT 50) SCORE AS score "
+    "RETURN p.key AS key, score",
+    {"q": q},
+).to_df()
+by_function = conn.execute(
+    "MATCH (p:Place) WITH p, vector.similarity.cosine(p.embedding, $q) AS score "
+    "RETURN p.key AS key, score ORDER BY score DESC LIMIT 50",
+    {"q": q},
+).to_df()
+cutoff = by_function["score"].min()
+bool((by_index["score"] >= cutoff - 1e-9).all()), round(abs(by_index["score"].max() - by_function["score"].max()), 6)
+```
+
+## Nearest good match
+
+With both in one statement, the ranking can mix them. Places that match the text well
+enough, nearest first:
+
+```{python}
+ask(
+    """
+    MATCH (origin)<-[:ISOCHRONE_OF]-(i:Isochrone {band: 900.0})<-[:IN_WALKSHED]-(p:Place)
+    WITH p, origin, vector.similarity.cosine(p.embedding, $q) AS score
+    WHERE score > $floor
+    RETURN p.name AS name, p.category AS category, round(score, 3) AS score,
+           round(point.distance(p.loc, origin.loc)) AS metres
+    ORDER BY metres LIMIT 8
+    """,
+    "coffee",
+    floor=0.85,
+)
+```
+
+`metres` is the straight line from the square. The walk-shed itself was computed on the
+street network, so membership is a walking fact and the distance shown is not.
+
+## On the map
+
+`sr.features` takes the same kind of statement and returns the matches as a
+GeoDataFrame:
+
+```{python}
+def matches(text, floor=0.8):
+    return sr.features(
+        conn,
+        "MATCH (i:Isochrone {band: 900.0})<-[:IN_WALKSHED]-(p:Place) "
+        "WITH p, vector.similarity.cosine(p.embedding, $q) AS score WHERE score > $floor "
+        "RETURN p.key AS key, p.name AS name, p.loc AS loc, score",
+        {"q": embed(text), "floor": floor},
+    )
+
+band = sr.layer(conn, "Isochrone", where="n.band = 900.0")
+everything = sr.features(
+    conn, "MATCH (:Isochrone {band: 900.0})<-[:IN_WALKSHED]-(p:Place) RETURN p.key AS key, p.loc AS loc"
+)
+queries = {"coffee": "#8c510a", "vietnamese restaurant": "#01665e", "bookstore": "#762a83"}
+found = {text: matches(text) for text in queries}
+{text: len(frame) for text, frame in found.items()}
+```
+
+```{python}
+import matplotlib.pyplot as plt
+
+fig, axes = plt.subplots(1, 3, figsize=(15, 5.6))
+for ax, (text, colour) in zip(axes, queries.items()):
+    band.boundary.plot(ax=ax, color="#e09040", linewidth=1.2)
+    everything.plot(ax=ax, color="#d0d0d0", markersize=1)
+    found[text].plot(ax=ax, color=colour, markersize=14)
+    ax.set_title(f"“{text}”: {len(found[text])} places", fontsize=10)
+    ax.set_aspect(1.43)
+    ax.set_axis_off()
+```
+
+Grey points are every place in the fifteen-minute walk-shed; coloured ones match the
+text above 0.8.
+
+## The same shape with a full-text index
+
+Because this embedding is lexical, a full-text index is its fair comparison, and `SEARCH`
+takes one in the same position:
+
+```{python}
+conn.execute("CREATE FULLTEXT INDEX place_name FOR (p:Place) ON EACH [p.name, p.category]")
+conn.execute(
+    """
+    MATCH (p:Place)
+    SEARCH p IN (FULLTEXT INDEX place_name FOR $text LIMIT 200) SCORE AS score
+    MATCH (p)-[:IN_WALKSHED]->(:Isochrone {band: 900.0})
+    RETURN p.name AS name, p.category AS category, round(score, 2) AS score
+    ORDER BY score DESC LIMIT 8
+    """,
+    {"text": "vietnamese"},
+).to_df()
+```
+
+Fewer rows than the vector search gave, and the reason is tokenising, not ranking. The
+full-text index keeps `vietnamese_restaurant` as one term, so the word *vietnamese*
+matches names only; a place called "Pho 503" is reached by the term
+`vietnamese_restaurant` or the prefix `vietnamese*`, and not by the word. `embed` splits
+on the underscore, which is why the vector search found it.
+
+## What this is not
+
+- **Not semantic.** The matches come from shared spelling. With a sentence-embedding
+  model in place of `embed` (and its dimension in the index definition), the statements
+  above stay as they are.
+- **Not approximate.** The index scans every vector. That is fine for twenty thousand
+  places and would not be for many millions.
+- **Not in the example store.** The vectors and both indexes live in this notebook's
+  scratch copy, removed below. The built `pdx` store has neither.
+- **Not filtered inside the index.** The engine can filter within `SEARCH` on a property
+  the index was declared with (`CREATE VECTOR INDEX … WITH [p.category]`). Walk-shed
+  membership is a relationship, not a property, so here it is a `MATCH` beside the
+  search.
+
+`examples/notebooks/marimo/15_geo_semantic_search.py` is this as a reactive page: type a
+query and the results and map update.
+
+```{python}
+conn.close()
+shutil.rmtree(os.path.dirname(scratch))
+```
+
+Next: [16 — Moving things](16-moving-things.qmd).

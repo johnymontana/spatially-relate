@@ -1,0 +1,5 @@
+{"type":"FeatureCollection","features":[
+ {"type":"Feature","id":"hall","properties":{"name":"Storage hall","kind":"storage"},"geometry":{"type":"Polygon","coordinates":[[[0.0,0.0],[56.0,0.0],[56.0,36.0],[0.0,36.0],[0.0,0.0]]]}},
+ {"type":"Feature","id":"cold","properties":{"name":"Cold room","kind":"cold"},"geometry":{"type":"Polygon","coordinates":[[[33.6,36.0],[56.0,36.0],[56.0,48.0],[33.6,48.0],[33.6,36.0]]]}},
+ {"type":"Feature","id":"bay","properties":{"name":"Loading bay","kind":"dock"},"geometry":{"type":"Polygon","coordinates":[[[0.0,-8.0],[56.0,-8.0],[56.0,0.0],[0.0,0.0],[0.0,-8.0]]]}}
+]}

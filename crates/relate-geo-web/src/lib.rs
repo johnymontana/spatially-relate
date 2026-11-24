@@ -19,8 +19,12 @@
 
 #![deny(unused_must_use)]
 
+mod overture;
 mod remote;
+mod router;
 mod session;
+
+pub use router::Router;
 
 use geo::BoundingRect;
 use overture_to_graph::theme::features;
@@ -29,6 +33,8 @@ use relate_geo_child::Session;
 use relate_geo_io::Format;
 use serde_json::{json, Value};
 use session::WebSession;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -191,23 +197,23 @@ pub fn import_file(
     }
 }
 
-/// An Overture theme the browser can read over range requests: the
-/// one-pass feature themes. `divisions` and `transportation` are several
-/// passes over their files, which a fetch-driven read cannot interleave.
-fn feature_kind(theme: &str) -> Result<&'static features::Kind, JsError> {
-    let parsed = Theme::parse(theme.trim()).map_err(js_err)?;
-    Ok(match parsed {
-        Theme::Places => &features::PLACES,
-        Theme::Buildings => &features::BUILDINGS,
-        other => {
-            return Err(JsError::new(&format!(
-                "--theme {} needs several passes over its files, which a browser read cannot \
-                 interleave with fetch; import it with the CLI (this bridge reads {})",
-                other.name(),
-                "places, buildings"
-            )))
-        }
-    })
+/// How the browser reads an Overture theme: the feature themes in one
+/// pass over one directory of the release; `transportation` and
+/// `divisions` in several passes over two, each fetched before the pass
+/// that reads it (`overture.rs`).
+enum Read {
+    Feature(&'static features::Kind),
+    Transportation,
+    Divisions,
+}
+
+fn read_of(theme: Theme) -> Read {
+    match theme {
+        Theme::Places => Read::Feature(&features::PLACES),
+        Theme::Buildings => Read::Feature(&features::BUILDINGS),
+        Theme::Transportation => Read::Transportation,
+        Theme::Divisions => Read::Divisions,
+    }
 }
 
 /// The import area: a `minLon,minLat,maxLon,maxLat` bbox, or a GeoJSON
@@ -263,17 +269,23 @@ fn area(
 /// interface, then read over HTTP range requests through the browser's
 /// `fetch` API — the footers, then only the column chunks of the row
 /// groups the bbox clip leaves. The pipeline, the rows and the statements
-/// are `overture-to-graph`'s own (the feature themes).
+/// are `overture-to-graph`'s own.
 ///
-/// `theme` is `places` or `buildings`; `release` is a release id
+/// `theme` is `places`, `buildings`, `transportation` (connectors and
+/// segments as the street network: `(:Junction:Connector)` nodes and one
+/// `SEGMENT` per direction of travel) or `divisions` (divisions, their
+/// areas, and `PART_OF` up the hierarchy); `release` is a release id
 /// (`2026-11-18.0`) or `latest`; `bbox` is `minLon,minLat,maxLon,maxLat`;
 /// `polygon` is a GeoJSON Polygon or MultiPolygon geometry (its bounding
 /// box stands in for the bbox, the polygon for the exact test). One of
 /// `bbox` and `polygon` is required — a remote read without an area is
-/// refused with one sentence, the same rule as the CLI. `optsJson` holds
-/// the package's other flags (`max-rows`, `offset`, `raw-props`). The
-/// summary is the run record as one JSON object, its `reader` detail
-/// carrying the requests made and the bytes fetched.
+/// refused with one sentence, the same rule as the CLI — and for
+/// `transportation` and `divisions` the area must be small: one whose
+/// row groups come to more than 192 MiB is refused before any of them is
+/// fetched. `optsJson` holds the package's other flags (`max-rows`,
+/// `offset`, `raw-props`, `subtypes`, `segment-nodes`, `simplify-m`,
+/// `max-vertices`). The summary is the run record as one JSON object, its
+/// `reader` detail carrying the requests made and the bytes fetched.
 #[wasm_bindgen(js_name = importOverture)]
 pub async fn import_overture(
     db: JsValue,
@@ -283,7 +295,7 @@ pub async fn import_overture(
     polygon: Option<String>,
     opts_json: Option<String>,
 ) -> Result<String, JsError> {
-    let kind = feature_kind(&theme)?;
+    let read = read_of(Theme::parse(theme.trim()).map_err(js_err)?);
     let (bbox, clip) = area(bbox, polygon)?;
 
     let mut v: Value = match opts_json.as_deref().map(str::trim) {
@@ -314,48 +326,46 @@ pub async fn import_overture(
     let opts: Opts = envelope.opts().map_err(js_err)?;
     let window = envelope.window_label();
 
+    let kind = match read {
+        Read::Feature(kind) => kind,
+        Read::Transportation => {
+            return overture::transportation(db, v, &opts, window, &resolved, clip, traffic).await
+        }
+        Read::Divisions => {
+            return overture::divisions(db, v, &opts, window, &resolved, clip, traffic).await
+        }
+    };
+
     let prefix = relate_geo_io::remote::overture_release_prefix(
         &resolved,
         kind.theme.name(),
         kind.type_name,
     );
-    let base = relate_geo_io::remote::s3_base(
-        relate_geo_io::remote::OVERTURE_BUCKET,
-        relate_geo_io::remote::OVERTURE_REGION,
-    );
-    let key = prefix
-        .trim_start_matches("s3://")
-        .split_once('/')
-        .map(|(_, key)| key)
-        .unwrap_or_default()
-        .to_string();
-    let objects = remote::list_parquet_objects(&base, &key, &traffic)
+    let urls = remote::overture_parts(&prefix, &traffic)
         .await
         .map_err(js_err)?;
-    let label = format!("theme={} ({} part files)", kind.theme.name(), objects.len());
-    let urls: Vec<(String, String)> = objects
-        .iter()
-        .map(|(k, _)| {
-            let name = k.rsplit('/').next().unwrap_or(k).to_string();
-            let url = format!("{base}/{}", relate_geo_io::remote::encode(k, true));
-            (name, url)
-        })
-        .collect();
+    let label = format!("theme={} ({} part files)", kind.theme.name(), urls.len());
 
     // The projection the theme reads: the wasm read fetches exactly the
-    // ranges of those columns (or all of them with --raw-props).
-    let read = relate_geo_io::ReadOptions {
-        clip: opts.bbox,
-        ..Default::default()
-    };
-    let mut parts = remote::Parts::overture(urls, &read, traffic.clone())
-        .await
-        .map_err(js_err)?;
-    let schema = parts.schema().map_err(|e| js_err(e.to_string()))?;
+    // ranges of those columns (or all of them with --raw-props), from
+    // the part files the box touches.
+    let dir = remote::Directory::open(
+        urls,
+        opts.bbox,
+        |schema| (!opts.raw_props).then(|| kind.projection(schema)),
+        &mut remote::Budget::unbounded(),
+        kind.phase,
+        traffic,
+    )
+    .await
+    .map_err(js_err)?;
+    let schema = dir.schema().clone();
     overture_to_graph::theme::check_wgs84(&schema, &label).map_err(js_err)?;
-    parts.set_columns((!opts.raw_props).then(|| kind.projection(&schema)));
-    parts.fetch().await.map_err(js_err)?;
-    let mut source: Box<dyn relate_geo_io::FeatureSource> = Box::new(parts);
+    dir.fetch().await.map_err(js_err)?;
+    let mut source: Box<dyn relate_geo_io::FeatureSource> = Box::new(dir.parts(
+        opts.bbox,
+        (!opts.raw_props).then(|| kind.projection(&schema)),
+    ));
     let mut outside_polygon = None;
     if let Some(polygon) = clip {
         let clip = remote::PolygonClip::new(source, polygon);
@@ -500,6 +510,95 @@ pub fn export_store(db: JsValue, opts_json: &str) -> Result<String, JsError> {
         return Err(JsError::new(&e));
     }
     String::from_utf8(buf).map_err(|e| JsError::new(&format!("the export is not UTF-8: {e}")))
+}
+
+/// A package's opts argument: one JSON object of its flags (kebab-case
+/// keys, each optional); blank is the empty object.
+pub(crate) fn opts_object(opts_json: &str) -> Result<Value, JsError> {
+    let text = opts_json.trim();
+    let v: Value = if text.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(text)
+            .map_err(|e| JsError::new(&format!("opts is not a JSON object: {e}")))?
+    };
+    if !v.is_object() {
+        return Err(JsError::new("opts must be a JSON object"));
+    }
+    Ok(v)
+}
+
+/// Compute spatial relationships between two labelled sets of the store
+/// behind `db` and write them back as graph relationships: `geo-enrich`'s
+/// own pipeline, statements and counts. `optsJson` is the package's flags
+/// (`from`, `to`, `predicate`, `type`, `distance-m`, `k`, `res`, `props`,
+/// `from-where`, `to-where`, `bbox`, `from-cursor`, `from-limit`,
+/// `dry-run`, ...). Returns the run summary as one JSON object.
+#[wasm_bindgen(js_name = enrich)]
+pub fn enrich(db: JsValue, opts_json: &str) -> Result<String, JsError> {
+    let v = opts_object(opts_json)?;
+    let envelope: geo_enrich::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let mut session = WebSession::new(db, "geo-enrich", v).map_err(js_err)?;
+    run_import(&mut session, |s| geo_enrich::enrich(s, envelope))
+}
+
+/// Route over the street network (or the timetable) stored behind `db`:
+/// `geo-route`'s own pipeline. `optsJson` is the package's flags (`mode`,
+/// `origin`, `bands`, `profile`, `weight`, `reachable`, `snap-label`,
+/// `from-stop`, `to-stop`, `depart`, `no-write`, ...).
+///
+/// There is no file system here, so the two file flags work in memory:
+/// `pairsCsv` is the `--pairs` CSV text (`pairs` in the opts is then only
+/// its name), and the `--out` document comes back as the summary's `out`
+/// member, a GeoJSON FeatureCollection. `no-write` alone is enough to ask
+/// for it: the run computes, writes nothing to the store and stores no
+/// run record, exactly as the CLI's dry run.
+#[wasm_bindgen(js_name = route)]
+pub fn route(db: JsValue, opts_json: &str, pairs_csv: Option<String>) -> Result<String, JsError> {
+    let mut v = opts_object(opts_json)?;
+    let empty =
+        |v: &Value, name: &str| v.get(name).and_then(Value::as_str).unwrap_or("").is_empty();
+    if pairs_csv.is_some() && empty(&v, "pairs") {
+        v["pairs"] = json!("pairs.csv");
+    }
+    let no_write = v.get("no-write").and_then(Value::as_bool).unwrap_or(false);
+    if no_write && empty(&v, "out") {
+        v["out"] = json!("route.geojson");
+    }
+    let envelope: geo_route::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let mut opts = envelope.opts().map_err(js_err)?;
+    let files = Rc::new(RefCell::new(geo_route::MemoryFiles {
+        pairs: pairs_csv,
+        out: None,
+    }));
+    opts.files = geo_route::Files::Memory(files.clone());
+    let mut session = WebSession::new(db, "geo-route", v).map_err(js_err)?;
+    let text = run_import(&mut session, |s| geo_route::run_opts(s, opts))?;
+    let Some(out) = files.borrow_mut().out.take() else {
+        return Ok(text);
+    };
+    let mut summary: Value =
+        serde_json::from_str(&text).map_err(|e| JsError::new(&e.to_string()))?;
+    summary["out"] = serde_json::from_slice(&out)
+        .map_err(|e| JsError::new(&format!("the route output is not JSON: {e}")))?;
+    Ok(summary.to_string())
+}
+
+/// What is in the store behind `db`: labels with their counts, geometry
+/// types and extents, relationship types with their endpoint labels, and
+/// the recorded runs (`geo-describe`; `optsJson` its flags, `label` and
+/// `runs`). Read-only: it writes nothing and stores no run record. The
+/// description is the returned summary's `details`; its `starters` are
+/// the same description as prose lines.
+#[wasm_bindgen(js_name = describe)]
+pub fn describe(db: JsValue, opts_json: &str) -> Result<String, JsError> {
+    let v = opts_object(opts_json)?;
+    let envelope: geo_describe::Envelope =
+        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
+    let mut session = WebSession::new(db, "geo-describe", v).map_err(js_err)?;
+    run_import(&mut session, |s| geo_describe::describe(s, envelope))
 }
 
 /// Drive one import to its summary JSON; a failure still leaves its

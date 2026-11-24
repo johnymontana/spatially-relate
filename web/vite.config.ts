@@ -4,6 +4,9 @@ export default defineConfig({
   // The relate-wasm store and the relate-geo-web bridge run in a dedicated
   // module worker (OPFS needs one).
   worker: { format: "es" },
+  // Relative asset URLs, so the built app serves from a sub-path (GitHub
+  // Pages hosts it under the showcase site's /app/).
+  base: "./",
   server: {
     port: 5199,
     strictPort: true,

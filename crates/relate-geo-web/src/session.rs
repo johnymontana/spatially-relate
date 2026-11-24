@@ -173,6 +173,19 @@ impl Session for WebSession {
         outcome.map(|()| report)
     }
 
+    fn exec(
+        &mut self,
+        phase: &str,
+        statement: &str,
+        parameters: Value,
+    ) -> Result<Counts, SessionError> {
+        let envelope = self.execute_one(statement, Some(parameters))?;
+        let mut counts = Counts::default();
+        counts.absorb(envelope.get("stats"));
+        self.run.record(phase, 0, &counts);
+        Ok(counts)
+    }
+
     fn read(&mut self, statement: &str, parameters: Value) -> Result<Value, SessionError> {
         self.execute_one(statement, Some(parameters))
     }

@@ -1,0 +1,164 @@
+---
+title: "11 — Network science on streets"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+The street network in a store is already a graph, so graph algorithms apply to it
+directly. This notebook lifts it into [networkx](https://networkx.org), asks two
+structural questions — which streets carry the shortest paths, and which junctions are the
+only way through — and writes the answers back to the graph as properties.
+
+It runs on the `pdx` store (`sh examples/tools/build_data.sh pdx`): downtown Portland's
+streets from Overture, where the answers are something to look at. Dependencies:
+`relate-db`, `geopandas`, `networkx`, `matplotlib`, and the `spatially_relate` helper
+(`pip install -e examples/py`).
+
+```{python}
+import relate
+import spatially_relate as sr
+
+conn = relate.connect("../data/pdx", read_only=True)
+G = sr.to_networkx(conn)
+G.number_of_nodes(), G.number_of_edges()
+```
+
+`to_networkx` reads `(:Junction)` nodes and `SEGMENT` relationships: a directed multigraph,
+one edge per direction of travel (ADR 0004), with `length` in metres and each edge's line
+as `geometry`. That is the shape OSMnx expects, so its tools work on it too.
+
+## Which streets carry the shortest paths
+
+Edge betweenness: the share of all shortest paths that use an edge. Exact betweenness
+runs a shortest-path search from every junction, and there are more than twenty thousand;
+this estimates it from the searches out of 120 of them, picked with a fixed seed. That is
+enough to rank the streets that matter, and not enough to trust the third decimal.
+
+```{python}
+import networkx as nx
+
+betweenness = nx.edge_betweenness_centrality(G, k=120, weight="length", seed=7)
+# The highest score each named street reaches, best first.
+best = {}
+for edge, score in sorted(betweenness.items(), key=lambda kv: -kv[1]):
+    name = G.edges[edge].get("name")
+    if name and name not in best:
+        best[name] = round(score, 3)
+list(best.items())[:8]
+```
+
+The names are the bridges and the arterials that feed them: on a network cut by a river,
+most shortest paths between the two banks have few ways across. Joined back to the
+segments' geometry, it is a map, each street as heavy as the share of paths it carries:
+
+```{python}
+segments = sr.relationships(conn, "SEGMENT")
+segments["betweenness"] = [
+    betweenness.get((row.source, row.target, row.key), 0.0) for row in segments.itertuples()
+]
+most = segments["betweenness"].max()
+ax = segments.sort_values("betweenness").plot(
+    column="betweenness",
+    cmap="magma_r",
+    linewidth=0.25 + 5 * segments.sort_values("betweenness")["betweenness"] / most,
+    legend=True,
+    legend_kwds={"label": "share of sampled shortest paths", "shrink": 0.6},
+    figsize=(8.5, 7),
+)
+# The store's box: a few streets that cross its edge were imported whole and
+# run far outside it.
+ax.set_xlim(-122.702, -122.638)
+ax.set_ylim(45.498, 45.542)
+ax.set_axis_off()
+```
+
+## The only way through
+
+An articulation point is a junction whose removal disconnects the network: the structure
+behind a neighbourhood with one way out (the *single-egress* pattern in `docs/recipes/`).
+The question is about connectivity, not direction, so it is asked of the undirected graph.
+
+```{python}
+cut = set(nx.articulation_points(nx.Graph(G)))
+len(cut), round(len(cut) / G.number_of_nodes(), 2)
+```
+
+About one junction in nine, and most of them are small: the junction at the mouth of a
+cul-de-sac, a driveway or a footpath cuts off only what lies beyond it. On the map they
+trace the edges of the grid, the parks and the riverbanks, where streets stop meeting.
+
+```{python}
+junctions = sr.layer(conn, "Junction")
+junctions["cut"] = junctions["key"].isin(cut)
+ax = segments.plot(color="#b8bcc2", linewidth=0.35, figsize=(8.5, 7))
+junctions[junctions.cut].plot(ax=ax, color="#e8590c", markersize=2.5)
+ax.set_xlim(-122.702, -122.638)
+ax.set_ylim(45.498, 45.542)
+ax.set_axis_off()
+```
+
+## Writing the answers back
+
+A property computed in Python is worth most when the next query can use it. The example
+stores are opened read-only, so this writes into a scratch copy; on your own store, open
+it without `read_only=True`.
+
+```{python}
+import shutil, tempfile, os
+
+conn.close()
+scratch = os.path.join(tempfile.mkdtemp(), "pdx")
+shutil.copytree("../data/pdx", scratch)
+store = relate.connect(scratch)
+
+
+def batches(rows, size=5000):
+    for i in range(0, len(rows), size):
+        yield rows[i : i + size]
+
+
+rows = [{"key": key, "cut": key in cut} for key in junctions["key"]]
+for batch in batches(rows):
+    store.execute(
+        "UNWIND $rows AS row MATCH (j:Junction {key: row.key}) SET j.articulation = row.cut",
+        {"rows": batch},
+    )
+# A segment is found from its start junction (which has an index on `key`),
+# then by its own key among that junction's few arcs.
+rows = [
+    {"a": row.source, "key": row.key, "b": row.betweenness}
+    for row in segments.itertuples()
+    if row.key is not None
+]
+for batch in batches(rows):
+    store.execute(
+        "UNWIND $rows AS row MATCH (:Junction {key: row.a})-[s:SEGMENT {key: row.key}]->() "
+        "SET s.betweenness = row.b",
+        {"rows": batch},
+    )
+store.execute(
+    "MATCH (j:Junction) RETURN j.articulation AS articulation, count(*) AS junctions"
+).to_df()
+```
+
+Now the structure is queryable alongside everything else — and `geo-route --weight
+betweenness` would accept the new property as a routing weight, since any numeric segment
+property can be one.
+
+```{python}
+store.execute(
+    "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) WHERE s.betweenness IS NOT NULL "
+    "AND s.name IS NOT NULL "
+    "RETURN s.name AS street, round(max(s.betweenness), 3) AS betweenness, "
+    "count(*) AS arcs ORDER BY betweenness DESC LIMIT 8"
+).to_df()
+```
+
+```{python}
+store.close()
+shutil.rmtree(os.path.dirname(scratch))
+```

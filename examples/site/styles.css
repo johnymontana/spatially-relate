@@ -1,0 +1,67 @@
+/* A figure is never wider than the column it sits in: a two-panel
+   matplotlib figure is, at its own size, and was cut off at the edge. */
+.cell-output-display img,
+.quarto-figure img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* A wide table of query results scrolls inside its cell instead of
+   pushing the page sideways. */
+.cell-output-display {
+  overflow-x: auto;
+}
+
+/* The notebook gallery: cards in a grid, each with a picture when there is
+   one. A card reads as a heading and a sentence without it. */
+.nb-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 22px 20px;
+  margin: 1.2rem 0 1.6rem;
+}
+.nb-card {
+  border: 1px solid #dfe3e7;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+.nb-card p {
+  margin: 0;
+  padding: 0 14px 12px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+.nb-card p:has(.nb-picture) {
+  padding: 0;
+}
+.nb-card p:has(.nb-number) {
+  padding-top: 11px;
+  padding-bottom: 5px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.nb-card .nb-picture {
+  display: block;
+  border-bottom: 1px solid #dfe3e7;
+  background: #f4f5f6;
+}
+.nb-card .nb-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+.nb-card .nb-number {
+  color: #6b7580;
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.35em;
+}
+.nb-card .nb-store {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #6b7580;
+  margin-top: 2px;
+}
