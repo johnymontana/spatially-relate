@@ -152,7 +152,8 @@ jobs:
         run: |
           npm ci
           npm run test:tours
-          npx playwright test test/stories.spec.ts test/smoke.spec.ts
+          npx playwright test test/stories.spec.ts test/smoke.spec.ts test/frames.spec.ts \
+            test/selection.spec.ts test/schema.spec.ts test/build.spec.ts test/borders.spec.ts
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
         run: quarto render examples/site
