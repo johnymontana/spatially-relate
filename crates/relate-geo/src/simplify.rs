@@ -20,25 +20,41 @@ use crate::wkt_io::vertex_count;
 /// simplification before the original is kept instead.
 pub const MAX_AREA_CHANGE: f64 = 0.05;
 
-/// A local equirectangular frame: metres east and north of an origin.
-/// Accurate to well under a percent across a single feature, which is
-/// all a simplification tolerance needs.
+/// A local equirectangular frame: metres east and north of an origin,
+/// with the length of a degree taken on the WGS 84 ellipsoid at the
+/// origin's latitude. Over a feature or a pair of neighbours (a few
+/// kilometres) a length measured in it agrees with the geodesic to a few
+/// parts in a hundred thousand, which is what `sharedBoundaryM` and the
+/// edge-to-edge `distanceM` are measured in.
 #[derive(Debug, Clone, Copy)]
 pub struct LocalFrame {
     lon0: f64,
     lat0: f64,
     m_per_deg_lon: f64,
+    m_per_deg_lat: f64,
 }
 
-const M_PER_DEG_LAT: f64 = 110_574.0;
+/// The length of a degree of longitude and of latitude, in metres, on the
+/// WGS 84 ellipsoid at a latitude (the standard series). A degree of
+/// latitude is 110,574 m at the equator and 111,694 m at the poles: one
+/// fixed value is half a percent wrong somewhere.
+fn metres_per_degree(lat: f64) -> (f64, f64) {
+    let phi = lat.to_radians();
+    let lat_m = 111_132.92 - 559.82 * (2.0 * phi).cos() + 1.175 * (4.0 * phi).cos()
+        - 0.0023 * (6.0 * phi).cos();
+    let lon_m = 111_412.84 * phi.cos() - 93.5 * (3.0 * phi).cos() + 0.118 * (5.0 * phi).cos();
+    (lon_m.abs().max(1e-6), lat_m)
+}
 
 impl LocalFrame {
     /// A frame centred on `(lon0, lat0)`.
     pub fn at(lon0: f64, lat0: f64) -> Self {
+        let (m_per_deg_lon, m_per_deg_lat) = metres_per_degree(lat0);
         Self {
             lon0,
             lat0,
-            m_per_deg_lon: 111_320.0 * lat0.to_radians().cos().abs().max(1e-6),
+            m_per_deg_lon,
+            m_per_deg_lat,
         }
     }
 
@@ -53,7 +69,7 @@ impl LocalFrame {
     pub fn forward(&self, c: Coord<f64>) -> Coord<f64> {
         Coord {
             x: (c.x - self.lon0) * self.m_per_deg_lon,
-            y: (c.y - self.lat0) * M_PER_DEG_LAT,
+            y: (c.y - self.lat0) * self.m_per_deg_lat,
         }
     }
 
@@ -61,7 +77,7 @@ impl LocalFrame {
     pub fn inverse(&self, c: Coord<f64>) -> Coord<f64> {
         Coord {
             x: c.x / self.m_per_deg_lon + self.lon0,
-            y: c.y / M_PER_DEG_LAT + self.lat0,
+            y: c.y / self.m_per_deg_lat + self.lat0,
         }
     }
 
@@ -307,6 +323,32 @@ mod tests {
         assert_eq!(simplify_in(&closet, 50.0, Space::Planar), closet);
     }
 
+    /// A length measured in the frame is the geodesic's, at any latitude:
+    /// the fixed 110,574 m a degree of latitude this used to assume was
+    /// half a percent short at mid-latitudes.
+    #[test]
+    fn a_length_in_the_frame_is_the_geodesic_length() {
+        for lat in [0.0, 30.0, 45.5, 60.0, 75.0] {
+            let f = LocalFrame::at(-122.6, lat);
+            for (dx, dy) in [(0.01, 0.0), (0.0, 0.01), (0.008, 0.006)] {
+                let (a, b) = (
+                    Coord { x: -122.6, y: lat },
+                    Coord {
+                        x: -122.6 + dx,
+                        y: lat + dy,
+                    },
+                );
+                let (pa, pb) = (f.forward(a), f.forward(b));
+                let in_frame = ((pb.x - pa.x).powi(2) + (pb.y - pa.y).powi(2)).sqrt();
+                let geodesic = measure::geodesic_distance_m(a, b);
+                assert!(
+                    (in_frame - geodesic).abs() / geodesic < 2e-4,
+                    "at {lat}: {in_frame} in the frame, {geodesic} on the ellipsoid"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_frame_round_trips() {
         let f = LocalFrame::at(-122.6765, 60.0);
@@ -316,14 +358,15 @@ mod tests {
         };
         let back = f.inverse(f.forward(c));
         assert!((back.x - c.x).abs() < 1e-12 && (back.y - c.y).abs() < 1e-12);
-        // At 60°N a degree of longitude is about half a degree of latitude.
+        // At 60°N a degree of longitude is about half a degree of latitude:
+        // 55,800 m on the ellipsoid.
         let east = f
             .forward(Coord {
                 x: -121.6765,
                 y: 60.0,
             })
             .x;
-        assert!((east - 55_660.0).abs() < 100.0, "{east}");
+        assert!((east - 55_800.0).abs() < 10.0, "{east}");
     }
 
     #[test]
