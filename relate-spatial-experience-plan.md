@@ -65,6 +65,7 @@ browser tests on the committed packs unless it says otherwise:
 | Scroll-driven stories, gallery | A story's prose scrolls and drives the view; each story card has a picture (`npm run gallery`) |
 | Stories | New: Borders (Natural Earth, a committed 0.3 MB pack), A robot's building (the warehouse), How this store was built. The hexagon story is on the hexagon tool; the Portland transit story gained the reach and the journey |
 | M7 the app's view of a frame | A store in a local frame is drawn as a floor plan; `geo-enrich`, `geo-export` and `geo-inspect` know frames (ADR 0019) |
+| M5 the Lab | Notebooks 01 to 08 rewritten on the helper; `GraphMap` (an anywidget with a selection traitlet); new notebooks 13 routing lab, 14 Arrow and DuckDB, 15 geo-semantic search, 16 moving things, 18 an agent with a map, 19 the benchmark; marimo versions of 13 and 15; a kernel-free page that runs Cypher on the fixtures pack; a gallery page. All execute with `run_notebook.py`; nothing has been rendered with Quarto |
 | §9.2 MCP recipe, §9.3 benchmark | `docs/recipes/mcp-agent.md`; `examples/bench` (66 questions, ground truth, a scorer, five arms). The three model arms have **not been run**: there was no API key (ADR 0020) |
 
 Not built, from the sections below:
@@ -80,6 +81,11 @@ Not built, from the sections below:
 - **M4:** of §7.2's new real-data stories, only Borders is built. One way out, Drawing
   districts, Same place two names and Where the trace really went are not, so those four
   recipes are still unrecorded. "Open in Workbench" and "open in notebook" links on a step.
+- **M5:** the plan's notebooks on rasters, a graph neural network and the robot's memory;
+  thumbnails for the notebook gallery; `uv run` dependency headers; the live page is plain
+  JavaScript, not Observable cells, and shows a table without a map. Notebook 15's
+  embedding is a lexical stand-in and notebook 16's trajectory is synthetic. Spike 6
+  (Pyodide) not run. There is no notebook 17.
 - **M6:** F2 agent attention; exporting a conversation as a tour; `show`, `fly_to`,
   `geocode`, `isochrone` and `enrich` as tools of the in-browser agent.
 - **M7:** exploration on a lattice. A georeferenced frame is placed on the basemap and
