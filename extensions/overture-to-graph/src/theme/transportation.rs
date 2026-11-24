@@ -15,27 +15,35 @@
 //!
 //! Nothing of a segment is held once its chunk is written; the table is
 //! 32 bytes a connector.
+//!
+//! Each pass is a function over an [`Input`] ([`scan`],
+//! [`load_connectors`], [`write`], after [`begin`]); [`run`] is the four
+//! in order over paths. A caller whose reads cannot happen inside a pass
+//! (the browser bridge fetches byte ranges before each one, and only
+//! knows which connectors to fetch once [`scan`] has run) calls the same
+//! four with its fetches in between.
 
 use geo::{BoundingRect, Coord, Geometry, Point, Rect};
 use relate_geo::arcs::{arc_rows, Piece};
 use relate_geo::profile::Access;
 use relate_geo::{Feature, StoredGeometry};
 use relate_geo_child::statements::{self, network as net, overture};
-use relate_geo_child::{RealSession, Session};
+use relate_geo_child::Session;
 use relate_geo_io::is_record_error;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
-use super::{feature_row, open, present_columns};
+use super::{feature_row, input_err, present_columns, Input, PathInput};
 use crate::network::{
     connector_refs, directions, max_speed_kph, road_flags, road_surface, split, ConnectorTable,
     Directions, IdSet, RuleTally,
 };
 use crate::window::in_bbox;
-use crate::{flatten, has_typed_dir, source_err, typed_path, Opts, Theme};
+use crate::{flatten, has_typed_dir, typed_path, Opts, Theme};
 
-/// The segment columns an arc is built from.
-const SEGMENT_COLUMNS: &[&str] = &[
+/// The segment columns an arc is built from. ([`scan`] reads two of
+/// them; a caller that fetches before a pass fetches these once.)
+pub const SEGMENT_COLUMNS: &[&str] = &[
     "subtype",
     "class",
     "connectors",
@@ -45,6 +53,10 @@ const SEGMENT_COLUMNS: &[&str] = &[
     "road_surface",
     "road_flags",
 ];
+
+/// The connector columns the table is built from: none beyond the id
+/// and the point every read carries.
+pub const CONNECTOR_COLUMNS: &[&str] = &[];
 
 /// Segments per chunk, and the arc rows that end a chunk early.
 const CHUNK_SEGMENTS: u64 = 2_000;
@@ -264,8 +276,8 @@ pub fn build(
     }
 }
 
-/// The statements of the run's phases.
-struct Statements {
+/// The statements of the run's phases ([`begin`] builds them).
+pub struct Statements {
     junctions: String,
     arcs: String,
     segment_nodes: String,
@@ -275,8 +287,8 @@ struct Statements {
 /// `Ok(false)` when the store ran out of room before the chunk was
 /// whole; nothing of it is tallied then, and the run resumes at its
 /// first segment.
-fn flush(
-    session: &mut RealSession,
+fn flush<S: Session>(
+    session: &mut S,
     statements: &Statements,
     chunk: &mut Chunk,
     total: &mut Tally,
@@ -353,13 +365,84 @@ fn grow(extent: &mut Option<Rect<f64>>, r: Rect<f64>) {
     });
 }
 
+/// What a windowed run needs of the connector data ([`scan`] finds it):
+/// the connectors its segments name, and the box those segments lie in.
+#[derive(Debug, Default)]
+pub struct Needed {
+    ids: IdSet,
+    extent: Option<Rect<f64>>,
+}
+
+impl Needed {
+    /// The box the connectors are read in: a hair wider than the
+    /// segments' own, so that a connector on its edge is not lost to the
+    /// reader's float covering. `None` when no segment has an extent.
+    pub fn clip(&self) -> Option<Rect<f64>> {
+        self.extent.map(|e| {
+            let pad = 1e-6;
+            Rect::new(
+                Coord {
+                    x: e.min().x - pad,
+                    y: e.min().y - pad,
+                },
+                Coord {
+                    x: e.max().x + pad,
+                    y: e.max().y + pad,
+                },
+            )
+        })
+    }
+
+    /// Whether the window's segments name no connector at all: the
+    /// connector data is then opened and not read.
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
+/// The connectors of a run ([`load_connectors`] reads them): where each
+/// one is, and what the read was.
+#[derive(Debug, Default)]
+pub struct Connectors {
+    table: ConnectorTable,
+    read: u64,
+    bad: Vec<String>,
+    reader: Value,
+}
+
+/// Whether a segment is of a `--subtypes` subtype.
+fn selected(opts: &Opts, f: &Feature) -> bool {
+    let subtype = subtype_of(f);
+    opts.subtypes.iter().any(|s| s == subtype)
+}
+
+/// Whether the segment of this ordinal lies after the run's window.
+fn past_window(opts: &Opts, ordinal: u64) -> bool {
+    opts.limit
+        .map(|l| opts.offset + l)
+        .is_some_and(|end| ordinal >= end)
+}
+
 /// Import the transportation theme. Returns the headline and starters.
-pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String>), String> {
+pub fn run<S: Session>(session: &mut S, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let (segments_path, connectors_path) = locate(opts)?;
-    session.run().source = segments_path.display().to_string();
-    session
-        .run()
-        .detail("connectorsSource", connectors_path.display().to_string());
+    let (mut segments, mut connectors) = (PathInput(segments_path), PathInput(connectors_path));
+    let statements = begin(session, opts, &segments.label(), &connectors.label())?;
+    let needed = scan(opts, &mut segments)?;
+    let connectors = load_connectors(&mut connectors, needed)?;
+    write(session, opts, &statements, &mut segments, connectors)
+}
+
+/// Start a run: name its two sources in the run record, make the
+/// indexes, and build the statements of its phases.
+pub fn begin<S: Session>(
+    session: &mut S,
+    opts: &Opts,
+    segments: &str,
+    connectors: &str,
+) -> Result<Statements, String> {
+    session.run().source = segments.to_string();
+    session.run().detail("connectorsSource", connectors);
     session.run().detail("subtypes", json!(opts.subtypes));
 
     let geo = |e: relate_geo::Error| e.to_string();
@@ -372,107 +455,110 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
         ddl.push(statements::point_index("Segment").map_err(geo)?);
     }
     session.ensure_schema(&ddl).map_err(String::from)?;
-    let statements = Statements {
+    Ok(Statements {
         junctions: net::merge_junction(Some("Connector")).map_err(geo)?,
         arcs: net::merge_segment("Junction").map_err(geo)?,
         segment_nodes: statements::merge_feature("Segment", false).map_err(geo)?,
-    };
+    })
+}
 
-    let selected = |f: &Feature| {
-        let subtype = subtype_of(f);
-        opts.subtypes.iter().any(|s| s == subtype)
-    };
-    let (offset, limit) = (opts.offset, opts.limit);
-    let window_end = limit.map(|l| offset + l);
-    let past_window = |ordinal: u64| window_end.is_some_and(|end| ordinal >= end);
+/// Pass 1: what the run's window needs of the connector data. A windowed
+/// run (`--bbox`, `--max-rows`, `--offset`) reads only the connectors its
+/// segments name, in the box those segments lie in; an unwindowed run
+/// reads them all, and this is `None`.
+pub fn scan(opts: &Opts, segments: &mut dyn Input) -> Result<Option<Needed>, String> {
+    let offset = opts.offset;
+    let windowed = opts.bbox.is_some() || opts.limit.is_some() || offset > 0;
+    if !windowed {
+        return Ok(None);
+    }
+    let (mut source, schema) = segments.open(opts.bbox, None)?;
+    source.set_columns(Some(present_columns(&schema, &["subtype", "connectors"])));
+    let (mut needed, mut ordinal) = (Needed::default(), 0u64);
+    for item in source.features().map_err(|e| input_err(segments, e))? {
+        let f = match item {
+            Ok(f) => f,
+            Err(e) if is_record_error(&e) => continue,
+            Err(e) => return Err(input_err(segments, e)),
+        };
+        if !selected(opts, &f) || !in_bbox(&f, opts.bbox.as_ref()) {
+            continue;
+        }
+        ordinal += 1;
+        if ordinal <= offset {
+            continue;
+        }
+        if past_window(opts, ordinal - 1) {
+            break;
+        }
+        for r in connector_refs(f.props.get("connectors")) {
+            needed.ids.insert(&r.id);
+        }
+        if let Some(r) = f.geometry.bounding_rect() {
+            grow(&mut needed.extent, r);
+        }
+    }
+    Ok(Some(needed))
+}
 
-    // 1. A windowed run reads only the connectors its segments name.
-    let windowed = opts.bbox.is_some() || limit.is_some() || offset > 0;
-    let mut needed: Option<(IdSet, Option<Rect<f64>>)> = None;
-    if windowed {
-        let (mut source, schema) = open(&segments_path, opts.bbox, None)?;
-        source.set_columns(Some(present_columns(&schema, &["subtype", "connectors"])));
-        let (mut ids, mut extent, mut ordinal) = (IdSet::default(), None, 0u64);
-        for item in source
-            .features()
-            .map_err(|e| source_err(&segments_path, e))?
-        {
+/// Pass 2: the connectors, as a table of id → coordinates — the ones
+/// `needed` names, read in its box ([`Needed::clip`]), or all of them
+/// for an unwindowed run.
+pub fn load_connectors(
+    connectors: &mut dyn Input,
+    needed: Option<Needed>,
+) -> Result<Connectors, String> {
+    let mut loaded = Connectors::default();
+    let clip = needed.as_ref().and_then(Needed::clip);
+    let nothing_needed = needed.as_ref().is_some_and(Needed::is_empty);
+    let columns = CONNECTOR_COLUMNS.iter().map(|c| c.to_string()).collect();
+    let (mut source, _) = connectors.open(clip, Some(columns))?;
+    if !nothing_needed {
+        for item in source.features().map_err(|e| input_err(connectors, e))? {
             let f = match item {
                 Ok(f) => f,
-                Err(e) if is_record_error(&e) => continue,
-                Err(e) => return Err(source_err(&segments_path, e)),
-            };
-            if !selected(&f) || !in_bbox(&f, opts.bbox.as_ref()) {
-                continue;
-            }
-            ordinal += 1;
-            if ordinal <= offset {
-                continue;
-            }
-            if past_window(ordinal - 1) {
-                break;
-            }
-            for r in connector_refs(f.props.get("connectors")) {
-                ids.insert(&r.id);
-            }
-            if let Some(r) = f.geometry.bounding_rect() {
-                grow(&mut extent, r);
-            }
-        }
-        needed = Some((ids, extent));
-    }
-
-    // 2. The connectors.
-    let mut table = ConnectorTable::default();
-    let mut connectors_read = 0u64;
-    let mut bad_connectors: Vec<String> = Vec::new();
-    let connectors_reader = {
-        // A hair wider than the segments' own box: a connector on its
-        // edge must not be lost to the reader's float covering.
-        let clip = needed.as_ref().and_then(|(_, extent)| *extent).map(|e| {
-            let pad = 1e-6;
-            Rect::new(
-                Coord {
-                    x: e.min().x - pad,
-                    y: e.min().y - pad,
-                },
-                Coord {
-                    x: e.max().x + pad,
-                    y: e.max().y + pad,
-                },
-            )
-        });
-        let nothing_needed = needed.as_ref().is_some_and(|(ids, _)| ids.is_empty());
-        let (mut source, _) = open(&connectors_path, clip, Some(Vec::new()))?;
-        if !nothing_needed {
-            for item in source
-                .features()
-                .map_err(|e| source_err(&connectors_path, e))?
-            {
-                let f = match item {
-                    Ok(f) => f,
-                    Err(e) if is_record_error(&e) => {
-                        bad_connectors.push(e.to_string());
-                        continue;
-                    }
-                    Err(e) => return Err(source_err(&connectors_path, e)),
-                };
-                connectors_read += 1;
-                let Geometry::Point(p) = &f.geometry else {
-                    bad_connectors.push(format!("connector '{}' is not a point", f.key));
+                Err(e) if is_record_error(&e) => {
+                    loaded.bad.push(e.to_string());
                     continue;
-                };
-                if needed.as_ref().is_none_or(|(ids, _)| ids.contains(&f.key)) {
-                    table.insert(&f.key, p.0);
                 }
+                Err(e) => return Err(input_err(connectors, e)),
+            };
+            loaded.read += 1;
+            let Geometry::Point(p) = &f.geometry else {
+                loaded
+                    .bad
+                    .push(format!("connector '{}' is not a point", f.key));
+                continue;
+            };
+            if needed.as_ref().is_none_or(|n| n.ids.contains(&f.key)) {
+                loaded.table.insert(&f.key, p.0);
             }
         }
-        source.stats().to_json()
-    };
-    drop(needed);
+    }
+    loaded.reader = source.stats().to_json();
+    Ok(loaded)
+}
 
-    // 3. The segments, a chunk at a time.
-    let (mut source, schema) = open(&segments_path, opts.bbox, None)?;
+/// Pass 3: the segments, cut at their connectors and written a chunk at
+/// a time; then the run's warnings and details. Returns the headline
+/// and the starters.
+pub fn write<S: Session>(
+    session: &mut S,
+    opts: &Opts,
+    statements: &Statements,
+    segments: &mut dyn Input,
+    connectors: Connectors,
+) -> Result<(String, Vec<String>), String> {
+    let Connectors {
+        table,
+        read: connectors_read,
+        bad: bad_connectors,
+        reader: connectors_reader,
+    } = connectors;
+    let (offset, limit) = (opts.offset, opts.limit);
+    let segments_label = segments.label();
+
+    let (mut source, schema) = segments.open(opts.bbox, None)?;
     source.set_columns(Some(present_columns(&schema, SEGMENT_COLUMNS)));
     let mut written = IdSet::default();
     let mut total = Tally::default();
@@ -484,23 +570,21 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
     let mut more = false;
     let mut stopped_at: Option<u64> = None;
     {
-        let features = source
-            .features()
-            .map_err(|e| source_err(&segments_path, e))?;
+        let features = source.features().map_err(|e| input_err(segments, e))?;
         for item in features {
             let f = match item {
                 Ok(f) => f,
                 Err(e) if is_record_error(&e) => {
                     // A record of this window: after its first segment
                     // and before the one that ends it.
-                    if ordinal >= offset && !past_window(ordinal) {
+                    if ordinal >= offset && !past_window(opts, ordinal) {
                         chunk.skips.push(e.to_string());
                     }
                     continue;
                 }
-                Err(e) => return Err(source_err(&segments_path, e)),
+                Err(e) => return Err(input_err(segments, e)),
             };
-            if !selected(&f) {
+            if !selected(opts, &f) {
                 continue;
             }
             if !in_bbox(&f, opts.bbox.as_ref()) {
@@ -512,14 +596,14 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
             if this < offset {
                 continue;
             }
-            if past_window(this) {
+            if past_window(opts, this) {
                 more = true;
                 break;
             }
             build(&f, &table, &mut written, opts.segment_nodes, &mut chunk);
             if chunk.tally.segments >= CHUNK_SEGMENTS || chunk.arcs.len() >= CHUNK_ARCS {
                 let start = chunk.start;
-                if !flush(session, &statements, &mut chunk, &mut total)? {
+                if !flush(session, statements, &mut chunk, &mut total)? {
                     stopped_at = Some(start);
                     break;
                 }
@@ -529,7 +613,7 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
     }
     if stopped_at.is_none() {
         let start = chunk.start;
-        if !flush(session, &statements, &mut chunk, &mut total)? {
+        if !flush(session, statements, &mut chunk, &mut total)? {
             stopped_at = Some(start);
         }
     }
@@ -626,7 +710,7 @@ pub fn run(session: &mut RealSession, opts: &Opts) -> Result<(String, Vec<String
             ends.counts.relationships_created
         ));
     }
-    text.push_str(&format!(", in {}", segments_path.display()));
+    text.push_str(&format!(", in {segments_label}"));
 
     let starters = vec![
         "MATCH (j:Junction) RETURN count(j) AS junctions".to_string(),

@@ -10,7 +10,7 @@ use relate_geo::simplify::{enforce_vertex_cap, simplify_m};
 use relate_geo::StoredGeometry;
 use relate_geo_io::{Crs, FeatureSource, ReadOptions, Schema};
 use serde_json::{Map, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::source_err;
 
@@ -42,6 +42,52 @@ pub fn open(
     let schema = source.schema().map_err(|e| source_err(path, e))?;
     check_wgs84(&schema, &path.display().to_string())?;
     Ok((source, schema))
+}
+
+/// One input of a theme — a `type=…` directory of a release, a file, a
+/// directory of part files — opened afresh for every pass over it.
+///
+/// The themes that take several passes ([`divisions`],
+/// [`transportation`]) read through this, so a caller with its own
+/// reader drives the same passes: the browser bridge fetches a pass's
+/// byte ranges first and answers `open` from them, and the junction
+/// table, the arcs and the hierarchy are built by the code below either
+/// way.
+pub trait Input {
+    /// How the input is named in messages, the run record and the
+    /// headline.
+    fn label(&self) -> String;
+
+    /// A new source over the input, with `clip` as the reader's hint and
+    /// `columns` as its projection ([`open`]'s arguments), and its
+    /// schema, checked to be WGS 84.
+    fn open(
+        &mut self,
+        clip: Option<Rect<f64>>,
+        columns: Option<Vec<String>>,
+    ) -> Result<(Box<dyn FeatureSource>, Schema), String>;
+}
+
+/// A path as an [`Input`]: whatever [`relate_geo_io::open`] reads.
+pub struct PathInput(pub PathBuf);
+
+impl Input for PathInput {
+    fn label(&self) -> String {
+        self.0.display().to_string()
+    }
+
+    fn open(
+        &mut self,
+        clip: Option<Rect<f64>>,
+        columns: Option<Vec<String>>,
+    ) -> Result<(Box<dyn FeatureSource>, Schema), String> {
+        open(&self.0, clip, columns)
+    }
+}
+
+/// A read of `input` that failed, named (see [`source_err`]).
+pub fn input_err(input: &dyn Input, e: impl std::fmt::Display) -> String {
+    source_err(Path::new(&input.label()), e)
 }
 
 /// Overture publishes WGS 84; a file in anything else is geo-import's
