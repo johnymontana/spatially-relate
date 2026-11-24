@@ -15,13 +15,13 @@ release `2026-11-18.0`; a later release will give slightly different counts.
 | [h3-fusion.md](h3-fusion.md) | Datasets with no shared schema compared on one hexagon grid | Overture | Run |
 | [browser-import.md](browser-import.md) | The web app: a local file drop, then Overture over a drawn bbox | `fixtures/` + Overture | Run |
 | [mcp-agent.md](mcp-agent.md) | An agent's view: the store served over MCP, four spatial questions as traversals, what the agent skill adds, places as memory anchors | The built `pdx` store | Run on 2026-11-23 by a scripted client (store built by the 0.2.0 packages; the recipe's own package runs used 0.3.0). No language model was called |
+| [redistricting.md](redistricting.md) | The redistricting dual graph: a plan is a property on census tracts, contiguity a path query, compactness arithmetic over stored measures | 2020 TIGER/Line tracts and 2020 Census counts, Multnomah County, Oregon | Run on 2026-11-23 (0.3.0 packages) |
+| [conflation.md](conflation.md) | Conflating two POI sources: candidates from one spatial join, matching as a query, the doubtful pairs as a relationship type | OpenStreetMap (Geofabrik Oregon, 2026-01-01) + Overture places | Run on 2026-11-23 (0.3.0 packages). No ground truth: the matches are checked against addresses and by reading |
+| [single-egress.md](single-egress.md) | Single-egress neighbourhoods: a street network and hazard polygons as relationships of the same junctions; the parts of the network one closed street cuts off, and which of them are inside the hazard zone, as a query | OpenStreetMap (Geofabrik Northern California, 2026-01-01) through `osm-to-graph` + CAL FIRE Fire Hazard Severity Zones; Paradise, California | Run on 2026-11-23 (0.3.0 packages). The bridge search is a script in the build, not a package; checked by closing every street in turn and by the app's router |
+| [gps-trace.md](gps-trace.md) | A GPS trace against the street network: every fix snapped to its street with how far it is, the drive rebuilt as routed legs, and where that goes wrong. Snapping and anchored routing, not map matching | An OpenStreetMap public GPS trace (north Berkeley, California) + OpenStreetMap streets (the same extract) | Run on 2026-11-23 (0.3.0 packages). One trace, a clean one |
 
 Patterns the packages support that have not been recorded here on real data yet:
 
 | Pattern | How | What it needs |
 | --- | --- | --- |
-| Redistricting dual graph | `geo-import` Census TIGER shapefiles (NAD83, clockwise rings: both now handled), then `geo-enrich --predicate touches --props sharedBoundaryM` | A TIGER download |
-| Single-egress neighbourhoods | `osm-to-graph`, `geo-enrich --predicate intersects` against hazard zones, `geo-route --mode snap`, then a reachability query | An OSM extract (the importer has only been run on synthetic PBF files) |
-| Conflating two POI sources | `geo-enrich --predicate dwithin --distance-m 50` between the two labels, then name similarity in Cypher | A second POI source |
-| GPS traces against the street network | `geo-import` GPX (track segments stay separate), `geo-route --mode snap` | A GPX file |
 | Overture release diff | Import two releases into one store; `nodesCreated` on the second run is what was added | A release property on nodes to find what was removed (not written yet) |

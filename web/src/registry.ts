@@ -88,6 +88,61 @@ export const STORES: StoreSpec[] = [
     hidden: ["r:TOUCHES"],
   },
   {
+    id: "districts",
+    title: "Drawing districts",
+    blurb:
+      "The 197 census tracts of Multnomah County, Oregon (2020 TIGER/Line), " +
+      "the 510 boundaries they share, each tract's 2020 Census population, " +
+      "and two plans of four districts stored as properties on the tracts.",
+    center: [-122.375, 45.575],
+    zoom: 9.05,
+    kind: "curated",
+    hidden: ["r:TOUCHES", "r:KEPT_GROWN", "r:KEPT_NUMBERED"],
+  },
+  {
+    id: "conflation",
+    title: "Same place, two names",
+    blurb:
+      "Nob Hill and the Pearl District in Portland from two sources: 818 " +
+      "named OpenStreetMap points and 5,117 Overture places, the 22,696 " +
+      "pairs within 50 m of each other, the 536 accepted as the same place " +
+      "and the 59 left for a person.",
+    center: [-122.69, 45.529],
+    zoom: 13.8,
+    kind: "curated",
+    // The candidate pairs load when a step or a query names them; the
+    // street network osm-to-graph brings with the points is not used.
+    initial: ["OsmPoi", "Place", "SAME_AS", "REVIEW", "GeoImportRun"],
+    hidden: ["n:Junction", "r:SEGMENT", "r:CANDIDATE"],
+  },
+  {
+    id: "one-way-out",
+    title: "One way out",
+    blurb:
+      "Paradise, California: the 3,517 junctions and 4,087 pieces of street a " +
+      "car may use (OpenStreetMap, through osm-to-graph), CAL FIRE's fire " +
+      "hazard zones, and the 864 pockets of the network that one closed " +
+      "street cuts off.",
+    center: [-121.605, 39.763],
+    zoom: 11.45,
+    kind: "curated",
+    // Membership relationships would draw as a line from every junction to
+    // its zone's or its pocket's middle.
+    hidden: ["n:Junction", "n:Pocket", "r:IN_ZONE", "r:IN_POCKET", "r:GATE"],
+  },
+  {
+    id: "trace",
+    title: "A drive against the network",
+    blurb:
+      "One recorded drive through north Berkeley, California (an " +
+      "OpenStreetMap public GPS trace): 497 fixes, each snapped to the " +
+      "street network by geo-route, and the drive rebuilt as 64 routed legs.",
+    center: [-122.278, 37.8835],
+    zoom: 13.85,
+    kind: "curated",
+    hidden: ["n:Junction", "n:RoutePath", "r:NEAREST_NODE", "r:ROUTE_STEP", "r:LEG"],
+  },
+  {
     id: "warehouse",
     title: "A robot's building",
     blurb:

@@ -17,6 +17,10 @@ import { pdxParcelsTour } from "./tours/pdx-parcels";
 import { pdxCrossDomainTour } from "./tours/pdx-cross-domain";
 import { warehouseTour } from "./tours/warehouse";
 import { bordersTour } from "./tours/borders";
+import { districtsTour } from "./tours/districts";
+import { conflationTour } from "./tours/conflation";
+import { oneWayOutTour } from "./tours/one-way-out";
+import { traceTour } from "./tours/trace";
 import { lineageTour } from "./tours/lineage";
 
 /** Where the camera goes for a step. */
@@ -120,6 +124,10 @@ export const TOURS: Tour[] = [
   pdxParcelsTour,
   pdxCrossDomainTour,
   bordersTour,
+  districtsTour,
+  conflationTour,
+  oneWayOutTour,
+  traceTour,
   warehouseTour,
   fixturesTour,
   lineageTour,
