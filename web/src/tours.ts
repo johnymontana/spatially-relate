@@ -17,6 +17,7 @@ import { pdxParcelsTour } from "./tours/pdx-parcels";
 import { pdxCrossDomainTour } from "./tours/pdx-cross-domain";
 import { warehouseTour } from "./tours/warehouse";
 import { bordersTour } from "./tours/borders";
+import { lineageTour } from "./tours/lineage";
 
 /** Where the camera goes for a step. */
 export interface StepView {
@@ -54,6 +55,9 @@ export interface TourStep {
   tool?:
     | { kind: "morph" }
     | { kind: "day" | "cube"; at: number }
+    /** Show only the layers one of the store's own run records names:
+     * the first run whose record names `names` (a label or a type). */
+    | { kind: "run"; names: string }
     | {
         /** Two labels on one H3 lattice: each cell as tall as it holds
          * of `height`, coloured by how many it holds of `color`. */
@@ -118,6 +122,7 @@ export const TOURS: Tour[] = [
   bordersTour,
   warehouseTour,
   fixturesTour,
+  lineageTour,
 ];
 
 export function toursFor(store: string): Tour[] {

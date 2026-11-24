@@ -1227,6 +1227,7 @@ async function directView(s: TourStep): Promise<void> {
   timeView.hide();
   build.clear();
   hexagons.clear();
+  if (soloRun) await soloLayers(null);
   if (s.globe !== undefined) setGlobe(s.globe);
   if (s.view) {
     map.easeTo({
@@ -1277,6 +1278,11 @@ async function runTool(s: TourStep): Promise<void> {
     if (!morphEl.hidden) el("morph-play").click();
   } else if (tool.kind === "reach") {
     await build.reachAt(tourPosition(tool.at), tool);
+  } else if (tool.kind === "run") {
+    // The store's own record of a run, and only what that run names.
+    await renderRuns();
+    const run = runs.find((r) => r.names.includes(tool.names));
+    if (run) await soloLayers(run);
   } else if (tool.kind === "hexagons") {
     await hexagons.show(tool.height, tool.color, tool.res);
   } else if (tool.kind === "transit") {

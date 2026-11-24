@@ -305,7 +305,30 @@ export function namesIn(message: string): string[] {
   for (const m of message.matchAll(/:`?([A-Za-z_][A-Za-z0-9_]*)`?/g)) {
     if (!out.includes(m[1])) out.push(m[1]);
   }
+  // A relationship type is also named bare ("20 SEGMENT arcs").
+  for (const m of message.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)\b/g)) {
+    if (m[1].length > 2 && !out.includes(m[1])) out.push(m[1]);
+  }
   return out;
+}
+
+/** What an Overture theme writes: the dataset importer's message speaks
+ * of "places" and "junctions", not of the labels it gave them. */
+const THEME_WRITES: Record<string, string[]> = {
+  places: ["Place"],
+  buildings: ["Building"],
+  divisions: ["Division", "PART_OF"],
+  transportation: ["Junction", "Connector", "SEGMENT"],
+};
+
+/** The labels a run's `--theme` flag stands for (its stored `args`). */
+function themeNames(args: unknown): string[] {
+  try {
+    const theme = (JSON.parse(String(args ?? "{}")) as { theme?: unknown }).theme;
+    return THEME_WRITES[String(theme)] ?? [];
+  } catch {
+    return [];
+  }
 }
 
 export function runOf(props: Record<string, unknown>): Run {
@@ -320,7 +343,7 @@ export function runOf(props: Record<string, unknown>): Run {
     elapsedMs: Number(props.elapsedMs ?? 0),
     nodesCreated: Number(props.nodesCreated ?? 0),
     relationshipsCreated: Number(props.relationshipsCreated ?? 0),
-    names: namesIn(message),
+    names: [...new Set([...themeNames(props.args), ...namesIn(message)])],
   };
 }
 

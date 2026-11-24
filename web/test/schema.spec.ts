@@ -131,3 +131,45 @@ test("the layers pane looks right", async ({ page }) => {
   await page.locator("#schema-graph").screenshot({ path: "test-results/schema-graph.png" });
   await page.locator("#containment").screenshot({ path: "test-results/icicle.png" });
 });
+
+test("the story of how the store was built shows each run's own layers", async ({ page }) => {
+  await page.goto("/?tour=lineage&step=1");
+  await page.waitForFunction(
+    () => (window as unknown as { __app: SchemaApp }).__app?.currentStore === "fixtures",
+    null,
+    { timeout: 30_000 },
+  );
+  const app = await handleOf(page);
+  type Step = { error: string | null; rows: Array<Record<string, unknown>> } | null;
+  const run = (step: number) =>
+    app.evaluate(
+      (a, n) =>
+        (a as unknown as { runTourStep: (id: string, n: number) => Promise<Step> }).runTourStep(
+          "lineage",
+          n,
+        ),
+      step,
+    );
+  const shown = () =>
+    app.evaluate((a) =>
+      a
+        .layers()
+        .filter((l) => l.visible)
+        .map((l) => l.id)
+        .sort(),
+    );
+  await expect(page.locator("#status")).toContainText("step 1 of 5");
+  // The transportation run: junctions and their arcs, and nothing else.
+  expect((await run(1))?.rows).toHaveLength(1);
+  expect(await shown()).toEqual(["n:Connector", "n:Junction", "r:SEGMENT"]);
+  // The zoning import.
+  await run(2);
+  expect(await shown()).toEqual(["n:Zone"]);
+  // The enrichment: what it read and what it wrote.
+  await run(3);
+  expect(await shown()).toEqual(["n:Building", "n:Zone", "r:WITHIN"]);
+  // Leaving the run puts the layers back under the step's own directives.
+  await run(4);
+  expect(await app.evaluate((a) => a.soloRun)).toBeNull();
+  expect(await shown()).toContain("n:Place");
+});
