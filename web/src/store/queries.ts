@@ -106,6 +106,21 @@ export function hierarchyLinks(label: string, type: string): string {
   );
 }
 
+/** How many of a label's features each H3 cell of one resolution holds
+ * (binds $res): the `IN_CELL` relationships `geo-enrich --predicate h3`
+ * writes. */
+export function cellCounts(label: string): string {
+  return (
+    `MATCH (n:${ident(label)})-[:IN_CELL]->(c:H3Cell) WHERE c.res = $res ` +
+    "RETURN c.key AS cell, count(n) AS n"
+  );
+}
+
+/** What a walk-shed recipe scored: features per label and band. */
+export const WALKSHED_SCORE =
+  "MATCH (n)-[:IN_WALKSHED]->(i:Isochrone) " +
+  "RETURN labels(n)[0] AS label, i.band AS band, count(*) AS n ORDER BY band, n DESC";
+
 /** The local frames the store records, with their georeference when
  * they have one (`docs/conventions.md`, "Local frames"). */
 export const FRAMES =

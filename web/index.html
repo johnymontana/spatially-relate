@@ -39,6 +39,9 @@
         Lasso
       </button>
       <button id="selection-clear" hidden title="clear the selection"></button>
+      <button id="share-view" title="copy a link to this view: camera, layers, styling and query">
+        Share
+      </button>
       <button
         id="graph-toggle"
         title="the selection and its relationships as a graph; with nothing selected, the nodes the map has in view"
@@ -257,6 +260,40 @@
             <button id="enrich-run" class="primary">Write relationships</button>
           </div>
           <p id="enrich-info" class="muted"></p>
+
+          <h2>Hexagons</h2>
+          <p class="muted">
+            Two labels that share no key, compared cell by cell on one H3 lattice
+            (<code>geo-enrich --predicate h3</code>): each hexagon stands as tall as it holds of
+            the first and is coloured by how many it holds of the second.
+          </p>
+          <div class="row">
+            <select id="hex-height" aria-label="Height: features of this label"></select>
+            <select id="hex-color" aria-label="Colour: features of this label"></select>
+            <select id="hex-res" aria-label="H3 resolution">
+              <option value="8">res 8 · 460 m</option>
+              <option value="9" selected>res 9 · 175 m</option>
+              <option value="10">res 10 · 65 m</option>
+              <option value="11">res 11 · 25 m</option>
+            </select>
+          </div>
+          <div class="row">
+            <button id="hex-show" class="primary">Show</button>
+            <button id="hex-clear" disabled>Clear</button>
+          </div>
+          <p id="hex-info" class="muted"></p>
+
+          <h2>Recipes</h2>
+          <p class="muted">
+            A recorded recipe as one click on the open store. Each step is a package run; its
+            record is listed as it lands.
+          </p>
+          <div class="row">
+            <button id="recipe-walkshed" title="docs/recipes/walkshed.md">
+              Walk-shed from a point
+            </button>
+          </div>
+          <ol id="recipe-log" class="recipe-log"></ol>
         </section>
         <section class="pane" data-pane="time" hidden>
           <h2>The service day</h2>

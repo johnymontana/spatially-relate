@@ -51,6 +51,7 @@ import { setCursor } from "./cursor";
 import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
 import { Morph, type MorphInput } from "./morph";
 import { Build } from "./build";
+import { Hexagons } from "./hexagons";
 import { TimeView } from "./time";
 import { Agent, loadWebLlm, modelChoices, type ChatModel, type Step } from "./agent";
 import { buildScale, legend, styleProps } from "./scale";
@@ -70,6 +71,8 @@ import {
   type Schema,
 } from "./schema";
 import { geometryFromProps } from "./geo";
+import { decodeView, encodeView, type SharedView } from "./share";
+import { isReadOnly } from "./agent";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
 import { TOURS, tourById, type Tour, type TourStep } from "./tours";
 
@@ -159,6 +162,21 @@ const build = new Build({
   features: (label) => layers.features(`n:${label}`),
 });
 
+const hexagons = new Hexagons({
+  client,
+  map,
+  deck: () => deck,
+  status: (text, kind) => setStatus(text, kind),
+  fail: (what, e) => fail(what, e),
+  ensureLoaded: (names) => ensureLoaded(names),
+  landed: (what, summary) => landed(what, summary, "wrote"),
+  nodeLabels: () =>
+    layers
+      .list()
+      .filter((l) => l.kind === "node")
+      .map((l) => l.name),
+});
+
 /** The deck.gl overlay and the morph over it: there once the map's style
  * has loaded. */
 let deck: DeckLayers | null = null;
@@ -209,6 +227,7 @@ const app = {
   planMode: false,
   /** The Build tab, for tests. */
   build,
+  hexagons,
   /** The shared selection: read it, replace it, or select what a
    * polygon (map coordinates) holds. */
   selection: () => selection.list(),
@@ -222,6 +241,9 @@ const app = {
   runs: [] as Run[],
   soloRun: null as string | null,
   containment: null as { label: string; nodes: number; roots: number } | null,
+  /** The link to what is on screen, and whether a link's view was applied. */
+  shareUrl: () => shareUrl(),
+  sharedApplied: false,
   graphFrom: null as string | null,
   graphPinned: false,
   graphRelCount: 0,
@@ -442,6 +464,7 @@ async function selectStore(id: string): Promise<void> {
   app.planMode = false;
   openStyles.clear();
   build.reset();
+  hexagons.reset();
   timeView.reset();
   renderLayerLists();
   paintResults(null);
@@ -649,6 +672,7 @@ async function refreshLayers(fit: boolean, live = manifest === null): Promise<vo
   renderLayerLists();
   build.refreshLabels();
   build.syncNetwork();
+  hexagons.refreshLabels();
   await refreshFrames();
   if (mine !== generation) return;
   const visible = layers.visibleFeatures();
@@ -1266,11 +1290,13 @@ function renderEnvelope(env: Envelope, elapsedMs?: number): void {
   consoleStatsEl.textContent = parts.join("  ·  ");
 }
 
-async function runConsole(): Promise<void> {
+/** Run the console's query; `fit` moves the map to what it draws (a
+ * shared view keeps the camera the link carries). */
+async function runConsole(fit = true): Promise<void> {
   try {
     const loaded = await ensureLoaded(namesInQuery(consoleInput.value));
     const { envelope, elapsedMs } = await client.query(consoleInput.value);
-    paintResults(envelope);
+    paintResults(envelope, fit);
     renderEnvelope(envelope, elapsedMs);
     if (loaded > 0) setStatus(`loaded ${loaded} parts for this query`, "ready");
     // A write may have changed what the store can draw.
@@ -2265,6 +2291,73 @@ el("export-csv").addEventListener("click", async () => {
   }
 });
 
+// --- A view in a link (share.ts) --------------------------------------------------------
+
+/** What is on screen, as a link carries it. */
+function currentView(): SharedView {
+  const c = map.getCenter();
+  const shared: SharedView = {
+    view: [c.lng, c.lat, map.getZoom(), map.getPitch(), map.getBearing()],
+    on: [],
+    off: [],
+    colorBy: {},
+    heightBy: {},
+    query: consoleInput.value,
+  };
+  for (const layer of layers.list()) {
+    (layer.visible ? shared.on : shared.off).push(layer.id);
+    if (layer.scale) shared.colorBy[layer.id] = layer.scale.prop;
+    if (layer.height) shared.heightBy[layer.id] = layer.height.prop;
+  }
+  return shared;
+}
+
+/** The link to what is on screen: this page, this store, this view. */
+function shareUrl(): string {
+  const url = new URL(location.href);
+  url.search = currentStore ? `?store=${encodeURIComponent(currentStore)}` : "";
+  url.hash = encodeView(currentView());
+  return url.href;
+}
+
+/** Put a shared view on screen: layers, their styling, the camera, and
+ * the query (run only when it reads; a link must not write to a store). */
+async function applyView(shared: SharedView): Promise<void> {
+  for (const id of shared.off) layers.setVisible(id, false);
+  for (const id of shared.on) {
+    const layer = layers.get(id);
+    if (!layer) continue;
+    layers.setVisible(id, true);
+    if (layer.count === 0 && (storeCounts.get(id) ?? 0) > 0) await loadLayer(layer);
+  }
+  for (const [id, prop] of Object.entries(shared.colorBy)) {
+    if (layers.get(id)) layers.setStyle(id, { scale: buildScale(layers.features(id), prop) });
+  }
+  for (const [id, prop] of Object.entries(shared.heightBy)) {
+    if (layers.get(id)) layers.setStyle(id, { height: { prop, factor: storeys(prop) ? 3 : 1 } });
+  }
+  renderLayerLists();
+  if (shared.view) {
+    const [lon, lat, zoom, pitch, bearing] = shared.view;
+    map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
+  }
+  if (shared.query) {
+    consoleInput.value = shared.query;
+    if (isReadOnly(shared.query)) await runConsole(false);
+  }
+  app.sharedApplied = true;
+}
+
+el("share-view").addEventListener("click", () => {
+  const url = shareUrl();
+  history.replaceState(null, "", url);
+  const done = (): void => setStatus("link to this view copied — it is in the address bar too", "ready");
+  // The clipboard needs a secure context and a focused page; the address
+  // bar has the link either way.
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(done, done);
+  else done();
+});
+
 // --- The store's cross-tab ownership ---------------------------------------------------
 //
 // The OPFS stores are exclusive: one tab of this app holds them at a time
@@ -2316,9 +2409,14 @@ function startApp(): void {
       return;
     }
     // The visitor's own store opens on the data tab; a curated one on
-    // its stories.
-    showTab(store === WORKSPACE ? "data" : "stories");
-    void selectStore(store);
+    // its stories. A link to a view (share.ts) opens on that view.
+    const shared = decodeView(location.hash);
+    showTab(shared ? "layers" : store === WORKSPACE ? "data" : "stories");
+    void selectStore(store).then(() => {
+      if (shared && currentStore === store) {
+        applyView(shared).catch((e: unknown) => fail("opening the shared view", e));
+      }
+    });
   };
   if (mapLoaded) open();
   else map.once("load", open);

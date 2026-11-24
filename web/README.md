@@ -126,6 +126,23 @@ statement the app itself issues).
   way, as faint dots under the path, with how many of the network's that
   was. An enrichment's **Preview** (a dry run) draws the first pairs it
   found as dashed lines before anything is written.
+- **Hexagons** — two labels that share no key, counted on one H3
+  lattice (`src/hexagons.ts`): each cell stands as tall as it holds of
+  the first label and is coloured by how many it holds of the second.
+  The lattice is `geo-enrich --predicate h3`, run (and recorded) the
+  first time a label is asked for at a resolution; changing the
+  resolution asks the same question of a finer or coarser one.
+- **Recipes as buttons** — *Walk-shed from a point* is
+  `docs/recipes/walkshed.md` as one click on the open store: bands
+  around the point (`geo-route --mode isochrone --reachable`), every
+  feature label joined to them (`geo-enrich --predicate within --type
+  IN_WALKSHED`), then the score. Each run is listed as it lands, and
+  each left its record in the store.
+- **Share** — the view in a link (`src/share.ts`): the store in the
+  query string, and in the hash the camera, which layers show, how they
+  are coloured and stood up, and the console's query. Opening the link
+  restores all of it; the query is run only if it reads (a link never
+  writes to a store).
 - **The schema is the legend** — the Layers tab opens on the store's
   labels and relationship types drawn as a small graph (`src/schema.ts`),
   each with its count: a label is a circle in its layer's colour, a
@@ -237,6 +254,10 @@ committed store must return rows on it.
   types and toggles their layers; the run records list in order and one
   run shows only what it names; the icicle draws the division tree and a
   click selects. Hermetic.
+- `test/build.spec.ts` — a link restores camera, layers, styling and a
+  read-only query, and does not run a query that writes; two labels are
+  counted on an H3 lattice at two resolutions; the walk-shed recipe
+  writes its bands and joins and lists each run. Hermetic.
 - `test/smoke.spec.ts` — a fixture GeoJSON import into the workspace
   persists across a reload; a timetable written in the convention's shape
   is read into trips and the space-time cube. Hermetic.

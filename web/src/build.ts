@@ -15,6 +15,7 @@ import { setCursor } from "./cursor";
 import type { DeckLayers } from "./deck";
 import { TOP_ANCHOR } from "./map";
 import { anchor } from "./selection";
+import { WALKSHED_SCORE } from "./store/queries";
 import type { NetworkInfo, Reach, RunSummary, StoreClient, WhatIf } from "./store/client";
 
 /** What the tab needs from the page. */
@@ -86,6 +87,7 @@ export class Build {
     }
     el("route-pick").addEventListener("click", () => this.pickRoute());
     el("route-clear").addEventListener("click", () => this.clearRoute());
+    el("recipe-walkshed").addEventListener("click", () => this.pickWalkshed());
     el("closure-pick").addEventListener("click", () => this.pickClosure());
     el("closure-clear").addEventListener("click", () => void this.reopen());
     el("enrich-preview").addEventListener("click", () => void this.enrich(true));
@@ -616,6 +618,94 @@ export class Build {
     this.drawReach(Infinity);
     el("route-info").textContent = "";
     el<HTMLButtonElement>("route-clear").disabled = true;
+  }
+
+  // --- Recipes: a recorded sequence of package runs, as one click -----------------
+
+  private pickWalkshed(): void {
+    this.ctx.status("click the map where the walk starts (Esc cancels)");
+    setCursor(this.ctx.map, "crosshair");
+    this.pick = (at) => {
+      this.pick = null;
+      setCursor(this.ctx.map, "");
+      void this.walkshed([at.lng, at.lat]);
+    };
+  }
+
+  /** `docs/recipes/walkshed.md` on the open store: reachability bands
+   * around a point (`geo-route --mode isochrone --reachable`), then
+   * every feature label joined to them (`geo-enrich --predicate within
+   * --type IN_WALKSHED`), then the score. Each run's record is listed as
+   * it lands. Returns the score's rows. */
+  async walkshed(
+    at: [number, number],
+    minutes: number[] = [10, 15],
+  ): Promise<Array<Record<string, unknown>>> {
+    const log = el("recipe-log");
+    log.textContent = "";
+    const note = (text: string, failed = false): void => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      if (failed) li.className = "failed";
+      log.appendChild(li);
+    };
+    const own = this.ctx.network();
+    try {
+      await this.ctx.ensureLoaded([own?.edgeType ?? "SEGMENT"]);
+      const bands = minutes.map((m) => String(m * 60));
+      const route = await this.ctx.client.route({
+        mode: "isochrone",
+        origin: `${at[0].toFixed(9)},${at[1].toFixed(9)}`,
+        bands,
+        reachable: true,
+        ...(own
+          ? {
+              "node-label": own.nodeLabel,
+              "edge-type": own.edgeType,
+              weight: "time",
+              "speed-mps": String(own.speedMps ?? 1),
+            }
+          : { weight: "time", profile: "walk" }),
+      });
+      note(`geo-route: ${route.message ?? route.status}`);
+      await this.ctx.landed("the walk-shed", route);
+      // Everything with a geometry of its own, bar the network and the
+      // bands themselves.
+      const skip = new Set([
+        "Isochrone",
+        "RoutePath",
+        "H3Cell",
+        "Junction",
+        "Connector",
+        own?.nodeLabel ?? "",
+      ]);
+      for (const label of this.ctx.nodeLabels().filter((l) => !skip.has(l))) {
+        try {
+          await this.ctx.ensureLoaded([label]);
+          const run = await this.ctx.client.enrich({
+            from: label,
+            to: "Isochrone",
+            predicate: "within",
+            type: "IN_WALKSHED",
+          });
+          note(`geo-enrich: ${run.message ?? run.status}`);
+        } catch (e) {
+          // A label that carries only a `loc` has no geometry to test.
+          note(`geo-enrich ${label}: ${e instanceof Error ? e.message : String(e)}`, true);
+        }
+      }
+      const score = await this.ctx.client.rows(WALKSHED_SCORE);
+      const words = score.map(
+        (r) => `${Number(r.n).toLocaleString()} ${r.label} in ${Number(r.band) / 60} min`,
+      );
+      note(words.length > 0 ? `score: ${words.join(" · ")}` : "score: nothing is inside the bands");
+      this.ctx.status("walk-shed recipe: done", "ready");
+      return score;
+    } catch (e) {
+      note(e instanceof Error ? e.message : String(e), true);
+      this.ctx.fail("the walk-shed recipe", e);
+      return [];
+    }
   }
 
   // --- What if: a street closed in the network in memory -------------------------
