@@ -425,6 +425,9 @@ fn read_side(
 
 /// One enrichment run.
 pub fn enrich(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    // Said before the flags are checked: a dry run that is refused, or
+    // that fails, must leave the store as it found it.
+    session.run().dry_run = envelope.dry_run;
     let mut opts = envelope.opts()?;
     session.run().source = format!("{} → {}", opts.from, opts.to);
     // Refuse a join across two spaces before anything is read or written.

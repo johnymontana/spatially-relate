@@ -290,7 +290,9 @@ impl Run {
             host_version: self.host_version.clone(),
             run: self.key.clone(),
             status,
-            recorded: !(self.read_only || status == Status::DryRun),
+            // A run that was to write nothing leaves nothing, however it
+            // ends: a dry run that failed is not recorded either.
+            recorded: !(self.read_only || self.dry_run || status == Status::DryRun),
             source: self.source.clone(),
             window: self.window.clone(),
             rows_sent: self.rows_sent(),
@@ -482,6 +484,22 @@ mod tests {
             continuation(&manifest(), &args, "offset", 20),
             "relate run geo-import b.geojson --offset 20 -d <store>"
         );
+    }
+
+    /// A dry run (`--dry-run`, `geo-route --no-write`) stores no record,
+    /// and neither does one that failed: it was to leave the store as it
+    /// found it. A run that was to write records its failure.
+    #[test]
+    fn a_dry_run_is_never_recorded_not_even_when_it_fails() {
+        let mut run = Run::new_at("geo-route", "0.3.0", "1.2.0", serde_json::json!({}), 0, 1);
+        assert!(run.summary(Status::Complete, None, "").recorded);
+        assert!(run.summary(Status::Failed, None, "").recorded);
+        run.dry_run = true;
+        assert!(!run.summary(Status::DryRun, None, "").recorded);
+        assert!(!run.summary(Status::Failed, None, "no network").recorded);
+        run.dry_run = false;
+        run.read_only = true;
+        assert!(!run.summary(Status::Failed, None, "").recorded);
     }
 
     #[test]

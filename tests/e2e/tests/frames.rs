@@ -777,3 +777,65 @@ fn a_longitude_and_latitude_on_a_framed_network_is_caught() {
     let summary = env.run_checked("geo-route", &store, &isochrone("8,-3"));
     assert_eq!(summary["status"], "complete", "{summary}");
 }
+
+/// `--no-write` and `--dry-run` leave the store as they found it, also
+/// when the run fails: no relationship, no node, no run record.
+#[test]
+fn a_run_that_was_to_write_nothing_leaves_nothing_when_it_fails() {
+    let Some((_serial, env)) = env() else { return };
+    let store = warehouse(&env, "frame-dry-failure");
+    let out = env.path("reach.geojson");
+    // An origin a kilometre off the floor cannot be snapped.
+    let err = refused(
+        &env,
+        "geo-route",
+        &store,
+        &[
+            "--mode",
+            "isochrone",
+            "--origin",
+            "-1000,-1000",
+            "--bands",
+            "12",
+            "--node-label",
+            "Waypoint",
+            "--edge-type",
+            "LANE",
+            "--no-write",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert!(err.contains("farther than"), "{err}");
+    // A dry run across two spaces is refused.
+    env.query(
+        &store,
+        "CREATE (:Place {key: 'p1', loc: point({longitude: -122.68, latitude: 45.52}), \
+                 geom: 'POINT(-122.68 45.52)', geomType: 'Point'})",
+    );
+    let before = env.totals(&store);
+    let err = refused(
+        &env,
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Waypoint",
+            "--to",
+            "Place",
+            "--predicate",
+            "knn",
+            "--dry-run",
+        ],
+    );
+    assert!(err.contains("never joins two spaces"), "{err}");
+    assert_eq!(env.totals(&store), before, "nothing was written");
+    assert_eq!(
+        env.count(
+            &store,
+            "MATCH (r:GeoImportRun {status: 'failed'}) RETURN count(r) AS c"
+        ),
+        0,
+        "a failed dry run leaves no record"
+    );
+}

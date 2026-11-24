@@ -913,6 +913,9 @@ pub type Outcome = (String, Vec<String>);
 
 /// One routing run.
 pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    // Said before the flags are checked: a `--no-write` run that is
+    // refused, or that fails, must leave the store as it found it.
+    session.run().dry_run = envelope.no_write;
     run_opts(session, envelope.opts()?)
 }
 
