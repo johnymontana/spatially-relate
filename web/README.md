@@ -290,6 +290,10 @@ committed store must return rows on it.
   read-only query, and does not run a query that writes; two labels are
   counted on an H3 lattice at two resolutions; the walk-shed recipe
   writes its bands and joins and lists each run. Hermetic.
+- `test/one-way-out.spec.ts`, `test/trace.spec.ts`, `test/districts.spec.ts`,
+  `test/conflation.spec.ts` — the four real-data stories, each run step by
+  step on its store. Their packs are built (`examples/tools/build_data.sh
+  <id>`), not committed, so each spec skips when its pack is absent.
 - `test/borders.spec.ts` — the Borders story on its committed pack: the
   world on a globe, 314 borders weighted by their length, the shortest
   chain of borders as a path query with its seven countries drawn, the

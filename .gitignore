@@ -56,3 +56,6 @@ examples/site/app/
 
 # Python build metadata (pip install -e examples/py)
 *.egg-info/
+
+# Agent worktrees
+.claude/worktrees/

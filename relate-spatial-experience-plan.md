@@ -68,6 +68,18 @@ browser tests on the committed packs unless it says otherwise:
 | M5 the Lab | Notebooks 01 to 08 rewritten on the helper; `GraphMap` (an anywidget with a selection traitlet); new notebooks 13 routing lab, 14 Arrow and DuckDB, 15 geo-semantic search, 16 moving things, 18 an agent with a map, 19 the benchmark; marimo versions of 13 and 15; a kernel-free page that runs Cypher on the fixtures pack; a gallery page. All execute, and the whole site renders with Quarto 1.11 (`quarto render examples/site --execute`); each page's outputs were looked at in a browser and seven faults fixed (figures cut off at the column, watermarked basemaps, a widget that failed beside pydeck, a page too heavy for Quarto to write) |
 | §9.2 MCP recipe, §9.3 benchmark | `docs/recipes/mcp-agent.md`; `examples/bench` (66 questions, ground truth, a scorer, five arms). The three model arms have **not been run**: there was no API key (ADR 0020) |
 
+Added on 2026-11-23/24, after the table above:
+
+| Plan item | What exists |
+| --- | --- |
+| Overture in the tab, all four themes | `importOverture` reads `transportation` and `divisions` as well, running `overture-to-graph`'s own passes over fetched byte ranges. Run in a real browser tab against the bucket: a few blocks' street network in about 20 s (after about 300 MB of file footers), which the Build tab then routes on; a divisions chain in about 9 s. An area planning more than 192 MiB of row groups is refused |
+| D3 small multiples | One miniature map per hour under the reach's bars, on one extent |
+| §7.2 real-data stories | One way out (Paradise, California: OpenStreetMap through `osm-to-graph`, CAL FIRE hazard zones), Where the trace really went (a public OSM GPS trace, Berkeley), Drawing districts (Multnomah County's census tracts, two plans), Same place, two names (Overture places against OpenStreetMap points). Each has a store build, a story, a recorded recipe and a browser test; their packs are built, not committed |
+| Rasters and a GNN | Notebook 17 (Copernicus GLO-30 onto the streets, checked against USGS 10 m, slope-aware routing) and notebook 20 (the streets' line graph in PyTorch Geometric against a graph-blind baseline and a no-learning neighbour vote) |
+| Live page | Observable JS cells, with a small map of the result |
+| Gallery thumbnails | One per notebook, taken from the rendered site by `examples/tools/site_thumbs.mjs` |
+| CI | `ci.yml` has run green on GitHub, the browser suite and the site build included |
+
 Not built, from the sections below:
 
 - **M1:** A7 origin-destination bundles and B7 the embedding plane (both stretch).
@@ -75,29 +87,37 @@ Not built, from the sections below:
   bivariate legend of C5; the query workspace (completion, saved queries, parameters bound
   to the map); the Build panel generated from the package manifests; more than one recipe
   button; a store export the app can load as a story; the store picker with a capacity
-  meter. **Overture `transportation` and `divisions` in the tab**: both need
-  `overture-to-graph`'s multi-pass theme code ported to async range reads (spike 7 not run).
-- **M3:** D3 as small multiples; D4 the release diff (stretch).
-- **M4:** of §7.2's new real-data stories, only Borders is built. One way out, Drawing
-  districts, Same place two names and Where the trace really went are not, so those four
-  recipes are still unrecorded. "Open in Workbench" and "open in notebook" links on a step.
-- **M5:** the plan's notebooks on rasters, a graph neural network and the robot's memory;
-  thumbnails for the notebook gallery; `uv run` dependency headers; the live page is plain
-  JavaScript, not Observable cells, and shows a table without a map. Notebook 15's
+  meter.
+- **M3:** D4 the release diff (stretch).
+- **M4:** the two interactive tools §7.2 mentions: painting districts and a match-review
+  mode. The stories are complete without them; `docs/recipes/redistricting.md` and
+  `docs/recipes/conflation.md` say what each would need. "Open in Workbench" and "open in
+  notebook" links on a step.
+- **M5:** a notebook on the robot's memory; `uv run` dependency headers. Notebook 15's
   embedding is a lexical stand-in and notebook 16's trajectory is synthetic. Spike 6
-  (Pyodide) not run. There is no notebook 17.
+  (Pyodide) not run.
 - **M6:** F2 agent attention; exporting a conversation as a tour; `show`, `fly_to`,
-  `geocode`, `isochrone` and `enrich` as tools of the in-browser agent.
+  `geocode`, `isochrone` and `enrich` as tools of the in-browser agent. **The benchmark's
+  three model arms have not been run**: no API key was available.
 - **M7:** exploration on a lattice. A georeferenced frame is placed on the basemap and
   tested, but no curated store shows one.
-- **Known defect, not fixed:** in a store built with `gtfs-to-graph --max-trips` (the `pdx`
-  store), the `WAIT` chain has gaps: 47,113 `WAIT` relationships where an unbroken chain
-  over its 58,900 calls at 1,011 stops would have 57,889. A Cypher traversal over `WAIT`
-  misses connections there. `geo-route --mode transit` and the app's transit reach read the
-  calls directly and are not affected.
-- **Untested:** the edits to `ci.yml` and `site.yml` (they build the wasm bridge in CI)
-  have not run on GitHub. The h3-fusion pack is not built here, so its story's new
-  directives were only checked for syntax.
+- **Known defects, not fixed:**
+  - In a store built with `gtfs-to-graph --max-trips` (the `pdx` store) the `WAIT` chain
+    has gaps: 47,113 relationships where an unbroken chain would have 57,889. A Cypher
+    traversal over `WAIT` misses connections; `geo-route --mode transit` and the app's
+    transit reach are not affected.
+  - `geo-route --out` on a framed network writes GeoJSON in the frame's metres without
+    saying so in the file.
+  - `overture-to-graph --theme transportation --release … --bbox <a box with no segments>`
+    errors instead of reporting zero segments (read from the code, not run).
+  - `geo-import` reads a GPX track as one line: its fixes are not importable as points
+    without rewriting them as waypoints.
+  - `osm-to-graph` has no label flag and no points-only mode, and reads only tagged nodes
+    as places.
+- **Untested:** `site.yml` (the deploy: it now installs GDAL, CPU torch and more, and
+  builds every store, two of which download a 631 MB and a 244 MB OpenStreetMap extract)
+  has never run. The h3-fusion pack is not built here, so its story's new directives were
+  only checked for syntax.
 
 This plan expands the three places a person meets a spatially-relate store outside the CLI:
 
