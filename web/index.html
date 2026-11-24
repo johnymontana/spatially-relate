@@ -80,10 +80,28 @@
         </section>
 
         <section class="pane" data-pane="layers" hidden>
+          <h2>Schema</h2>
+          <p class="muted">
+            The store's labels and relationship types. Click one to show or hide its layer.
+          </p>
+          <div id="schema-graph"></div>
           <h2>Features</h2>
           <div id="layer-list"></div>
           <h2>Relationships</h2>
           <div id="rel-list"></div>
+          <details id="containment" hidden>
+            <summary>Containment</summary>
+            <p class="muted" id="containment-info"></p>
+            <div id="icicle"></div>
+          </details>
+          <details id="lineage-section">
+            <summary>How this store was built</summary>
+            <p class="muted">
+              Every package run left a record in the store. Click one to see only the layers
+              it names.
+            </p>
+            <div id="lineage"></div>
+          </details>
           <h2>Basemap</h2>
           <div class="row">
             <input

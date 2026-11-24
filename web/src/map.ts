@@ -13,7 +13,7 @@ import { FileSource, PMTiles, Protocol } from "pmtiles";
 import { layers, namedFlavor } from "@protomaps/basemaps";
 import { arcLayer, type DeckLayers } from "./deck";
 import { toMap, type Placement } from "./frames";
-import { scaleClass, scaleColor, scaleExpression, type Scale } from "./scale";
+import { scaleClass, scaleColor, scaleExpression, widthExpression, type Scale } from "./scale";
 
 /** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
  * build on Source Cooperative (CORS-open, range-request friendly —
@@ -609,7 +609,13 @@ export class StoreLayers {
       }
     }
     if (map.getLayer(fill)) map.setPaintProperty(fill, "fill-color", color);
-    if (map.getLayer(line)) map.setPaintProperty(line, "line-color", color);
+    if (map.getLayer(line)) {
+      map.setPaintProperty(line, "line-color", color);
+      // A relationship drawn as a line is weighted like one drawn as an arc.
+      if (layer.kind === "rel") {
+        map.setPaintProperty(line, "line-width", widthExpression(layer.scale, 1.5));
+      }
+    }
     if (map.getLayer(circle)) map.setPaintProperty(circle, "circle-color", color);
     this.syncArcs(id);
   }

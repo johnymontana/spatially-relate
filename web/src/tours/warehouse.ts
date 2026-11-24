@@ -56,8 +56,11 @@ export const warehouseTour: Tour = {
       query:
         "MATCH (a:Room)-[t:TOUCHES]-(b:Room) WHERE a.key < b.key " +
         "RETURN a.name AS room, b.name AS neighbour, t.sharedBoundaryM AS wallM",
-      highlight: "MATCH (a:Room)-[:TOUCHES]-(:Room) RETURN DISTINCT a",
-      style: { "n:Shelf": { colorBy: "" } },
+      // The dual graph: each room a node at its centre, each shared wall a
+      // link as heavy as the wall is long.
+      show: ["r:TOUCHES"],
+      hide: ["n:Shelf"],
+      style: { "n:Shelf": { colorBy: "" }, "r:TOUCHES": { colorBy: "sharedBoundaryM" } },
     },
     {
       title: "The lanes a robot drives",
@@ -72,7 +75,7 @@ export const warehouseTour: Tour = {
         "max(l.lengthM) AS longest",
       view: { center: [28, 20], zoom: 19.2 },
       show: ["n:Waypoint", "r:LANE"],
-      hide: ["n:Shelf"],
+      hide: ["n:Shelf", "r:TOUCHES"],
     },
     {
       title: "Thirty metres from dock 1",

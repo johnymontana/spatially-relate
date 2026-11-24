@@ -85,6 +85,27 @@ export function neighbours(label: string): string {
   );
 }
 
+/** The store's run records, first to last: how it was built. */
+export const RUNS =
+  "MATCH (r:GeoImportRun) RETURN properties(r) AS props ORDER BY r.startedAtMs, r.key";
+
+/** The nodes of a hierarchy's label, each with how many features the
+ * store has directly `WITHIN` it (of what is loaded). */
+export function hierarchyNodes(label: string): string {
+  return (
+    `MATCH (d:${ident(label)}) OPTIONAL MATCH (x)-[:WITHIN]->(d) ` +
+    "RETURN d.key AS key, d.name AS name, count(x) AS own"
+  );
+}
+
+/** A hierarchy's child-to-parent links within one label. */
+export function hierarchyLinks(label: string, type: string): string {
+  return (
+    `MATCH (c:${ident(label)})-[:${ident(type)}]->(p:${ident(label)}) ` +
+    "RETURN c.key AS child, p.key AS parent"
+  );
+}
+
 /** The local frames the store records, with their georeference when
  * they have one (`docs/conventions.md`, "Local frames"). */
 export const FRAMES =

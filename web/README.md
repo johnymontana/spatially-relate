@@ -116,6 +116,24 @@ statement the app itself issues).
   where it is, turned to its bearing, over the basemap. The committed
   `warehouse` store is one: rooms, shelves, a navigation graph the Build
   tab routes on, and a three-robot plan the Time tab plays.
+- **The schema is the legend** — the Layers tab opens on the store's
+  labels and relationship types drawn as a small graph (`src/schema.ts`),
+  each with its count: a label is a circle in its layer's colour, a
+  relationship type an arrow. Click either to show or hide its layer;
+  what is hidden on the map is faint in the graph. A pack's schema comes
+  from its manifest, so it is whole before anything is loaded.
+- **How the store was built** — its `GeoImportRun` records as a pipeline
+  in the order they ran: the package, what it was run on, what it wrote.
+  Click a run to see only the layers its record names; click again to put
+  back what was showing.
+- **Containment as nesting** — a hierarchy the store holds inside one
+  label (`(:Division)-[:PART_OF]->(:Division)`) as an icicle: a row per
+  level, each box as wide as what it contains. Hovering outlines the
+  division on the map; a click selects and opens it.
+- **A dual graph** — a relationship layer coloured by a numeric property
+  is also weighted by it, as an arc or as a line: `TOUCHES` coloured by
+  `sharedBoundaryM` draws polygon adjacency centre to centre, each link as
+  heavy as the boundary the two share.
 - **One selection, every view** — a selection is a set of stored nodes,
   by label and `key` (`src/selection.ts`). The **Lasso** draws around
   features to select them, shift-click adds or removes one, and a result
@@ -205,6 +223,10 @@ committed store must return rows on it.
   rings it; the graph view grows from the selection, pinned to the map
   (west stays west), and from the map in view when nothing is selected; a
   result row selects its node. Hermetic.
+- `test/schema.spec.ts` — the schema graph has the pack's labels and
+  types and toggles their layers; the run records list in order and one
+  run shows only what it names; the icicle draws the division tree and a
+  click selects. Hermetic.
 - `test/smoke.spec.ts` — a fixture GeoJSON import into the workspace
   persists across a reload; a timetable written in the convention's shape
   is read into trips and the space-time cube. Hermetic.

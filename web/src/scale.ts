@@ -87,6 +87,25 @@ function compact(n: number): string {
 }
 
 /** The scale's legend: a colour and what it stands for, in order. */
+/** A line's width under a scale, as a style expression: a numeric scale
+ * weights the line by its class (a flow map, a dual graph whose links
+ * are as heavy as the boundary two polygons share); a categorical one
+ * leaves it at `base`. */
+export function widthExpression(
+  scale: Scale | null | undefined,
+  base: number,
+): maplibregl.ExpressionSpecification | number {
+  if (!scale || scale.kind !== "numeric" || scale.breaks.length === 0) return base;
+  const steps: Array<number> = [];
+  scale.breaks.forEach((b, i) => steps.push(b, base + (i + 1) * 1.1));
+  return [
+    "step",
+    ["to-number", ["get", scale.prop], scale.breaks[0] - 1],
+    base,
+    ...steps,
+  ] as unknown as maplibregl.ExpressionSpecification;
+}
+
 export function legend(scale: Scale): Array<{ color: string; label: string }> {
   if (scale.kind === "categorical") {
     return [

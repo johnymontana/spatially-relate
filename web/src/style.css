@@ -831,3 +831,203 @@ body.embed #store-blurb {
 body.embed #panel {
   width: 300px;
 }
+
+/* --- The schema as a graph (schema.ts) ------------------------------------- */
+
+.schema-graph {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 70%, #000);
+}
+
+.schema-node,
+.schema-edge {
+  cursor: pointer;
+  opacity: 0.38;
+}
+
+.schema-node.on,
+.schema-edge.on {
+  opacity: 1;
+}
+
+.schema-node.inert,
+.schema-edge.inert {
+  cursor: default;
+  opacity: 0.3;
+}
+
+.schema-edge {
+  color: #8b98a9;
+}
+
+.schema-edge.on {
+  color: #e6edf3;
+}
+
+.schema-node circle {
+  stroke: #0d1117;
+  stroke-width: 1.5;
+}
+
+.schema-label,
+.schema-type {
+  font-size: 9px;
+  text-anchor: middle;
+  fill: #c9d1d9;
+  stroke: none;
+  paint-order: stroke;
+}
+
+.schema-type {
+  font-size: 7.5px;
+  fill: currentColor;
+  stroke: #0d1117;
+  stroke-width: 2.5px;
+  paint-order: stroke;
+}
+
+/* --- How the store was built ------------------------------------------------ */
+
+.pane details {
+  margin-top: 14px;
+}
+
+.pane details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted, #8b949e);
+}
+
+.lineage {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  counter-reset: run;
+}
+
+.lineage-run {
+  counter-increment: run;
+  position: relative;
+  margin: 0 0 8px 14px;
+  padding: 7px 9px 7px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid #4dabf7;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.lineage-run::before {
+  content: counter(run);
+  position: absolute;
+  left: -19px;
+  top: 7px;
+  font-size: 10px;
+  color: #8b949e;
+}
+
+.lineage-run.solo {
+  border-color: #22d3ee;
+  background: color-mix(in srgb, #22d3ee 9%, transparent);
+}
+
+.lineage-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.lineage-wrote {
+  margin-left: auto;
+  color: #8b949e;
+  font-size: 11px;
+}
+
+.lineage-status {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #1f6f43;
+  color: #d3f9d8;
+}
+
+.lineage-status.failed,
+.lineage-status.capacity {
+  background: #7d2a2a;
+  color: #ffe3e3;
+}
+
+.lineage-run p {
+  margin: 4px 0;
+  color: #c9d1d9;
+  overflow-wrap: anywhere;
+}
+
+.lineage-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.chip {
+  font-size: 10px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: #c9d1d9;
+}
+
+/* --- Containment as nesting -------------------------------------------------- */
+
+.icicle-row {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
+.icicle {
+  margin-top: 8px;
+}
+
+.icicle-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-basis: 0;
+  min-width: 3px;
+}
+
+.icicle-cell {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
+  background: #1d4f7a;
+  color: #e6edf3;
+  font-size: 10px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.icicle-node .icicle-node > .icicle-cell {
+  background: #23618f;
+}
+
+.icicle-node .icicle-node .icicle-node > .icicle-cell {
+  background: #2f7db3;
+}
+
+.icicle-cell:hover,
+.icicle-cell.picked {
+  outline: 2px solid #22d3ee;
+}

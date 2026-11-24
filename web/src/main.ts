@@ -22,6 +22,9 @@ import {
 import {
   INVENTORY_NODES,
   INVENTORY_RELS,
+  RUNS,
+  hierarchyLinks,
+  hierarchyNodes,
   ident,
   neighbours,
   nodeByKey,
@@ -55,6 +58,18 @@ import { Sketch, showArea, type Area } from "./sketch";
 import { GraphView, type GraphNode } from "./graph";
 import { explore, seedsInView, seedsOf, selectedIds, type Explored } from "./explore";
 import { Selection, anchor, inRing, type Ref } from "./selection";
+import {
+  buildTrees,
+  renderIcicle,
+  renderLineage,
+  renderSchema,
+  runOf,
+  schemaOfInventory,
+  schemaOfPack,
+  type Run,
+  type Schema,
+} from "./schema";
+import { geometryFromProps } from "./geo";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
 import { TOURS, tourById, type Tour, type TourStep } from "./tours";
 
@@ -200,6 +215,12 @@ const app = {
   selectWithin: (ring: number[][]) => selectWithin(ring),
   /** The graph view's nodes with where the view has them. */
   graphPositions: () => graphView?.positions() ?? [],
+  /** The schema graph's data, the run records read, the run soloed, and
+   * the hierarchy the icicle drew. */
+  schema: { nodes: [], edges: [] } as Schema,
+  runs: [] as Run[],
+  soloRun: null as string | null,
+  containment: null as { label: string; nodes: number; roots: number } | null,
   graphFrom: null as string | null,
   graphPinned: false,
   graphRelCount: 0,
@@ -405,6 +426,12 @@ async function selectStore(id: string): Promise<void> {
   closeInspector();
   closeMorph();
   selection.clear();
+  soloRun = null;
+  beforeSolo = null;
+  runs = [];
+  schema = { nodes: [], edges: [] };
+  lineageEl.textContent = "";
+  icicleEl.textContent = "";
   layers.clear();
   frames = new Frames();
   planMode = false;
@@ -616,6 +643,8 @@ async function refreshLayers(fit: boolean, live = manifest === null): Promise<vo
     }
     if (mine !== generation) return;
   }
+  await refreshSchema(live);
+  if (mine !== generation) return;
   renderLayerLists();
   build.refreshLabels();
   build.syncNetwork();
@@ -723,6 +752,20 @@ function styleDrawer(layer: MapLayer): HTMLElement {
   return drawer;
 }
 
+/** Show or hide a layer; one that started hidden is read from the store
+ * the first time it is shown. */
+async function showLayer(id: string, visible: boolean): Promise<void> {
+  const layer = layers.get(id);
+  if (!layer) return;
+  layers.setVisible(id, visible);
+  if (visible && layer.count === 0 && (storeCounts.get(id) ?? 0) > 0) {
+    setStatus(`reading ${layer.name}…`);
+    await loadLayer(layer);
+    setStatus(`${layer.name}: ${layer.count.toLocaleString()} on the map`, "ready");
+  }
+  renderLayerLists();
+}
+
 function layerItem(layer: MapLayer): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "layer";
@@ -733,17 +776,7 @@ function layerItem(layer: MapLayer): HTMLElement {
   box.type = "checkbox";
   box.checked = layer.visible;
   box.addEventListener("change", () => {
-    layers.setVisible(layer.id, box.checked);
-    // A layer that started hidden is read the first time it is shown.
-    if (box.checked && layer.count === 0 && (storeCounts.get(layer.id) ?? 0) > 0) {
-      setStatus(`reading ${layer.name}…`);
-      loadLayer(layer)
-        .then(() => {
-          setStatus(`${layer.name}: ${layer.count.toLocaleString()} on the map`, "ready");
-          if (openStyles.has(layer.id)) renderLayerLists();
-        })
-        .catch((e) => fail(`reading ${layer.name}`, e));
-    }
+    showLayer(layer.id, box.checked).catch((e) => fail(`reading ${layer.name}`, e));
   });
   const swatch = document.createElement("span");
   swatch.className = "layer-swatch";
@@ -789,7 +822,180 @@ function renderLayerLists(): void {
     }
     for (const layer of mine) target.appendChild(layerItem(layer));
   }
+  renderSchemaNow();
 }
+
+// --- The schema, the store's history and its containment (schema.ts) ------------
+
+const schemaEl = el("schema-graph");
+const lineageSectionEl = el<HTMLDetailsElement>("lineage-section");
+const lineageEl = el("lineage");
+const containmentEl = el<HTMLDetailsElement>("containment");
+const icicleEl = el("icicle");
+
+/** The open store's labels and relationship types with their counts. */
+let schema: Schema = { nodes: [], edges: [] };
+
+/** Read the schema: a pack's from its manifest (whatever is loaded), a
+ * live store's from what it holds; a pack that has been written to since
+ * takes the larger of the two for each entry. */
+async function refreshSchema(live: boolean): Promise<void> {
+  const mine = generation;
+  let next: Schema = manifest
+    ? schemaOfPack(manifest.parts as unknown as Array<Record<string, unknown>>)
+    : { nodes: [], edges: [] };
+  if (live) {
+    const held = schemaOfInventory(
+      await client.rows(INVENTORY_NODES),
+      await client.rows(INVENTORY_RELS),
+    );
+    if (mine !== generation) return;
+    for (const n of held.nodes) {
+      const known = next.nodes.find((x) => x.label === n.label);
+      if (known) known.count = Math.max(known.count, n.count);
+      else next.nodes.push(n);
+    }
+    for (const e of held.edges) {
+      const known = next.edges.find(
+        (x) => x.from === e.from && x.type === e.type && x.to === e.to,
+      );
+      if (known) known.count = Math.max(known.count, e.count);
+      else next.edges.push(e);
+    }
+  }
+  // Run records are bookkeeping, not part of the picture.
+  next = {
+    nodes: next.nodes.filter((n) => n.label !== "GeoImportRun"),
+    edges: next.edges,
+  };
+  schema = next;
+  app.schema = schema;
+  // A hierarchy inside one label is what the icicle draws.
+  const hierarchy = hierarchyOf(schema);
+  containmentEl.hidden = hierarchy === null;
+  if (hierarchy) {
+    el("containment-info").textContent =
+      `(:${hierarchy.label})-[:${hierarchy.type}]->(:${hierarchy.label}), each box as wide ` +
+      "as what it holds. Hover to outline it on the map; click to select it.";
+  }
+  if (containmentEl.open) void renderContainment();
+  if (lineageSectionEl.open) void renderRuns();
+}
+
+function renderSchemaNow(): void {
+  renderSchema(schemaEl, schema, {
+    color: (label) => layers.get(`n:${label}`)?.color,
+    shown: (id) => layers.get(id)?.visible ?? false,
+    drawable: (id) => layers.get(id) !== undefined,
+    toggle: (id) => {
+      const layer = layers.get(id);
+      if (layer) showLayer(id, !layer.visible).catch((e) => fail(`reading ${layer.name}`, e));
+    },
+  });
+}
+
+/** The label and relationship type of a hierarchy the store holds
+ * within one label: divisions first, when it has them. */
+function hierarchyOf(s: Schema): { label: string; type: string } | null {
+  const nested = s.edges.filter((e) => e.from === e.to && e.type === "PART_OF");
+  const found = nested.find((e) => e.from === "Division") ?? nested[0];
+  return found ? { label: found.from, type: found.type } : null;
+}
+
+/** The runs in order, and the run whose layers alone are showing. */
+let runs: Run[] = [];
+let soloRun: string | null = null;
+/** Which layers were showing before a run was soloed. */
+let beforeSolo: Map<string, boolean> | null = null;
+
+async function renderRuns(): Promise<void> {
+  const mine = generation;
+  await ensureLoaded(["GeoImportRun"]);
+  const rows = await client.rows(RUNS);
+  if (mine !== generation) return;
+  runs = rows.map((r) => runOf(r.props as Record<string, unknown>));
+  app.runs = runs;
+  renderLineage(lineageEl, runs, soloRun, (run) => {
+    soloLayers(run).catch((e) => fail("showing a run's layers", e));
+  });
+}
+
+/** Show only the layers a run names (null: put back what was showing). */
+async function soloLayers(run: Run | null): Promise<void> {
+  if (run === null) {
+    for (const [id, visible] of beforeSolo ?? []) layers.setVisible(id, visible);
+    beforeSolo = null;
+    soloRun = null;
+  } else {
+    beforeSolo ??= new Map(layers.list().map((l) => [l.id, l.visible]));
+    const named = new Set(run.names.flatMap((n) => [`n:${n}`, `r:${n}`]));
+    for (const layer of layers.list()) {
+      const on = named.has(layer.id);
+      layers.setVisible(layer.id, on);
+      if (on && layer.count === 0 && (storeCounts.get(layer.id) ?? 0) > 0) await loadLayer(layer);
+    }
+    soloRun = run.key;
+    const drawn = layers.visibleFeatures();
+    if (drawn.length > 0) fitToFeatures(map, drawn, fitZoom());
+  }
+  app.soloRun = soloRun;
+  renderLayerLists();
+  renderLineage(lineageEl, runs, soloRun, (next) => {
+    soloLayers(next).catch((e) => fail("showing a run's layers", e));
+  });
+}
+
+async function renderContainment(): Promise<void> {
+  const mine = generation;
+  const hierarchy = hierarchyOf(schema);
+  if (!hierarchy) return;
+  await ensureLoaded([hierarchy.label, hierarchy.type]);
+  const nodes = await client.rows(hierarchyNodes(hierarchy.label));
+  const links = await client.rows(hierarchyLinks(hierarchy.label, hierarchy.type));
+  if (mine !== generation) return;
+  const trees = buildTrees(
+    nodes.map((r) => ({
+      key: String(r.key),
+      name: String(r.name ?? r.key),
+      own: Number(r.own ?? 0),
+    })),
+    links.map((r) => ({ child: String(r.child), parent: String(r.parent) })),
+  );
+  app.containment = { label: hierarchy.label, nodes: nodes.length, roots: trees.length };
+  /** The stored feature behind a box, as the map would draw it. */
+  const featureOf = async (key: string): Promise<GeoJSON.Feature | null> => {
+    const row = (await client.rows(nodeByKey(hierarchy.label), { key }))[0];
+    const geometry = row ? geometryFromProps(row.props as Record<string, unknown>, frames) : null;
+    return geometry ? { type: "Feature", geometry, properties: { key } } : null;
+  };
+  renderIcicle(icicleEl, trees, {
+    hover: (key) => {
+      if (key === null) {
+        setSelection(map, []);
+        return;
+      }
+      featureOf(key)
+        .then((f) => setSelection(map, f ? [f] : []))
+        .catch(() => undefined);
+    },
+    pick: (key) => {
+      selection.set([{ label: hierarchy.label, key }]);
+      featureOf(key)
+        .then((f) => {
+          if (f) fitToFeatures(map, [f], fitZoom());
+          return openInspector(hierarchy.label, key);
+        })
+        .catch((e: unknown) => fail("inspect", e));
+    },
+  });
+}
+
+lineageSectionEl.addEventListener("toggle", () => {
+  if (lineageSectionEl.open) renderRuns().catch((e) => fail("reading the run records", e));
+});
+containmentEl.addEventListener("toggle", () => {
+  if (containmentEl.open) renderContainment().catch((e) => fail("reading the hierarchy", e));
+});
 
 // --- Queries -------------------------------------------------------------------
 
