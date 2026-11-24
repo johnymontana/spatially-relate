@@ -225,7 +225,9 @@ statement the app itself issues).
 - **Console** — any Cypher against the open store, Cmd/Ctrl+Enter to run.
 - **Import** — `.geojson`, `.csv` (WKT), `.shp` with its sidecars, `.fgb`,
   `.parquet`, `.gpx`, `.pbf` (OSM) and `.zip` (GTFS) by drop or picker;
-  Overture `places`/`buildings` for a drawn bbox or polygon (or a Nominatim
+  Overture `places`, `buildings`, `transportation` (a street network the
+  Build tab can route on at once) or `divisions` (the admin hierarchy the
+  area sits in) for a drawn bbox or polygon (or a Nominatim
   place search) over HTTP range requests; any `https://` GeoParquet or
   GeoJSON URL. The run summary (the stored `GeoImportRun`) shows under
   *Last run*. A remote read without an area is refused — the CLI's own rule.
@@ -297,7 +299,9 @@ committed store must return rows on it.
   persists across a reload; a timetable written in the convention's shape
   is read into trips and the space-time cube. Hermetic.
 - `test/e2e.spec.ts` — the convention's node shape after an import, a
-  one-block Overture `places` import from the real bucket, the GeoJSON
+  one-block Overture `places` import from the real bucket, an Overture
+  `transportation` import the tab then routes on and a `divisions` import
+  with its `PART_OF` chain (both real-bucket), the GeoJSON
   export, the layer list, the basemap (default archive and a dead URL), the
   inspector, the graph view and the two-tab store lock. Needs the network.
 

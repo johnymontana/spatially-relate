@@ -2464,9 +2464,28 @@ el("overture-import").addEventListener("click", async () => {
   }
   const theme = el<HTMLSelectElement>("overture-theme").value;
   const release = el<HTMLSelectElement>("overture-release").value;
-  setStatus(`importing Overture ${theme} (${release})…`);
+  // The several-pass themes read much more than a few blocks' rows: the
+  // street network's file footers alone are about 300 MB, and a division
+  // chain ends in a country's outline. Say so, and store the outlines
+  // simplified (a country at full detail is megabytes of WKT).
+  const heavy: Record<string, string> = {
+    transportation: " — this reads about 300 MB of file footers first; allow a minute",
+    divisions: " — this reads the outlines up to the country; allow half a minute",
+  };
+  // Outlines are simplified a little on the way in. A country's stays
+  // large whatever the tolerance (most of its vertices are small islands,
+  // which the simplifier keeps whole rather than distort), and capping
+  // its vertices takes minutes and ends in a refusal, so it is not capped.
+  const optsJson = theme === "divisions" ? JSON.stringify({ "simplify-m": 100 }) : undefined;
+  setStatus(`importing Overture ${theme} (${release})…${heavy[theme] ?? ""}`);
   try {
-    const summary = await client.importOverture(theme, release, area.bbox, area.polygon);
+    const summary = await client.importOverture(
+      theme,
+      release,
+      area.bbox,
+      area.polygon,
+      optsJson,
+    );
     await landed(`Overture ${theme}`, summary);
   } catch (e) {
     fail("Overture import", e);

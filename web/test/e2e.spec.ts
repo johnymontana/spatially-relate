@@ -146,6 +146,89 @@ test("an Overture places import for one block stores :Place nodes", async ({ pag
   expect(loc.srid).toBe(4326);
 });
 
+test("an Overture transportation import for a few blocks stores a street network the tab can route on", async ({
+  page,
+}) => {
+  test.setTimeout(600_000); // about 300 MB of footers before the first row
+  await waitReady(page);
+  await app(page).setArea({ bbox: "-122.685,45.515,-122.675,45.522", label: "a few blocks" });
+  await page.locator("#overture-release").selectOption("2026-11-18.0");
+  await page.locator("#overture-theme").selectOption("transportation");
+  await page.locator("#overture-import").click();
+  await expect(page.locator("#status")).toContainText("imported Overture transportation", {
+    timeout: 580_000,
+  });
+  await expect(page.locator("#summary")).toContainText('"complete"');
+
+  // The street-network shape: junctions, and one SEGMENT per direction of
+  // travel with its length.
+  const net = await app(page).query(
+    "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) " +
+      "RETURN count(s) AS arcs, count(DISTINCT a) AS junctions, min(s.lengthM) AS shortest, " +
+      "count(s.lengthM) AS withLength",
+  );
+  expect(net.error).toBeNull();
+  const row = net.rows[0] as Record<string, number>;
+  expect(row.arcs).toBeGreaterThan(1000);
+  expect(row.junctions).toBeGreaterThan(500);
+  expect(row.withLength).toBe(row.arcs);
+  expect(row.shortest).toBeGreaterThan(0);
+  // The summary's counts are the store's.
+  const summary = JSON.parse((await page.locator("#summary").textContent()) ?? "{}");
+  expect(summary.relationshipsCreated).toBe(row.arcs);
+
+  // And the tab routes on what it just imported: a reach from a junction.
+  const reach = await page.evaluate(async () => {
+    const a = (window as unknown as {
+      __app: {
+        query: (c: string) => Promise<{ envelope: { rows: Array<Record<string, number>> } }>;
+        client: {
+          loadNetwork: (o: Record<string, unknown>) => Promise<{ nodes: number; arcs: number }>;
+          isochrone: (lon: number, lat: number, limits: number[]) => Promise<{ reached: number[] }>;
+        };
+      };
+    }).__app;
+    const at = (
+      await a.query("MATCH (j:Junction) RETURN j.loc.longitude AS lon, j.loc.latitude AS lat LIMIT 1")
+    ).envelope.rows[0];
+    const network = await a.client.loadNetwork({ profile: "walk", weight: "distance" });
+    const found = await a.client.isochrone(at.lon, at.lat, [300]);
+    return { junctions: network.nodes, reached: found.reached.length / 3 };
+  });
+  expect(reach.junctions).toBe(row.junctions);
+  expect(reach.reached).toBeGreaterThan(5);
+});
+
+test("an Overture divisions import stores the hierarchy the area sits in", async ({ page }) => {
+  test.setTimeout(600_000);
+  await waitReady(page);
+  await app(page).setArea({ bbox: "-122.685,45.515,-122.675,45.522", label: "a few blocks" });
+  await page.locator("#overture-release").selectOption("2026-11-18.0");
+  await page.locator("#overture-theme").selectOption("divisions");
+  await page.locator("#overture-import").click();
+  await expect(page.locator("#status")).toContainText("imported Overture divisions", {
+    timeout: 580_000,
+  });
+  const chain = await app(page).query(
+    "MATCH p = (d:Division)-[:PART_OF*]->(top:Division) WHERE NOT (top)-[:PART_OF]->() " +
+      "RETURN [n IN nodes(p) | n.name] AS chain, length(p) AS hops ORDER BY hops DESC LIMIT 1",
+  );
+  expect(chain.error).toBeNull();
+  const longest = chain.rows[0] as { chain: string[]; hops: number };
+  expect(longest.hops).toBeGreaterThanOrEqual(3);
+  expect(longest.chain).toContain("Portland");
+  expect(longest.chain[longest.chain.length - 1]).toBe("United States");
+  // The country at the top of the chain has its outline.
+  const top = await app(page).query(
+    "MATCH (d:Division {name: 'United States'}) RETURN d.geom IS NOT NULL AS outlined, d.areaM2 AS area",
+  );
+  expect((top.rows[0] as Record<string, unknown>).outlined).toBe(true);
+  // Simplifying must not have changed what it is: about 9.8 million km².
+  expect(Number((top.rows[0] as Record<string, number>).area) / 1e12).toBeGreaterThan(9);
+  const summary = JSON.parse((await page.locator("#summary").textContent()) ?? "{}");
+  expect(summary.skipped ?? 0).toBe(0);
+});
+
 test("export downloads a GeoJSON FeatureCollection that parses", async ({ page }) => {
   await waitReady(page);
   await page.locator("#file-input").setInputFiles(fixture);
