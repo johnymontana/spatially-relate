@@ -36,6 +36,16 @@ const portland = JSON.parse(await importOverture(
   db, "places", "latest", "-122.70,45.50,-122.64,45.54", undefined, undefined,
 ));
 
+// The street network of a few blocks from the transportation theme
+// (junctions, and one SEGMENT per direction of travel), and the
+// divisions the blocks lie in with their PART_OF hierarchy:
+const streets = JSON.parse(await importOverture(
+  db, "transportation", "latest", "-122.685,45.515,-122.675,45.522", undefined, undefined,
+));
+const divisions = JSON.parse(await importOverture(
+  db, "divisions", "latest", "-122.685,45.515,-122.675,45.522", undefined, undefined,
+));
+
 // Or import a GeoParquet / GeoJSON URL the same way:
 const fromUrl = JSON.parse(await importUrl(db, "https://example.com/places.parquet",
   JSON.stringify({ bbox: "-122.70,45.50,-122.64,45.54" })));
@@ -123,19 +133,18 @@ runs over its own HTTP stack. The summary's `details.reader` carries the
 cost: `requests`, `bytesFetched`, `footerRequests`/`footerBytes`, the row
 groups read against total.
 
-- `theme` is `places` or `buildings`; `divisions` and `transportation`
-  need several passes over their files, which a fetch-driven read cannot
-  interleave — import them with the CLI. `release` is a release id
-  (`2026-11-18.0`) or `latest`; the part files are listed against the
-  public bucket's REST interface.
+- `theme` is `places`, `buildings`, `transportation` or `divisions`.
+  `release` is a release id (`2026-11-18.0`) or `latest`; the part files
+  are listed against the public bucket's REST interface.
 - `bbox` is `minLon,minLat,maxLon,maxLat`; `polygon` is a GeoJSON
   Polygon/MultiPolygon geometry whose bounding box stands in for the
   read and the window, the polygon itself for the exact test (the
   features it drops are counted in the summary's `outsidePolygon`
   detail). One of the two is required: a remote read without an area is
   refused with one sentence, the same rule as the CLI's Overture recipe
-  (`--release needs --bbox`), and `optsJson`'s `allow-full-remote`
-  lifts it.
+  (`--release needs --bbox`). (`importUrl` takes `allow-full-remote` in
+  its `optsJson`, as `geo-import` does; `importOverture` has no such
+  flag.)
 - `importUrl` takes a `http(s)://` GeoParquet object (ranged read) or a
   GeoJSON document (fetched whole — there is nothing to range over);
   the pipeline is `geo-import`'s own, flags and all. Any other extension
@@ -143,6 +152,75 @@ groups read against total.
   credentials are read.
 - The bucket must allow the page's origin (CORS) and expose
   `Content-Range`; the public Overture bucket does.
+
+### `transportation` and `divisions`
+
+`places` and `buildings` are one pass over one directory of a release.
+The other two themes are several passes over two:
+
+- `transportation` writes the street network of `docs/conventions.md`:
+  connectors as `(:Connector:Junction)` nodes, and one `SEGMENT`
+  relationship per direction of travel for every stretch of a segment
+  between two connectors, with `lengthM`, the per-mode flags and the
+  rest of the arc contract. `optsJson` takes the CLI's `subtypes`,
+  `segment-nodes`, and `max-rows`/`offset` (in segments; the summary's
+  `nextOffset` is where the next window starts).
+- `divisions` writes `(:Division)` nodes — the polygon of each
+  division's area, or its label point — and `PART_OF` up the hierarchy,
+  with stubs for the ancestors the area does not hold. `optsJson` takes
+  `simplify-m`, `max-vertices` and `raw-props`. A box a few blocks wide
+  still lies in a county, a state and a country, and their polygons are
+  stored whole unless `simplify-m` (or `max-vertices`) says otherwise
+  (for downtown Portland the largest is 4.9 MB of WKT); a geometry over
+  6 MiB of WKT is skipped by name, as on the CLI.
+
+`fetch` is async and a pass over a GeoParquet file is not, so each
+directory is fetched before the pass that reads it: the segments for the
+box; then — once the package's first pass over them has named the
+connectors the run needs — the connectors for the box those segments lie
+in, which is wider than the box drawn (an arc must find both its ends).
+The passes themselves are `overture-to-graph`'s own functions, called in
+the order its CLI entry point calls them (`theme::transportation::
+{begin, scan, load_connectors, write}`, `theme::divisions::run_inputs`),
+reading through the package's `theme::Input` — so the junction table, the
+cut of a segment at its connectors, the arcs, the choice of a division's
+area and the hierarchy are one implementation, and a browser import
+writes the rows the CLI writes (`src/overture.rs` has the test that
+compares them statement for statement).
+
+**The bound.** Every byte range a read asks for is held in the tab until
+the run ends, so these two themes plan their read before they fetch it:
+an area whose row groups come to more than **192 MiB** (compressed, for
+the columns the theme reads, both directories together) is refused in
+one sentence, before any of them is requested, and nothing is written.
+The summary's `plannedReadBytes` detail is what a run planned. Measured
+on release `2026-11-18.0`, a release build in Node against an in-memory
+store (the time is mostly the network's):
+
+| theme | area | planned | written | time |
+| --- | --- | --- | --- | --- |
+| `transportation` | a few blocks of downtown Portland (0.8 × 0.8 km) | 15 MB | 1,626 junctions, 4,976 arcs | 11 s |
+| `transportation` | a district (4.7 × 4.4 km) | 24 MB | 21,652 junctions, 63,507 arcs | 19 s |
+| `transportation` | a city (15.6 × 16.7 km) | 67 MB | 93,650 junctions, 259,343 arcs | 44 s |
+| `transportation` | a conurbation (47 × 44 km) | 170 MB | 428,108 junctions, 1,149,226 arcs | 138 s |
+| `transportation` | a metropolitan area (78 × 67 km) | 229 MB | refused | |
+| `divisions` | the same few blocks | 65 MB | 11 divisions, 7 `PART_OF` | 4 s |
+| `divisions` | the city | 65 MB | 155 divisions, 136 `PART_OF` | |
+
+Density moves the first rows (a few blocks of Tokyo plan 54 MB of
+streets), and a few blocks' divisions planned 58 to 102 MB in the nine
+cities tried: that read is the row groups holding the country's and the
+state's polygons, whatever the size of the box — which is why the bound
+is not lower.
+
+Footers are not part of the bound, and are most of what a small import
+fetches: to find the part files a box touches, every part file's footer
+is read — 128 of about 2.2 MB each for the segments (280 MB), 32 for the
+connectors (18 MB), 9 for the divisions (4 MB) — a few at a time, and
+dropped unless the box touches the file. The CLI's `--release` read
+fetches the same footers. An area that is refused has therefore already
+cost its footers, unless it is so large that the first part files pass
+the bound by themselves.
 
 `optsJson` is a JSON object of the corresponding CLI package's flags,
 kebab-case keys, each optional (`importFile` on a feature format takes
@@ -173,9 +251,11 @@ wasm-pack build --target web
 # The end-to-end tests (imports of fixtures/ GeoJSON and OSM PBF and a
 # generated GTFS zip against an in-memory @relate/relate-wasm store,
 # counts read back from the store, GeoJSON/CSV export round-trip, and the
-# remote imports: Overture places for a small bbox from the real bucket,
-# plus GeoParquet/GeoJSON URLs served by a local test server). Needs the
-# one npm install first, and runs from this directory:
+# remote imports: Overture places, transportation and divisions for a
+# small bbox from the real bucket — some 400 MB of footers and row
+# groups, so allow it a minute or two — plus GeoParquet/GeoJSON URLs served by a
+# local test server). Needs the one npm install first, and runs from this
+# directory:
 npm install
 wasm-pack test --node
 
