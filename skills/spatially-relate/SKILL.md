@@ -45,9 +45,19 @@ Every package runs as `relate run <package> [args] -d <store>`. This skill assum
 - **`rowsSent` is not `created`.** Re-running a command merges the same rows and creates
   nothing. That is success, not failure. Do not retry because `nodesCreated` is 0 on a
   re-run.
-- **Everything is stored in WGS 84** (lon, lat). `--bbox` is always
+- **Everything is stored in WGS 84** (lon, lat), with one exception below. `--bbox` is
   `minLon,minLat,maxLon,maxLat`. If `geo-inspect` says the CRS is undeclared or the
   coordinates do not look like degrees, pass `--srid <EPSG>` to the import.
+- **Indoor and robotics data lives in a local frame.** A floor plan or a robot's map is in
+  metres from its own origin, not in degrees: import it with `--frame <key>` (and inspect
+  it with `geo-inspect --frame <key>`). Nothing is reprojected; `loc` is a Cartesian point
+  (`n.loc.x`, `n.loc.y`, not `.longitude`), `geom` is WKT in metres, measures are planar,
+  and every feature carries `frame`. A label is entirely WGS 84 or entirely one frame, and
+  the packages refuse to join two spaces. `geo-enrich` and `geo-route` work in a frame
+  unchanged (give `geo-route` the network with `--node-label`/`--edge-type`, and
+  `--speed-mps` for travel time); `geo-export` writes a framed label as CSV, or as GeoJSON
+  only if the frame was given `--frame-origin` and `--frame-bearing`. `--bbox` and
+  `--origin` are then the frame's metres. The contract is `docs/conventions.md`.
 - **Direction of relationships:** `(a)-[:WITHIN]->(b)` means a is within b. Symmetric
   relationships from a self-join (`TOUCHES`, `NEAR` from `dwithin`, `ADJACENT`) are stored
   once per pair: match them without an arrow, `(a)-[:TOUCHES]-(b)`.

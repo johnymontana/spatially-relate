@@ -107,14 +107,18 @@ crates/relate-geo-web     the browser bridge: the packages' inspect/import/expor
                           RelateDb (build/test in crates/relate-geo-web/README.md)
 vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
                           wasm32 entry point (see its README)
-examples/                 the showcase: dataset build scripts, the explorer app, the
-                          notebooks and the Quarto site (deployed; see examples/README.md)
+examples/                 the showcase: dataset build scripts, the Python helper
+                          package and its notebooks, the Quarto site (deployed), and
+                          a spatial question benchmark for agents (examples/bench;
+                          see examples/README.md)
 web/                      the one browser app (Vite + MapLibre, static, no backend):
-                          curated stores loaded from packs into OPFS with guided tours
-                          (one of them a floor plan in a local frame), and
-                          imports of your own data through the bridge; layers,
-                          inspector, graph view, Cypher console, export
-                          (dev/test in web/README.md)
+                          curated stores loaded from packs into OPFS with guided
+                          stories (one a floor plan in a local frame, one the world
+                          on a globe), and imports of your own data through the
+                          bridge; layers and a schema graph, one selection across
+                          the map, a graph view and the result table, routing and
+                          what-if in the tab, a timetable view, a Cypher console,
+                          export (dev/test in web/README.md)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary
 fixtures/                 small, original or synthetic test data
