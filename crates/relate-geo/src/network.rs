@@ -316,6 +316,57 @@ impl Network {
         to: usize,
         heuristic: Option<&Heuristic>,
     ) -> Option<Path> {
+        self.search(from, to, heuristic, None)
+    }
+
+    /// [`Self::shortest_path`], and the search behind it: every node the
+    /// search expanded, in the order it expanded them (the origin first).
+    /// With a heuristic that is the cone A* looks down; without one it is
+    /// Dijkstra's disc. A node is listed once, at its first expansion.
+    pub fn shortest_path_explored(
+        &self,
+        from: usize,
+        to: usize,
+        heuristic: Option<&Heuristic>,
+    ) -> (Option<Path>, Vec<usize>) {
+        let mut explored = Vec::new();
+        let path = self.search(from, to, heuristic, Some(&mut explored));
+        (path, explored)
+    }
+
+    /// A copy of the network without the arcs `closed` picks: a what-if
+    /// closure. Junctions keep their indexes, so the two networks'
+    /// components and reach can be compared node for node.
+    pub fn without_arcs(&self, closed: impl Fn(&Arc) -> bool) -> Network {
+        let mut net = Network {
+            keys: self.keys.clone(),
+            coords: self.coords.clone(),
+            by_key: self.by_key.clone(),
+            arcs: Vec::with_capacity(self.arcs.len()),
+            out: vec![Vec::new(); self.keys.len()],
+            inc: vec![Vec::new(); self.keys.len()],
+            dropped: self.dropped,
+            space: self.space,
+        };
+        for a in &self.arcs {
+            if closed(a) {
+                continue;
+            }
+            let id = net.arcs.len() as u32;
+            net.out[a.from].push(id);
+            net.inc[a.to].push(id);
+            net.arcs.push(a.clone());
+        }
+        net
+    }
+
+    fn search(
+        &self,
+        from: usize,
+        to: usize,
+        heuristic: Option<&Heuristic>,
+        mut explored: Option<&mut Vec<usize>>,
+    ) -> Option<Path> {
         let target = self.coords[to];
         let h = |n: u32| match heuristic {
             Some(h) => (h.scale * self.space.fast_distance_m(self.coords[n as usize], target)
@@ -334,6 +385,15 @@ impl Network {
             tag: 0,
         });
         let mut found = false;
+        // Only kept when the caller wants the explored set.
+        let mut expanded = vec![
+            false;
+            if explored.is_some() {
+                self.keys.len()
+            } else {
+                0
+            }
+        ];
         // No closed set: a node is expanded again whenever a cheaper way
         // to it turns up, which is what makes a heuristic that is only
         // admissible (not consistent) safe.
@@ -341,6 +401,12 @@ impl Network {
             let n = e.node as usize;
             if e.g > dist[n] {
                 continue;
+            }
+            if let Some(seen) = explored.as_deref_mut() {
+                if !expanded[n] {
+                    expanded[n] = true;
+                    seen.push(n);
+                }
             }
             if n == to {
                 found = true;
@@ -809,6 +875,44 @@ mod tests {
         // A path to itself is one node, no arcs, cost 0.
         let stay = net.shortest_path(a, a, None).unwrap();
         assert_eq!((stay.cost, stay.nodes.len(), stay.arcs.len()), (0.0, 1, 0));
+    }
+
+    /// The search behind a path: what it expanded, in order. A closure
+    /// takes arcs out without renumbering the junctions.
+    #[test]
+    fn a_search_reports_what_it_expanded_and_a_closure_reroutes() {
+        let net = grid();
+        let (a, b, c, d) = (
+            net.node("a").unwrap(),
+            net.node("b").unwrap(),
+            net.node("c").unwrap(),
+            net.node("d").unwrap(),
+        );
+        let (path, explored) = net.shortest_path_explored(a, c, None);
+        assert_eq!(path.unwrap().cost, 200.0);
+        // Dijkstra settles a (0), b (100), then c (200): d, at 1000, never.
+        assert_eq!(keys(&net, &explored), ["a", "b", "c"]);
+        assert!(!explored.contains(&d));
+        // The plain search is the same path.
+        assert_eq!(net.shortest_path(a, c, None).unwrap().cost, 200.0);
+
+        // Close the street between b and c, both ways.
+        let closed = net
+            .without_arcs(|arc| (arc.from == b && arc.to == c) || (arc.from == c && arc.to == b));
+        assert_eq!(closed.arc_count(), net.arc_count() - 2);
+        assert_eq!(closed.node_count(), net.node_count());
+        assert_eq!(closed.node("c"), Some(c), "junctions keep their indexes");
+        let (detour, explored) = closed.shortest_path_explored(a, c, None);
+        let detour = detour.unwrap();
+        assert_eq!(detour.cost, 2000.0);
+        assert_eq!(keys(&closed, &detour.nodes), ["a", "d", "c"]);
+        assert_eq!(explored.len(), 4, "every junction, on the way round");
+        // The original is untouched.
+        assert_eq!(net.shortest_path(a, c, None).unwrap().cost, 200.0);
+        // Closing the detour too cuts c off: no path, and it is alone.
+        let cut = closed.without_arcs(|arc| arc.to == c);
+        assert!(cut.shortest_path(a, c, None).is_none());
+        assert!(!cut.components().in_largest(c));
     }
 
     #[test]

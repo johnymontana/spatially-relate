@@ -3,10 +3,16 @@
 //! memory as often as asked. Nothing is written and no run is recorded:
 //! this is what lets an isochrone follow a dragged origin. To *store* a
 //! result, call `route` with the same options.
+//!
+//! The router also answers **what if**: `close` takes a street out of the
+//! network in memory (both directions), every answer after it is computed
+//! without that street, and the junctions that lost their way to the rest
+//! of the network are named. The store is never touched.
 
 use crate::session::WebSession;
 use geo::Coord;
 use geo_route::isochrone;
+use relate_geo::network::{Components, Network};
 use relate_geo::wkt_io;
 use relate_geo_child::Session;
 use serde_json::{json, Value};
@@ -15,9 +21,25 @@ use wasm_bindgen::prelude::*;
 /// A street network held in memory, with the costing it was read under.
 #[wasm_bindgen]
 pub struct Router {
+    /// The network the answers are computed on: the store's, less the
+    /// streets closed so far.
     street: geo_route::Street,
+    /// The network as the store has it.
+    base: Network,
+    base_comps: Components,
+    closed: Vec<Closure>,
     opts: geo_route::Opts,
 }
+
+/// One closed street: its two junctions and its line.
+struct Closure {
+    a: usize,
+    b: usize,
+    line: Vec<Coord<f64>>,
+}
+
+/// The most positions a what-if or a search hands back for drawing.
+const DRAW_CAP: usize = 20_000;
 
 fn js_err(e: impl ToString) -> JsError {
     JsError::new(&e.to_string())
@@ -54,7 +76,91 @@ impl Router {
         let mut session = WebSession::new(db, "geo-route", v).map_err(js_err)?;
         session.run().read_only = true;
         let street = geo_route::load::read_network(&mut session, &opts).map_err(js_err)?;
-        Ok(Router { street, opts })
+        let base = street.net.without_arcs(|_| false);
+        let base_comps = street.comps.clone();
+        Ok(Router {
+            street,
+            base,
+            base_comps,
+            closed: Vec::new(),
+            opts,
+        })
+    }
+
+    /// Recompute the working network from the store's and the closures.
+    fn apply_closures(&mut self) {
+        let closed = &self.closed;
+        let net = self.base.without_arcs(|arc| {
+            closed
+                .iter()
+                .any(|c| (arc.from == c.a && arc.to == c.b) || (arc.from == c.b && arc.to == c.a))
+        });
+        self.street.comps = net.components();
+        self.street.net = net;
+    }
+
+    /// The closures in force and what they did, as JSON: `closed` (each
+    /// street's two junction keys and its line), `components` now and
+    /// before, and `cutOff` — how many junctions were part of the main
+    /// network and no longer are, with `cutOffAt`, their positions as a
+    /// flat `[x, y, …]` list (the first 20,000).
+    fn what_if(&self) -> String {
+        let net = &self.street.net;
+        let mut at = Vec::new();
+        let mut cut_off = 0u64;
+        for n in 0..net.node_count() {
+            if self.base_comps.in_largest(n) && !self.street.comps.in_largest(n) {
+                cut_off += 1;
+                if at.len() < DRAW_CAP * 2 {
+                    let c = net.coord(n);
+                    at.extend([c.x, c.y]);
+                }
+            }
+        }
+        json!({
+            "closed": self.closed.iter().map(|c| json!({
+                "from": net.key(c.a),
+                "to": net.key(c.b),
+                "line": c.line.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "components": self.street.comps.count(),
+            "componentsBefore": self.base_comps.count(),
+            "cutOff": cut_off,
+            "cutOffAt": at,
+        })
+        .to_string()
+    }
+
+    /// Close the street nearest a point, in both directions, for every
+    /// answer that follows. Nothing is written to the store. Returns the
+    /// what-if state (see [`Self::closures`]).
+    #[wasm_bindgen(js_name = close)]
+    pub fn close(&mut self, lon: f64, lat: f64) -> Result<String, JsError> {
+        let snap = self.snap(lon, lat)?;
+        let net = &self.street.net;
+        let arc = net.arc(snap.arc);
+        let closure = Closure {
+            a: arc.from,
+            b: arc.to,
+            line: net.arc_line(snap.arc),
+        };
+        self.closed.push(closure);
+        self.apply_closures();
+        Ok(self.what_if())
+    }
+
+    /// Reopen every closed street.
+    #[wasm_bindgen(js_name = reopen)]
+    pub fn reopen(&mut self) -> String {
+        self.closed.clear();
+        self.apply_closures();
+        self.what_if()
+    }
+
+    /// The closures in force and what they did, as JSON.
+    #[wasm_bindgen(js_name = closures)]
+    pub fn closures(&self) -> String {
+        self.what_if()
     }
 
     /// The network's size and costing, as JSON.
@@ -139,6 +245,10 @@ impl Router {
     /// The cheapest path between two points, as a GeoJSON Feature (a
     /// LineString with `cost`, `unit`, `lengthM` and the junction count),
     /// or JSON `null` when the second cannot be reached from the first.
+    /// `properties.explored` is the search itself: every junction it
+    /// expanded, in order, as a flat `[x, y, …]` list (the first 20,000),
+    /// with `exploredCount` the whole number — the cone A* looked down,
+    /// against the `junctions` the network has.
     #[wasm_bindgen(js_name = path)]
     pub fn path(
         &self,
@@ -155,9 +265,15 @@ impl Router {
             .costing
             .metres_per_unit()
             .map(|m| net.heuristic(m));
-        let Some(path) = net.shortest_path(a.node, b.node, heuristic.as_ref()) else {
+        let (path, explored) = net.shortest_path_explored(a.node, b.node, heuristic.as_ref());
+        let Some(path) = path else {
             return Ok("null".into());
         };
+        let mut explored_at = Vec::with_capacity(explored.len().min(DRAW_CAP) * 2);
+        for node in explored.iter().take(DRAW_CAP) {
+            let c = net.coord(*node);
+            explored_at.extend([c.x, c.y]);
+        }
         let line = geo::LineString::from(net.path_line(&path));
         Ok(json!({
             "type": "Feature",
@@ -175,6 +291,10 @@ impl Router {
                 "fromKey": net.key(a.node),
                 "toKey": net.key(b.node),
                 "wkt": wkt_io::to_wkt(&geo::Geometry::LineString(line)),
+                "explored": explored_at,
+                "exploredCount": explored.len(),
+                "networkJunctions": net.node_count(),
+                "search": if heuristic.is_some() { "astar" } else { "dijkstra" },
             },
         })
         .to_string())

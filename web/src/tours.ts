@@ -51,6 +51,15 @@ export interface TourStep {
     | { kind: "morph" }
     | { kind: "day" | "cube"; at: number }
     | {
+        /** A route between two points on the store's network; `close`
+         * first takes the street nearest that point out of the network in
+         * memory (a what-if: nothing is written). */
+        kind: "route";
+        from: [number, number];
+        to: [number, number];
+        close?: [number, number];
+      }
+    | {
         kind: "reach";
         at: [number, number];
         bands: string;

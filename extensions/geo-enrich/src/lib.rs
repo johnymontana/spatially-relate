@@ -508,6 +508,10 @@ fn window_label(opts: &Opts) -> String {
     s
 }
 
+/// How many pairs a dry run names in `details.samplePairs`: enough to
+/// draw what the predicate would link, not the whole answer.
+const SAMPLE_PAIRS: usize = 300;
+
 /// One match against the to-side: its index there, and the relationship
 /// properties.
 type Match = (usize, Map<String, Value>);
@@ -650,6 +654,9 @@ fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Str
 
     let mut pairs: u64 = 0;
     let mut from_nodes: u64 = 0;
+    // A dry run writes nothing, so it shows instead: the first pairs it
+    // found, by key, for whoever wants to look before writing.
+    let mut sample: Vec<Value> = Vec::new();
     let mut after = opts.from_cursor - 1;
     let mut resume: Option<i64> = None;
     'pages: loop {
@@ -682,6 +689,9 @@ fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Str
                         continue;
                     }
                 }
+                if opts.dry_run && sample.len() < SAMPLE_PAIRS {
+                    sample.push(json!([a.key, to.keys[j]]));
+                }
                 rows.push(json!({"a": a.id, "b": to.ids[j], "props": props}));
             }
         }
@@ -710,6 +720,9 @@ fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Str
     }
     session.run().detail("pairs", pairs);
     session.run().detail("fromNodes", from_nodes);
+    if opts.dry_run {
+        session.run().detail("samplePairs", json!(sample));
+    }
 
     let how = match opts.mode {
         Mode::DWithin(r) if opts.geometry => format!(", within {r} m edge to edge"),
@@ -868,6 +881,12 @@ fn run_mesh(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Stri
     let pairs = adjacency.len() as u64;
     session.run().detail("pairs", pairs);
     if opts.dry_run {
+        let sample: Vec<Value> = adjacency
+            .iter()
+            .take(SAMPLE_PAIRS)
+            .map(|e| json!([from.keys[e.a], from.keys[e.b]]))
+            .collect();
+        session.run().detail("samplePairs", json!(sample));
         return Ok((
             format!(
                 "dry run: {pairs} :{} relationships would be written over :{} ({which} adjacency)",

@@ -820,3 +820,70 @@ fn a_local_frame_is_enriched_exported_and_inspected_in_the_browser() {
         "{report}"
     );
 }
+
+#[wasm_bindgen_test]
+fn the_router_answers_what_if_a_street_is_closed_and_shows_its_search() {
+    let db = memory_db();
+    warehouse(&db);
+    let mut router = relate_geo_web::Router::load(
+        db.clone().into(),
+        r#"{"node-label": "Waypoint", "edge-type": "LANE"}"#,
+    )
+    .unwrap_or_else(|e| panic!("{}", message(e)));
+
+    // The search behind a path: what it expanded, in order, the origin first.
+    let path = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    let p = &path["properties"];
+    assert_eq!(p["cost"].as_f64(), Some(88.0), "{path}");
+    let explored = p["explored"].as_array().unwrap();
+    let count = p["exploredCount"].as_u64().unwrap() as usize;
+    assert_eq!(explored.len(), count * 2, "{path}");
+    assert!(count >= 2 && count <= 59, "{count} of 59 junctions");
+    assert_eq!(
+        (explored[0].as_f64(), explored[1].as_f64()),
+        (Some(8.0), Some(-4.0)),
+        "the origin is expanded first"
+    );
+    assert_eq!(p["search"], "astar");
+    assert_eq!(p["networkJunctions"], 59);
+
+    // Close the lane inside the cold room's door: nothing is written, the
+    // waypoint beyond it is cut off, and a route to it now ends at the
+    // door (a position snaps to the main network, as in `geo-route`).
+    let before = count_all(&db);
+    let state = answer(router.close(48.0, 39.0));
+    assert_eq!(state["closed"].as_array().unwrap().len(), 1, "{state}");
+    assert!(state["cutOff"].as_u64().unwrap() >= 1, "{state}");
+    assert_eq!(
+        state["cutOffAt"].as_array().unwrap().len() as u64,
+        state["cutOff"].as_u64().unwrap() * 2
+    );
+    assert!(
+        state["components"].as_u64().unwrap() > state["componentsBefore"].as_u64().unwrap(),
+        "{state}"
+    );
+    assert_eq!(
+        state["cutOffAt"],
+        json!([48.0, 44.0]),
+        "the waypoint inside the cold room: {state}"
+    );
+    let blocked = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    assert_eq!(blocked["properties"]["toKey"], "cold-door", "{blocked}");
+    assert_eq!(blocked["properties"]["cost"].as_f64(), Some(82.0));
+    assert_eq!(count_all(&db), before, "a what-if writes nothing");
+
+    // Reopened, the way in is back.
+    let state: Value = serde_json::from_str(&router.reopen()).unwrap();
+    assert_eq!(state["cutOff"], 0, "{state}");
+    assert_eq!(state["closed"].as_array().unwrap().len(), 0);
+    let again = answer(router.path(8.0, -4.0, 48.0, 44.0));
+    assert_eq!(again["properties"]["cost"].as_f64(), Some(88.0));
+}
+
+/// Every node and relationship in the store.
+fn count_all(db: &RelateDb) -> (f64, f64) {
+    (
+        count(db, "MATCH (n) RETURN count(n) AS c"),
+        count(db, "MATCH ()-[r]->() RETURN count(r) AS c"),
+    )
+}

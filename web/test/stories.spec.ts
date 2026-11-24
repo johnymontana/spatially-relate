@@ -216,6 +216,32 @@ test("Build: a dry run counts the relationships a predicate would write", async 
   expect(await within()).toBeGreaterThan(0);
 });
 
+test("Build: a dry run draws the pairs it found before anything is written", async ({ page }) => {
+  await loadApp(page);
+  await page.evaluate(() => window.__app.showTab("build"));
+  await page.locator("#enrich-from").selectOption("Building");
+  await page.locator("#enrich-to").selectOption("Zone");
+  await page.locator("#enrich-predicate").selectOption("within");
+  const before = await page.evaluate(async () => {
+    const rows = (await window.__app.query("MATCH ()-[r]->() RETURN count(r) AS n")).envelope.rows;
+    return rows[0].n;
+  });
+  await page.locator("#enrich-preview").click();
+  await expect(page.locator("#enrich-info")).toContainText(/dry run: 6 :WITHIN relationships would be written/);
+  // Both layers are on the map, so every pair found is drawn.
+  await expect(page.locator("#enrich-info")).toContainText("the first 6 drawn (dashed)");
+  const state = await page.evaluate(async () => {
+    const app = window.__app as unknown as {
+      build: { previewCount: number };
+      query: typeof window.__app.query;
+    };
+    const rows = (await app.query("MATCH ()-[r]->() RETURN count(r) AS n")).envelope.rows;
+    return { drawn: app.build.previewCount, rels: rows[0].n };
+  });
+  expect(state.drawn).toBe(6);
+  expect(state.rels).toBe(before);
+});
+
 test("a layer is coloured by a property with a legend, and stands up by another", async ({
   page,
 }) => {

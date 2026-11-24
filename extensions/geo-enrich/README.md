@@ -27,7 +27,7 @@ relate run geo-enrich --from <Label> --predicate <name> [flags] -d <store>
 | `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` (`minX,minY,maxX,maxY` in a local frame's metres): only from-side features whose `loc` is inside |
 | `--from-cursor` | integer | `0` | Start at this from-node (a previous run's `nextOffset`) |
 | `--from-limit` | integer | `0` (all) | Process at most this many from-nodes, then print how to continue |
-| `--dry-run` | boolean | off | Count what would be written; write and record nothing |
+| `--dry-run` | boolean | off | Count what would be written; write and record nothing. `--json` adds `details.samplePairs`: the first 300 pairs found, as `[fromKey, toKey]` (not for `h3`) |
 | `--json` | boolean | off | Print the run summary as one JSON object |
 
 Booleans are bare flags. Write `--flag value`, never `--flag=value`; a value that starts

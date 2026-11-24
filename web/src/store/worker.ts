@@ -205,6 +205,27 @@ function collectionToMap(
   }
 }
 
+/** A flat `[x, y, …]` list in a frame's metres, as map positions in place. */
+function flatToMap(p: Placement, flat: number[] | undefined, stride = 2): void {
+  if (!flat) return;
+  for (let i = 0; i + 1 < flat.length; i += stride) {
+    [flat[i], flat[i + 1]] = toMap(p, flat[i], flat[i + 1]);
+  }
+}
+
+/** The router's what-if state, in map coordinates. */
+function whatIf(p: Placement | null, text: string): unknown {
+  const state = JSON.parse(text) as {
+    closed: Array<{ line: Position[] }>;
+    cutOffAt: number[];
+  };
+  if (p) {
+    for (const c of state.closed) c.line = c.line.map(([x, y]) => toMap(p, x, y));
+    flatToMap(p, state.cutOffAt);
+  }
+  return state;
+}
+
 /** `geo-route`'s flags with a position given on the map turned into the
  * network's own coordinates, when the network is in a frame. Returns the
  * placement results must be converted back through. */
@@ -528,10 +549,7 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         if (p) {
           reach.origin.at = toMap(p, reach.origin.at[0], reach.origin.at[1]);
           collectionToMap(p, reach.bands);
-          const flat = reach.reached as number[];
-          for (let i = 0; i < flat.length; i += 3) {
-            [flat[i], flat[i + 1]] = toMap(p, flat[i], flat[i + 1]);
-          }
+          flatToMap(p, reach.reached as number[], 3);
         }
         result = reach;
         break;
@@ -542,10 +560,25 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
           p ? fromMap(p, c[0], c[1]) : c,
         );
         const path = JSON.parse(theRouter().path(a[0], a[1], b2[0], b2[1]));
-        if (p && path?.geometry) path.geometry = geometryToMap(p, path.geometry);
+        if (p && path?.geometry) {
+          path.geometry = geometryToMap(p, path.geometry);
+          flatToMap(p, path.properties.explored);
+        }
         result = path;
         break;
       }
+      case "router-close": {
+        // A what-if: a street out of the network in memory, nothing written.
+        const p = routerFrame;
+        const at: Position = p
+          ? fromMap(p, m.lon as number, m.lat as number)
+          : [m.lon as number, m.lat as number];
+        result = whatIf(p, theRouter().close(at[0], at[1]));
+        break;
+      }
+      case "router-reopen":
+        result = whatIf(routerFrame, theRouter().reopen());
+        break;
       case "describe": {
         const b = await bridge();
         result = JSON.parse(b.describe(db(), (m.optsJson as string) ?? ""));

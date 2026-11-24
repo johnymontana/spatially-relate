@@ -91,6 +91,35 @@ export const warehouseTour: Tour = {
       tool: { kind: "reach", at: [8, -3], bands: "10, 20, 30", weight: "distance" },
     },
     {
+      title: "The way to the cold room, and the search behind it",
+      prose:
+        "A route from dock 1 to the cold room, found by A* on the lanes: " +
+        "the faint dots are every waypoint the search expanded on the way, " +
+        "the cone it looked down rather than the whole floor. Routing is " +
+        "the same code as on a city's streets; only the metres are " +
+        "straight lines here.",
+      query:
+        "MATCH (w:Waypoint)-[:WITHIN]->(r:Room) " +
+        "RETURN r.name AS room, count(w) AS waypoints ORDER BY waypoints DESC",
+      view: { center: [28, 20], zoom: 19.2 },
+      tool: { kind: "route", from: [8, -4], to: [48, 44] },
+    },
+    {
+      title: "What if the cold room's lane is blocked?",
+      prose:
+        "Close the one lane inside the cold room's door — in the network " +
+        "held in memory, not in the store. The waypoint beyond it turns " +
+        "red: it has lost its only way to the rest of the graph, and the " +
+        "route now stops at the door. A single-exit room is a property of " +
+        "the graph, and the graph can be asked before anything breaks.",
+      query:
+        "MATCH (w:Waypoint {room: 'cold'})-[l:LANE]->(o:Waypoint) " +
+        "RETURN w.key AS waypoint, o.key AS leadsTo, o.room AS inRoom, l.lengthM AS metres " +
+        "ORDER BY waypoint, leadsTo",
+      view: { center: [40, 30], zoom: 19.6 },
+      tool: { kind: "route", from: [8, -4], to: [48, 44], close: [48, 41] },
+    },
+    {
       title: "Which shelves are near a charger",
       prose:
         "A radius join in a frame is a straight line on the floor: these " +

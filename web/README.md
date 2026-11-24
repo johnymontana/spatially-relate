@@ -116,6 +116,16 @@ statement the app itself issues).
   where it is, turned to its bearing, over the basemap. The committed
   `warehouse` store is one: rooms, shelves, a navigation graph the Build
   tab routes on, and a three-robot plan the Time tab plays.
+- **What if, and the search itself** — the Build tab's router answers
+  from the network in memory, so it can be asked what a change would do.
+  **Close a street** takes the one nearest a click out of that network
+  (both directions; the store is never written): the reach and the route
+  are recomputed without it, the closed street is drawn dashed red, and
+  every junction that lost its way to the rest of the network is marked.
+  A **route** also shows its search: the junctions A* expanded on the
+  way, as faint dots under the path, with how many of the network's that
+  was. An enrichment's **Preview** (a dry run) draws the first pairs it
+  found as dashed lines before anything is written.
 - **The schema is the legend** — the Layers tab opens on the store's
   labels and relationship types drawn as a small graph (`src/schema.ts`),
   each with its count: a label is a circle in its layer's colour, a

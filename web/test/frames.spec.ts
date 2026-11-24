@@ -247,8 +247,8 @@ test("the warehouse story runs: rooms, lanes, a live reach, the fleet's plan", a
   const steps = await handle.evaluate(
     (a) => (a as unknown as { tours: Array<{ id: string; steps: unknown[] }> }).tours.find((t) => t.id === "warehouse")!.steps.length,
   );
-  expect(steps).toBe(8);
-  const shots: Record<number, string> = { 0: "rooms", 3: "lanes", 4: "reach", 6: "fleet", 7: "cube" };
+  expect(steps).toBe(10);
+  const shots: Record<number, string> = { 0: "rooms", 3: "lanes", 4: "reach", 6: "whatif", 8: "fleet", 9: "cube" };
   for (let i = 0; i < steps; i++) {
     const envelope = await handle.evaluate(
       (a, step) =>
@@ -268,13 +268,33 @@ test("the warehouse story runs: rooms, lanes, a live reach, the fleet's plan", a
       // The reach was computed on the lanes, from a point given in metres.
       await expect(page.locator("#reach-info")).toContainText(/junctions within 30 m/);
     }
-    if (i === 6) expect(await handle.evaluate((a) => a.tripCount())).toBe(3);
+    if (i === 5) {
+      // The route, and the search behind it.
+      await expect(page.locator("#route-info")).toContainText(/88 m .* The search \(A\*\) expanded \d+ of 59 junctions/);
+    }
+    if (i === 6) {
+      // The lane inside the cold room's door is closed in memory: one
+      // waypoint is cut off and the route stops at the door.
+      await expect(page.locator("#closure-info")).toContainText(
+        "1 street closed. 1 junction is cut off from the network",
+      );
+      await expect(page.locator("#route-info")).toContainText(/^82 m/);
+      const stored = await handle.evaluate((a) =>
+        a.client.rows("MATCH (:Waypoint)-[l:LANE]->(:Waypoint) RETURN count(l) AS n"),
+      );
+      expect(stored[0].n).toBe(126);
+    }
     if (i === 7) {
+      // Leaving the what-if reopened the lane.
+      await expect(page.locator("#closure-info")).toHaveText("");
+    }
+    if (i === 8) expect(await handle.evaluate((a) => a.tripCount())).toBe(3);
+    if (i === 9) {
       expect((envelope!.rows[0] as { conflicts: number }).conflicts).toBe(0);
       await expect(page.locator("#time-moving")).toContainText(/3 trips between 0:00 and/);
     }
     if (shots[i]) {
-      await page.waitForTimeout(i === 6 ? 2600 : 1600);
+      await page.waitForTimeout(i === 8 ? 2600 : 1600);
       await page.screenshot({ path: `test-results/warehouse-${shots[i]}.png` });
     }
   }

@@ -77,6 +77,18 @@ export interface NetworkInfo {
   loadMs: number;
 }
 
+/** What the in-memory network looks like with some streets closed. */
+export interface WhatIf {
+  /** The closed streets: their junction keys and their lines. */
+  closed: Array<{ from: string; to: string; line: Array<[number, number]> }>;
+  components: number;
+  componentsBefore: number;
+  /** Junctions that were part of the main network and no longer are. */
+  cutOff: number;
+  /** Their positions, as flat `[lon, lat, …]`. */
+  cutOffAt: number[];
+}
+
 /** The local frames of the open store and where each is drawn. */
 export interface StoreFrames {
   frames: Placement[];
@@ -255,6 +267,17 @@ export class StoreClient {
   /** The cheapest path between two points (null when unreachable). */
   path(from: [number, number], to: [number, number]): Promise<GeoJSON.Feature | null> {
     return this.call("router-path", { from, to });
+  }
+
+  /** What if: close the street nearest a point in the network in memory
+   * (both directions). Nothing is written to the store. */
+  closeStreet(lon: number, lat: number): Promise<WhatIf> {
+    return this.call("router-close", { lon, lat });
+  }
+
+  /** Reopen every closed street. */
+  reopenStreets(): Promise<WhatIf> {
+    return this.call("router-reopen");
   }
 
   /** `geo-describe`: what the store holds, in the summary's `details`. */

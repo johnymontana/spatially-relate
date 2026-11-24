@@ -156,6 +156,7 @@ const build = new Build({
       .filter((l) => l.kind === "node")
       .map((l) => l.name),
   network: () => (currentStore ? storeById(currentStore)?.network : undefined),
+  features: (label) => layers.features(`n:${label}`),
 });
 
 /** The deck.gl overlay and the morph over it: there once the map's style
@@ -1164,6 +1165,12 @@ async function runTool(s: TourStep): Promise<void> {
     if (!morphEl.hidden) el("morph-play").click();
   } else if (tool.kind === "reach") {
     await build.reachAt(tourPosition(tool.at), tool);
+  } else if (tool.kind === "route") {
+    await build.routeBetween(
+      tourPosition(tool.from),
+      tourPosition(tool.to),
+      tool.close ? tourPosition(tool.close) : undefined,
+    );
   } else {
     await timeView.show(tool.at, tool.kind === "cube");
   }

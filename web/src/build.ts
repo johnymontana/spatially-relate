@@ -14,7 +14,8 @@ import { ScatterplotLayer } from "@deck.gl/layers";
 import { setCursor } from "./cursor";
 import type { DeckLayers } from "./deck";
 import { TOP_ANCHOR } from "./map";
-import type { NetworkInfo, Reach, RunSummary, StoreClient } from "./store/client";
+import { anchor } from "./selection";
+import type { NetworkInfo, Reach, RunSummary, StoreClient, WhatIf } from "./store/client";
 
 /** What the tab needs from the page. */
 export interface BuildContext {
@@ -29,6 +30,8 @@ export interface BuildContext {
   landed: (what: string, summary: RunSummary) => Promise<void>;
   /** The labels whose nodes carry geometry. */
   nodeLabels: () => string[];
+  /** The features a label has on the map (empty until its layer is read). */
+  features: (label: string) => GeoJSON.Feature[];
   /** The open store's network, when it is not a street network. */
   network: () => { nodeLabel: string; edgeType: string; speedMps?: number } | undefined;
 }
@@ -61,6 +64,10 @@ export class Build {
 
   private ends: maplibregl.Marker[] = [];
   private path: GeoJSON.Feature | null = null;
+  /** The streets closed in the network in memory, and what that did. */
+  private whatIf: WhatIf | null = null;
+  /** The pairs an enrichment's dry run found, drawn before anything is written. */
+  private preview: GeoJSON.Feature[] = [];
 
   constructor(private ctx: BuildContext) {
     el("reach-drop").addEventListener("click", () => this.dropOrigin());
@@ -79,6 +86,8 @@ export class Build {
     }
     el("route-pick").addEventListener("click", () => this.pickRoute());
     el("route-clear").addEventListener("click", () => this.clearRoute());
+    el("closure-pick").addEventListener("click", () => this.pickClosure());
+    el("closure-clear").addEventListener("click", () => void this.reopen());
     el("enrich-preview").addEventListener("click", () => void this.enrich(true));
     el("enrich-run").addEventListener("click", () => void this.enrich(false));
     el("enrich-predicate").addEventListener("change", () => this.syncEnrichForm());
@@ -123,9 +132,36 @@ export class Build {
         id: "reach-route",
         type: "line",
         source: REACH_SOURCE,
-        filter: ["==", ["geometry-type"], "LineString"],
+        filter: ["all", ["==", ["geometry-type"], "LineString"], ["!", ["has", "kind"]]],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#ffffff", "line-width": 4, "line-opacity": 0.95 },
+      },
+      "results-fill",
+    );
+    // A closed street, and the pairs an enrichment would link.
+    map.addLayer(
+      {
+        id: "reach-closed",
+        type: "line",
+        source: REACH_SOURCE,
+        filter: ["==", ["get", "kind"], "closed"],
+        layout: { "line-cap": "round" },
+        paint: { "line-color": "#ff4d4f", "line-width": 6, "line-dasharray": [0.6, 1.4] },
+      },
+      "results-fill",
+    );
+    map.addLayer(
+      {
+        id: "reach-preview",
+        type: "line",
+        source: REACH_SOURCE,
+        filter: ["==", ["get", "kind"], "preview"],
+        paint: {
+          "line-color": "#ffa94d",
+          "line-width": 1.5,
+          "line-opacity": 0.85,
+          "line-dasharray": [2, 2],
+        },
       },
       "results-fill",
     );
@@ -145,6 +181,9 @@ export class Build {
   reset(): void {
     this.network = null;
     this.pick = null;
+    this.whatIf = null;
+    this.preview = [];
+    this.syncClosures();
     this.clearReach();
     this.clearRoute();
     this.refreshLabels();
@@ -200,6 +239,9 @@ export class Build {
     await this.ctx.ensureLoaded([own?.edgeType ?? "SEGMENT"]);
     const info = await this.ctx.client.loadNetwork(this.networkOpts());
     this.network = { ...info, key };
+    // A network read again is the store's: its closures went with the old one.
+    this.whatIf = null;
+    this.syncClosures();
     this.ctx.status(
       `network in memory: ${info.nodes.toLocaleString()} junctions, ${info.arcs.toLocaleString()} arcs ` +
         (info.frame ? `in the local frame '${info.frame}' ` : "") +
@@ -260,8 +302,21 @@ export class Build {
   /** Take the tab's drawings off the map. */
   clear(): void {
     this.pick = null;
+    this.preview = [];
+    // A what-if lasts as long as it is on screen.
+    if (this.whatIf?.closed.length) void this.reopen();
     this.clearReach();
     this.clearRoute();
+  }
+
+  /** The what-if in force, as the tests read it. */
+  get closures(): WhatIf | null {
+    return this.whatIf;
+  }
+
+  /** How many pairs the last dry run drew. */
+  get previewCount(): number {
+    return this.preview.length;
   }
 
   /** Forget a pending pick (Esc). */
@@ -326,7 +381,20 @@ export class Build {
         });
       }
     }
-    if (this.path) features.push(this.path);
+    if (this.path) {
+      // The search's own list of junctions is drawn below, not stored
+      // on the line.
+      const { explored: _explored, ...shown } = this.path.properties ?? {};
+      features.push({ ...this.path, properties: shown });
+    }
+    for (const c of this.whatIf?.closed ?? []) {
+      features.push({
+        type: "Feature",
+        geometry: { type: "LineString", coordinates: c.line },
+        properties: { kind: "closed", from: c.from, to: c.to },
+      });
+    }
+    features.push(...this.preview);
     (this.ctx.map.getSource(REACH_SOURCE) as maplibregl.GeoJSONSource | undefined)?.setData({
       type: "FeatureCollection",
       features,
@@ -334,8 +402,9 @@ export class Build {
 
     const deck = this.ctx.deck();
     if (!deck) return;
+    this.drawSearch(deck);
     if (!reach) {
-      deck.clear("reach:");
+      deck.set("reach:front", null);
       return;
     }
     const dots: Array<[number, number, number]> = [];
@@ -362,6 +431,50 @@ export class Build {
         // @ts-expect-error `beforeId` is read by the MapLibre overlay, not typed on the layer.
         beforeId: TOP_ANCHOR,
       }),
+    );
+  }
+
+  /** The junctions a route's search expanded (faint, under the route),
+   * and the ones a closure cut off from the network (red). */
+  private drawSearch(deck: DeckLayers): void {
+    const flat = (this.path?.properties?.explored as number[] | undefined) ?? [];
+    const explored: Array<[number, number]> = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) explored.push([flat[i], flat[i + 1]]);
+    deck.set(
+      "reach:explored",
+      explored.length > 0
+        ? new ScatterplotLayer<[number, number]>({
+            id: "reach:explored",
+            data: explored,
+            getPosition: (d) => d,
+            getFillColor: [255, 255, 255, 110],
+            radiusUnits: "pixels",
+            getRadius: 2.2,
+            // @ts-expect-error `beforeId` is read by the MapLibre overlay, not typed on the layer.
+            beforeId: TOP_ANCHOR,
+          })
+        : null,
+    );
+    const cut = this.whatIf?.cutOffAt ?? [];
+    const lost: Array<[number, number]> = [];
+    for (let i = 0; i + 1 < cut.length; i += 2) lost.push([cut[i], cut[i + 1]]);
+    deck.set(
+      "reach:cutoff",
+      lost.length > 0
+        ? new ScatterplotLayer<[number, number]>({
+            id: "reach:cutoff",
+            data: lost,
+            getPosition: (d) => d,
+            getFillColor: [255, 77, 79, 235],
+            getLineColor: [13, 17, 23, 255],
+            stroked: true,
+            lineWidthMinPixels: 1,
+            radiusUnits: "pixels",
+            getRadius: 5,
+            // @ts-expect-error `beforeId` is read by the MapLibre overlay, not typed on the layer.
+            beforeId: TOP_ANCHOR,
+          })
+        : null,
     );
   }
 
@@ -435,6 +548,34 @@ export class Build {
     };
   }
 
+  /** Put the two ends at these points and route between them; with
+   * `close`, first close the street nearest that point (a tour step). */
+  async routeBetween(
+    from: [number, number],
+    to: [number, number],
+    close?: [number, number],
+  ): Promise<void> {
+    this.clearRoute();
+    for (const [at, color] of [
+      [from, "#69db7c"],
+      [to, "#ff6b6b"],
+    ] as const) {
+      const marker = new maplibregl.Marker({ draggable: true, color })
+        .setLngLat(at)
+        .addTo(this.ctx.map);
+      marker.on("dragend", () => void this.route());
+      this.ends.push(marker);
+    }
+    if (this.whatIf?.closed.length) await this.reopen();
+    if (close) await this.closeAt(close);
+    else await this.route();
+  }
+
+  /** The route on screen, as the tests read it. */
+  get routed(): GeoJSON.Feature | null {
+    return this.path;
+  }
+
   private async route(): Promise<void> {
     if (this.ends.length < 2) return;
     try {
@@ -449,6 +590,12 @@ export class Build {
         return;
       }
       const p = this.path.properties as Record<string, number | string>;
+      const searched =
+        typeof p.exploredCount === "number"
+          ? ` The search (${p.search === "astar" ? "A*" : "Dijkstra"}) expanded ` +
+            `${Number(p.exploredCount).toLocaleString()} of ` +
+            `${Number(p.networkJunctions).toLocaleString()} junctions: the dots.`
+          : "";
       const cost =
         p.unit === "s"
           ? `${(Number(p.cost) / 60).toFixed(1)} min`
@@ -456,7 +603,7 @@ export class Build {
       el("route-info").textContent =
         `${cost} ${p.profile} by ${p.weight}: ${Math.round(Number(p.lengthM)).toLocaleString()} m ` +
         `through ${p.junctions} junctions, found in ${(performance.now() - started).toFixed(0)} ms. ` +
-        "Drag either end.";
+        `Drag either end.${searched}`;
     } catch (e) {
       this.ctx.fail("route", e);
     }
@@ -471,7 +618,96 @@ export class Build {
     el<HTMLButtonElement>("route-clear").disabled = true;
   }
 
+  // --- What if: a street closed in the network in memory -------------------------
+
+  private pickClosure(): void {
+    this.ctx.status("click a street to close it (Esc cancels)");
+    setCursor(this.ctx.map, "crosshair");
+    this.pick = (at) => {
+      this.pick = null;
+      setCursor(this.ctx.map, "");
+      void this.closeAt([at.lng, at.lat]);
+    };
+  }
+
+  /** Close the street nearest a point and recompute what is on screen
+   * (the tests and a tour step call this directly). */
+  async closeAt(at: [number, number]): Promise<WhatIf | null> {
+    try {
+      await this.ensureNetwork();
+      this.whatIf = await this.ctx.client.closeStreet(at[0], at[1]);
+      this.syncClosures();
+      await this.recompute();
+      return this.whatIf;
+    } catch (e) {
+      this.ctx.fail("closing a street", e);
+      return null;
+    }
+  }
+
+  private async reopen(): Promise<void> {
+    try {
+      this.whatIf = await this.ctx.client.reopenStreets();
+      this.syncClosures();
+      await this.recompute();
+    } catch (e) {
+      this.ctx.fail("reopening", e);
+    }
+  }
+
+  /** The reach and the route again, on the network as it now is. */
+  private async recompute(): Promise<void> {
+    if (this.origin) await this.compute(this.origin.getLngLat());
+    if (this.ends.length === 2) await this.route();
+    this.drawReach(Infinity);
+  }
+
+  /** The what-if's words and its button. */
+  private syncClosures(): void {
+    const w = this.whatIf;
+    const n = w?.closed.length ?? 0;
+    el<HTMLButtonElement>("closure-clear").disabled = n === 0;
+    if (!w || n === 0) {
+      el("closure-info").textContent = "";
+      return;
+    }
+    const parts = w.components - w.componentsBefore;
+    el("closure-info").textContent =
+      `${n} street${n === 1 ? "" : "s"} closed. ` +
+      (w.cutOff > 0
+        ? `${w.cutOff.toLocaleString()} junction${w.cutOff === 1 ? " is" : "s are"} cut off from ` +
+          `the network (red), in ${parts} new piece${parts === 1 ? "" : "s"}.`
+        : "Nothing is cut off: there is another way round.");
+  }
+
   // --- Relate (geo-enrich) -------------------------------------------------------
+
+  /** Lines between the first pairs a dry run found, where both ends are
+   * on the map. */
+  private previewOf(summary: RunSummary, from: string, to: string): GeoJSON.Feature[] {
+    const pairs = (summary.details?.samplePairs as Array<[string, string]> | undefined) ?? [];
+    const index = (label: string): Map<string, [number, number]> => {
+      const out = new Map<string, [number, number]>();
+      for (const f of this.ctx.features(label)) {
+        const at = f.geometry ? anchor(f.geometry) : null;
+        if (at && typeof f.properties?.key === "string") out.set(f.properties.key, at);
+      }
+      return out;
+    };
+    const [a, b] = [index(from), from === to ? null : index(to)];
+    const lines: GeoJSON.Feature[] = [];
+    for (const [x, y] of pairs) {
+      const [p, q] = [a.get(x), (b ?? a).get(y)];
+      if (p && q) {
+        lines.push({
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: [p, q] },
+          properties: { kind: "preview", from: x, to: y },
+        });
+      }
+    }
+    return lines;
+  }
 
   /** Refill the label pickers from what the store can draw. */
   refreshLabels(): void {
@@ -535,8 +771,15 @@ export class Build {
       await this.ctx.ensureLoaded(oneLabel ? [from] : [from, to]);
       const summary = await this.ctx.client.enrich(opts);
       info.textContent = String(summary.message ?? summary.status);
-      if (dryRun) this.ctx.status(`dry run: ${summary.message ?? summary.status}`, "ready");
-      else await this.ctx.landed(`${p} relationships`, summary);
+      // What a dry run found is drawn; what a real run wrote is a layer.
+      this.preview = dryRun ? this.previewOf(summary, from, oneLabel ? from : to) : [];
+      this.drawReach(Infinity);
+      if (dryRun) {
+        if (this.preview.length > 0) {
+          info.textContent += ` — the first ${this.preview.length} drawn (dashed).`;
+        }
+        this.ctx.status(`dry run: ${summary.message ?? summary.status}`, "ready");
+      } else await this.ctx.landed(`${p} relationships`, summary);
     } catch (e) {
       info.textContent = "";
       this.ctx.fail("relate", e);
