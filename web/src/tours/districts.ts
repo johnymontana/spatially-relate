@@ -119,11 +119,10 @@ export const districtsTour: Tour = {
         "is the sum of their perimeterM less the borders kept inside it, " +
         "counted once from each side. Polsby-Popper is 4π times area " +
         "over perimeter squared: 1 for a circle, near 0 for a ribbon. The " +
-        "four districts score 0.244 to 0.509. One caution, measured: " +
-        "sharedBoundaryM comes out 0.2 to 0.5 percent shorter than the " +
-        "geodesic perimeterM at this latitude, so these perimeters are 0.6 " +
-        "to 2.1 percent longer than the dissolved outlines and the scores " +
-        "1 to 4 percent lower. The ranking is the same either way.",
+        "four districts score 0.247 to 0.531. Checked against each " +
+        "district's tracts dissolved into one polygon, the perimeters " +
+        "agree to a tenth of a kilometre and the scores to the third " +
+        "decimal: no geometry was needed to get them.",
       query:
         "MATCH (t:Tract) " +
         "OPTIONAL MATCH (t)-[b:TOUCHES]-(n:Tract) WHERE n.grown = t.grown " +
@@ -146,7 +145,7 @@ export const districtsTour: Tour = {
         "tracts outlined are cut off from the rest of their district, " +
         "three in the northeast of Portland, two downtown and one on the " +
         "Willamette north of it where 55 people live: 19,233 people " +
-        "between them. D3 is contiguous and scores 0.092.",
+        "between them. D3 is contiguous and scores 0.093.",
       query:
         "MATCH (t:Tract) " +
         "OPTIONAL MATCH (t)-[b:KEPT_NUMBERED]-(:Tract) " +

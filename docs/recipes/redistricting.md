@@ -168,10 +168,10 @@ RETURN district, round(area / 1e6, 1) AS km2, round(perimeter / 1000, 1) AS peri
 
 | district | km2 | perimeterKm | polsbyPopper |
 | --- | --- | --- | --- |
-| D1 | 355.3 | 117.4 | 0.324 |
-| D2 | 93.8 | 48.1 | 0.509 |
-| D3 | 85.1 | 48.3 | 0.458 |
-| D4 | 670.6 | 185.8 | 0.244 |
+| D1 | 355.3 | 116.2 | 0.331 |
+| D2 | 93.8 | 47.1 | 0.531 |
+| D3 | 85.1 | 47.6 | 0.472 |
+| D4 | 670.6 | 184.8 | 0.247 |
 
 ## 6. A plan that balances people and fails
 
@@ -192,12 +192,12 @@ RETURN district, tracts, people, pieces,
 
 | district | tracts | people | pieces | polsbyPopper |
 | --- | --- | --- | --- | --- |
-| D1 | 51 | 205765 | 1 | 0.421 |
-| D2 | 57 | 204769 | 2 | 0.124 |
-| D3 | 48 | 204881 | 1 | 0.092 |
-| D4 | 41 | 200013 | 3 | 0.251 |
+| D1 | 51 | 205765 | 1 | 0.435 |
+| D2 | 57 | 204769 | 2 | 0.126 |
+| D3 | 48 | 204881 | 1 | 0.093 |
+| D4 | 41 | 200013 | 3 | 0.254 |
 
-Seven pieces where there should be four, and a contiguous district (D3) that scores 0.092.
+Seven pieces where there should be four, and a contiguous district (D3) that scores 0.093.
 Which pieces, by the lowest-numbered tract of each:
 
 ```cypher
@@ -222,29 +222,28 @@ The six stranded tracts hold 19,233 people.
 
 ## Notes
 
-- **`sharedBoundaryM` runs short of `perimeterM`.** `perimeterM` is geodesic and agrees
-  with pyproj's to the millimetre on all 197 tracts. `sharedBoundaryM` is measured on a
-  local plane and, at this latitude, comes out 0.15 % to 0.51 % shorter than the geodesic
-  length of the same line (compared pair by pair against shapely and pyproj on the stored
-  geometry; 655.6 km in total where the geometry gives 657.8). A perimeter derived as in
-  step 5 is therefore a little long. Against each district's tracts dissolved into one
-  polygon:
+- **The derived perimeters were checked against geometry.** `perimeterM` is geodesic and
+  agrees with pyproj's to the millimetre on all 197 tracts. `sharedBoundaryM` summed over
+  the 610 borders is 657.8 km, the same as the geodesic length of the shared lines computed
+  pair by pair with shapely and pyproj on the stored geometry. Against each district's
+  tracts dissolved into one polygon:
 
   | plan | district | derived perimeter km | dissolved km | Polsby-Popper derived | dissolved |
   | --- | --- | --- | --- | --- | --- |
-  | grown | D1 | 117.4 | 116.2 | 0.324 | 0.331 |
-  | grown | D2 | 48.1 | 47.1 | 0.509 | 0.531 |
-  | grown | D3 | 48.3 | 47.6 | 0.458 | 0.472 |
-  | grown | D4 | 185.8 | 184.7 | 0.244 | 0.247 |
-  | numbered | D1 | 45.3 | 44.5 | 0.421 | 0.435 |
-  | numbered | D2 | 102.2 | 101.4 | 0.124 | 0.127 |
-  | numbered | D3 | 220.0 | 219.2 | 0.092 | 0.093 |
-  | numbered | D4 | 184.3 | 183.3 | 0.251 | 0.254 |
+  | grown | D1 | 116.2 | 116.2 | 0.331 | 0.331 |
+  | grown | D2 | 47.1 | 47.1 | 0.531 | 0.531 |
+  | grown | D3 | 47.6 | 47.6 | 0.472 | 0.472 |
+  | grown | D4 | 184.8 | 184.7 | 0.247 | 0.247 |
+  | numbered | D1 | 44.5 | 44.5 | 0.435 | 0.435 |
+  | numbered | D2 | 101.4 | 101.4 | 0.126 | 0.127 |
+  | numbered | D3 | 219.2 | 219.2 | 0.093 | 0.093 |
+  | numbered | D4 | 183.3 | 183.3 | 0.254 | 0.254 |
 
-  The perimeters are 0.4 % to 2.1 % long and the scores 1 % to 4 % low; the order of the
-  districts is the same. The dissolve also confirms the pieces: one polygon for every
-  district except numbered D2 (two) and D4 (three). The areas agree to the last figure
-  shown.
+  The dissolve also confirms the pieces: one polygon for every district except numbered D2
+  (two) and D4 (three). The areas agree to the last figure shown. (The first run of this
+  recipe found `sharedBoundaryM` 0.15 % to 0.51 % short at this latitude, which made the
+  derived perimeters up to 2.1 % long. That was a fault in the kernel's local metric frame
+  and has been fixed; the numbers here are from the rebuilt store.)
 - **`shortestPath` and predicates.** `shortestPath((a)-[:TOUCHES*]-(b)) WHERE all(n IN
   nodes(p) WHERE n.grown = 'D1')` did not return in 40 s on this store, and a property map
   inside it (`[:TOUCHES* {grown: 'D1'}]`) is refused: "properties are not supported in the

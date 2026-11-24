@@ -84,7 +84,7 @@ test("the Drawing districts story: a dual graph, a plan that passes, a plan in p
 
   // 5. Compactness from stored measures.
   const compact = await step(4);
-  expect(compact.map((r) => r.polsbyPopper)).toEqual([0.324, 0.509, 0.458, 0.244]);
+  expect(compact.map((r) => r.polsbyPopper)).toEqual([0.331, 0.531, 0.472, 0.247]);
   expect((await layer("r:KEPT_GROWN"))?.visible).toBe(false);
 
   // 6. The second plan balances and fails: seven pieces, six stranded
@@ -92,7 +92,7 @@ test("the Drawing districts story: a dual graph, a plan that passes, a plan in p
   const numbered = await step(5);
   expect(numbered.map((r) => r.pieces)).toEqual([1, 2, 1, 3]);
   expect(numbered.map((r) => r.people)).toEqual([205765, 204769, 204881, 200013]);
-  expect(numbered[2].polsbyPopper).toBe(0.092);
+  expect(numbered[2].polsbyPopper).toBe(0.093);
   expect((await layer("n:Tract"))?.scale).toMatchObject({ kind: "categorical", prop: "numbered" });
   expect(await app.evaluate((a) => a.resultCount)).toBe(6);
 
