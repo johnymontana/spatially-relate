@@ -164,6 +164,14 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
     /// A remote caller fetches exactly these ranges before streaming;
     /// a local caller never needs them.
     pub fn data_ranges(&mut self) -> io::Result<Vec<std::ops::Range<u64>>> {
+        Ok(self.data_plan()?.ranges)
+    }
+
+    /// [`Self::data_ranges`] with the row groups behind them: how many
+    /// the file has and how many the clip's statistics leave. A caller
+    /// reading many part files drops the ones that leave none, and can
+    /// weigh a read (the ranges' bytes) before it fetches any of it.
+    pub fn data_plan(&mut self) -> io::Result<DataPlan> {
         let meta = self.metadata()?;
         let layout = self.layout(&meta)?;
         let parquet_meta = meta.metadata();
@@ -207,7 +215,31 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
             .collect();
         ranges.sort_by_key(|r| (r.start, r.end));
         ranges.dedup();
-        Ok(ranges)
+        Ok(DataPlan {
+            ranges,
+            row_groups: parquet_meta.num_row_groups() as u64,
+            row_groups_read: groups.len() as u64,
+        })
+    }
+}
+
+/// What a read of one GeoParquet file will fetch
+/// ([`GeoparquetSource::data_plan`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DataPlan {
+    /// The byte ranges the decode will ask for, sorted, without repeats.
+    pub ranges: Vec<std::ops::Range<u64>>,
+    /// Row groups in the file.
+    pub row_groups: u64,
+    /// Row groups the clip's statistics leave (all of them without a
+    /// clip or a covering column).
+    pub row_groups_read: u64,
+}
+
+impl DataPlan {
+    /// The bytes of the ranges.
+    pub fn bytes(&self) -> u64 {
+        self.ranges.iter().map(|r| r.end - r.start).sum()
     }
 }
 
@@ -1454,6 +1486,27 @@ mod tests {
                 "read {r:?} outside every planned range {ranges:?}"
             );
         }
+
+        // The plan names the row groups behind the ranges, and weighs
+        // them; a clip that leaves no row group plans nothing, so a
+        // caller reading many part files drops such a file on its footer.
+        let plan = src.data_plan().unwrap();
+        assert_eq!(plan.ranges, ranges);
+        assert_eq!(
+            plan.bytes(),
+            ranges.iter().map(|r| r.end - r.start).sum::<u64>()
+        );
+        assert!(plan.row_groups_read > 0 && plan.row_groups_read <= plan.row_groups);
+        src.set_clip(Some(Rect::new(
+            geo::Coord { x: 10.0, y: 10.0 },
+            geo::Coord { x: 11.0, y: 11.0 },
+        )));
+        let elsewhere = src.data_plan().unwrap();
+        assert_eq!(
+            (elsewhere.row_groups, elsewhere.row_groups_read),
+            (plan.row_groups, 0)
+        );
+        assert!(elsewhere.ranges.is_empty() && elsewhere.bytes() == 0);
     }
 
     #[test]
