@@ -156,6 +156,10 @@ jobs:
         run: |
           npm ci
           npm run test:tours
+          # Build the wasm bridge here, not inside the browser suite's dev
+          # server: a cold build outlasts the time Playwright gives a server
+          # to come up.
+          node scripts/ensure-bridge.mjs
           npx playwright test test/stories.spec.ts test/smoke.spec.ts test/frames.spec.ts \
             test/selection.spec.ts test/schema.spec.ts test/build.spec.ts test/borders.spec.ts
       - uses: quarto-dev/quarto-actions/setup@v2

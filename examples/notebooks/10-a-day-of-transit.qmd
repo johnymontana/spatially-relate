@@ -56,9 +56,11 @@ len(moving)
 ```
 
 ```{python}
+# Only the trips in motion at that moment go into the page: the whole day is
+# 58,900 calls, and a picture of 08:20 draws none of the others.
 vehicles = pdk.Layer(
     "TripsLayer",
-    data=day[["path", "times", "color"]],
+    data=moving[["path", "times", "color"]],
     get_path="path",
     get_timestamps="times",
     get_color="color",
@@ -135,7 +137,8 @@ waits = pdk.Layer(
 )
 pdk.Deck(
     layers=[waits, rides],
-    initial_view_state=pdk.ViewState(longitude=-122.675, latitude=45.52, zoom=12.5, pitch=62, bearing=-24),
+    # Far enough back to see the whole hour stand up: it is 1.8 km tall.
+    initial_view_state=pdk.ViewState(longitude=-122.675, latitude=45.535, zoom=11.2, pitch=58, bearing=-24),
     map_style="dark",
 )
 ```

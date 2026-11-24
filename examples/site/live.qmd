@@ -46,5 +46,5 @@ geometry as WKT in `geom`.
 - Results are shown as a table, the first 200 rows. There is no map and no graph view
   here; the [explorer app](app/index.html) has both, on the same engine.
 - The script on this page (`live/live.js`) is plain JavaScript, not Observable JS, and it
-  has its own small reader for the pack format. It was exercised in Chrome against a
-  static copy of these files; this page as Quarto renders it has not been checked.
+  has its own small reader for the pack format. It has been checked in Chrome on the site
+  as Quarto renders it, with the app copied in beside it.

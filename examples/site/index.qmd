@@ -20,7 +20,7 @@ reused two ways from the same directory store:
 
 ## The stores
 
-Four stores, all built by `examples/tools/build_data.sh` into `examples/data/`
+Five stores, all built by `examples/tools/build_data.sh` into `examples/data/`
 (generated, never committed):
 
 | Store | What is in it |
@@ -29,6 +29,7 @@ Four stores, all built by `examples/tools/build_data.sh` into `examples/data/`
 | `pdx` | downtown Portland in one graph: Overture places, buildings, streets and divisions, one TriMet GTFS service day, Metro RLIS parcels, ten- and fifteen-minute walk-sheds with enrichment, so cross-domain queries join without leaving the store |
 | `h3-fusion` | unrelated Overture themes compared cell by cell on one H3 res-9 lattice |
 | `warehouse` | a synthetic warehouse in a local frame of metres: rooms, shelves, a navigation graph and a three-robot plan; offline |
+| `borders` | Natural Earth's 177 countries and the 314 borders between them, each a relationship with the length shared; one small download |
 
 ## The notebooks
 
@@ -56,9 +57,9 @@ browser: the engine as WebAssembly, no kernel and no server.
 ## Run it yourself
 
 ```sh
-sh examples/tools/build_data.sh        # the four stores (fixtures and warehouse are offline)
-cd web && npm ci && npm run build   # builds the wasm bridge first (Rust + wasm-pack)
-quarto render examples/site            # this site, into examples/site/_site/
+sh examples/tools/build_data.sh      # the five stores
+cd web && npm ci && npm run build   # the app (builds the wasm bridge first)
+quarto render examples/site         # this site, into examples/site/_site/
 ```
 
 The notebooks run against the built stores with the

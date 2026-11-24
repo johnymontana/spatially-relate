@@ -12,7 +12,7 @@ helper package (`pip install -e examples/py`).
 | --- | --- | --- | --- |
 | 01 | [First queries](notebooks/01-first-queries.qmd) | `fixtures` | Opening a store with `relate-db`, plain Cypher over the convention's properties, the run records, and the first use of the helper |
 | 02 | [GeoPandas/Shapely round-trip](notebooks/02-geopandas-shapely-round-trip.qmd) | `fixtures` | Layers as GeoDataFrames, a spatial join checked against the stored `WITHIN` relationships, written to a scratch store and read back |
-| 03 | [lonboard / deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) | `pdx` | 13,150 buildings extruded, streets and the walk-shed's places on GPU-rendered maps, coloured by attribute |
+| 03 | [lonboard / deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) | `pdx` | Downtown's buildings extruded, streets and the walk-shed's places on GPU-rendered maps, coloured by attribute |
 | 04 | [folium + contextily basemaps](notebooks/04-folium-contextily-basemaps.qmd) | `pdx` | The walk-shed, the buildings and stops inside it on a Leaflet map, and the streets it reaches as a static figure over basemap tiles |
 | 05 | [H3 + networkx/osmnx analytics](notebooks/05-h3-networkx-osmnx-analytics.qmd) | `pdx` | Places counted per H3 cell; the street network as a networkx graph, its components, and a shortest path with OSMnx |
 | 06 | [DuckDB / GeoParquet interchange](notebooks/06-duckdb-geoparquet-interchange.qmd) | `fixtures` | Query results as Arrow in DuckDB, GeoParquet written by GeoPandas and joined in SQL, and the result merged into a store |
@@ -20,7 +20,7 @@ helper package (`pip install -e examples/py`).
 | 08 | [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) | a scratch store | The build's package commands run by hand through `sr.run`, and the result compared with the built `fixtures` store |
 | 09 | [The graph on the map](notebooks/09-the-graph-on-the-map.qmd) | `pdx` | Relationships drawn as arcs and a flow map, one node fanned out, and the `GraphMap` widget with a selection a later cell reads |
 | 10 | [A day of transit](notebooks/10-a-day-of-transit.qmd) | `pdx` | The stored timetable as vehicles at a moment of the day, then as a space-time cube |
-| 11 | [Network science on streets](notebooks/11-network-science-on-streets.qmd) | `fixtures` | Edge betweenness and articulation points with networkx, written back as properties on a scratch copy |
+| 11 | [Network science on streets](notebooks/11-network-science-on-streets.qmd) | `pdx` | Which streets carry the shortest paths (the bridges) and which junctions are the only way through, with networkx, written back as properties on a scratch copy |
 | 12 | [A robot's building](notebooks/12-a-robots-building.qmd) | `warehouse` | A scene graph in a local frame of metres, and a three-robot plan stored as a timetable |
 | 13 | [Routing lab](notebooks/13-routing-lab.qmd) | `pdx` | `geo-route --no-write` driven by parameters: bands and paths by profile and weight, and a sweep of reachable area against time |
 | 14 | [Arrow all the way](notebooks/14-arrow-all-the-way.qmd) | `pdx` | The engine's Arrow output with GeoArrow points, into lonboard and DuckDB spatial with no GeoPandas; the store's own Parquet files read by DuckDB |
@@ -49,7 +49,10 @@ There is no notebook 17.
 
 `python examples/tools/run_notebook.py examples/notebooks/NN-*.qmd` executes a notebook's
 Python cells in order, from this directory, without Quarto. It checks that the code runs
-against the built stores; it does not render anything. The deploy workflow executes the
-notebooks for real when it renders the site.
+against the built stores; it does not render anything. `quarto render examples/site
+--execute` (with `QUARTO_PYTHON` pointing at the Python that has the dependencies) runs
+them for real and writes this site, which is what the deploy workflow does. Two pages are
+heavy because each lonboard map carries the library's own 4.5 MB of JavaScript: notebook
+03 is about 17 MB and notebook 14 about 13 MB.
 
 This gallery has no thumbnails: none are generated.

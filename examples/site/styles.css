@@ -1,0 +1,13 @@
+/* A figure is never wider than the column it sits in: a two-panel
+   matplotlib figure is, at its own size, and was cut off at the edge. */
+.cell-output-display img,
+.quarto-figure img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* A wide table of query results scrolls inside its cell instead of
+   pushing the page sideways. */
+.cell-output-display {
+  overflow-x: auto;
+}

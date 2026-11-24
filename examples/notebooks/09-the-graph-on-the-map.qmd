@@ -46,6 +46,14 @@ each place to the band it falls in:
 ```{python}
 import pydeck as pdk
 
+import pydeck.bindings.deck as pydeck_deck
+
+# pydeck draws each map here as a self-contained frame. When ipywidgets is
+# installed it also registers a notebook widget for every Deck, and in a
+# rendered page that widget's loader stops the GraphMap widget further down from
+# loading. This page has no use for it, so pydeck is told there is none.
+pydeck_deck.has_jupyter_extra = lambda: False
+
 places = reach[reach.source_label == "Place"].copy()
 places["from"] = places.geometry.apply(lambda g: list(g.coords[0]))
 places["to"] = places.geometry.apply(lambda g: list(g.coords[-1]))

@@ -48,6 +48,19 @@ streets = streets[streets["key"].str.endswith("/f")]
 len(streets)
 ```
 
+lonboard ships its data inside the page, so the maps below take the core of downtown, not
+the whole extract; that saves about 4 MB. (Most of this page's weight is not data: each
+lonboard map also carries the library's own 4.5 MB of JavaScript, three times over here.)
+
+```{python}
+import shapely
+
+core = shapely.box(-122.693, 45.508, -122.662, 45.531)
+buildings = buildings[buildings.intersects(core)]
+streets = streets[streets.intersects(core)]
+len(buildings), len(streets)
+```
+
 ## One map
 
 Buildings as extruded polygons, streets as paths, places as points. About four fifths of

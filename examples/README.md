@@ -72,7 +72,7 @@ using `relate-db` against the built stores, in reading order:
 8. [`08-rebuild-a-dataset.qmd`](notebooks/08-rebuild-a-dataset.qmd) — the build's package commands run by hand into a scratch store, compared with the built one
 9. [`09-the-graph-on-the-map.qmd`](notebooks/09-the-graph-on-the-map.qmd) — relationships as arcs and flow maps, one node fanned out, and the `GraphMap` widget
 10. [`10-a-day-of-transit.qmd`](notebooks/10-a-day-of-transit.qmd) — the timetable as moving vehicles, then as a space-time cube
-11. [`11-network-science-on-streets.qmd`](notebooks/11-network-science-on-streets.qmd) — betweenness and articulation points, written back as properties
+11. [`11-network-science-on-streets.qmd`](notebooks/11-network-science-on-streets.qmd) — which streets carry the shortest paths and which junctions are the only way through, on the Portland network, written back as properties
 12. [`12-a-robots-building.qmd`](notebooks/12-a-robots-building.qmd) — a synthetic warehouse as a scene graph in a local frame, and a three-robot plan stored as a timetable
 13. [`13-routing-lab.qmd`](notebooks/13-routing-lab.qmd) — `geo-route --no-write` driven by parameters: bands and paths by profile and weight
 14. [`14-arrow-all-the-way.qmd`](notebooks/14-arrow-all-the-way.qmd) — the engine's Arrow output into lonboard and DuckDB spatial, with no GeoPandas
