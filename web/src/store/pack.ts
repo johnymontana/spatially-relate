@@ -28,7 +28,8 @@ export interface PackPart {
   properties?: string[];
   /** Properties to rebuild as points: name → CRS. */
   points: Record<string, string>;
-  /** Properties to rebuild as temporals: name → datetime | date | time. */
+  /** Properties to rebuild as temporals: name → datetime |
+   * localdatetime | date | time | localtime (the constructor to call). */
   temporals: Record<string, string>;
   // Node parts.
   labels?: string[];

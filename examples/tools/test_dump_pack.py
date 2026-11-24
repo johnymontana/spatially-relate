@@ -217,6 +217,65 @@ def test_plain_parts_are_readable_json_lines(tmp_path):
     conn.close()
 
 
+# One node with every kind of temporal, three of them beyond the stdlib types.
+_TEMPORALS = (
+    "nanos: datetime('2026-11-24T04:20:01.123456789Z'),"
+    " zoned: datetime('2026-11-24T04:20:01.5+01:00[Europe/Paris]'),"
+    " micros: datetime('2026-11-24T04:20:01.123456Z'),"
+    " local: localdatetime('2026-11-24T04:20:01.123456789'),"
+    " localCoarse: localdatetime('2026-11-24T04:20:01.5'),"
+    " day: date('2026-11-24'),"
+    " clock: time('04:20:01.123456789+02:00'),"
+    " wallClock: localtime('04:20:01.5')"
+)
+_CREATE_TEMPORALS = "CREATE (:Run {key: 'r1', " + _TEMPORALS + "})"
+# Each stored value against the same expression, evaluated by the engine.
+_COMPARE_TEMPORALS = (
+    "MATCH (r:Run {key: 'r1'}) WITH r, {" + _TEMPORALS + "} AS want "
+    "RETURN [k IN keys(want) WHERE r[k] IS NULL OR r[k] <> want[k]] AS different, size(keys(want)) AS checked"
+)
+
+
+def test_temporals_the_stdlib_cannot_hold_round_trip(tmp_path):
+    """A run record written on Linux has a nanosecond timestamp, which
+    relate-db returns as its own ``Temporal`` and not as a ``datetime``. The
+    pack keeps every digit, a named zone, and which values have no zone."""
+    store_dir = str(tmp_path / "store")
+    conn = relate.connect(store_dir)
+    try:
+        conn.execute(_CREATE_TEMPORALS)
+        # A property that is a Temporal in one row and a datetime in the next.
+        conn.execute("CREATE (:Run {key: 'r2', nanos: datetime('2026-11-24T04:20:02Z')})")
+        assert isinstance(conn.execute("MATCH (r:Run {key: 'r1'}) RETURN r.nanos AS t").single()["t"], relate.Temporal)
+    finally:
+        conn.close()
+
+    manifest = dump_pack.dump(store_dir, str(tmp_path / "pack"), plain=True)
+    part = {p["id"]: p for p in manifest["parts"]}["n:Run"]
+    assert part["temporals"] == {
+        "clock": "time",
+        "day": "date",
+        "local": "localdatetime",
+        "localCoarse": "localdatetime",
+        "micros": "datetime",
+        "nanos": "datetime",
+        "wallClock": "localtime",
+        "zoned": "datetime",
+    }
+    assert set(part["temporals"].values()) <= set(dump_pack.TEMPORAL_KINDS)
+
+    loaded, _ = load_pack(str(tmp_path / "pack"))
+    try:
+        row = loaded.execute(_COMPARE_TEMPORALS).single()
+        assert row["checked"] == 8
+        assert row["different"] == []
+        assert loaded.execute(
+            "MATCH (r:Run {key: 'r2'}) RETURN r.nanos = datetime('2026-11-24T04:20:02Z') AS same"
+        ).single()["same"] is True
+    finally:
+        loaded.close()
+
+
 def test_dump_refuses_node_without_key(tmp_path):
     store_dir = str(tmp_path / "store")
     conn = relate.connect(store_dir)

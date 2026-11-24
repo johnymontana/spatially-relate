@@ -25,9 +25,11 @@ Rows:
 
 Property values are JSON: ``null``, booleans, numbers, strings and lists
 pass through. A point is written as ``[x, y]`` (or ``[x, y, z]``) and a
-datetime, date or time as its ISO string; the manifest names those
-properties per part (``points``, ``temporals``) so the loader can rebuild
-them. Anything else fails the dump with the property named.
+datetime, date or time as its ISO string, to the nanosecond and with its
+zone name where it has them; the manifest names those properties per part
+(``points``, ``temporals``, the latter with the kind: ``datetime``,
+``localdatetime``, ``date``, ``time`` or ``localtime``) so the loader can
+rebuild them. Anything else fails the dump with the property named.
 
 Every node must carry a string ``key`` (convention stores do — see
 ``docs/conventions.md``). Relationship endpoints are matched on their first
@@ -67,6 +69,9 @@ _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # Rows per paged read; one page stays far below the engine's
 # expression-memory limit even for wide timetable nodes.
 _PAGE = 10000
+# The temporal kinds a pack may name. Each is also the Cypher constructor the
+# loader calls on the stored text, so nothing else may appear here.
+TEMPORAL_KINDS = ("datetime", "localdatetime", "date", "time", "localtime")
 
 
 class DumpError(ValueError):
@@ -192,11 +197,27 @@ class _Part:
             if value.z is not None:
                 xyz.append(float(value.z))
             return xyz
-        # datetime before date: a datetime is also a date.
-        for kind, cls in (("datetime", datetime.datetime), ("date", datetime.date), ("time", datetime.time)):
-            if isinstance(value, cls):
-                self._note(self.temporals, name, kind)
-                return value.isoformat()
+        # A datetime or time with nanoseconds or a named zone comes back as
+        # relate's own Temporal, which the stdlib types cannot hold. Run
+        # records written on Linux are like that (its clock has nanoseconds;
+        # macOS's stops at microseconds). Its text is the engine's own
+        # rendering, which the constructor named by `kind` reads back whole.
+        if isinstance(value, relate.Temporal):
+            if value.kind not in TEMPORAL_KINDS:
+                raise DumpError("temporals of kind {} are not supported".format(value.kind))
+            self._note(self.temporals, name, value.kind)
+            return value.text
+        # datetime before date: a datetime is also a date. One with no zone
+        # is a local one, under the same name the engine gives it.
+        if isinstance(value, datetime.datetime):
+            self._note(self.temporals, name, "datetime" if value.tzinfo else "localdatetime")
+            return value.isoformat()
+        if isinstance(value, datetime.date):
+            self._note(self.temporals, name, "date")
+            return value.isoformat()
+        if isinstance(value, datetime.time):
+            self._note(self.temporals, name, "time" if value.tzinfo else "localtime")
+            return value.isoformat()
         if isinstance(value, list):
             return [_plain(v) for v in value]
         raise DumpError("values of type {} have no pack encoding".format(type(value).__name__))
