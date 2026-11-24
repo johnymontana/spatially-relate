@@ -244,6 +244,8 @@ const app = {
   runs: [] as Run[],
   soloRun: null as string | null,
   containment: null as { label: string; nodes: number; roots: number } | null,
+  /** Whether the map is on a globe. */
+  globe: false,
   /** The step of the open story that is active (-1: none). */
   tourStep: -1,
   /** The search box: find names, read the hits. */
@@ -1225,6 +1227,7 @@ async function directView(s: TourStep): Promise<void> {
   timeView.hide();
   build.clear();
   hexagons.clear();
+  if (s.globe !== undefined) setGlobe(s.globe);
   if (s.view) {
     map.easeTo({
       center: tourPosition(s.view.center),
@@ -2330,11 +2333,16 @@ flavorEl.addEventListener("change", () => setBasemapFlavor(map, flavorEl.value a
 // The globe: the same map on a sphere (MapLibre's globe projection; the
 // deck.gl overlay follows it).
 const globeEl = el("globe-toggle");
-globeEl.addEventListener("click", () => {
-  const on = globeEl.getAttribute("aria-pressed") !== "true";
+/** Draw the map on a globe, or flat (a story step may ask for either). */
+function setGlobe(on: boolean): void {
+  if ((globeEl.getAttribute("aria-pressed") === "true") === on) return;
   globeEl.setAttribute("aria-pressed", String(on));
   map.setProjection({ type: on ? "globe" : "mercator" });
-});
+  app.globe = on;
+}
+globeEl.addEventListener("click", () =>
+  setGlobe(globeEl.getAttribute("aria-pressed") !== "true"),
+);
 
 const basemapUrlEl = el<HTMLInputElement>("basemap-url");
 const basemapFileEl = el<HTMLInputElement>("basemap-file");

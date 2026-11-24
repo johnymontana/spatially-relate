@@ -48,7 +48,7 @@ const { ensurePart, namesInQuery, resolveParts } = await import(
 // (src/store/pack.ts): the same statements the worker runs. Tours of a
 // store that is not committed (pdx, h3-fusion) are checked for syntax
 // against the fixtures store.
-const COMMITTED = ["fixtures", "warehouse"];
+const COMMITTED = ["fixtures", "warehouse", "borders"];
 const stores = new Map();
 for (const id of COMMITTED) {
   const packDir = join(appRoot, "public", "stores", id);

@@ -76,6 +76,18 @@ export const STORES: StoreSpec[] = [
     hidden: ["n:Division"],
   },
   {
+    id: "borders",
+    title: "Borders of the world",
+    blurb:
+      "Natural Earth's 177 countries and the 314 borders between them, as " +
+      "relationships with the length each pair shares. Small, offline and " +
+      "world-scale: on a globe, and as a graph.",
+    center: [15, 25],
+    zoom: 1.4,
+    kind: "curated",
+    hidden: ["r:TOUCHES"],
+  },
+  {
     id: "warehouse",
     title: "A robot's building",
     blurb:

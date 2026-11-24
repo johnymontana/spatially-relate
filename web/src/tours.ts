@@ -16,6 +16,7 @@ import { pdxContainmentTour } from "./tours/pdx-containment";
 import { pdxParcelsTour } from "./tours/pdx-parcels";
 import { pdxCrossDomainTour } from "./tours/pdx-cross-domain";
 import { warehouseTour } from "./tours/warehouse";
+import { bordersTour } from "./tours/borders";
 
 /** Where the camera goes for a step. */
 export interface StepView {
@@ -38,6 +39,9 @@ export interface TourStep {
   highlight?: string;
   /** The camera for this step; without it the map fits what was drawn. */
   view?: StepView;
+  /** Draw the map on a globe for this step (true), or flat (false);
+   * absent leaves it as the reader has it. */
+  globe?: boolean;
   /** Layers to switch on (`n:<Label>`, `r:<TYPE>`), loading them first. */
   show?: string[];
   /** Layers to switch off. */
@@ -111,6 +115,7 @@ export const TOURS: Tour[] = [
   pdxContainmentTour,
   pdxParcelsTour,
   pdxCrossDomainTour,
+  bordersTour,
   warehouseTour,
   fixturesTour,
 ];

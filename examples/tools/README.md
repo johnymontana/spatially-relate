@@ -9,7 +9,9 @@ Builds the example stores into `examples/data/`:
 | `fixtures` | `./build_data.sh fixtures` | the committed `fixtures/` data (synthetic Overture-shaped GeoParquet, downtown GeoJSON/CSV) | no |
 | `warehouse` | `./build_data.sh warehouse` | `fixtures/warehouse/`: a synthetic warehouse in a local frame of metres (`geo-import --frame`, `geo-route --mode snap`, `geo-enrich` on the floor's own metres, and a three-robot plan stored as a timetable); for notebook 12 and the app's floor-plan story. Needs a Python with `relate-db` (`PYTHON=.venv/bin/python`) | no |
 
-`./build_data.sh` with no argument builds all four. The script runs `cargo build --release` for each package every time (a no-op when nothing
+| `borders` | `./build_data.sh borders` | Natural Earth 1:110m countries (public domain; one 0.8 MB download, pinned to release v5.1.2, trimmed by `make_borders.py`) through `geo-import`, and every pair that shares a border through `geo-enrich --predicate touches --props sharedBoundaryM`: 177 countries, 314 borders | once |
+
+`./build_data.sh` with no argument builds all five. The script runs `cargo build --release` for each package every time (a no-op when nothing
 changed) and re-assembles and re-installs a package whose executable is newer than the copy
 in `dist/`, so a store is never built with a stale package. Every build starts from an
 empty store directory: everything under `examples/data/` is a generated
@@ -107,7 +109,7 @@ A pack is a `manifest.json` and one JSON Lines part per node label set and per
 (start label, relationship type, end label), gzip-compressed. The app loads a
 part in batches through the engine's public API, and only the parts a story,
 a layer or a query needs (ADR 0016). `--plain` writes the parts uncompressed
-so they diff: the form of the two committed packs, `fixtures` and `warehouse`.
+so they diff: the form of the three committed packs, `fixtures`, `warehouse` and `borders`.
 
 Smoke-check a built store:
 

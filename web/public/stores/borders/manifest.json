@@ -1,0 +1,97 @@
+{
+ "bytes": 299321,
+ "format": 1,
+ "nodes": 179,
+ "parts": [
+  {
+   "bytes": 276979,
+   "count": 177,
+   "file": "n-Country.jsonl",
+   "id": "n:Country",
+   "kind": "node",
+   "labels": [
+    "Country"
+   ],
+   "located": 177,
+   "points": {
+    "loc": "wgs-84"
+   },
+   "properties": [
+    "areaM2",
+    "bbox",
+    "continent",
+    "gdpMd",
+    "geom",
+    "geomType",
+    "income",
+    "key",
+    "loc",
+    "name",
+    "nameLong",
+    "perimeterM",
+    "population",
+    "srid",
+    "subregion"
+   ],
+   "temporals": {}
+  },
+  {
+   "bytes": 2155,
+   "count": 2,
+   "file": "n-GeoImportRun.jsonl",
+   "id": "n:GeoImportRun",
+   "kind": "node",
+   "labels": [
+    "GeoImportRun"
+   ],
+   "located": 0,
+   "points": {},
+   "properties": [
+    "args",
+    "elapsedMs",
+    "finishedAt",
+    "hostVersion",
+    "key",
+    "message",
+    "nodesCreated",
+    "phases",
+    "propertiesSet",
+    "relationshipsCreated",
+    "skipped",
+    "source",
+    "startedAtMs",
+    "status",
+    "tool",
+    "toolVersion",
+    "warnings",
+    "window",
+    "written"
+   ],
+   "temporals": {
+    "finishedAt": "datetime"
+   }
+  },
+  {
+   "bytes": 20187,
+   "count": 314,
+   "drawable": true,
+   "file": "r-Country-TOUCHES-Country.jsonl",
+   "from": "Country",
+   "id": "r:Country-TOUCHES-Country",
+   "kind": "rel",
+   "needs": [
+    "n:Country"
+   ],
+   "points": {},
+   "properties": [
+    "sharedBoundaryM"
+   ],
+   "temporals": {},
+   "to": "Country",
+   "type": "TOUCHES",
+   "withGeom": 0
+  }
+ ],
+ "relationships": 314,
+ "store": "borders"
+}

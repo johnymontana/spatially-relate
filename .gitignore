@@ -44,6 +44,7 @@ __pycache__/
 web/public/stores/*
 !web/public/stores/fixtures/
 !web/public/stores/warehouse/
+!web/public/stores/borders/
 
 # The showcase site: Quarto output, the notebooks copied in by the pre-render
 # hook (examples/site/_notebooks.py), and the app bundle copied in by the

@@ -20,6 +20,7 @@ Three example stores, all written by this repository's packages
 | `pdx` | downtown Portland in one graph: Overture places, buildings, streets and divisions, one TriMet GTFS service day, Metro RLIS parcels, and ten-/fifteen-minute walk-sheds with enrichment |
 | `h3-fusion` | Overture places and buildings compared cell by cell on one H3 res-9 lattice |
 | `fixtures` | the committed `fixtures/` data at toy scale — offline, and the store the app's tests load |
+| `borders` | Natural Earth's 177 countries and the 314 borders between them, each a `TOUCHES` relationship with the length shared — small, world-scale, and the app's globe story |
 | `warehouse` | a synthetic warehouse in a local frame of metres: rooms, shelves, a navigation graph and a three-robot plan — offline, and the app's floor-plan story |
 
 Build them with the build script in [`tools/`](tools/README.md), which pins

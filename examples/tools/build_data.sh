@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Build the example stores into examples/data/{pdx,h3-fusion,fixtures}.
 #
-# Usage: examples/tools/build_data.sh [pdx|h3-fusion|fixtures|warehouse]
+# Usage: examples/tools/build_data.sh [pdx|h3-fusion|fixtures|warehouse|borders]
 #
 # - `fixtures` is fully offline: it imports the committed fixtures/ data.
 # - `pdx` and `h3-fusion` fetch their sources over the network (Overture,
@@ -23,6 +23,8 @@ GTFS_DATE="${GTFS_DATE:-20261118}"
 # earliest-arrival demos on a browser-sized slice.
 MAX_TRIPS="${MAX_TRIPS:-1000}"
 PARCELS_URL="${PARCELS_URL:-https://www.arcgis.com/sharing/rest/content/items/9d3c396ffad44649bc7451465aa300f0/data}"
+# Natural Earth 1:110m countries (public domain), pinned to a release tag.
+NE_COUNTRIES_URL="${NE_COUNTRIES_URL:-https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_admin_0_countries.geojson}"
 PDX_BBOX="${PDX_BBOX:--122.7000000,45.5000000,-122.6400000,45.5400000}"
 
 # The packages the builds use, all shipped by this repo.
@@ -35,8 +37,8 @@ DIST="$ROOT/dist"
 DOWNLOADS="$DATA/downloads"
 
 usage() {
-  echo "usage: $0 [pdx|h3-fusion|fixtures|warehouse]" >&2
-  echo "  (no argument builds all four)" >&2
+  echo "usage: $0 [pdx|h3-fusion|fixtures|warehouse|borders]" >&2
+  echo "  (no argument builds all five)" >&2
 }
 
 die() { echo "build_data: $1" >&2; exit 1; }
@@ -230,6 +232,23 @@ build_warehouse() {
   "$PYTHON" "$ROOT/examples/tools/make_warehouse.py" plan "$DATA/warehouse"
 }
 
+# The world's countries and the borders between them: Natural Earth's
+# 1:110m outlines through geo-import, and every pair that shares a border
+# through geo-enrich --predicate touches, with the length they share. One
+# small download (cached); the pack is committed, so the app has a
+# world-scale store on a fresh checkout.
+build_borders() {
+  echo "== building borders (Natural Earth 1:110m countries)"
+  mkdir -p "$DOWNLOADS"
+  src="$DOWNLOADS/ne_110m_admin_0_countries.geojson"
+  [ -s "$src" ] || curl -sSfL --max-time 300 -o "$src" "$NE_COUNTRIES_URL"
+  "$PYTHON" "$ROOT/examples/tools/make_borders.py" "$src" "$DOWNLOADS/countries.geojson"
+  fresh_store "$DATA/borders"
+  run_ext geo-import "$DOWNLOADS/countries.geojson" --label Country -d "$DATA/borders"
+  run_ext geo-enrich --from Country --predicate touches --props sharedBoundaryM \
+    -d "$DATA/borders"
+}
+
 # --- main --------------------------------------------------------------------
 
 # Dump a built store to the app's store pack — the last step of every
@@ -239,7 +258,7 @@ build_warehouse() {
 # written uncompressed: its parts diff.
 dump_store() {
   plain=""
-  case "$1" in fixtures|warehouse) plain="--plain" ;; esac
+  case "$1" in fixtures|warehouse|borders) plain="--plain" ;; esac
   mkdir -p "$ROOT/web/public/stores"
   "$PYTHON" "$ROOT/examples/tools/dump_pack.py" "$DATA/$1" \
     "$ROOT/web/public/stores/$1" $plain \
@@ -251,9 +270,11 @@ case "${1:-}" in
   h3-fusion) ensure_dist; ensure_installed; build_h3_fusion; dump_store h3-fusion ;;
   fixtures) ensure_dist; ensure_installed; build_fixtures; dump_store fixtures ;;
   warehouse) ensure_dist; ensure_installed; build_warehouse; dump_store warehouse ;;
+  borders) ensure_dist; ensure_installed; build_borders; dump_store borders ;;
   "") ensure_dist; ensure_installed
       build_fixtures; dump_store fixtures
       build_warehouse; dump_store warehouse
+      build_borders; dump_store borders
       build_h3_fusion; dump_store h3-fusion
       build_pdx; dump_store pdx ;;
   *) usage; exit 2 ;;
