@@ -38,7 +38,8 @@ DOWNLOADS="$DATA/downloads"
 
 usage() {
   echo "usage: $0 [pdx|h3-fusion|fixtures|warehouse|borders]" >&2
-  echo "  (no argument builds all five)" >&2
+  echo "  or a story store: any <id> with examples/tools/stores/<id>.sh" >&2
+  echo "  (no argument builds them all)" >&2
 }
 
 die() { echo "build_data: $1" >&2; exit 1; }
@@ -265,6 +266,14 @@ dump_store() {
     --rewrite-path "$ROOT=."
 }
 
+# A story's store (examples/tools/stores/<id>.sh defines build_<id>, with
+# any `-` in the id written `_`): build it, then dump its pack.
+build_story() {
+  . "$ROOT/examples/tools/stores/$1.sh"
+  "build_$(echo "$1" | tr '-' '_')"
+  dump_store "$1"
+}
+
 case "${1:-}" in
   pdx) ensure_dist; ensure_installed; build_pdx; dump_store pdx ;;
   h3-fusion) ensure_dist; ensure_installed; build_h3_fusion; dump_store h3-fusion ;;
@@ -276,8 +285,16 @@ case "${1:-}" in
       build_warehouse; dump_store warehouse
       build_borders; dump_store borders
       build_h3_fusion; dump_store h3-fusion
-      build_pdx; dump_store pdx ;;
-  *) usage; exit 2 ;;
+      build_pdx; dump_store pdx
+      for story in "$ROOT"/examples/tools/stores/*.sh; do
+        [ -f "$story" ] || continue
+        build_story "$(basename "$story" .sh)"
+      done ;;
+  *) if [ -f "$ROOT/examples/tools/stores/$1.sh" ]; then
+       ensure_dist; ensure_installed; build_story "$1"
+     else
+       usage; exit 2
+     fi ;;
 esac
 
 echo "== done"
