@@ -158,6 +158,10 @@ const RESULTS_SOURCE = "query-results";
 const PLAN_SOURCE = "plan-grid";
 const PLAN_LAYERS = ["plan-floor", "plan-minor", "plan-major", "plan-axis", "plan-labels"];
 const SELECTION_SOURCE = "selection";
+const SELECTED_SOURCE = "selected-set";
+
+/** The colour of the shared selection (the inspected feature is white). */
+export const SELECTED_COLOR = "#22d3ee";
 
 /** The colour of query results on the map. */
 export const RESULT_COLOR = "#ff922b";
@@ -290,6 +294,36 @@ export function createMap(container: HTMLElement): maplibregl.Map {
       },
     });
 
+    // The shared selection (`selection.ts`): every selected node ringed
+    // or outlined, beneath the one feature the inspector has open.
+    map.addSource(SELECTED_SOURCE, { type: "geojson", data: EMPTY });
+    map.addLayer({
+      id: "selected-fill",
+      type: "fill",
+      source: SELECTED_SOURCE,
+      filter: ["==", ["geometry-type"], "Polygon"],
+      paint: { "fill-color": SELECTED_COLOR, "fill-opacity": 0.18 },
+    });
+    map.addLayer({
+      id: "selected-line",
+      type: "line",
+      source: SELECTED_SOURCE,
+      filter: ["!=", ["geometry-type"], "Point"],
+      paint: { "line-color": SELECTED_COLOR, "line-width": 2.5 },
+    });
+    map.addLayer({
+      id: "selected-circle",
+      type: "circle",
+      source: SELECTED_SOURCE,
+      filter: ["==", ["geometry-type"], "Point"],
+      paint: {
+        "circle-radius": 7.5,
+        "circle-color": "rgba(0,0,0,0)",
+        "circle-stroke-color": SELECTED_COLOR,
+        "circle-stroke-width": 2.5,
+      },
+    });
+
     // The selection highlight: a ring for a point, a heavier outline for
     // a line or a polygon.
     map.addSource(SELECTION_SOURCE, { type: "geojson", data: EMPTY });
@@ -323,6 +357,11 @@ function setSource(map: maplibregl.Map, id: string, fc: GeoJSON.FeatureCollectio
 /** Put a query result's geometry on the map (an empty collection clears it). */
 export function setResults(map: maplibregl.Map, fc: GeoJSON.FeatureCollection): void {
   setSource(map, RESULTS_SOURCE, fc);
+}
+
+/** Ring every feature of the shared selection. */
+export function setSelected(map: maplibregl.Map, features: GeoJSON.Feature[]): void {
+  setSource(map, SELECTED_SOURCE, { type: "FeatureCollection", features });
 }
 
 /** Highlight these features until the selection changes. */

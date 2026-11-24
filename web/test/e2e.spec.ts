@@ -446,11 +446,13 @@ test("the graph view: the imported nodes render and leaving it destroys the inst
     timeout: 120_000,
   });
 
-  // Opening the graph view renders the store's nodes on an NVL canvas:
-  // all 5 of them — the 4 :Feature nodes plus the import's run record.
+  // Opening the graph view with nothing selected renders the nodes the
+  // map has in view on an NVL canvas: the 4 :Feature nodes. (The import's
+  // run record has no place and no relationship to them, so it is not
+  // part of that picture.)
   await page.locator("#graph-toggle").click();
   await expect(page.locator("#graph-view canvas").first()).toBeVisible();
-  await expect.poll(() => graph(page).nodeCount()).toBe(5);
+  await expect.poll(() => graph(page).nodeCount()).toBe(4);
   const labels = await graph(page).nodeLabels();
   expect(labels.filter((l) => l === "Feature")).toHaveLength(4);
 

@@ -20,8 +20,6 @@ import {
   type PackManifest,
 } from "./store/pack";
 import {
-  GRAPH_NODES,
-  GRAPH_RELS,
   INVENTORY_NODES,
   INVENTORY_RELS,
   ident,
@@ -38,6 +36,7 @@ import {
   setBasemapFlavor,
   setBasemapUrl,
   setResults,
+  setSelected,
   setSelection,
   StoreLayers,
   FLAVORS,
@@ -53,7 +52,9 @@ import { TimeView } from "./time";
 import { Agent, loadWebLlm, modelChoices, type ChatModel, type Step } from "./agent";
 import { buildScale, legend, styleProps } from "./scale";
 import { Sketch, showArea, type Area } from "./sketch";
-import { GraphView, type GraphNode, type GraphRelationship } from "./graph";
+import { GraphView, type GraphNode } from "./graph";
+import { explore, seedsInView, seedsOf, selectedIds, type Explored } from "./explore";
+import { Selection, anchor, inRing, type Ref } from "./selection";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
 import { TOURS, tourById, type Tour, type TourStep } from "./tours";
 
@@ -71,10 +72,6 @@ const FORMATS: Record<string, string> = {
   zip: "gtfs",
 };
 const SIDECAR_EXTS = new Set(["shx", "dbf", "prj", "cpg"]);
-
-/** The graph view draws at most this many nodes and relationships. */
-const GRAPH_NODE_CAP = 1500;
-const GRAPH_REL_CAP = 4000;
 
 const LAST_STORE_KEY = "spatially-relate:store";
 
@@ -196,6 +193,16 @@ const app = {
   planMode: false,
   /** The Build tab, for tests. */
   build,
+  /** The shared selection: read it, replace it, or select what a
+   * polygon (map coordinates) holds. */
+  selection: () => selection.list(),
+  select: (refs: Ref[]) => selection.set(refs),
+  selectWithin: (ring: number[][]) => selectWithin(ring),
+  /** The graph view's nodes with where the view has them. */
+  graphPositions: () => graphView?.positions() ?? [],
+  graphFrom: null as string | null,
+  graphPinned: false,
+  graphRelCount: 0,
 };
 (window as unknown as { __app: typeof app }).__app = app;
 
@@ -397,6 +404,7 @@ async function selectStore(id: string): Promise<void> {
   closeGraphView();
   closeInspector();
   closeMorph();
+  selection.clear();
   layers.clear();
   frames = new Frames();
   planMode = false;
@@ -983,6 +991,22 @@ function showError(target: HTMLElement, message: string): void {
   target.appendChild(div);
 }
 
+/** The stored node a result row returns, if it returns one. */
+function rowRef(row: Record<string, unknown>): Ref | null {
+  for (const value of Object.values(row)) {
+    const node = value as { labels?: unknown; properties?: { key?: unknown } } | null;
+    if (
+      node &&
+      typeof node === "object" &&
+      Array.isArray(node.labels) &&
+      typeof node.properties?.key === "string"
+    ) {
+      return { label: String(node.labels[0] ?? ""), key: node.properties.key };
+    }
+  }
+  return null;
+}
+
 function renderEnvelope(env: Envelope, elapsedMs?: number): void {
   if (env.error) {
     showError(consoleResultsEl, env.error);
@@ -1000,6 +1024,16 @@ function renderEnvelope(env: Envelope, elapsedMs?: number): void {
   table.appendChild(head);
   for (const row of env.rows) {
     const tr = document.createElement("tr");
+    // A row that returns a stored node selects it (the first, if several).
+    const ref = rowRef(row);
+    if (ref) {
+      tr.dataset.ref = `${ref.label}\u0000${ref.key}`;
+      tr.classList.toggle("selected", selection.has(ref.label, ref.key));
+      tr.addEventListener("click", (e) => {
+        if (e.shiftKey) selection.toggle(ref);
+        else selection.set([ref]);
+      });
+    }
     for (const c of env.columns) {
       const td = document.createElement("td");
       td.textContent = cellText(row[c]);
@@ -1244,6 +1278,14 @@ map.on("click", (e) => {
     return;
   }
   if (typeof props.key === "string" && props.key) {
+    const ref = { label: hit.layer.name, key: props.key };
+    // Shift adds to (or takes from) the selection; a plain click
+    // selects the one feature and opens it.
+    if (e.originalEvent.shiftKey) {
+      selection.toggle(ref);
+      return;
+    }
+    selection.set([ref]);
     openInspector(hit.layer.name, props.key).catch((err: unknown) => fail("inspect", err));
   }
 });
@@ -1517,6 +1559,85 @@ el("morph-play").addEventListener("click", () => {
   morphPlaying = requestAnimationFrame(frame);
 });
 
+// --- The shared selection -------------------------------------------------------
+//
+// One set of stored nodes, by label and key, that the map, the graph view
+// and the result table all read and write (`selection.ts`).
+
+const selection = new Selection();
+const lassoEl = el("lasso-toggle");
+const selectionClearEl = el<HTMLButtonElement>("selection-clear");
+
+/** The drawn features of the selected nodes (those whose layers are read). */
+function selectedFeatures(refs: Ref[]): GeoJSON.Feature[] {
+  const byLabel = new Map<string, Set<string>>();
+  for (const r of refs) {
+    if (!byLabel.has(r.label)) byLabel.set(r.label, new Set());
+    byLabel.get(r.label)!.add(r.key);
+  }
+  const out: GeoJSON.Feature[] = [];
+  for (const [label, keys] of byLabel) {
+    for (const f of layers.features(`n:${label}`)) {
+      if (keys.has(String(f.properties?.key))) out.push(f);
+    }
+  }
+  return out;
+}
+
+/** Select every node of a visible layer whose anchor a ring holds. */
+function selectWithin(ring: number[][]): number {
+  const refs: Ref[] = [];
+  for (const layer of layers.list()) {
+    if (layer.kind !== "node" || !layer.visible) continue;
+    for (const f of layers.features(layer.id)) {
+      const at = f.geometry ? anchor(f.geometry) : null;
+      const key = f.properties?.key;
+      if (at && typeof key === "string" && inRing(at, ring)) refs.push({ label: layer.name, key });
+    }
+  }
+  selection.set(refs);
+  return refs.length;
+}
+
+selection.on((refs) => {
+  setSelected(map, selectedFeatures(refs));
+  selectionClearEl.hidden = refs.length === 0;
+  selectionClearEl.textContent = `${refs.length.toLocaleString()} selected ✕`;
+  if (graphView) graphView.setSelected(selectedIds(graphNodes, refs));
+  for (const tr of Array.from(consoleResultsEl.querySelectorAll<HTMLElement>("tr[data-ref]"))) {
+    const [label, key] = tr.dataset.ref!.split("\u0000");
+    tr.classList.toggle("selected", selection.has(label, key));
+  }
+});
+
+lassoEl.addEventListener("click", () => {
+  if (sketch.active()) {
+    sketch.cancel();
+    return;
+  }
+  sketch.start("polygon", (drawn) => {
+    // The lasso is a selection, not an import area: take it off the map.
+    showArea(map, area);
+    if (!drawn?.polygon) {
+      setStatus("lasso cancelled");
+      return;
+    }
+    const ring = (JSON.parse(drawn.polygon) as GeoJSON.Polygon).coordinates[0];
+    const n = selectWithin(ring);
+    setStatus(
+      n > 0
+        ? `${n.toLocaleString()} selected — open the graph view to see how they connect`
+        : "nothing of the visible layers is inside the lasso",
+      n > 0 ? "ready" : "error",
+    );
+  });
+  setStatus("lasso: click around the features; click the first point to close (Esc cancels)");
+});
+selectionClearEl.addEventListener("click", () => {
+  selection.clear();
+  setStatus("selection cleared");
+});
+
 // --- The graph view ----------------------------------------------------------------
 //
 // The store's nodes and relationships on an NVL canvas, over the map. A
@@ -1524,47 +1645,101 @@ el("morph-play").addEventListener("click", () => {
 // destroys the NVL instance and its interaction handlers.
 
 let graphView: GraphView | null = null;
+/** The nodes the open graph view draws. */
+let graphNodes: GraphNode[] = [];
+const graphBarEl = el("graph-bar");
+const graphInfoEl = el("graph-info");
+const graphPinEl = el<HTMLInputElement>("graph-pin");
+
+/** What the graph view grows from: the selection, else the map in view. */
+async function exploreNow(): Promise<Explored> {
+  const ctx = {
+    client,
+    map,
+    frames: () => frames,
+    color: (label: string) => layers.get(`n:${label}`)?.color,
+  };
+  if (selection.size > 0) {
+    return explore(ctx, await seedsOf(ctx, selection.list()), "selection");
+  }
+  const inView = seedsInView(
+    map,
+    layers
+      .list()
+      .filter((l) => l.kind === "node" && l.visible)
+      .map((l) => ({ label: l.name, features: layers.features(l.id) })),
+  );
+  return explore(ctx, inView.seeds, "view", inView.capped);
+}
 
 async function openGraphView(): Promise<void> {
-  const nodeRows = await client.rows(GRAPH_NODES, { limit: GRAPH_NODE_CAP });
-  const relRows = await client.rows(GRAPH_RELS, { limit: GRAPH_REL_CAP });
-  const nodes: GraphNode[] = nodeRows.map((row) => {
-    const label = String(row.label ?? "");
-    const key = String(row.key ?? "");
-    const name = typeof row.name === "string" ? row.name : "";
-    return { id: String(row.id), label, key, caption: name || `:${label} ${key}` };
-  });
-  const known = new Set(nodes.map((n) => n.id));
-  const rels: GraphRelationship[] = relRows
-    .map((row) => ({
-      id: `r${row.id}`,
-      from: String(row.from),
-      to: String(row.to),
-      type: String(row.type ?? "RELATES_TO"),
-    }))
-    .filter((r) => known.has(r.from) && known.has(r.to));
-
+  const found = await exploreNow();
+  if (found.nodes.length === 0) {
+    setStatus(
+      "nothing to graph: select some features (Lasso), or show a layer with features in view",
+      "error",
+    );
+    return;
+  }
+  graphView?.destroy();
+  graphViewEl.textContent = "";
   graphViewEl.hidden = false;
-  graphView = new GraphView(graphViewEl, nodes, rels, (node) =>
-    openInspector(node.label, node.key).catch((err: unknown) => fail("inspect", err)),
+  graphNodes = found.nodes;
+  graphView = new GraphView(
+    graphViewEl,
+    found.nodes,
+    found.rels,
+    (node, additive) => {
+      const ref = { label: node.label, key: node.key };
+      if (additive) {
+        selection.toggle(ref);
+        return;
+      }
+      selection.set([ref]);
+      openInspector(node.label, node.key).catch((err: unknown) => fail("inspect", err));
+    },
+    graphPinEl.checked,
   );
-  app.graphNodeCount = nodes.length;
-  app.graphNodeLabels = nodes.map((n) => n.label);
+  graphView.setSelected(selectedIds(graphNodes, selection.list()));
+  app.graphNodeCount = found.nodes.length;
+  app.graphNodeLabels = found.nodes.map((n) => n.label);
+  app.graphRelCount = found.rels.length;
+  app.graphFrom = found.from;
+  app.graphPinned = graphView.isPinned;
   graphToggleEl.textContent = "Close graph view";
-  const capped = nodeRows.length === GRAPH_NODE_CAP ? ` (the first ${GRAPH_NODE_CAP})` : "";
-  setStatus(`graph view: ${nodes.length} nodes${capped}, ${rels.length} relationships`, "ready");
+  const what =
+    found.from === "selection" ? "the selection and what it is related to" : "the map in view";
+  graphInfoEl.textContent =
+    `${found.nodes.length.toLocaleString()} nodes · ${found.rels.length.toLocaleString()} ` +
+    `relationships — ${what}${found.capped ? " (capped)" : ""}`;
+  graphBarEl.hidden = false;
+  setStatus(
+    `graph view: ${found.nodes.length} nodes, ${found.rels.length} relationships of ${what}` +
+      (found.capped ? " — more than the view draws: select fewer, or zoom in" : ""),
+    "ready",
+  );
 }
 
 function closeGraphView(): void {
   // The handlers first, then the NVL instance (see GraphView.destroy).
   graphView?.destroy();
   graphView = null;
+  graphNodes = [];
   graphViewEl.hidden = true;
   graphViewEl.textContent = "";
+  graphBarEl.hidden = true;
   app.graphNodeCount = 0;
   app.graphNodeLabels = [];
+  app.graphRelCount = 0;
+  app.graphFrom = null;
+  app.graphPinned = false;
   graphToggleEl.textContent = "Graph view";
 }
+
+// The other layout of the same graph.
+graphPinEl.addEventListener("change", () => {
+  if (graphView) openGraphView().catch((e: unknown) => fail("graph view", e));
+});
 
 graphToggleEl.addEventListener("click", () => {
   if (graphView) {

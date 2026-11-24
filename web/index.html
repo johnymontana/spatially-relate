@@ -32,7 +32,17 @@
       >
         Morph
       </button>
-      <button id="graph-toggle" title="the store's nodes and relationships as a graph">
+      <button
+        id="lasso-toggle"
+        title="draw around features to select them (shift-click a feature adds or removes it)"
+      >
+        Lasso
+      </button>
+      <button id="selection-clear" hidden title="clear the selection"></button>
+      <button
+        id="graph-toggle"
+        title="the selection and its relationships as a graph; with nothing selected, the nodes the map has in view"
+      >
         Graph view
       </button>
     </header>
@@ -287,6 +297,12 @@
           <!-- The graph view: the store's nodes and relationships on an NVL
                canvas, over the map. -->
           <div id="graph-view" hidden></div>
+          <div id="graph-bar" class="card" hidden>
+            <span id="graph-info"></span>
+            <label title="hold located nodes where the map draws them; the rest float on their relationships">
+              <input id="graph-pin" type="checkbox" checked /> pinned to the map
+            </label>
+          </div>
           <!-- The inspector: the stored node behind a clicked feature. -->
           <div id="inspector" class="card">
             <p class="inspector-empty">click a feature on the map to inspect it</p>

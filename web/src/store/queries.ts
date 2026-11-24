@@ -58,15 +58,22 @@ export function nodeByKey(label: string): string {
   );
 }
 
-/** The graph view's nodes: label, key and a caption (binds $limit). */
-export const GRAPH_NODES =
-  "MATCH (n) RETURN id(n) AS id, labels(n)[0] AS label, n.key AS key, n.name AS name, " +
-  "n.loc AS loc, n.frame AS frame LIMIT $limit";
+/** The relationships of these nodes (by id), either way, each with the
+ * node at its other end (binds $ids, $limit): what the graph view draws
+ * around a selection, or among the nodes the map has in view. */
+export const GRAPH_AROUND =
+  "UNWIND $ids AS i MATCH (a) WHERE id(a) = i MATCH (a)-[r]-(b) " +
+  "RETURN id(r) AS id, id(startNode(r)) AS `from`, id(endNode(r)) AS `to`, type(r) AS type, " +
+  "id(b) AS other, labels(b)[0] AS label, b.key AS key, b.name AS name, b.loc AS loc, " +
+  "b.frame AS frame LIMIT $limit";
 
-/** The graph view's relationships between those nodes (binds $limit). */
-export const GRAPH_RELS =
-  "MATCH (a)-[r]->(b) RETURN id(r) AS id, id(a) AS `from`, id(b) AS `to`, type(r) AS type " +
-  "LIMIT $limit";
+/** Nodes of one label by their keys (binds $keys). */
+export function nodesByKeys(label: string): string {
+  return (
+    `MATCH (n:${ident(label)}) WHERE n.key IN $keys ` +
+    "RETURN id(n) AS id, n.key AS key, n.name AS name, n.loc AS loc, n.frame AS frame"
+  );
+}
 
 /** A node's relationships, either way, with the node at the other end
  * (binds $key, $limit): what the inspector lists and fans out on the map. */

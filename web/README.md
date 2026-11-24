@@ -116,6 +116,19 @@ statement the app itself issues).
   where it is, turned to its bearing, over the basemap. The committed
   `warehouse` store is one: rooms, shelves, a navigation graph the Build
   tab routes on, and a three-robot plan the Time tab plays.
+- **One selection, every view** — a selection is a set of stored nodes,
+  by label and `key` (`src/selection.ts`). The **Lasso** draws around
+  features to select them, shift-click adds or removes one, and a result
+  row that returns a node selects it. The map rings what is selected, the
+  result table highlights its rows, and the **graph view** opens on it:
+  the selected nodes with everything they are related to. With nothing
+  selected the graph view shows what the map has in view — the features of
+  its visible layers, the relationships among them, and the nodes that
+  have no place of their own (a route, a category) hung on the ones that
+  do. It never shows "the first N nodes of the store". By default the
+  graph is **pinned to the map**: a located node sits where the map draws
+  it (spread by one factor so neighbours do not overlap) and the rest
+  float on their relationships; unpin it for topology alone.
 - **Graph on the map** — the inspector lists a node's relationships by
   direction, type and the label at the other end, each neighbour a click
   away, and fans them out as arcs. **Morph** takes the relationship layers
@@ -188,6 +201,10 @@ committed store must return rows on it.
   and a stored band names its frame; the warehouse story runs every step,
   the live reach and the fleet's plan included; leaving the store brings
   the basemap back. Hermetic.
+- `test/selection.spec.ts` — a lasso selects what it holds and the map
+  rings it; the graph view grows from the selection, pinned to the map
+  (west stays west), and from the map in view when nothing is selected; a
+  result row selects its node. Hermetic.
 - `test/smoke.spec.ts` — a fixture GeoJSON import into the workspace
   persists across a reload; a timetable written in the convention's shape
   is read into trips and the space-time cube. Hermetic.
