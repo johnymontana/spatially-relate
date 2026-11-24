@@ -43,7 +43,11 @@ die() { echo "build_data: $1" >&2; exit 1; }
 
 # --- environment -------------------------------------------------------------
 
-for tool in relate cargo curl unzip python3; do
+# The Python that has `relate-db` (the warehouse build and the pack dump
+# open stores with it): a virtualenv's, when PYTHON names one.
+PYTHON="${PYTHON:-python3}"
+
+for tool in relate cargo curl unzip "$PYTHON"; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
 done
 
@@ -55,27 +59,38 @@ RELATE_MINOR=$(echo "$RELATE_VERSION" | sed -n 's/^Relate v[0-9]*\.\([0-9]*\)\..
 [ "$RELATE_MAJOR" -gt 1 ] || { [ "$RELATE_MAJOR" -eq 1 ] && [ "$RELATE_MINOR" -ge 2 ]; } || \
   die "relate >= 1.2.0 is required (found $RELATE_VERSION)"
 
-# Assemble dist/<pkg> (extension.json + executable) for anything not built yet.
+# Assemble dist/<pkg> (extension.json + executable). cargo rebuilds only
+# what changed; a package whose executable is newer than the assembled
+# copy is assembled again and named in REFRESHED, so the copy relate has
+# installed is replaced too (a stale package would build a stale store).
+REFRESHED=""
 ensure_dist() {
   for pkg in $PKGS; do
-    if [ -x "$DIST/$pkg/$pkg" ]; then continue; fi
-    echo "== building $pkg (cargo build --release -p $pkg)"
-    cargo build --release -p "$pkg" --manifest-path "$ROOT/Cargo.toml"
+    cargo build --release -q -p "$pkg" --manifest-path "$ROOT/Cargo.toml"
+    if [ -x "$DIST/$pkg/$pkg" ] && [ ! "$ROOT/target/release/$pkg" -nt "$DIST/$pkg/$pkg" ]; then
+      continue
+    fi
+    echo "== assembling $pkg (dist/$pkg)"
     mkdir -p "$DIST/$pkg"
     cp "$ROOT/extensions/$pkg/package/extension.json" "$DIST/$pkg/"
     cp "$ROOT/target/release/$pkg" "$DIST/$pkg/"
+    REFRESHED="$REFRESHED $pkg "
   done
 }
 
-# Install into the data-local config; re-installed only when missing.
+# Install into the data-local config: when missing, or when the package
+# was just assembled again.
 run_rel() { XDG_CONFIG_HOME="$XDG" relate "$@"; }
 
 ensure_installed() {
   mkdir -p "$XDG"
   for pkg in $PKGS; do
-    if run_rel extension list | grep -q "^$pkg "; then continue; fi
+    force=""
+    if run_rel extension list | grep -q "^$pkg "; then
+      case "$REFRESHED" in *" $pkg "*) force="--force" ;; *) continue ;; esac
+    fi
     echo "== installing $pkg (from $DIST/$pkg)"
-    run_rel extension install "$pkg" --from "$DIST/$pkg"
+    run_rel extension install "$pkg" --from "$DIST/$pkg" $force
   done
 }
 
@@ -184,8 +199,10 @@ build_h3_fusion() {
 # A synthetic warehouse in a local frame of metres (ADR 0019): the features
 # through geo-import --frame, the lanes and room links with Cypher, and
 # every shelf, dock and charger snapped to the navigation graph by
-# geo-route. Offline. The app's map cannot draw a frame yet, so this store
-# is for the notebooks and gets no pack.
+# geo-route; the spatial relationships by geo-enrich, on the floor's own
+# metres; and a three-robot plan stored as a timetable. Offline. Like the
+# fixtures pack, its pack is small and committed: the app draws it as a
+# floor plan.
 build_warehouse() {
   echo "== building warehouse (offline, a local frame)"
   fresh_store "$DATA/warehouse"
@@ -197,11 +214,20 @@ build_warehouse() {
     run_ext geo-import "$W/${pair%%:*}.csv" --label "${pair##*:}" --key key $frame \
       -d "$DATA/warehouse"
   done
-  python3 "$ROOT/examples/tools/make_warehouse.py" link "$DATA/warehouse" "$W"
+  "$PYTHON" "$ROOT/examples/tools/make_warehouse.py" link "$DATA/warehouse" "$W"
   for label in Shelf Dock Charger; do
     run_ext geo-route --mode snap --snap-label "$label" --max-snap-m 5 \
       --node-label Waypoint --edge-type LANE -d "$DATA/warehouse"
   done
+  # What is where, and what is near what, measured on the plane.
+  run_ext geo-enrich --from Shelf --to Room --predicate within -d "$DATA/warehouse"
+  run_ext geo-enrich --from Dock --to Room --predicate within -d "$DATA/warehouse"
+  run_ext geo-enrich --from Charger --to Room --predicate within -d "$DATA/warehouse"
+  run_ext geo-enrich --from Room --predicate touches --props sharedBoundaryM \
+    -d "$DATA/warehouse"
+  run_ext geo-enrich --from Shelf --to Charger --predicate dwithin --distance-m 12 \
+    --type NEAR_CHARGER --props distanceM -d "$DATA/warehouse"
+  "$PYTHON" "$ROOT/examples/tools/make_warehouse.py" plan "$DATA/warehouse"
 }
 
 # --- main --------------------------------------------------------------------
@@ -213,9 +239,9 @@ build_warehouse() {
 # written uncompressed: its parts diff.
 dump_store() {
   plain=""
-  [ "$1" = "fixtures" ] && plain="--plain"
+  case "$1" in fixtures|warehouse) plain="--plain" ;; esac
   mkdir -p "$ROOT/web/public/stores"
-  python3 "$ROOT/examples/tools/dump_pack.py" "$DATA/$1" \
+  "$PYTHON" "$ROOT/examples/tools/dump_pack.py" "$DATA/$1" \
     "$ROOT/web/public/stores/$1" $plain \
     --rewrite-path "$ROOT=."
 }
@@ -224,10 +250,10 @@ case "${1:-}" in
   pdx) ensure_dist; ensure_installed; build_pdx; dump_store pdx ;;
   h3-fusion) ensure_dist; ensure_installed; build_h3_fusion; dump_store h3-fusion ;;
   fixtures) ensure_dist; ensure_installed; build_fixtures; dump_store fixtures ;;
-  warehouse) ensure_dist; ensure_installed; build_warehouse ;;
+  warehouse) ensure_dist; ensure_installed; build_warehouse; dump_store warehouse ;;
   "") ensure_dist; ensure_installed
       build_fixtures; dump_store fixtures
-      build_warehouse
+      build_warehouse; dump_store warehouse
       build_h3_fusion; dump_store h3-fusion
       build_pdx; dump_store pdx ;;
   *) usage; exit 2 ;;

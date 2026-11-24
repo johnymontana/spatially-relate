@@ -4,21 +4,17 @@
  * `{id, kind: "node", labels, properties}`; points as
  * `{crs, srid, latitude, longitude}`. */
 
+import { Frames, geometryToMap, isCartesian, isGeographic, pointOnMap } from "./frames";
 import type { Envelope } from "./store/client";
 
-interface RelPoint {
-  latitude: number;
-  longitude: number;
+/** A stored point of either kind: geographic, or Cartesian (a local
+ * frame's metres; see `frames.ts`). */
+export function isPoint(value: unknown): boolean {
+  return isGeographic(value) || isCartesian(value);
 }
 
-export function isPoint(value: unknown): value is RelPoint {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as RelPoint).longitude === "number" &&
-    typeof (value as RelPoint).latitude === "number"
-  );
-}
+/** No frames: every feature is WGS 84 (the common case, and the tests'). */
+const NO_FRAMES = new Frames();
 
 /** Split a WKT coordinate list ("x y, x y, …") into positions. */
 function parseCoordList(text: string): [number, number][] {
@@ -105,32 +101,36 @@ export function parseWkt(wkt: string): GeoJSON.Geometry | null {
   }
 }
 
-/** The geometry of a convention node's properties: `geom` WKT first, the
- * `loc` representative point as fallback. */
+/** The geometry of a convention node's properties, in map coordinates:
+ * `geom` WKT first, the `loc` representative point as fallback. A feature
+ * that names a `frame` holds that frame's metres, which are placed on the
+ * map through `frames`. */
 export function geometryFromProps(
   props: Record<string, unknown>,
+  frames: Frames = NO_FRAMES,
 ): GeoJSON.Geometry | null {
+  const frame = typeof props.frame === "string" && props.frame ? props.frame : null;
   if (typeof props.geom === "string") {
     const geometry = parseWkt(props.geom);
-    if (geometry) return geometry;
+    if (geometry) return frame ? geometryToMap(frames.get(frame), geometry) : geometry;
   }
-  if (isPoint(props.loc)) {
-    return { type: "Point", coordinates: [props.loc.longitude, props.loc.latitude] };
-  }
-  return null;
+  // A Cartesian point with no frame to read it in has no place on a map.
+  const at = pointOnMap(frames, props.loc, frame);
+  return at ? { type: "Point", coordinates: at } : null;
 }
 
 /** Turn one envelope value into features when it carries geometry. */
-function collect(value: unknown, features: GeoJSON.Feature[]): void {
+function collect(value: unknown, features: GeoJSON.Feature[], frames: Frames): void {
   if (isPoint(value)) {
-    features.push({
-      type: "Feature",
-      geometry: {
-        type: "Point",
-        coordinates: [value.longitude, value.latitude],
-      },
-      properties: {},
-    });
+    // A bare point: geographic as it is; Cartesian in the store's one frame.
+    const at = pointOnMap(frames, value);
+    if (at) {
+      features.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: at },
+        properties: {},
+      });
+    }
     return;
   }
   if (typeof value !== "object" || value === null) return;
@@ -144,7 +144,7 @@ function collect(value: unknown, features: GeoJSON.Feature[]): void {
     !Array.isArray(node.properties)
   ) {
     const props = node.properties as Record<string, unknown>;
-    const geometry = geometryFromProps(props);
+    const geometry = geometryFromProps(props, frames);
     if (geometry) {
       features.push({
         type: "Feature",
@@ -161,10 +161,13 @@ function collect(value: unknown, features: GeoJSON.Feature[]): void {
 
 /** Every geometry-bearing value in a query result, as one FeatureCollection
  * for the map's GeoJSON layer. */
-export function envelopeToFeatures(env: Envelope): GeoJSON.FeatureCollection {
+export function envelopeToFeatures(
+  env: Envelope,
+  frames: Frames = NO_FRAMES,
+): GeoJSON.FeatureCollection {
   const features: GeoJSON.Feature[] = [];
   for (const row of env.rows) {
-    for (const value of Object.values(row)) collect(value, features);
+    for (const value of Object.values(row)) collect(value, features, frames);
   }
   return { type: "FeatureCollection", features };
 }

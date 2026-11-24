@@ -40,7 +40,7 @@ that pass locally; the list after the table says what is not built.
 | M4 tours direct the view (camera, layers, styling, a highlight, a tool); deep links and embed mode | Done for the walk-shed, transit, cross-domain and fixtures tours |
 | M5 `examples/py/spatially_relate` (ADR 0017) and notebooks 09 to 12 | Done; their code cells execute against the built stores. Quarto is not installed here, so the rendered pages are unchecked |
 | M6 the Ask tab on an in-browser model | Built (ADR 0018): WebLLM over WebGPU, a typed tool loop, a read-only guard. Run for real in headless Chrome: the 1B model loads and acts but answered the test question wrongly in four runs; the 3B default did not finish downloading here, so its quality is unverified |
-| M7 robotics | Local frames are in the convention (0.3) and implemented in the kernel, `geo-import`, `geo-route` and `geo-describe` (ADR 0019), with a warehouse fixture, end-to-end and wasm tests, and notebook 12 on a package-built store. The second series put frames into `geo-enrich`, `geo-export` and `geo-inspect` too, lifted the `--simplify-m` refusal and made `geo-route` catch a longitude and latitude on a framed network where it can. The app's map does not draw a framed layer yet |
+| M7 robotics | Local frames are in the convention (0.3) and implemented in the kernel, `geo-import`, `geo-route` and `geo-describe` (ADR 0019), with a warehouse fixture, end-to-end and wasm tests, and notebook 12 on a package-built store. The second series put frames into `geo-enrich`, `geo-export` and `geo-inspect` too, lifted the `--simplify-m` refusal and made `geo-route` catch a longitude and latitude on a framed network where it can. The app draws a framed store as a floor plan (`web/src/frames.ts`): the committed `warehouse` store has a story, live reach and route on its lanes, and its three-robot plan plays in the Time tab |
 
 Not built, from the sections below:
 
@@ -57,7 +57,8 @@ Not built, from the sections below:
 - **M5:** the `GraphMap` widget, notebooks 13 onward as numbered in §8.2, the rewrite of
   01 to 08 on the helper, marimo versions, live OJS pages. Spike 6 (Pyodide) not run.
 - **M6:** the MCP recipe, the agent notebook, the spatial question benchmark, F1 search.
-- **M7:** local frames on the app's map. Exploration on a lattice.
+- **M7:** exploration on a lattice. A georeferenced frame is placed on the basemap and
+  tested, but no curated store shows one.
 - **Untested:** the edits to `ci.yml` and `site.yml` (they build the wasm bridge in CI)
   have not run on GitHub.
 

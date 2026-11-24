@@ -15,6 +15,7 @@ import { h3FusionTour } from "./tours/h3-fusion";
 import { pdxContainmentTour } from "./tours/pdx-containment";
 import { pdxParcelsTour } from "./tours/pdx-parcels";
 import { pdxCrossDomainTour } from "./tours/pdx-cross-domain";
+import { warehouseTour } from "./tours/warehouse";
 
 /** Where the camera goes for a step. */
 export interface StepView {
@@ -64,6 +65,10 @@ export interface Tour {
   store: string;
   title: string;
   summary: string;
+  /** The local frame the tour's positions are given in, when its store
+   * is in one: a step's `view.center` and a tool's `at` are then `[x, y]`
+   * in that frame's metres, not a longitude and latitude. */
+  frame?: string;
   steps: TourStep[];
 }
 
@@ -74,6 +79,7 @@ export const TOURS: Tour[] = [
   pdxContainmentTour,
   pdxParcelsTour,
   pdxCrossDomainTour,
+  warehouseTour,
   fixturesTour,
 ];
 

@@ -21,8 +21,9 @@ thing a fleet needs is already in the convention: a plan for several robots is a
 The building is synthetic (`fixtures/warehouse/`) and lives in a **local frame**:
 coordinates are metres from a corner of the floor, not longitude and latitude
 (`docs/conventions.md`, "Local frames"). The store is built by the packages —
-`geo-import --frame warehouse` for the rooms, waypoints, shelves, docks and chargers, and
-`geo-route --mode snap` to attach each to the navigation graph:
+`geo-import --frame warehouse` for the rooms, waypoints, shelves, docks and chargers,
+`geo-route --mode snap` to attach each to the navigation graph, and `geo-enrich` for what is
+in each room and near each charger, all measured on the floor's own metres:
 
 ```console
 $ sh examples/tools/build_data.sh warehouse
@@ -37,10 +38,12 @@ import os, shutil, tempfile
 import relate
 import spatially_relate as sr
 
-# The notebook adds a plan to the store, so it works on a scratch copy.
+# The notebook plans the fleet itself, so it works on a scratch copy and
+# takes out the plan the build stored (the browser app plays that one).
 scratch = os.path.join(tempfile.mkdtemp(), "warehouse")
 shutil.copytree("../data/warehouse", scratch)
 conn = relate.connect(scratch)
+conn.execute("MATCH (st:StopTime) DETACH DELETE st")
 conn.execute("MATCH (f:Frame) RETURN f.key AS frame, f.unit AS unit").to_df()
 ```
 

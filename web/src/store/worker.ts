@@ -8,8 +8,26 @@
 
 import relateInit, { RelateDb } from "@relate/relate-wasm";
 import relateWasmUrl from "@relate/relate-wasm/relate_bg.wasm?url";
+import {
+  Frames,
+  fromMap,
+  geometryToMap,
+  isGeographic,
+  pointOnMap,
+  toMap,
+  type Placement,
+} from "../frames";
 import { readNodeLayer, readRelLayer } from "./layers";
-import { COUNT_NODES, NODE_LAYERS, REL_LAYERS, STOP_TIME_PAGE } from "./queries";
+import {
+  COUNT_NODES,
+  FRAMES,
+  FRAME_EXTENTS,
+  HAS_WGS84,
+  NODE_LAYERS,
+  REL_LAYERS,
+  STOP_TIME_PAGE,
+  labelFrame,
+} from "./queries";
 import { ensurePart, type PackPart } from "./pack";
 
 /** One relate-wasm wire envelope (see the @relate/relate-wasm README). */
@@ -33,9 +51,15 @@ type Router = import("../gen/relate_geo_web.js").Router;
  * routing tool has asked for it. It belongs to the store it was read from. */
 let router: Router | null = null;
 
+/** Where the router's network is drawn, when it is in a local frame:
+ * positions cross this worker's boundary in map coordinates and reach the
+ * router in the frame's metres. */
+let routerFrame: Placement | null = null;
+
 function dropRouter(): void {
   router?.free();
   router = null;
+  routerFrame = null;
 }
 
 function theRouter(): Router {
@@ -94,6 +118,111 @@ function rows(cypher: string, params: Record<string, unknown> = {}) {
   return env.rows;
 }
 
+// --- Local frames -----------------------------------------------------------
+
+/** Which plan slot each unplaced frame of a store took, in the order
+ * met: a frame keeps its place on the sheet for the session. */
+const planSlots = new Map<string, Map<string, number>>();
+/** The open store's frames; read on demand, dropped by anything that
+ * may have written. */
+let framesCache: { store: string; frames: Frames; wgs84: boolean } | null = null;
+
+function invalidateFrames(): void {
+  framesCache = null;
+}
+
+function planSlot(key: string): number {
+  const store = current ?? "";
+  let slots = planSlots.get(store);
+  if (!slots) {
+    slots = new Map();
+    planSlots.set(store, slots);
+  }
+  let slot = slots.get(key);
+  if (slot === undefined) {
+    slot = slots.size;
+    slots.set(key, slot);
+  }
+  return slot;
+}
+
+/** The frames the open store's features are in: the recorded ones with
+ * their georeference, any a feature names without a `(:Frame)`, and the
+ * extent of each in its own metres. */
+function storeFrames(): { frames: Frames; wgs84: boolean } {
+  if (framesCache && framesCache.store === current) return framesCache;
+  const extents = new Map<string, Placement["extent"]>();
+  for (const r of rows(FRAME_EXTENTS)) {
+    const box = [r.west, r.south, r.east, r.north].map(Number);
+    if (typeof r.frame === "string" && box.every(Number.isFinite)) {
+      extents.set(r.frame, box as [number, number, number, number]);
+    }
+  }
+  const recorded = new Map<string, { origin: [number, number] | null; bearing: number | null }>();
+  for (const r of rows(FRAMES)) {
+    if (typeof r.key !== "string") continue;
+    recorded.set(r.key, {
+      origin: isGeographic(r.origin) ? [r.origin.longitude, r.origin.latitude] : null,
+      bearing: typeof r.bearingDeg === "number" ? r.bearingDeg : null,
+    });
+  }
+  const placements: Placement[] = [];
+  for (const key of new Set([...recorded.keys(), ...extents.keys()])) {
+    const known = recorded.get(key);
+    const placed = !!known && known.origin !== null && known.bearing !== null;
+    placements.push(
+      Frames.placement(
+        key,
+        known?.origin ?? null,
+        known?.bearing ?? null,
+        placed ? 0 : planSlot(key),
+        extents.get(key) ?? null,
+      ),
+    );
+  }
+  // Nothing in a frame: skip the second scan (every located feature is WGS 84).
+  const wgs84 = placements.length === 0 ? true : rows(HAS_WGS84)[0]?.any === true;
+  framesCache = { store: current ?? "", frames: new Frames(placements), wgs84 };
+  return framesCache;
+}
+
+/** The frame a label's nodes are in, as a placement (null: WGS 84). */
+function frameOfLabel(label: string): Placement | null {
+  const frame = rows(labelFrame(label))[0]?.frame;
+  return typeof frame === "string" && frame ? storeFrames().frames.get(frame) : null;
+}
+
+type Position = [number, number];
+
+/** A feature collection the bridge returned in a frame's metres, as map
+ * coordinates. */
+function collectionToMap(
+  p: Placement,
+  fc: { features?: GeoJSON.Feature[] } | undefined,
+): void {
+  for (const f of fc?.features ?? []) {
+    if (f.geometry) f.geometry = geometryToMap(p, f.geometry);
+  }
+}
+
+/** `geo-route`'s flags with a position given on the map turned into the
+ * network's own coordinates, when the network is in a frame. Returns the
+ * placement results must be converted back through. */
+function routeOpts(optsJson: string): { optsJson: string; frame: Placement | null } {
+  const opts = JSON.parse(optsJson || "{}") as Record<string, unknown>;
+  if (opts.mode === "transit") return { optsJson, frame: null };
+  const frame = frameOfLabel(String(opts["node-label"] ?? "Junction"));
+  if (!frame) return { optsJson, frame: null };
+  const at = /^\s*(-?[\d.]+(?:e-?\d+)?)\s*,\s*(-?[\d.]+(?:e-?\d+)?)\s*$/i.exec(
+    String(opts.origin ?? ""),
+  );
+  if (at) {
+    const [x, y] = fromMap(frame, Number(at[1]), Number(at[2]));
+    opts.origin = `${x.toFixed(3)},${y.toFixed(3)}`;
+  }
+  return { optsJson: JSON.stringify(opts), frame };
+}
+
 async function open(
   store: string,
 ): Promise<{ loaded: boolean; nodes: number; openMs: number }> {
@@ -107,6 +236,7 @@ async function open(
   }
   if (current !== store) dropRouter();
   current = store;
+  invalidateFrames();
   const nodes = Number(rows(COUNT_NODES)[0]?.n ?? 0);
   return { loaded: nodes > 0, nodes, openMs: performance.now() - started };
 }
@@ -172,6 +302,7 @@ async function loadParts(
     before += part.count;
     ctx.postMessage({ type: "progress", store, part: part.id, done: before, total });
   }
+  invalidateFrames();
   return { nodes: Number(rows(COUNT_NODES)[0]?.n ?? 0), loaded };
 }
 
@@ -194,27 +325,34 @@ function layers() {
 /** The timetable as one polyline per trip: the stops it calls at, in
  * order, with when it leaves each (seconds since the day's midnight). */
 function trips() {
+  // A call: seq, lon, lat, when it arrives, when it leaves, its stop.
   const byTrip = new Map<
     string,
-    { route: string; calls: Array<[number, number, number, number, string]> }
+    { route: string; calls: Array<[number, number, number, number, number, string]> }
   >();
   let after = -1;
   const PAGE = 10_000;
   for (;;) {
     const page = rows(STOP_TIME_PAGE, { after, limit: PAGE });
     for (const r of page) {
-      if (typeof r.lon !== "number" || typeof r.lat !== "number") continue;
+      // Where the call happens on the map: a stop on the globe as it is,
+      // one in a local frame where its frame is drawn.
+      const at = pointOnMap(storeFrames().frames, r.loc, r.frame);
+      if (!at) continue;
+      const [lon, lat] = at;
       const id = String(r.trip);
       let trip = byTrip.get(id);
       if (!trip) {
         trip = { route: String(r.route ?? ""), calls: [] };
         byTrip.set(id, trip);
       }
+      const departs = Number(r.departs ?? r.arrives ?? 0);
       trip.calls.push([
         Number(r.seq),
-        r.lon,
-        r.lat,
-        Number(r.departs ?? r.arrives ?? 0),
+        lon,
+        lat,
+        Number(r.arrives ?? departs),
+        departs,
         String(r.stop ?? ""),
       ]);
     }
@@ -227,11 +365,26 @@ function trips() {
   for (const [key, trip] of byTrip) {
     if (trip.calls.length < 2) continue;
     trip.calls.sort((a, b) => a[0] - b[0]);
-    const path = trip.calls.map((c) => [c[1], c[2]] as [number, number]);
-    const times = trip.calls.map((c) => c[3]);
+    // A call that dwells (it arrives before it leaves) is two moments at
+    // one place: the vehicle stands there between them instead of
+    // creeping in from the call before.
+    const path: Array<[number, number]> = [];
+    const times: number[] = [];
+    const stops: string[] = [];
+    for (const [, lon, lat, arrives, departs, stop] of trip.calls) {
+      const before = times[times.length - 1] ?? -Infinity;
+      if (arrives < departs && arrives >= before) {
+        path.push([lon, lat]);
+        times.push(arrives);
+        stops.push(stop);
+      }
+      path.push([lon, lat]);
+      times.push(Math.max(departs, before));
+      stops.push(stop);
+    }
     first = Math.min(first, times[0]);
     last = Math.max(last, times[times.length - 1]);
-    out.push({ key, route: trip.route, path, times, stops: trip.calls.map((c) => c[4]) });
+    out.push({ key, route: trip.route, path, times, stops });
   }
   return { trips: out, first: Number.isFinite(first) ? first : 0, last: Number.isFinite(last) ? last : 0 };
 }
@@ -251,6 +404,7 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         // Wipe the open store (its OPFS database is emptied and reopened).
         dropRouter();
         db().reset();
+        invalidateFrames();
         result = null;
         break;
       case "query": {
@@ -260,7 +414,14 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
           m.cypher as string,
           m.params as Record<string, unknown> | undefined,
         );
+        // A statement that wrote may have added a frame or moved one.
+        if (Object.values(envelope.stats ?? {}).some((n) => Number(n) > 0)) invalidateFrames();
         result = { envelope, elapsedMs: performance.now() - started };
+        break;
+      }
+      case "frames": {
+        const found = storeFrames();
+        result = { frames: found.frames.list(), wgs84: found.wgs84 };
         break;
       }
       case "layers":
@@ -270,10 +431,10 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         result = trips();
         break;
       case "node-layer":
-        result = readNodeLayer(rows, m.label as string);
+        result = readNodeLayer(rows, m.label as string, storeFrames().frames);
         break;
       case "rel-layer":
-        result = readRelLayer(rows, m.type as string);
+        result = readRelLayer(rows, m.type as string, storeFrames().frames);
         break;
       case "inspect": {
         const b = await bridge();
@@ -300,6 +461,7 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
             m.optsJson as string | undefined,
           ),
         );
+        invalidateFrames();
         break;
       }
       case "overture": {
@@ -335,9 +497,11 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
       }
       case "route": {
         const b = await bridge();
-        result = JSON.parse(
-          b.route(db(), m.optsJson as string, m.pairsCsv as string | undefined),
-        );
+        const { optsJson, frame } = routeOpts(m.optsJson as string);
+        const summary = JSON.parse(b.route(db(), optsJson, m.pairsCsv as string | undefined));
+        // What a no-write run hands back is in the network's coordinates.
+        if (frame) collectionToMap(frame, summary.out);
+        result = summary;
         break;
       }
       case "router-load": {
@@ -345,21 +509,41 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         dropRouter();
         const started = performance.now();
         router = b.Router.load(db(), m.optsJson as string);
-        result = { ...JSON.parse(router.describe()), loadMs: performance.now() - started };
+        const info = JSON.parse(router.describe());
+        routerFrame =
+          typeof info.frame === "string" && info.frame
+            ? storeFrames().frames.get(info.frame)
+            : null;
+        result = { ...info, loadMs: performance.now() - started };
         break;
       }
-      case "router-isochrone":
-        result = JSON.parse(
-          theRouter().isochrone(
-            m.lon as number,
-            m.lat as number,
-            new Float64Array(m.limits as number[]),
-          ),
+      case "router-isochrone": {
+        const p = routerFrame;
+        const at: Position = p
+          ? fromMap(p, m.lon as number, m.lat as number)
+          : [m.lon as number, m.lat as number];
+        const reach = JSON.parse(
+          theRouter().isochrone(at[0], at[1], new Float64Array(m.limits as number[])),
         );
+        if (p) {
+          reach.origin.at = toMap(p, reach.origin.at[0], reach.origin.at[1]);
+          collectionToMap(p, reach.bands);
+          const flat = reach.reached as number[];
+          for (let i = 0; i < flat.length; i += 3) {
+            [flat[i], flat[i + 1]] = toMap(p, flat[i], flat[i + 1]);
+          }
+        }
+        result = reach;
         break;
+      }
       case "router-path": {
-        const [a, b2] = [m.from as [number, number], m.to as [number, number]];
-        result = JSON.parse(theRouter().path(a[0], a[1], b2[0], b2[1]));
+        const p = routerFrame;
+        const [a, b2] = [m.from as Position, m.to as Position].map((c) =>
+          p ? fromMap(p, c[0], c[1]) : c,
+        );
+        const path = JSON.parse(theRouter().path(a[0], a[1], b2[0], b2[1]));
+        if (p && path?.geometry) path.geometry = geometryToMap(p, path.geometry);
+        result = path;
         break;
       }
       case "describe": {

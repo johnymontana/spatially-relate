@@ -1,6 +1,7 @@
 /** Page-side client for the worker in worker.ts: one promise per op, plus
  * a progress callback for the pack loader's `{type: "progress"}` events. */
 
+import type { Placement } from "../frames";
 import type { Envelope } from "./worker";
 import type { LayerRead } from "./layers";
 import type { PackPart } from "./pack";
@@ -70,7 +71,17 @@ export interface NetworkInfo {
   profile: string;
   weight: string;
   unit: string;
+  /** The local frame the network is in (null: WGS 84). Positions still
+   * cross the client in map coordinates. */
+  frame: string | null;
   loadMs: number;
+}
+
+/** The local frames of the open store and where each is drawn. */
+export interface StoreFrames {
+  frames: Placement[];
+  /** Whether the store also holds located features that are in no frame. */
+  wgs84: boolean;
 }
 
 /** Reachability from one point, computed in memory. */
@@ -167,6 +178,11 @@ export class StoreClient {
 
   layers(): Promise<StoreLayers> {
     return this.call("layers");
+  }
+
+  /** The store's local frames, each with its place on the map. */
+  frames(): Promise<StoreFrames> {
+    return this.call("frames");
   }
 
   /** The stored timetable, one polyline per trip. */

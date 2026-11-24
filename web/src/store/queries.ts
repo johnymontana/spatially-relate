@@ -44,7 +44,8 @@ export function relPage(type: string): string {
     `MATCH (a)-[r:${ident(type)}]->(b) WHERE id(r) > $after ` +
     "AND ((a.loc IS NOT NULL AND b.loc IS NOT NULL) OR r.geom IS NOT NULL) " +
     "RETURN id(r) AS id, properties(r) AS props, a.key AS `from`, b.key AS `to`, " +
-    "labels(a)[0] AS fromLabel, labels(b)[0] AS toLabel, a.loc AS fromLoc, b.loc AS toLoc " +
+    "labels(a)[0] AS fromLabel, labels(b)[0] AS toLabel, a.loc AS fromLoc, b.loc AS toLoc, " +
+    "a.frame AS fromFrame, b.frame AS toFrame " +
     "ORDER BY id(r) LIMIT $limit"
   );
 }
@@ -60,7 +61,7 @@ export function nodeByKey(label: string): string {
 /** The graph view's nodes: label, key and a caption (binds $limit). */
 export const GRAPH_NODES =
   "MATCH (n) RETURN id(n) AS id, labels(n)[0] AS label, n.key AS key, n.name AS name, " +
-  "n.loc AS loc LIMIT $limit";
+  "n.loc AS loc, n.frame AS frame LIMIT $limit";
 
 /** The graph view's relationships between those nodes (binds $limit). */
 export const GRAPH_RELS =
@@ -73,15 +74,41 @@ export function neighbours(label: string): string {
   return (
     `MATCH (n:${ident(label)} {key: $key})-[r]-(m) ` +
     "RETURN type(r) AS type, startNode(r) = n AS out, labels(m)[0] AS label, " +
-    "m.key AS key, m.name AS name, m.loc AS loc LIMIT $limit"
+    "m.key AS key, m.name AS name, m.loc AS loc, m.frame AS frame LIMIT $limit"
   );
+}
+
+/** The local frames the store records, with their georeference when
+ * they have one (`docs/conventions.md`, "Local frames"). */
+export const FRAMES =
+  "MATCH (f:Frame) RETURN f.key AS key, f.origin AS origin, f.bearingDeg AS bearingDeg " +
+  "ORDER BY key";
+
+/** The extent of every frame's features, in the frame's metres. */
+export const FRAME_EXTENTS =
+  "MATCH (n) WHERE n.frame IS NOT NULL AND n.loc IS NOT NULL " +
+  "RETURN n.frame AS frame, min(coalesce(n.bbox[0], n.loc.x)) AS west, " +
+  "min(coalesce(n.bbox[1], n.loc.y)) AS south, max(coalesce(n.bbox[2], n.loc.x)) AS east, " +
+  "max(coalesce(n.bbox[3], n.loc.y)) AS north";
+
+/** Whether the store holds any located feature that is not in a frame
+ * (so: whether it has something for a basemap to sit under). */
+export const HAS_WGS84 =
+  "MATCH (n) WHERE n.loc IS NOT NULL AND n.frame IS NULL RETURN count(n) > 0 AS any";
+
+/** The frame a label's nodes are in, from one of them (null: WGS 84). */
+export function labelFrame(label: string): string {
+  return `MATCH (n:${ident(label)}) RETURN n.frame AS frame LIMIT 1`;
 }
 
 /** One page of the timetable's calls, each with where it happens (binds
  * $after, $limit): `(:StopTime)-[:AT]->(:Stop)` of `docs/conventions.md`.
+ * The place a call is `AT` is not held to the `Stop` label: a robot's
+ * plan over a building's waypoints has the same shape, in a local frame.
  * Times are seconds since the service day's midnight. */
 export const STOP_TIME_PAGE =
-  "MATCH (st:StopTime)-[:AT]->(s:Stop) WHERE id(st) > $after " +
+  "MATCH (st:StopTime)-[:AT]->(s) WHERE id(st) > $after " +
   "RETURN id(st) AS id, st.tripKey AS trip, st.routeKey AS route, st.seq AS seq, " +
   "st.arrivesS AS arrives, st.departsS AS departs, s.key AS stop, " +
-  "s.loc.longitude AS lon, s.loc.latitude AS lat ORDER BY id(st) LIMIT $limit";
+  "s.loc AS loc, s.frame AS frame " +
+  "ORDER BY id(st) LIMIT $limit";

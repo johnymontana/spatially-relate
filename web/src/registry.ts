@@ -26,6 +26,11 @@ export interface StoreSpec {
   /** Loaded layers that still start hidden (dense ones that would bury
    * the rest). */
   hidden?: string[];
+  /** The network the routing tools read, when it is not a street
+   * network's `(:Junction)-[:SEGMENT]->` (a building's waypoints and
+   * lanes). `speedMps` is the one speed a travel time is counted at,
+   * where no travel profile applies. */
+  network?: { nodeLabel: string; edgeType: string; speedMps?: number };
 }
 
 /** The visitor's own store. */
@@ -69,6 +74,21 @@ export const STORES: StoreSpec[] = [
     zoom: 15,
     kind: "curated",
     hidden: ["n:Division"],
+  },
+  {
+    id: "warehouse",
+    title: "A robot's building",
+    blurb:
+      "A synthetic warehouse in a local frame: metres from a corner of the " +
+      "floor, not longitude and latitude. Rooms, shelves, a navigation " +
+      "graph and a three-robot plan, drawn as a floor plan.",
+    // A frame with no georeference is drawn as a plan on a blank sheet
+    // (see frames.ts); the app fits to it once its extent is known.
+    center: [0.00025, 0.00018],
+    zoom: 18.5,
+    kind: "curated",
+    hidden: ["r:WITHIN", "r:NEAREST_NODE", "n:StopTime"],
+    network: { nodeLabel: "Waypoint", edgeType: "LANE", speedMps: 1.2 },
   },
   {
     id: WORKSPACE,

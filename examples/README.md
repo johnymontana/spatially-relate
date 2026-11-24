@@ -20,6 +20,7 @@ Three example stores, all written by this repository's packages
 | `pdx` | downtown Portland in one graph: Overture places, buildings, streets and divisions, one TriMet GTFS service day, Metro RLIS parcels, and ten-/fifteen-minute walk-sheds with enrichment |
 | `h3-fusion` | Overture places and buildings compared cell by cell on one H3 res-9 lattice |
 | `fixtures` | the committed `fixtures/` data at toy scale — offline, and the store the app's tests load |
+| `warehouse` | a synthetic warehouse in a local frame of metres: rooms, shelves, a navigation graph and a three-robot plan — offline, and the app's floor-plan story |
 
 Build them with the build script in [`tools/`](tools/README.md), which pins
 its sources and installs its own data-local relate config (nothing outside

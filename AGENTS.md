@@ -110,7 +110,8 @@ vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus
 examples/                 the showcase: dataset build scripts, the explorer app, the
                           notebooks and the Quarto site (deployed; see examples/README.md)
 web/                      the one browser app (Vite + MapLibre, static, no backend):
-                          curated stores loaded from packs into OPFS with guided tours, and
+                          curated stores loaded from packs into OPFS with guided tours
+                          (one of them a floor plan in a local frame), and
                           imports of your own data through the bridge; layers,
                           inspector, graph view, Cypher console, export
                           (dev/test in web/README.md)
@@ -136,5 +137,5 @@ and robotics work, and says what of it is not built. Two things to know before r
 it: local coordinate frames (ADR 0019, the 0.3 convention) are implemented in the kernel
 and in every package that reads or writes features (`geo-import`, `geo-inspect`,
 `geo-enrich`, `geo-route`, `geo-export`, `geo-describe`); the dataset importers only write
-WGS 84. And the changes to `ci.yml` and `site.yml` that build the wasm bridge in CI have
-not run on GitHub yet.
+WGS 84, and the browser app draws a framed store as a floor plan. And the changes to
+`ci.yml` and `site.yml` that build the wasm bridge in CI have not run on GitHub yet.

@@ -12,6 +12,7 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import { FileSource, PMTiles, Protocol } from "pmtiles";
 import { layers, namedFlavor } from "@protomaps/basemaps";
 import { arcLayer, type DeckLayers } from "./deck";
+import { toMap, type Placement } from "./frames";
 import { scaleClass, scaleColor, scaleExpression, type Scale } from "./scale";
 
 /** The pinned default basemap archive: Protomaps' v4 OpenStreetMap
@@ -130,9 +131,15 @@ function applyBasemap(map: maplibregl.Map, url: string): void {
     url,
     attribution: ATTRIBUTION,
   });
-  const beforeId = map.getLayer(STORE_ANCHOR) ? STORE_ANCHOR : undefined;
+  // Beneath a plan's grid when there is one, else beneath the store's layers.
+  const beforeId = map.getLayer(PLAN_LAYERS[0])
+    ? PLAN_LAYERS[0]
+    : map.getLayer(STORE_ANCHOR)
+      ? STORE_ANCHOR
+      : undefined;
   for (const layer of basemapLayers(flavor)) {
     map.addLayer(layer as maplibregl.LayerSpecification, beforeId);
+    if (planAlone) map.setLayoutProperty(layer.id, "visibility", "none");
   }
 }
 
@@ -148,6 +155,8 @@ const EMPTY: GeoJSON.FeatureCollection = {
 const STORE_ANCHOR = "anchor-store";
 export const TOP_ANCHOR = "anchor-top";
 const RESULTS_SOURCE = "query-results";
+const PLAN_SOURCE = "plan-grid";
+const PLAN_LAYERS = ["plan-floor", "plan-minor", "plan-major", "plan-axis", "plan-labels"];
 const SELECTION_SOURCE = "selection";
 
 /** The colour of query results on the map. */
@@ -184,6 +193,73 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     // The basemap's own tile fetches may fail (an unreachable archive is
     // no fault of the app); the source stays in the style regardless.
     applyBasemap(map, `pmtiles://${DEFAULT_BASEMAP_URL}`);
+
+    // A floor plan's sheet: the grid of a local frame drawn as a plan
+    // (`setPlans`), above the basemap and beneath the store's layers.
+    map.addSource(PLAN_SOURCE, { type: "geojson", data: EMPTY });
+    const kind = (k: string): maplibregl.FilterSpecification => ["==", ["get", "kind"], k];
+    map.addLayer(
+      {
+        id: "plan-floor",
+        type: "fill",
+        source: PLAN_SOURCE,
+        filter: kind("sheet"),
+        paint: { "fill-color": "#111924", "fill-opacity": 0.9 },
+      },
+      STORE_ANCHOR,
+    );
+    map.addLayer(
+      {
+        id: "plan-minor",
+        type: "line",
+        source: PLAN_SOURCE,
+        filter: kind("minor"),
+        paint: { "line-color": "#8b98a9", "line-opacity": 0.12, "line-width": 1 },
+      },
+      STORE_ANCHOR,
+    );
+    map.addLayer(
+      {
+        id: "plan-major",
+        type: "line",
+        source: PLAN_SOURCE,
+        filter: kind("major"),
+        paint: { "line-color": "#8b98a9", "line-opacity": 0.32, "line-width": 1 },
+      },
+      STORE_ANCHOR,
+    );
+    map.addLayer(
+      {
+        id: "plan-axis",
+        type: "line",
+        source: PLAN_SOURCE,
+        filter: kind("axis"),
+        paint: { "line-color": "#c9d1d9", "line-opacity": 0.7, "line-width": 1.5 },
+      },
+      STORE_ANCHOR,
+    );
+    map.addLayer(
+      {
+        id: "plan-labels",
+        type: "symbol",
+        source: PLAN_SOURCE,
+        filter: kind("label"),
+        layout: {
+          "text-field": ["get", "text"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 11,
+          "text-anchor": ["get", "anchor"],
+          "text-offset": [0, 0],
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#9aa7b8",
+          "text-halo-color": "#0d1117",
+          "text-halo-width": 1.2,
+        },
+      },
+      STORE_ANCHOR,
+    );
 
     // The last query's results, above every store layer.
     map.addSource(RESULTS_SOURCE, { type: "geojson", data: EMPTY });
@@ -582,8 +658,105 @@ export class StoreLayers {
   }
 }
 
-/** Fit the map to the features' bounding box. */
-export function fitToFeatures(map: maplibregl.Map, features: GeoJSON.Feature[]): void {
+/** A step for a grid that puts between five and twelve major lines
+ * across `span` metres: 1, 2, 5 times a power of ten. */
+export function gridStep(span: number): number {
+  const rough = Math.max(span, 1e-6) / 8;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const unit = rough / power;
+  return (unit < 1.5 ? 1 : unit < 3.5 ? 2 : unit < 7.5 ? 5 : 10) * power;
+}
+
+/** The grid of one plan: its sheet, minor and major lines, the two axes
+ * through the frame's origin, and a label in metres on each major line,
+ * all in map coordinates. */
+export function planGrid(p: Placement): GeoJSON.Feature[] {
+  if (!p.extent) return [];
+  const [minX, minY, maxX, maxY] = p.extent;
+  const major = gridStep(Math.max(maxX - minX, maxY - minY));
+  const minor = major / 5;
+  // The sheet runs one major step past the features, on whole steps.
+  const x0 = Math.floor(minX / major - 1) * major;
+  const x1 = Math.ceil(maxX / major + 1) * major;
+  const y0 = Math.floor(minY / major - 1) * major;
+  const y1 = Math.ceil(maxY / major + 1) * major;
+  const out: GeoJSON.Feature[] = [];
+  const line = (kind: string, a: [number, number], b: [number, number]): void => {
+    out.push({
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: [toMap(p, ...a), toMap(p, ...b)] },
+      properties: { kind, frame: p.key },
+    });
+  };
+  out.push({
+    type: "Feature",
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [toMap(p, x0, y0), toMap(p, x1, y0), toMap(p, x1, y1), toMap(p, x0, y1), toMap(p, x0, y0)],
+      ],
+    },
+    properties: { kind: "sheet", frame: p.key },
+  });
+  const steps = (from: number, to: number, step: number): number[] => {
+    const n = Math.round((to - from) / step);
+    return Array.from({ length: n + 1 }, (_, i) => from + i * step);
+  };
+  const isMajor = (v: number): boolean => Math.abs(v / major - Math.round(v / major)) < 1e-6;
+  const metres = (v: number): string => `${Number(v.toFixed(6))} m`;
+  for (const x of steps(x0, x1, minor)) {
+    const kind = Math.abs(x) < 1e-9 ? "axis" : isMajor(x) ? "major" : "minor";
+    line(kind, [x, y0], [x, y1]);
+    if (kind !== "minor") {
+      out.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: toMap(p, x, y0) },
+        properties: { kind: "label", text: metres(x), anchor: "top", frame: p.key },
+      });
+    }
+  }
+  for (const y of steps(y0, y1, minor)) {
+    const kind = Math.abs(y) < 1e-9 ? "axis" : isMajor(y) ? "major" : "minor";
+    line(kind, [x0, y], [x1, y]);
+    if (kind !== "minor") {
+      out.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: toMap(p, x0, y) },
+        properties: { kind: "label", text: metres(y), anchor: "right", frame: p.key },
+      });
+    }
+  }
+  return out;
+}
+
+/** Draw these frames as floor plans: a metre grid under their features.
+ * With `alone` (the store holds nothing on the globe) the basemap is put
+ * away too, since the place a plan is drawn at means nothing; it comes
+ * back when the plans go (an empty list). */
+export function setPlans(map: maplibregl.Map, plans: Placement[], alone: boolean): void {
+  setSource(map, PLAN_SOURCE, {
+    type: "FeatureCollection",
+    features: plans.flatMap(planGrid),
+  });
+  for (const layer of map.getStyle().layers) {
+    if (layer.id.startsWith("basemap-")) {
+      map.setLayoutProperty(layer.id, "visibility", alone ? "none" : "visible");
+    }
+  }
+  planAlone = alone;
+}
+
+/** Whether the basemap is put away for a plan (a basemap applied while
+ * it is must stay hidden). */
+let planAlone = false;
+
+/** Fit the map to the features' bounding box. A floor plan is a few tens
+ * of metres across, so `maxZoom` may be raised for one. */
+export function fitToFeatures(
+  map: maplibregl.Map,
+  features: GeoJSON.Feature[],
+  maxZoom = 16,
+): void {
   const bounds = new maplibregl.LngLatBounds();
   const visit = (coords: unknown): void => {
     if (Array.isArray(coords) && coords.length >= 2 && typeof coords[0] === "number") {
@@ -596,6 +769,6 @@ export function fitToFeatures(map: maplibregl.Map, features: GeoJSON.Feature[]):
     if (f.geometry && "coordinates" in f.geometry) visit(f.geometry.coordinates);
   }
   if (!bounds.isEmpty()) {
-    map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 0 });
+    map.fitBounds(bounds, { padding: 60, maxZoom, duration: 0 });
   }
 }

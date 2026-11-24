@@ -205,11 +205,147 @@ def link(store_dir, fixtures_dir):
     return len(lanes)
 
 
+#: The fleet's jobs: robot -> (start waypoint, goal waypoint).
+JOBS = {"r1": ("dock1", "a5b8"), "r2": ("dock3", "a0b8"), "r3": ("a3b8", "dock2")}
+
+#: Seconds per planning step, and the robots' speed in metres per second.
+TICK = 2
+SPEED = 1.0
+
+
+def plan_fleet(lanes, jobs=None, horizon=400):
+    """Collision-free paths through space and time for a fleet, planned one
+    robot after another around the reservations of those before it.
+
+    ``lanes`` is an iterable of ``(from, to, lengthM)``; the result maps each
+    robot to its path as ``[(waypoint, tick), …]``. A robot may wait, and no
+    two hold the same waypoint or the same lane at once.
+    """
+    import heapq
+    import math
+
+    out = {}
+    for a, b, length in lanes:
+        out.setdefault(a, []).append((b, max(1, math.ceil(length / SPEED / TICK))))
+
+    def one(start, goal, nodes_taken, lanes_taken):
+        queue, seen = [(0, start, [(start, 0)])], set()
+        while queue:
+            t, node, path = heapq.heappop(queue)
+            if node == goal:
+                return path
+            if (node, t) in seen or t > horizon:
+                continue
+            seen.add((node, t))
+            if (node, t + 1) not in nodes_taken:  # wait
+                heapq.heappush(queue, (t + 1, node, path + [(node, t + 1)]))
+            for nxt, d in out.get(node, ()):  # ride a lane
+                lane = frozenset((node, nxt))
+                span = range(t, t + d + 1)
+                if any((nxt, k) in nodes_taken for k in span[1:]) or any(
+                    (lane, k) in lanes_taken for k in span
+                ):
+                    continue
+                heapq.heappush(queue, (t + d, nxt, path + [(nxt, t + d)]))
+        return None
+
+    nodes_taken, lanes_taken, plans = set(), set(), {}
+    for robot, (start, goal) in (jobs or JOBS).items():
+        path = one(start, goal, nodes_taken, lanes_taken)
+        if path is None:
+            raise ValueError(f"no plan for {robot} from {start} to {goal}")
+        plans[robot] = path
+        for (a, ta), (b, tb) in zip(path, path[1:]):
+            for k in range(ta, tb + 1):
+                nodes_taken.add((b, k))
+                nodes_taken.add((a, ta))
+                if a != b:
+                    lanes_taken.add((frozenset((a, b)), k))
+        for k in range(path[-1][1], path[-1][1] + 200):  # it stays where it stops
+            nodes_taken.add((path[-1][0], k))
+    return plans
+
+
+def timetable(plans):
+    """A fleet's plans in the transit shape: each waypoint a robot holds is
+    a call (``StopTime`` rows) and consecutive calls are joined (``RIDE``
+    rows). Consecutive ticks at one waypoint merge into one call."""
+    calls, rides = [], []
+    for robot, path in plans.items():
+        merged = []
+        for node, t in path:
+            if merged and merged[-1][0] == node:
+                merged[-1][2] = t
+            else:
+                merged.append([node, t, t])
+        for seq, (node, arrive, depart) in enumerate(merged, 1):
+            calls.append(
+                {
+                    "key": f"{robot}/{seq}",
+                    "tripKey": robot,
+                    "routeKey": robot,
+                    "stopKey": node,
+                    "seq": seq,
+                    "arrivesS": arrive * TICK,
+                    "departsS": depart * TICK,
+                }
+            )
+            if seq > 1:
+                rides.append(
+                    {
+                        "a": f"{robot}/{seq - 1}",
+                        "b": f"{robot}/{seq}",
+                        "seconds": (arrive - merged[seq - 2][2]) * TICK,
+                    }
+                )
+    return calls, rides
+
+
+def store_plan(conn, plans):
+    """Write a fleet's plans as a timetable over the waypoints:
+    ``(:StopTime)-[:AT]->(:Waypoint)`` and ``(:StopTime)-[:RIDE]->(:StopTime)``,
+    the time-expanded transit shape of ``docs/conventions.md``. Merges on
+    each call's key, so planning again replaces nothing it did not write."""
+    calls, rides = timetable(plans)
+    conn.execute(
+        "UNWIND $rows AS row MATCH (w:Waypoint {key: row.stopKey}) "
+        "MERGE (st:StopTime {key: row.key}) SET st += row MERGE (st)-[:AT]->(w)",
+        {"rows": calls},
+    )
+    conn.execute(
+        "UNWIND $rows AS row MATCH (a:StopTime {key: row.a}), (b:StopTime {key: row.b}) "
+        "MERGE (a)-[r:RIDE]->(b) SET r.seconds = row.seconds",
+        {"rows": rides},
+    )
+    return len(calls), len(rides)
+
+
+def plan(store_dir):
+    """Plan the fleet's jobs over a built store's lanes and store the plan."""
+    import relate
+
+    conn = relate.connect(store_dir)
+    try:
+        lanes = [
+            (r["a"], r["b"], r["m"])
+            for r in conn.execute(
+                "MATCH (a:Waypoint)-[l:LANE]->(b:Waypoint) "
+                "RETURN a.key AS a, b.key AS b, l.lengthM AS m ORDER BY a, b"
+            )
+        ]
+        return store_plan(conn, plan_fleet(lanes))
+    finally:
+        conn.close()
+
+
 if __name__ == "__main__":
     import sys
 
     if len(sys.argv) == 4 and sys.argv[1] == "link":
         print("linked", link(sys.argv[2], sys.argv[3]), "lanes")
+    elif len(sys.argv) == 3 and sys.argv[1] == "plan":
+        calls, rides = plan(sys.argv[2])
+        print("planned", calls, "calls and", rides, "rides")
     elif len(sys.argv) == 2:
         write_fixtures(sys.argv[1])
         print("wrote", sys.argv[1])

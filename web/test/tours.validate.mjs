@@ -1,8 +1,9 @@
 // Validates the committed tour definitions (src/tours.ts) against an
 // in-memory `@relate/relate-wasm` store: every prebuilt query in every tour
 // must execute without error (a syntax/semantic check), and queries of the
-// tours pinned to the `fixtures` store must return rows against the fixtures
-// pack (public/stores/fixtures/), loaded the way the worker loads it.
+// tours pinned to a committed store (`fixtures`, `warehouse`) must return rows
+// against that store's pack (public/stores/<id>/), loaded the way the worker
+// loads it.
 //
 // Run from web/: `npm run test:tours` (needs `npm ci` first).
 // Exits non-zero and lists every failing query on failure.
@@ -43,28 +44,42 @@ const { ensurePart, namesInQuery, resolveParts } = await import(
   pathToFileURL(join(outdir, "store", "pack.js")).href
 );
 
-// The fixtures store, loaded from its pack by the shared loader
-// (src/store/pack.ts): the same statements the worker runs.
-const packDir = join(appRoot, "public", "stores", "fixtures");
-const manifest = JSON.parse(readFileSync(join(packDir, "manifest.json"), "utf8"));
-const db = new relate.RelateDb();
-for (const part of manifest.parts) {
-  const bytes = readFileSync(join(packDir, part.file));
-  const text = (part.file.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8");
-  await ensurePart(db, part, async function* () {
-    yield text;
-  });
+// The committed stores, each loaded from its pack by the shared loader
+// (src/store/pack.ts): the same statements the worker runs. Tours of a
+// store that is not committed (pdx, h3-fusion) are checked for syntax
+// against the fixtures store.
+const COMMITTED = ["fixtures", "warehouse"];
+const stores = new Map();
+for (const id of COMMITTED) {
+  const packDir = join(appRoot, "public", "stores", id);
+  const manifest = JSON.parse(readFileSync(join(packDir, "manifest.json"), "utf8"));
+  const db = new relate.RelateDb();
+  for (const part of manifest.parts) {
+    const bytes = readFileSync(join(packDir, part.file));
+    const text = (part.file.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8");
+    await ensurePart(db, part, async function* () {
+      yield text;
+    });
+  }
+  const loaded = JSON.parse(db.execute("MATCH (n) RETURN count(n) AS n", null));
+  if (loaded.rows[0].n !== manifest.nodes) {
+    console.error(`the ${id} pack loaded ${loaded.rows[0].n} of ${manifest.nodes} nodes`);
+    process.exit(1);
+  }
+  console.log(`${id} loaded: ${loaded.rows[0].n} nodes`);
+  const drawable = new Set();
+  for (const part of manifest.parts) {
+    if (part.kind === "node") for (const label of part.labels) drawable.add(`n:${label}`);
+    else if (part.drawable) drawable.add(`r:${part.type}`);
+  }
+  stores.set(id, { db, manifest, drawable });
 }
-const loaded = JSON.parse(db.execute("MATCH (n) RETURN count(n) AS n", null));
-if (loaded.rows[0].n !== manifest.nodes) {
-  console.error(`the fixtures pack loaded ${loaded.rows[0].n} of ${manifest.nodes} nodes`);
-  process.exit(1);
-}
-console.log(`fixtures loaded: ${loaded.rows[0].n} nodes`);
+const db = stores.get("fixtures").db;
 
-// A fixtures tour query must name only parts the pack has: the app loads
-// what a query names, and a typo would silently load nothing.
-for (const tour of TOURS.filter((t) => t.store === "fixtures")) {
+// A tour query on a committed store must name only parts its pack has:
+// the app loads what a query names, and a typo would silently load nothing.
+for (const tour of TOURS.filter((t) => stores.has(t.store))) {
+  const { manifest } = stores.get(tour.store);
   for (const step of tour.steps) {
     const names = namesInQuery(step.query);
     const known = resolveParts(manifest, names);
@@ -75,17 +90,15 @@ for (const tour of TOURS.filter((t) => t.store === "fixtures")) {
   }
 }
 
-// A step's view directives: layer ids have the app's shape, and on the
-// fixtures store every one names something the pack can draw.
+// A step's view directives: layer ids have the app's shape, and on a
+// committed store every one names something the pack can draw (or a
+// result layer a tool writes while the tour runs).
 const LAYER_ID = /^[nr]:[A-Za-z_][A-Za-z0-9_]*$/;
 const TOOLS = new Set(["morph", "day", "cube", "reach"]);
-const drawable = new Set();
-for (const part of manifest.parts) {
-  if (part.kind === "node") for (const label of part.labels) drawable.add(`n:${label}`);
-  else if (part.drawable) drawable.add(`r:${part.type}`);
-}
+const WRITTEN = new Set(["n:Isochrone", "n:RoutePath"]);
 let directed = 0;
 for (const tour of TOURS) {
+  const committed = stores.get(tour.store);
   for (const step of tour.steps) {
     const ids = [...(step.show ?? []), ...(step.hide ?? []), ...Object.keys(step.style ?? {})];
     for (const id of ids) {
@@ -94,8 +107,8 @@ for (const tour of TOURS) {
         console.error(`FAIL ${tour.id} (${step.title}): '${id}' is not a layer id (n:Label, r:TYPE)`);
         process.exit(1);
       }
-      if (tour.store === "fixtures" && !drawable.has(id)) {
-        console.error(`FAIL ${tour.id} (${step.title}): the fixtures pack draws no layer '${id}'`);
+      if (committed && !committed.drawable.has(id) && !WRITTEN.has(id)) {
+        console.error(`FAIL ${tour.id} (${step.title}): the ${tour.store} pack draws no layer '${id}'`);
         process.exit(1);
       }
     }
@@ -114,6 +127,9 @@ console.log(`${directed} layer directives checked`);
 let failures = 0;
 let checked = 0;
 for (const tour of TOURS) {
+  // A committed store's tour runs against its own store, and must find rows.
+  const own = stores.get(tour.store);
+  const db = (own ?? stores.get("fixtures")).db;
   for (const [i, step] of tour.steps.entries()) {
     if (step.highlight) {
       checked += 1;
@@ -130,10 +146,10 @@ for (const tour of TOURS) {
       console.error(`FAIL ${tour.id} step ${i} (${step.title}): ${env.error}`);
       continue;
     }
-    if (tour.store === "fixtures" && env.rows.length === 0) {
+    if (own && env.rows.length === 0) {
       failures += 1;
       console.error(
-        `FAIL ${tour.id} step ${i} (${step.title}): no rows on the fixtures store`,
+        `FAIL ${tour.id} step ${i} (${step.title}): no rows on the ${tour.store} store`,
       );
       continue;
     }

@@ -29,6 +29,8 @@ export interface BuildContext {
   landed: (what: string, summary: RunSummary) => Promise<void>;
   /** The labels whose nodes carry geometry. */
   nodeLabels: () => string[];
+  /** The open store's network, when it is not a street network. */
+  network: () => { nodeLabel: string; edgeType: string; speedMps?: number } | undefined;
 }
 
 /** Near to far: the colours of the bands and of the search front. */
@@ -151,6 +153,23 @@ export class Build {
 
   // --- The network ---------------------------------------------------------
 
+  /** Which kind of network the form is set up for ("" for streets). */
+  private formFor: string | null = null;
+
+  /** The store's network changed kind: a building's own network has no
+   * travel profile and is a few tens of metres across, so the form
+   * starts on metres and the profile picker goes away. */
+  syncNetwork(): void {
+    const own = this.ctx.network();
+    const kind = own ? `${own.nodeLabel}/${own.edgeType}` : "";
+    if (kind === this.formFor) return;
+    this.formFor = kind;
+    this.network = null;
+    el("reach-profile").hidden = Boolean(own);
+    el<HTMLSelectElement>("reach-weight").value = own ? "distance" : "time";
+    el<HTMLInputElement>("reach-bands").value = own ? "10, 20, 30" : "5, 10, 15";
+  }
+
   private profile(): string {
     return el<HTMLSelectElement>("reach-profile").value;
   }
@@ -159,20 +178,32 @@ export class Build {
     return el<HTMLSelectElement>("reach-weight").value;
   }
 
-  /** Read the street network into memory, once per profile and weight. */
+  /** `geo-route`'s network flags for the open store: the street network
+   * under the chosen profile, or the store's own network (a building's
+   * waypoints and lanes), whose travel time is one speed, not a profile. */
+  private networkOpts(): Record<string, unknown> {
+    const own = this.ctx.network();
+    const opts: Record<string, unknown> = { weight: this.weight() };
+    if (!own) return { ...opts, profile: this.profile() };
+    opts["node-label"] = own.nodeLabel;
+    opts["edge-type"] = own.edgeType;
+    if (this.weight() === "time") opts["speed-mps"] = String(own.speedMps ?? 1);
+    return opts;
+  }
+
+  /** Read the network into memory, once per profile and weight. */
   private async ensureNetwork(): Promise<NetworkInfo> {
-    const key = `${this.profile()}/${this.weight()}`;
+    const own = this.ctx.network();
+    const key = `${own?.nodeLabel ?? ""}/${this.profile()}/${this.weight()}`;
     if (this.network?.key === key) return this.network;
-    this.ctx.status("reading the street network…");
-    await this.ctx.ensureLoaded(["SEGMENT"]);
-    const info = await this.ctx.client.loadNetwork({
-      profile: this.profile(),
-      weight: this.weight(),
-    });
+    this.ctx.status(own ? `reading the ${own.edgeType} network…` : "reading the street network…");
+    await this.ctx.ensureLoaded([own?.edgeType ?? "SEGMENT"]);
+    const info = await this.ctx.client.loadNetwork(this.networkOpts());
     this.network = { ...info, key };
     this.ctx.status(
       `network in memory: ${info.nodes.toLocaleString()} junctions, ${info.arcs.toLocaleString()} arcs ` +
-        `(${info.profile} by ${info.weight}, read in ${Math.round(info.loadMs)} ms)`,
+        (info.frame ? `in the local frame '${info.frame}' ` : "") +
+        `(${own ? "" : `${info.profile} `}by ${info.weight}, read in ${Math.round(info.loadMs)} ms)`,
       "ready",
     );
     return this.network;
@@ -369,10 +400,11 @@ export class Build {
     try {
       const summary = await this.ctx.client.route({
         mode: "isochrone",
-        origin: `${at.lng.toFixed(7)},${at.lat.toFixed(7)}`,
+        // A position on the map; the worker gives a network in a local
+        // frame the frame's own metres.
+        origin: `${at.lng.toFixed(9)},${at.lat.toFixed(9)}`,
         bands: this.limits.map(String),
-        profile: this.profile(),
-        weight: this.weight(),
+        ...this.networkOpts(),
         reachable: true,
       });
       await this.ctx.landed("the bands", summary);

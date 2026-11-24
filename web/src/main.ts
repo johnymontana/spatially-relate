@@ -28,10 +28,12 @@ import {
   neighbours,
   nodeByKey,
 } from "./store/queries";
-import { envelopeToFeatures, isPoint } from "./geo";
+import { envelopeToFeatures } from "./geo";
+import { Frames, extentOnMap, fromMap, pointOnMap, toMap, type Placement } from "./frames";
 import {
   createMap,
   fitToFeatures,
+  setPlans,
   setBasemapFile,
   setBasemapFlavor,
   setBasemapUrl,
@@ -141,6 +143,7 @@ const build = new Build({
       .list()
       .filter((l) => l.kind === "node")
       .map((l) => l.name),
+  network: () => (currentStore ? storeById(currentStore)?.network : undefined),
 });
 
 /** The deck.gl overlay and the morph over it: there once the map's style
@@ -187,6 +190,12 @@ const app = {
   },
   /** Trips in the timetable the Time tab has read. */
   tripCount: () => timeView.tripCount,
+  /** The open store's local frames, each with where it is drawn. */
+  frames: [] as Placement[],
+  /** True while the store is drawn as floor plans, with no basemap. */
+  planMode: false,
+  /** The Build tab, for tests. */
+  build,
 };
 (window as unknown as { __app: typeof app }).__app = app;
 
@@ -208,12 +217,50 @@ function setProgress(part: string, done: number, total: number): void {
 
 client.onProgress = (part, done, total) => setProgress(part, done, total);
 
-/** The status bar's viewport readout. */
-function updateMapCoords(): void {
-  const c = map.getCenter();
-  mapCoordsEl.textContent = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)} · z ${map.getZoom().toFixed(2)}`;
+// --- Local frames ------------------------------------------------------------
+
+/** The open store's local frames and where each is drawn (`frames.ts`):
+ * the worker hands over features already placed; these are for what the
+ * page itself places (a query's results, the pointer's readout). */
+let frames = new Frames();
+/** True while the store is drawn as floor plans alone: no basemap, since
+ * the spot the plans sit at means nothing. */
+let planMode = false;
+
+/** Re-read the store's frames and redraw the plans' grids. */
+async function refreshFrames(): Promise<void> {
+  const mine = generation;
+  const found = await client.frames();
+  if (mine !== generation) return;
+  frames = new Frames(found.frames);
+  const plans = found.frames.filter((p) => !p.placed);
+  planMode = plans.length > 0 && !found.wgs84;
+  setPlans(map, plans, planMode);
+  document.body.classList.toggle("plan", planMode);
+  app.frames = found.frames;
+  app.planMode = planMode;
+  updateMapCoords();
 }
-map.on("move", updateMapCoords);
+
+/** How far the map may zoom when fitting: a floor is tens of metres. */
+function fitZoom(): number {
+  return frames.list().length > 0 ? 21 : 16;
+}
+
+/** The status bar's readout: the viewport's centre, or — over a local
+ * frame — the position in the frame's own metres. */
+function updateMapCoords(at?: { lng: number; lat: number }): void {
+  const c = at ?? map.getCenter();
+  const frame = frames.at(c.lng, c.lat);
+  const zoom = `z ${map.getZoom().toFixed(2)}`;
+  if (frame) {
+    const [x, y] = fromMap(frame, c.lng, c.lat);
+    mapCoordsEl.textContent = `x ${x.toFixed(2)} m, y ${y.toFixed(2)} m · frame ${frame.key} · ${zoom}`;
+    return;
+  }
+  mapCoordsEl.textContent = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)} · ${zoom}`;
+}
+map.on("move", () => updateMapCoords());
 updateMapCoords();
 
 // --- The panel's tabs -------------------------------------------------------
@@ -351,6 +398,12 @@ async function selectStore(id: string): Promise<void> {
   closeInspector();
   closeMorph();
   layers.clear();
+  frames = new Frames();
+  planMode = false;
+  setPlans(map, [], false);
+  document.body.classList.remove("plan");
+  app.frames = [];
+  app.planMode = false;
   openStyles.clear();
   build.reset();
   timeView.reset();
@@ -358,6 +411,7 @@ async function selectStore(id: string): Promise<void> {
   paintResults(null);
   app.featureCount = 0;
   renderTours(id);
+  planFitted = false;
   map.jumpTo({ center: spec.center, zoom: spec.zoom });
   setStatus(`opening ${spec.title}…`);
   try {
@@ -556,12 +610,30 @@ async function refreshLayers(fit: boolean, live = manifest === null): Promise<vo
   }
   renderLayerLists();
   build.refreshLabels();
+  build.syncNetwork();
+  await refreshFrames();
+  if (mine !== generation) return;
   const visible = layers.visibleFeatures();
   if (fit && !fitted && visible.length > 0) {
     fitted = true;
-    fitToFeatures(map, visible);
+    fitToFeatures(map, visible, fitZoom());
+  } else if (planMode && !planFitted) {
+    // A store of floor plans opens on its plans, wherever its registry
+    // entry points: the sheet has no home view of its own.
+    const boxes = frames.list().map(extentOnMap).filter((b) => b !== null);
+    if (boxes.length > 0) {
+      planFitted = true;
+      map.fitBounds(
+        [
+          [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1]))],
+          [Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))],
+        ],
+        { padding: 70, maxZoom: 21, duration: 0 },
+      );
+    }
   }
 }
+let planFitted = false;
 
 /** The layers whose style drawer is open. */
 const openStyles = new Set<string>();
@@ -727,11 +799,11 @@ async function runQuery(cypher: string): Promise<QueryResult> {
 function paintResults(envelope: Envelope | null, fit = true): void {
   const fc: GeoJSON.FeatureCollection =
     envelope && !envelope.error
-      ? envelopeToFeatures(envelope)
+      ? envelopeToFeatures(envelope, frames)
       : { type: "FeatureCollection", features: [] };
   setResults(map, fc);
   app.resultCount = fc.features.length;
-  if (fit && fc.features.length > 0) fitToFeatures(map, fc.features);
+  if (fit && fc.features.length > 0) fitToFeatures(map, fc.features, fitZoom());
 }
 
 // --- The stories -------------------------------------------------------------
@@ -831,7 +903,7 @@ async function directView(s: TourStep): Promise<void> {
   build.clear();
   if (s.view) {
     map.easeTo({
-      center: s.view.center,
+      center: tourPosition(s.view.center),
       zoom: s.view.zoom,
       pitch: s.view.pitch ?? 0,
       bearing: s.view.bearing ?? 0,
@@ -860,6 +932,13 @@ async function directView(s: TourStep): Promise<void> {
   if (s.show || s.hide || s.style) renderLayerLists();
 }
 
+/** A position a tour gives, on the map: a tour in a local frame gives
+ * `[x, y]` in the frame's metres (`Tour.frame`). */
+function tourPosition(at: [number, number]): [number, number] {
+  const key = activeTour?.frame;
+  return key ? toMap(frames.get(key), at[0], at[1]) : at;
+}
+
 /** A step's tool, once its layers and results are on the map. */
 async function runTool(s: TourStep): Promise<void> {
   const tool = s.tool;
@@ -870,7 +949,7 @@ async function runTool(s: TourStep): Promise<void> {
     await openMorph();
     if (!morphEl.hidden) el("morph-play").click();
   } else if (tool.kind === "reach") {
-    await build.reachAt(tool.at, tool);
+    await build.reachAt(tourPosition(tool.at), tool);
   } else {
     await timeView.show(tool.at, tool.kind === "cube");
   }
@@ -1036,7 +1115,7 @@ async function openInspector(label: string, key: string): Promise<void> {
     return;
   }
   inspectorTable(props);
-  await showNeighbours(label, key, props.loc);
+  await showNeighbours(label, key, pointOnMap(frames, props.loc, props.frame));
 }
 
 /** How many of a node's relationships the inspector reads. */
@@ -1057,7 +1136,11 @@ function relColor(type: string): string {
  * label at the other end — each neighbour a click away — and fanned out
  * on the map as arcs to the neighbours that have a location. Only what
  * the store holds: a pack part not loaded yet contributes nothing. */
-async function showNeighbours(label: string, key: string, loc: unknown): Promise<void> {
+async function showNeighbours(
+  label: string,
+  key: string,
+  at: [number, number] | null,
+): Promise<void> {
   const rows = await client.rows(neighbours(label), { key, limit: NEIGHBOUR_CAP });
   if (rows.length === 0) return;
   const heading = document.createElement("h5");
@@ -1091,7 +1174,8 @@ async function showNeighbours(label: string, key: string, loc: unknown): Promise
       button.textContent = String(m.name ?? m.key ?? "?");
       button.title = `:${m.label} ${m.key}`;
       button.addEventListener("click", () => {
-        if (isPoint(m.loc)) map.easeTo({ center: [m.loc.longitude, m.loc.latitude] });
+        const there = pointOnMap(frames, m.loc, m.frame);
+        if (there) map.easeTo({ center: there });
         openInspector(String(m.label), String(m.key)).catch((e: unknown) => fail("inspect", e));
       });
       list.appendChild(button);
@@ -1104,12 +1188,13 @@ async function showNeighbours(label: string, key: string, loc: unknown): Promise
     }
     details.append(summary, list);
     inspectorEl.appendChild(details);
-    if (isPoint(loc)) {
+    if (at) {
       for (const m of members) {
-        if (!isPoint(m.loc)) continue;
+        const there = pointOnMap(frames, m.loc, m.frame);
+        if (!there) continue;
         spokes.push({
-          from: [loc.longitude, loc.latitude],
-          to: [m.loc.longitude, m.loc.latitude],
+          from: at,
+          to: there,
           color: rgb(relColor(type)),
           out: Boolean(m.out),
           label: String(m.label),
@@ -1139,6 +1224,8 @@ function inspectRelationship(layer: MapLayer, props: Record<string, unknown>): v
 // Hover: a pointer over a feature (the Sketch owns the cursor while a
 // draw is active). Click: inspect that feature.
 map.on("mousemove", (e) => {
+  // Over a local frame the readout follows the pointer, in its metres.
+  if (frames.list().length > 0) updateMapCoords(e.lngLat);
   if (sketch.active() || build.wantsClick()) return;
   setCursor(map, layers.featureAt(e.point) ? "pointer" : "");
 });

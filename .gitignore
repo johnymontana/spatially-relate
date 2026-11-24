@@ -43,6 +43,7 @@ __pycache__/
 # examples/tools/dump_pack.py; the one committed pack is fixtures/
 web/public/stores/*
 !web/public/stores/fixtures/
+!web/public/stores/warehouse/
 
 # The showcase site: Quarto output, the notebooks copied in by the pre-render
 # hook (examples/site/_notebooks.py), and the app bundle copied in by the

@@ -5,7 +5,7 @@
 - **Implemented:** yes. The kernel and every package that reads or writes features
   (`geo-import`, `geo-inspect`, `geo-enrich`, `geo-route`, `geo-export`, `geo-describe`)
   implement it, the browser bridge with them, and `docs/conventions.md` (0.3) states it.
-  The browser app's map does not draw a framed layer yet.
+  The browser app draws a framed store as a floor plan (see "The second series").
 
 ## Context
 
@@ -130,7 +130,20 @@ The seven steps above are done, with these points settled while building them:
   metres is refused, with the frame coordinates to pass. Without a georeference a position
   outside the junctions' extent is a warning, and a position that does not snap says which
   unit it was read in.
-- **The browser app** does not draw a framed layer yet (next).
+- **The browser app** draws framed features. The store worker gives every frame a place
+  on the map and converts at its boundary (`web/src/frames.ts`): a georeferenced frame at
+  its `origin`, turned to its `bearingDeg`, through a tangent plane at the origin; a frame
+  with no georeference as a plan on a blank sheet at the equator, with a metre grid where
+  the basemap would be. The main thread only ever sees map coordinates, so the layers, the
+  inspector, the console's results, the routing tools and the timetable view needed no
+  frame logic of their own; a position picked on the map is turned back into the frame's
+  metres before it reaches the router or `geo-route`. The tangent-plane conversion in the
+  app is not the kernel's geodesic one: over a building they agree to well under a
+  centimetre, and the app's is for drawing only (nothing it converts is stored, except an
+  origin handed to `geo-route`, rounded to the millimetre).
+- **A store in the app.** `examples/tools/build_data.sh warehouse` now also runs
+  `geo-enrich` in the frame and stores a three-robot plan as a timetable; its pack is
+  committed (0.1 MB) beside the fixtures one, with a story and browser tests.
 - **Proof.** Four more end-to-end tests in `tests/e2e/tests/frames.rs` (enrich, export,
   inspect and simplify, the caught longitude), one more wasm bridge test, kernel unit
   tests for each planar path.
@@ -141,7 +154,9 @@ The seven steps above are done, with these points settled while building them:
   to 0.2 and changes nothing else, so a 0.2 store is a valid 0.3 store.
 - No package reads a frame's metres as degrees any more: each one that takes a label reads
   its space first, and the dataset importers never write a frame.
-- The browser app's map still assumes WGS 84.
+- Two frames with no georeference are laid out along the equator 0.05° apart. A plan's
+  position on the sheet is a drawing convention of the app and is never written to the
+  store.
 - Engine support is already there: Relate stores Cartesian points and `point.distance` is
   Euclidean on them, which notebook 12 relies on.
 - The time-expanded transit shape (`StopTime`, `RIDE`, `AT`) needs no change to hold a

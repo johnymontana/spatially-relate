@@ -67,6 +67,9 @@ impl Router {
             "profile": self.opts.costing.profile.as_str(),
             "weight": self.opts.costing.weight_name(),
             "unit": self.opts.costing.unit(),
+            // The local frame the network is in (null: WGS 84). Positions
+            // go in and come out in the network's own coordinates.
+            "frame": self.street.frame,
         })
         .to_string()
     }

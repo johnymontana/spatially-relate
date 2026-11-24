@@ -5,7 +5,8 @@
  * endpoints' `loc` points — flagged `straight`, so the map can draw it
  * as an arc. */
 
-import { geometryFromProps, isPoint, parseWkt } from "../geo";
+import { Frames, geometryToMap, pointOnMap } from "../frames";
+import { geometryFromProps, parseWkt } from "../geo";
 import { nodePage, relPage } from "./queries";
 
 const PAGE = 5000;
@@ -50,11 +51,11 @@ function paged(run: Run, statement: string, each: (row: Row) => void): boolean {
   }
 }
 
-export function readNodeLayer(run: Run, label: string): LayerRead {
+export function readNodeLayer(run: Run, label: string, frames: Frames): LayerRead {
   const features: GeoJSON.Feature[] = [];
   const truncated = paged(run, nodePage(label), (row) => {
     const props = (row.props ?? {}) as Row;
-    const geometry = geometryFromProps(props);
+    const geometry = geometryFromProps(props, frames);
     if (!geometry) return;
     features.push({
       type: "Feature",
@@ -66,22 +67,32 @@ export function readNodeLayer(run: Run, label: string): LayerRead {
   return { features, truncated };
 }
 
-export function readRelLayer(run: Run, type: string): LayerRead {
+export function readRelLayer(run: Run, type: string, frames: Frames): LayerRead {
   const features: GeoJSON.Feature[] = [];
   const truncated = paged(run, relPage(type), (row) => {
     const props = (row.props ?? {}) as Row;
     let geometry: GeoJSON.Geometry | null = null;
     let straight = false;
-    if (typeof props.geom === "string") geometry = parseWkt(props.geom);
-    if (!geometry && isPoint(row.fromLoc) && isPoint(row.toLoc)) {
-      straight = true;
-      geometry = {
-        type: "LineString",
-        coordinates: [
-          [row.fromLoc.longitude, row.fromLoc.latitude],
-          [row.toLoc.longitude, row.toLoc.latitude],
-        ],
-      };
+    if (typeof props.geom === "string") {
+      geometry = parseWkt(props.geom);
+      // A relationship's own geometry is in its own frame (a stored
+      // route names it), else in the frame of the node it starts at.
+      const frame = props.frame ?? row.fromFrame;
+      if (geometry && typeof frame === "string" && frame) {
+        geometry = geometryToMap(frames.get(frame), geometry);
+      }
+    }
+    if (!geometry) {
+      const from = pointOnMap(frames, row.fromLoc, row.fromFrame);
+      const to = pointOnMap(frames, row.toLoc, row.toFrame);
+      if (from && to) {
+        // An arc lifts a long link off a crowded map. Inside one local
+        // frame the link is a few metres of floor and the plan is the
+        // picture: it stays a flat line there.
+        const onePlan = typeof row.fromFrame === "string" && row.fromFrame === row.toFrame;
+        straight = !onePlan;
+        geometry = { type: "LineString", coordinates: [from, to] };
+      }
     }
     if (!geometry) return;
     features.push({

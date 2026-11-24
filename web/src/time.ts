@@ -32,6 +32,12 @@ export interface TimeContext {
 const TRAIL_S = 420;
 /** Metres of height per second in the cube: an hour stands 1.8 km tall. */
 const CUBE_M_PER_S = 0.5;
+/** A timetable no longer than this is a plan, not a service day (a
+ * fleet of robots crossing a building, say): it plays near real time,
+ * with a short trail and a clock that counts seconds. */
+const PLAN_S = 900;
+/** How much slower a plan plays than the speed picked for a service day. */
+const PLAN_SLOWDOWN = 30;
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -42,6 +48,12 @@ export function clock(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/** `M:SS` for a plan's seconds since its start. */
+export function stopwatch(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 function routeColor(route: string): RGB {
@@ -55,6 +67,13 @@ export class TimeView {
   private now = 0;
   private playing = 0;
   private cube = false;
+  /** The timetable is a short plan (see `PLAN_S`). */
+  private plan = false;
+
+  /** The time as the tab shows it: a clock for a day, a stopwatch for a plan. */
+  private shown(seconds: number): string {
+    return this.plan ? stopwatch(seconds) : clock(seconds);
+  }
 
   constructor(private ctx: TimeContext) {
     el("time-load").addEventListener("click", () => void this.load());
@@ -102,14 +121,23 @@ export class TimeView {
       }
       this.table = table;
       this.now = table.first;
+      this.plan = table.last - table.first <= PLAN_S;
       const slider = el<HTMLInputElement>("time-clock");
       slider.min = String(table.first);
       slider.max = String(table.last);
+      slider.step = this.plan ? "1" : "30";
+      // The speeds on offer are multiples of real time: a plan's are small.
+      for (const option of Array.from(el<HTMLSelectElement>("time-speed").options)) {
+        option.dataset.day ??= option.textContent ?? "";
+        option.textContent = this.plan
+          ? `${Number(option.value) / PLAN_SLOWDOWN}× real time`
+          : option.dataset.day;
+      }
       el("time-controls").hidden = false;
       const calls = table.trips.reduce((n, t) => n + t.times.length, 0);
       el("time-info").textContent =
         `${table.trips.length.toLocaleString()} trips, ${calls.toLocaleString()} calls, ` +
-        `${clock(table.first)} to ${clock(table.last)}.`;
+        `${this.shown(table.first)} to ${this.shown(table.last)}.`;
       this.draw();
       this.ctx.status("timetable read: press play", "ready");
     } catch (e) {
@@ -118,11 +146,13 @@ export class TimeView {
   }
 
   private speed(): number {
-    return Number(el<HTMLSelectElement>("time-speed").value);
+    return Number(el<HTMLSelectElement>("time-speed").value) / (this.plan ? PLAN_SLOWDOWN : 1);
   }
 
-  /** The cube's window: this many seconds, starting at the clock. */
+  /** The cube's window: this many seconds, starting at the clock. A
+   * plan is shown whole, from its start. */
   private window(): number {
+    if (this.plan && this.table) return this.table.last - this.table.first;
     return Number(el<HTMLSelectElement>("time-window").value) * 60;
   }
 
@@ -157,7 +187,7 @@ export class TimeView {
   private setCube(on: boolean, tilt = true): void {
     this.cube = on;
     el("time-cube").setAttribute("aria-pressed", String(on));
-    el("time-window").hidden = !on;
+    el("time-window").hidden = !on || this.plan;
     if (tilt) this.ctx.map.easeTo(on ? { pitch: 62, bearing: -24 } : { pitch: 0, bearing: 0 });
     this.draw();
   }
@@ -187,9 +217,34 @@ export class TimeView {
     const table = this.table;
     if (!deck || !table) return;
     el<HTMLInputElement>("time-clock").value = String(Math.round(this.now));
-    el("time-now").textContent = clock(this.now);
+    el("time-now").textContent = this.shown(this.now);
     if (this.cube) this.drawCube(deck, table);
     else this.drawDay(deck, table);
+  }
+
+  /** Metres of height per second for a plan's cube: the whole plan
+   * stands about half as tall as the ground it covers is wide, whatever
+   * its length in time and its size on the floor. */
+  private planRise(table: Timetable): number {
+    let west = Infinity;
+    let east = -Infinity;
+    let south = Infinity;
+    let north = -Infinity;
+    for (const trip of table.trips) {
+      for (const [lon, lat] of trip.path) {
+        west = Math.min(west, lon);
+        east = Math.max(east, lon);
+        south = Math.min(south, lat);
+        north = Math.max(north, lat);
+      }
+    }
+    const metresPerDegree = 111_195;
+    const across =
+      Math.max(
+        (east - west) * metresPerDegree * Math.cos((((south + north) / 2) * Math.PI) / 180),
+        (north - south) * metresPerDegree,
+      ) || 1;
+    return (across * 0.5) / Math.max(1, table.last - table.first);
   }
 
   /** Vehicles on the map at the clock's time. */
@@ -206,7 +261,7 @@ export class TimeView {
         getTimestamps: (t) => t.times,
         getColor: (t) => routeColor(t.route),
         currentTime: this.now,
-        trailLength: TRAIL_S,
+        trailLength: this.plan ? Math.max(4, (table.last - table.first) * 0.12) : TRAIL_S,
         fadeTrail: true,
         widthMinPixels: 3,
         capRounded: true,
@@ -224,9 +279,11 @@ export class TimeView {
    * starts at the clock. */
   private drawCube(deck: DeckLayers, table: Timetable): void {
     deck.set("time:trips", null);
-    const from = this.now;
+    // A plan stands whole, from its first call; a day shows a window.
+    const from = this.plan ? table.first : this.now;
     const to = from + this.window();
-    const z = (t: number): number => (t - from) * CUBE_M_PER_S;
+    const perSecond = this.plan ? this.planRise(table) : CUBE_M_PER_S;
+    const z = (t: number): number => (t - from) * perSecond;
 
     // RIDE: each trip's calls inside the window, slanting upward.
     const rides: Array<{ path: Array<[number, number, number]>; color: RGB }> = [];
@@ -256,7 +313,10 @@ export class TimeView {
         data: rides,
         getPath: (r) => r.path,
         getColor: (r) => [...r.color, 230] as [number, number, number, number],
-        widthMinPixels: 2,
+        // In pixels: a metre-wide path is a hairline over a city and a
+        // slab over a floor plan.
+        widthUnits: "pixels",
+        getWidth: this.plan ? 3.5 : 2,
         billboard: true,
         updateTriggers: { getPath: [from, to] },
       }),
@@ -289,6 +349,6 @@ export class TimeView {
       }),
     );
     el("time-moving").textContent =
-      `${rides.length} trips between ${clock(from)} and ${clock(to)}, at ${columns.length} stops`;
+      `${rides.length} trips between ${this.shown(from)} and ${this.shown(to)}, at ${columns.length} stops`;
   }
 }
