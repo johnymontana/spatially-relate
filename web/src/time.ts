@@ -18,6 +18,17 @@ import type * as maplibregl from "maplibre-gl";
 import { rgb, type DeckLayers, type RGB } from "./deck";
 import { LAYER_COLORS } from "./map";
 import type { StoreClient, Timetable, Trip } from "./store/client";
+import { setCursor } from "./cursor";
+import {
+  connections,
+  earliestArrivals,
+  footpaths,
+  journey,
+  type Arrival,
+  type Connection,
+  type Footpaths,
+  type Leg,
+} from "./transit";
 
 export interface TimeContext {
   client: StoreClient;
@@ -32,6 +43,15 @@ export interface TimeContext {
 const TRAIL_S = 420;
 /** Metres of height per second in the cube: an hour stands 1.8 km tall. */
 const CUBE_M_PER_S = 0.5;
+/** Soon to late: how long a stop took to reach, as a share of the budget. */
+const REACH_RAMP: RGB[] = [
+  [253, 231, 87],
+  [154, 214, 105],
+  [64, 182, 173],
+  [59, 130, 189],
+  [120, 94, 200],
+];
+
 /** A timetable no longer than this is a plan, not a service day (a
  * fleet of robots crossing a building, say): it plays near real time,
  * with a short trail and a clock that counts seconds. */
@@ -70,6 +90,16 @@ export class TimeView {
   /** The timetable is a short plan (see `PLAN_S`). */
   private plan = false;
 
+  // Reach by transit: the timetable's connections, the stop it starts
+  // from, where a journey goes, and the pick the map click answers.
+  private conns: Connection[] = [];
+  private walks: Footpaths = new Map();
+  private origin: string | null = null;
+  private dest: string | null = null;
+  private pick: ((stop: string) => void) | null = null;
+  /** The last reach computed (for the tests and the info line). */
+  private arrivals: Map<string, Arrival> = new Map();
+
   /** The time as the tab shows it: a clock for a day, a stopwatch for a plan. */
   private shown(seconds: number): string {
     return this.plan ? stopwatch(seconds) : clock(seconds);
@@ -87,6 +117,224 @@ export class TimeView {
     for (const id of ["time-speed", "time-window"]) {
       el(id).addEventListener("change", () => this.draw());
     }
+    el("transit-pick").addEventListener("click", () => this.pickStop("origin"));
+    el("transit-journey").addEventListener("click", () => this.pickStop("dest"));
+    el("transit-clear").addEventListener("click", () => this.clearReach());
+    el("transit-budget").addEventListener("change", () => {
+      this.renderDay();
+      this.draw();
+    });
+  }
+
+  // --- Reach by transit -------------------------------------------------------
+
+  /** True while the tab is waiting for a click on a stop. */
+  wantsClick(): boolean {
+    return this.pick !== null;
+  }
+
+  /** Hand the tab the map click it was waiting for: the nearest stop. */
+  click(at: { lng: number; lat: number }): void {
+    const table = this.table;
+    if (!table || !this.pick) return;
+    let best: string | null = null;
+    let d = Infinity;
+    for (const [key, place] of Object.entries(table.places)) {
+      const dd = (place.at[0] - at.lng) ** 2 + (place.at[1] - at.lat) ** 2;
+      if (dd < d) {
+        d = dd;
+        best = key;
+      }
+    }
+    const done = this.pick;
+    this.pick = null;
+    setCursor(this.ctx.map, "");
+    if (best) done(best);
+  }
+
+  cancelPick(): void {
+    if (!this.pick) return;
+    this.pick = null;
+    setCursor(this.ctx.map, "");
+  }
+
+  private pickStop(which: "origin" | "dest"): void {
+    this.ctx.status(
+      which === "origin"
+        ? "click the stop the rider leaves from (Esc cancels)"
+        : "click the stop the journey goes to (Esc cancels)",
+    );
+    setCursor(this.ctx.map, "crosshair");
+    this.pick = (stop) => {
+      if (which === "origin") this.reachFrom(stop);
+      else this.journeyTo(stop);
+    };
+  }
+
+  private budget(): number {
+    return Number(el<HTMLSelectElement>("transit-budget").value) * 60;
+  }
+
+  /** Start the reach at a stop (the tests and a tour step call this). */
+  reachFrom(stop: string, budgetMinutes?: number): void {
+    if (!this.table?.places[stop]) return;
+    if (budgetMinutes) el<HTMLSelectElement>("transit-budget").value = String(budgetMinutes);
+    this.origin = stop;
+    this.dest = null;
+    el<HTMLButtonElement>("transit-journey").disabled = false;
+    el<HTMLButtonElement>("transit-clear").disabled = false;
+    this.renderDay();
+    this.draw();
+  }
+
+  /** Draw the journey from the origin to a stop, leaving at the clock's time. */
+  journeyTo(stop: string): void {
+    if (!this.origin) return;
+    this.dest = stop;
+    this.draw();
+  }
+
+  /** The reach at the clock's time, as the tests read it: the stops
+   * reached with their arrival times, and the journey's legs if one is
+   * asked for. */
+  get reach(): { stops: Array<[string, number]>; legs: Leg[] | null } {
+    return {
+      stops: [...this.arrivals].map(([stop, a]) => [stop, a.at]),
+      legs: this.dest ? journey(this.arrivals, this.dest) : null,
+    };
+  }
+
+  private clearReach(): void {
+    this.origin = null;
+    this.dest = null;
+    this.arrivals = new Map();
+    this.cancelPick();
+    const deck = this.ctx.deck();
+    deck?.set("time:reach", null);
+    deck?.set("time:journey", null);
+    el("transit-day").textContent = "";
+    el("transit-info").textContent = "";
+    el<HTMLButtonElement>("transit-journey").disabled = true;
+    el<HTMLButtonElement>("transit-clear").disabled = true;
+  }
+
+  /** The bars: how many stops the origin reaches leaving at each step of
+   * the day (an hour; a twelfth of a short plan). Click one to go there. */
+  private renderDay(): void {
+    const bars = el("transit-day");
+    bars.textContent = "";
+    const table = this.table;
+    if (!table || !this.origin) return;
+    const step = this.plan ? Math.max(1, (table.last - table.first) / 12) : 3600;
+    const start = this.plan ? table.first : Math.floor(table.first / 3600) * 3600;
+    const counts: Array<[number, number]> = [];
+    for (let t = start; t <= table.last; t += step) {
+      const reached = earliestArrivals(this.conns, this.walks, this.origin, t, this.budget());
+      counts.push([t, reached.size - 1]);
+    }
+    const most = Math.max(1, ...counts.map((c) => c[1]));
+    for (const [t, n] of counts) {
+      const bar = document.createElement("button");
+      bar.style.height = `${Math.max(4, (n / most) * 100)}%`;
+      bar.title = `leaving at ${this.shown(t)}: ${n.toLocaleString()} stops`;
+      bar.dataset.at = String(t);
+      bar.dataset.stops = String(n);
+      bar.addEventListener("click", () => {
+        this.pause();
+        this.now = t;
+        this.draw();
+      });
+      bars.appendChild(bar);
+    }
+  }
+
+  /** The reach at the clock's time: every stop reached, coloured by how
+   * much of the budget it took, and the journey when one is asked for.
+   * In the cube a stop floats at the time it is reached. */
+  private drawReach(deck: DeckLayers, table: Timetable, z: (t: number) => number): void {
+    if (!this.origin) return;
+    const budget = this.budget();
+    this.arrivals = earliestArrivals(this.conns, this.walks, this.origin, this.now, budget);
+    const dots = [...this.arrivals]
+      .map(([stop, a]) => ({ stop, at: table.places[stop]?.at, t: a.at }))
+      .filter((d) => d.at);
+    deck.set(
+      "time:reach",
+      new ScatterplotLayer<(typeof dots)[number]>({
+        id: "time:reach",
+        data: dots,
+        getPosition: (d) => [d.at![0], d.at![1], z(d.t)],
+        getFillColor: (d) => {
+          if (d.stop === this.origin) return [255, 255, 255, 255];
+          const share = Math.min(0.999, (d.t - this.now) / budget);
+          return [...REACH_RAMP[Math.floor(share * REACH_RAMP.length)], 235] as [
+            number,
+            number,
+            number,
+            number,
+          ];
+        },
+        getLineColor: [13, 17, 23, 255],
+        stroked: true,
+        lineWidthMinPixels: 1,
+        radiusUnits: "pixels",
+        getRadius: (d) => (d.stop === this.origin ? 8 : 5),
+        updateTriggers: { getPosition: [this.now, this.cube], getFillColor: [this.now, budget] },
+      }),
+    );
+    for (const bar of Array.from(el("transit-day").children) as HTMLElement[]) {
+      const at = Number(bar.dataset.at);
+      const next = Number((bar.nextElementSibling as HTMLElement | null)?.dataset.at ?? Infinity);
+      bar.classList.toggle("now", this.now >= at && this.now < next);
+    }
+    const name = (stop: string): string => table.places[stop]?.name ?? stop;
+    let words =
+      `From ${name(this.origin)} at ${this.shown(this.now)}: ` +
+      `${(this.arrivals.size - 1).toLocaleString()} stops within ${budget / 60} min.`;
+    const legs = this.dest ? journey(this.arrivals, this.dest) : null;
+    if (this.dest && !legs) {
+      words += ` ${name(this.dest)} is not reached in that time.`;
+    }
+    const path: Array<[number, number, number]> = [];
+    if (legs) {
+      const said: string[] = [];
+      for (const leg of legs) {
+        if (leg.kind === "ride" && leg.trip !== undefined && leg.calls) {
+          const trip = table.trips[leg.trip];
+          for (let i = leg.calls[0]; i <= leg.calls[1]; i++) {
+            path.push([trip.path[i][0], trip.path[i][1], z(trip.times[i])]);
+          }
+          said.push(
+            `ride ${trip.route || trip.key} ${this.shown(leg.dep)} ${name(leg.from)} → ` +
+              `${this.shown(leg.arr)} ${name(leg.to)}`,
+          );
+        } else {
+          const [a, b] = [table.places[leg.from]?.at, table.places[leg.to]?.at];
+          if (a && b) path.push([a[0], a[1], z(leg.dep)], [b[0], b[1], z(leg.arr)]);
+          said.push(`walk ${Math.round((leg.arr - leg.dep) / 60)} min to ${name(leg.to)}`);
+        }
+      }
+      const arrive = this.arrivals.get(this.dest!)!.at;
+      words += ` To ${name(this.dest!)}: ${said.join("; ")} — arriving ${this.shown(arrive)}.`;
+    }
+    deck.set(
+      "time:journey",
+      path.length >= 2
+        ? new PathLayer<{ path: Array<[number, number, number]> }>({
+            id: "time:journey",
+            data: [{ path }],
+            getPath: (d) => d.path,
+            getColor: [255, 255, 255, 255],
+            widthUnits: "pixels",
+            getWidth: 5,
+            billboard: true,
+            capRounded: true,
+            jointRounded: true,
+            updateTriggers: { getPath: [this.now, this.cube, this.dest] },
+          })
+        : null,
+    );
+    el("transit-info").textContent = words;
   }
 
   /** Trips in the timetable (zero until it is read). */
@@ -102,6 +350,9 @@ export class TimeView {
     if (this.cube) this.setCube(false);
     el("time-controls").hidden = true;
     el("time-info").textContent = "";
+    this.conns = [];
+    this.walks = new Map();
+    this.clearReach();
   }
 
   /** Read the timetable (loading its pack parts first) and start at the
@@ -120,6 +371,8 @@ export class TimeView {
         return;
       }
       this.table = table;
+      this.conns = connections(table.trips);
+      this.walks = footpaths(table.transfers);
       this.now = table.first;
       this.plan = table.last - table.first <= PLAN_S;
       const slider = el<HTMLInputElement>("time-clock");
@@ -201,6 +454,8 @@ export class TimeView {
     this.now = Math.min(Math.max(at, this.table.first), this.table.last);
     this.setCube(cube, false);
     if (!cube) this.play();
+    // A step that shows the timetable starts without another step's reach.
+    this.clearReach();
   }
 
   /** Take the timetable off the map; what was read stays read. */
@@ -220,6 +475,11 @@ export class TimeView {
     el("time-now").textContent = this.shown(this.now);
     if (this.cube) this.drawCube(deck, table);
     else this.drawDay(deck, table);
+    // In the cube a reached stop sits at the height of the time it is
+    // reached; flat, on the ground.
+    const from = this.plan ? table.first : this.now;
+    const perSecond = this.plan ? this.planRise(table) : CUBE_M_PER_S;
+    this.drawReach(deck, table, (t) => (this.cube ? (t - from) * perSecond : 0));
   }
 
   /** Metres of height per second for a plan's cube: the whole plan
@@ -312,13 +572,15 @@ export class TimeView {
         id: "time:rides",
         data: rides,
         getPath: (r) => r.path,
-        getColor: (r) => [...r.color, 230] as [number, number, number, number],
+        // With a reach on screen the timetable steps back: the journey
+        // and the stops reached are what is being shown.
+        getColor: (r) => [...r.color, this.origin ? 38 : 230] as [number, number, number, number],
         // In pixels: a metre-wide path is a hairline over a city and a
         // slab over a floor plan.
         widthUnits: "pixels",
         getWidth: this.plan ? 3.5 : 2,
         billboard: true,
-        updateTriggers: { getPath: [from, to] },
+        updateTriggers: { getPath: [from, to], getColor: this.origin },
       }),
     );
     // WAIT: a column at each stop, from its first call in the window to

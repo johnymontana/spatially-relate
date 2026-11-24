@@ -1049,3 +1049,31 @@ body.embed #panel {
 .recipe-log li.failed {
   color: #ffa8a8;
 }
+
+/* --- Reach by transit: stops reached leaving at each hour --------------------- */
+
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 46px;
+  margin-top: 8px;
+}
+
+.bars:empty {
+  display: none;
+}
+
+.bars button {
+  flex: 1 1 0;
+  min-width: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px 2px 0 0;
+  background: #3b82bd;
+  cursor: pointer;
+}
+
+.bars button.now {
+  background: #fde757;
+}

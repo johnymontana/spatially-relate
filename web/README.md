@@ -126,6 +126,16 @@ statement the app itself issues).
   way, as faint dots under the path, with how many of the network's that
   was. An enrichment's **Preview** (a dry run) draws the first pairs it
   found as dashed lines before anything is written.
+- **Reach by transit** — the Time tab answers "where can a rider be,
+  leaving this stop at this time, within this long" from the stored
+  timetable and its `TRANSFER`s, with an earliest-arrival scan in the tab
+  (`src/transit.ts`; a few milliseconds over 58,000 calls). The stops
+  reached are coloured by the time they took, the bars are the same
+  question asked at each hour of the service day, and moving the clock
+  moves the reach. *Journey to…* draws the legs to one stop; in the
+  space-time cube the journey is a path that climbs, and each reached
+  stop floats at the time it is reached. Nothing is written
+  (`geo-route --mode transit` stores a journey as a `RoutePath`).
 - **Hexagons** — two labels that share no key, counted on one H3
   lattice (`src/hexagons.ts`): each cell stands as tall as it holds of
   the first label and is coloured by how many it holds of the second.

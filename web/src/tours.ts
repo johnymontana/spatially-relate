@@ -51,6 +51,18 @@ export interface TourStep {
     | { kind: "morph" }
     | { kind: "day" | "cube"; at: number }
     | {
+        /** Reach by transit from a stop (its key) leaving at `at` seconds
+         * into the service day, within `budget` minutes; `to` adds the
+         * journey to another stop, `cube` draws both through the
+         * space-time cube. */
+        kind: "transit";
+        from: string;
+        at: number;
+        budget?: 15 | 30 | 45 | 60;
+        to?: string;
+        cube?: boolean;
+      }
+    | {
         /** A route between two points on the store's network; `close`
          * first takes the street nearest that point out of the network in
          * memory (a what-if: nothing is written). */

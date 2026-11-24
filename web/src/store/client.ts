@@ -58,6 +58,10 @@ export interface Trip {
 
 export interface Timetable {
   trips: Trip[];
+  /** Where each stop the timetable calls at is, and its name. */
+  places: Record<string, { at: [number, number]; name: string }>;
+  /** Walkable interchanges: `[from, to, seconds]`. */
+  transfers: Array<[string, string, number]>;
   /** The first and the last departure in it. */
   first: number;
   last: number;

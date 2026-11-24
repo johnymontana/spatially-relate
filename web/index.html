@@ -331,6 +331,26 @@
                 <option value="120">2 hours</option>
               </select>
             </div>
+            <h2>Reach by transit</h2>
+            <p class="muted">
+              Where a rider leaving a stop at the clock's time can be within a budget: an
+              earliest-arrival scan over the stored timetable and its transfers, in this tab.
+              Move the clock and the reach breathes with the service; the bars are the stops
+              reached leaving at each hour.
+            </p>
+            <div class="row">
+              <button id="transit-pick">Pick a stop</button>
+              <select id="transit-budget" aria-label="Travel time budget">
+                <option value="15">15 min</option>
+                <option value="30" selected>30 min</option>
+                <option value="45">45 min</option>
+                <option value="60">60 min</option>
+              </select>
+              <button id="transit-journey" disabled>Journey to…</button>
+              <button id="transit-clear" disabled>Clear</button>
+            </div>
+            <div id="transit-day" class="bars"></div>
+            <p id="transit-info" class="muted"></p>
           </div>
         </section>
         <section class="pane" data-pane="ask" hidden>

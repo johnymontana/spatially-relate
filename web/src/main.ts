@@ -221,6 +221,8 @@ const app = {
   },
   /** Trips in the timetable the Time tab has read. */
   tripCount: () => timeView.tripCount,
+  /** The Time tab, for tests. */
+  time: timeView,
   /** The open store's local frames, each with where it is drawn. */
   frames: [] as Placement[],
   /** True while the store is drawn as floor plans, with no basemap. */
@@ -1189,6 +1191,10 @@ async function runTool(s: TourStep): Promise<void> {
     if (!morphEl.hidden) el("morph-play").click();
   } else if (tool.kind === "reach") {
     await build.reachAt(tourPosition(tool.at), tool);
+  } else if (tool.kind === "transit") {
+    await timeView.show(tool.at, tool.cube === true);
+    timeView.reachFrom(tool.from, tool.budget ?? 30);
+    if (tool.to) timeView.journeyTo(tool.to);
   } else if (tool.kind === "route") {
     await build.routeBetween(
       tourPosition(tool.from),
@@ -1499,7 +1505,7 @@ function inspectRelationship(layer: MapLayer, props: Record<string, unknown>): v
 map.on("mousemove", (e) => {
   // Over a local frame the readout follows the pointer, in its metres.
   if (frames.list().length > 0) updateMapCoords(e.lngLat);
-  if (sketch.active() || build.wantsClick()) return;
+  if (sketch.active() || build.wantsClick() || timeView.wantsClick()) return;
   setCursor(map, layers.featureAt(e.point) ? "pointer" : "");
 });
 map.on("click", (e) => {
@@ -1507,6 +1513,11 @@ map.on("click", (e) => {
   // A Build tool waiting for a point takes the click.
   if (build.wantsClick()) {
     build.click(e.lngLat);
+    return;
+  }
+  // So does the Time tab, waiting for a stop.
+  if (timeView.wantsClick()) {
+    timeView.click(e.lngLat);
     return;
   }
   const hit = layers.featureAt(e.point);
@@ -2028,6 +2039,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   sketch.cancel();
   build.cancelPick();
+  timeView.cancelPick();
 });
 
 /** The Nominatim hit as it comes back. */

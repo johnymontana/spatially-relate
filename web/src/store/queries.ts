@@ -85,6 +85,12 @@ export function neighbours(label: string): string {
   );
 }
 
+/** The walkable interchanges between stops, with the seconds each takes
+ * (`docs/conventions.md`, "Transit"). */
+export const TRANSFERS =
+  "MATCH (a)-[t:TRANSFER]->(b) RETURN a.key AS a, b.key AS b, t.minTransferS AS s, " +
+  "b.name AS name, b.loc AS loc, b.frame AS frame";
+
 /** The store's run records, first to last: how it was built. */
 export const RUNS =
   "MATCH (r:GeoImportRun) RETURN properties(r) AS props ORDER BY r.startedAtMs, r.key";
@@ -153,5 +159,5 @@ export const STOP_TIME_PAGE =
   "MATCH (st:StopTime)-[:AT]->(s) WHERE id(st) > $after " +
   "RETURN id(st) AS id, st.tripKey AS trip, st.routeKey AS route, st.seq AS seq, " +
   "st.arrivesS AS arrives, st.departsS AS departs, s.key AS stop, " +
-  "s.loc AS loc, s.frame AS frame " +
+  "s.name AS name, s.loc AS loc, s.frame AS frame " +
   "ORDER BY id(st) LIMIT $limit";

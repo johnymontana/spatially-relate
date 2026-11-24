@@ -26,6 +26,7 @@ import {
   NODE_LAYERS,
   REL_LAYERS,
   STOP_TIME_PAGE,
+  TRANSFERS,
   labelFrame,
 } from "./queries";
 import { ensurePart, type PackPart } from "./pack";
@@ -351,6 +352,8 @@ function trips() {
     string,
     { route: string; calls: Array<[number, number, number, number, number, string]> }
   >();
+  // Where each stop is and what it is called.
+  const places: Record<string, { at: [number, number]; name: string }> = {};
   let after = -1;
   const PAGE = 10_000;
   for (;;) {
@@ -361,6 +364,8 @@ function trips() {
       const at = pointOnMap(storeFrames().frames, r.loc, r.frame);
       if (!at) continue;
       const [lon, lat] = at;
+      const stopKey = String(r.stop ?? "");
+      places[stopKey] ??= { at, name: typeof r.name === "string" && r.name ? r.name : stopKey };
       const id = String(r.trip);
       let trip = byTrip.get(id);
       if (!trip) {
@@ -407,7 +412,27 @@ function trips() {
     last = Math.max(last, times[times.length - 1]);
     out.push({ key, route: trip.route, path, times, stops });
   }
-  return { trips: out, first: Number.isFinite(first) ? first : 0, last: Number.isFinite(last) ? last : 0 };
+  // The walkable interchanges out of the stops the timetable calls at
+  // (a stop only ever walked to has no call of its own: it gets its
+  // place here).
+  const transfers: Array<[string, string, number]> = [];
+  for (const r of rows(TRANSFERS)) {
+    const [a, b] = [String(r.a), String(r.b)];
+    if (!places[a]) continue;
+    if (!places[b]) {
+      const at = pointOnMap(storeFrames().frames, r.loc, r.frame);
+      if (!at) continue;
+      places[b] = { at, name: typeof r.name === "string" && r.name ? r.name : b };
+    }
+    transfers.push([a, b, Number(r.s ?? 0)]);
+  }
+  return {
+    trips: out,
+    places,
+    transfers,
+    first: Number.isFinite(first) ? first : 0,
+    last: Number.isFinite(last) ? last : 0,
+  };
 }
 
 ctx.onmessage = async (ev: MessageEvent<Request>) => {

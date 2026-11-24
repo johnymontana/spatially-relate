@@ -86,6 +86,41 @@ export const pdxTransitTour: Tour = {
       hide: ["n:Stop"],
       tool: { kind: "cube", at: 29400 },
     },
+    {
+      title: "How far in half an hour, and when",
+      prose:
+        "An earliest-arrival scan over those calls and the TRANSFER " +
+        "relationships, run in this tab: every stop a rider leaving NW 5th " +
+        "& Davis at the clock's time reaches within thirty minutes, " +
+        "coloured by how long it took. The bars are the same question " +
+        "asked at each hour of the service day. Drag the clock and the " +
+        "reach breathes with the timetable: nothing at four in the " +
+        "morning, widest in the morning peak.",
+      query:
+        "MATCH (s:Stop {key: '9301'})-[n:NEXT_STOP]->() " +
+        "RETURN n.routeKey AS route, sum(n.trips) AS departures, " +
+        "min(n.headwaySeconds) / 60 AS bestHeadwayMin ORDER BY departures DESC LIMIT 8",
+      view: { center: [-122.672, 45.52], zoom: 12.6, pitch: 0, bearing: 0 },
+      show: ["n:Stop"],
+      hide: ["n:Building", "n:Isochrone"],
+      tool: { kind: "transit", from: "9301", at: 28800, budget: 30 },
+    },
+    {
+      title: "A journey is a path that only climbs",
+      prose:
+        "The same scan remembers how each stop was reached, so a journey " +
+        "is its legs: which vehicle, from where, until when, and the walk " +
+        "between. Drawn through the space-time cube it is the white path — " +
+        "a slope is a ride, a vertical step a wait — and every reached " +
+        "stop floats at the time it is reached. geo-route --mode transit " +
+        "stores the same answer as a RoutePath.",
+      query:
+        "MATCH (a:Stop {key: '9301'}), (b:Stop {key: '10491'}) " +
+        "RETURN a.name AS from, b.name AS to, round(point.distance(a.loc, b.loc)) AS straightLineM",
+      view: { center: [-122.679, 45.517], zoom: 13.2, pitch: 62, bearing: -24 },
+      hide: ["n:Stop"],
+      tool: { kind: "transit", from: "9301", at: 28800, budget: 30, to: "10491", cube: true },
+    },
   ],
 };
 
