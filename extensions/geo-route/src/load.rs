@@ -3,8 +3,8 @@
 
 use geo::Coord;
 use relate_geo::network::{ArcInput, Network};
-use relate_geo::Space;
 use relate_geo::{wire, wkt_io};
+use relate_geo::{Georeference, Space};
 use relate_geo_child::{statements, Session};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -196,6 +196,27 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
                 .and_then(line_coords),
         });
     })?;
+    let extent = junctions.iter().fold(None, |e: Option<[f64; 4]>, (_, c)| {
+        Some(match e {
+            None => [c.x, c.y, c.x, c.y],
+            Some(e) => [e[0].min(c.x), e[1].min(c.y), e[2].max(c.x), e[3].max(c.y)],
+        })
+    });
+    // A georeferenced frame can tell a longitude and latitude from its
+    // own metres (`Street::check_position`).
+    let georeference = match &frame {
+        Some(key) => session
+            .read_rows(statements::frame_georeference(), json!({"key": key}))
+            .map_err(String::from)?
+            .first()
+            .and_then(|r| {
+                Some(Georeference::new(
+                    r.get("origin").and_then(wire::decode_point)?,
+                    r.get("bearingDeg").and_then(Value::as_f64)?,
+                ))
+            }),
+        None => None,
+    };
     let net = Network::build(junctions, arcs).in_space(if frame.is_some() {
         Space::Planar
     } else {
@@ -231,7 +252,13 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
         "largestComponentJunctions",
         comps.sizes[comps.largest as usize] as u64,
     );
-    Ok(Street { net, comps, frame })
+    Ok(Street {
+        net,
+        comps,
+        frame,
+        georeference,
+        extent,
+    })
 }
 
 /// Refuse a label whose features are not in the network's space: snapping

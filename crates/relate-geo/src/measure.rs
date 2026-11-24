@@ -50,6 +50,24 @@ pub fn geometry_distance_m(a: &Geometry<f64>, b: &Geometry<f64>) -> Option<f64> 
     Some(Euclidean.distance(&to_metric(a)?, &to_metric(b)?))
 }
 
+/// [`geometry_distance_m`] in `space`: in a local frame the coordinates
+/// are already metres on a plane, so it is the plain shortest distance.
+pub fn geometry_distance_in(
+    a: &Geometry<f64>,
+    b: &Geometry<f64>,
+    space: crate::space::Space,
+) -> Option<f64> {
+    use geo::{BoundingRect, Distance, Euclidean};
+    match space {
+        crate::space::Space::Geographic => geometry_distance_m(a, b),
+        crate::space::Space::Planar => {
+            a.bounding_rect()?;
+            b.bounding_rect()?;
+            Some(Euclidean.distance(a, b))
+        }
+    }
+}
+
 /// The degree box that surely contains everything within `radius_m` of
 /// `rect`: `(west, south, east, north)`, which may run past ±180 (pass
 /// it to `SpatialIndex::candidates_wrapping`).

@@ -32,7 +32,7 @@ use geo::Coord;
 use relate_geo::model::{Feature, StoredGeometry};
 use relate_geo::network::{Components, Network, Snapper};
 use relate_geo::profile::Profile;
-use relate_geo::Space;
+use relate_geo::{Georeference, Space};
 use relate_geo_child::run::now_ms;
 use relate_geo_child::{check_fragment, ident, statements, Session};
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
@@ -702,9 +702,97 @@ pub struct Street {
     pub comps: Components,
     /// The local frame the junctions are in, if they are in one.
     pub frame: Option<String>,
+    /// Where that frame sits on the globe, when its `(:Frame)` says.
+    pub georeference: Option<Georeference>,
+    /// The junctions' extent, `[minX, minY, maxX, maxY]` in the
+    /// network's own coordinates.
+    pub extent: Option<[f64; 4]>,
 }
 
 impl Street {
+    /// Check a position given as coordinates against the network's
+    /// space. On a network in a local frame the numbers are read as the
+    /// frame's metres, and a longitude and latitude given by mistake
+    /// would snap to whatever corner of the network is nearest to those
+    /// numbers. Two things can be said about that:
+    ///
+    /// - a **georeferenced** frame can test the other reading: when the
+    ///   position, read as WGS 84 and converted into the frame, lands on
+    ///   the network and the metre reading does not (or lands farther
+    ///   off), the position is refused, with the frame coordinates to
+    ///   pass instead;
+    /// - a frame with no georeference cannot tell the two apart by their
+    ///   numbers, so a position outside the network's extent comes back
+    ///   as a note for the run's warnings.
+    ///
+    /// `Ok(None)`: nothing to say (always, for a WGS 84 network).
+    pub fn check_position(
+        &self,
+        snapper: &Snapper<'_>,
+        at: Coord<f64>,
+    ) -> Result<Option<String>, String> {
+        let Some(frame) = &self.frame else {
+            return Ok(None);
+        };
+        if let Some(g) = &self.georeference {
+            if at.x.abs() > 180.0 || at.y.abs() > 90.0 {
+                return Ok(None);
+            }
+            let as_metres = snapper.snap(at).map(|s| s.offset_m);
+            let converted = g.from_wgs84(at);
+            let Some(as_wgs84) = snapper.snap(converted).map(|s| s.offset_m) else {
+                return Ok(None);
+            };
+            if as_metres.is_none_or(|m| as_wgs84 < m) {
+                return Err(format!(
+                    "{},{} is a longitude and latitude: converted into the local frame \
+                     '{frame}' it is {} m from the network, and read as the frame's metres it \
+                     is {}. Positions on a network in a frame are given in the frame's metres: \
+                     pass {},{}",
+                    at.x,
+                    at.y,
+                    fmt_num(as_wgs84),
+                    match as_metres {
+                        Some(m) => format!("{} m from it", fmt_num(m)),
+                        None => "not on it at all".to_string(),
+                    },
+                    Space::Planar.round(converted.x),
+                    Space::Planar.round(converted.y),
+                ));
+            }
+            return Ok(None);
+        }
+        let Some([w, s, e, n]) = self.extent else {
+            return Ok(None);
+        };
+        if at.x >= w && at.x <= e && at.y >= s && at.y <= n {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{},{} lies outside the network's extent (x {} to {}, y {} to {}). Positions on \
+             this network are read as metres in the local frame '{frame}', not as longitude \
+             and latitude; the frame has no origin and bearing on record, so the two cannot \
+             be told apart",
+            at.x,
+            at.y,
+            fmt_num(w),
+            fmt_num(e),
+            fmt_num(s),
+            fmt_num(n)
+        )))
+    }
+
+    /// Words for a position that did not snap, on a network in a frame.
+    pub fn frame_hint(opts: &Opts) -> String {
+        match &opts.frame {
+            Some(frame) => format!(
+                " (positions on this network are metres in the local frame '{frame}', not \
+                 longitude and latitude)"
+            ),
+            None => String::new(),
+        }
+    }
+
     /// The snapper the run's flags ask for: the largest component only,
     /// unless `--any-component`.
     pub fn snapper(&self, opts: &Opts) -> Snapper<'_> {

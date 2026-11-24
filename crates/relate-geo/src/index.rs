@@ -15,6 +15,7 @@ use rstar::primitives::GeomWithData;
 use rstar::{PointDistance, RTree, RTreeObject, AABB};
 
 use crate::measure;
+use crate::space::Space;
 
 /// One indexed feature: its bbox and its position in the caller's table.
 #[derive(Debug, Clone, Copy)]
@@ -88,6 +89,25 @@ impl SpatialIndex {
     }
 }
 
+impl SpatialIndex {
+    /// Indexes of entries whose bbox comes within `radius_m` of `rect`
+    /// (a superset: the caller tests the geometry). In WGS 84 the box
+    /// grows by degrees and may wrap the antimeridian; in a local frame
+    /// it grows by the metres themselves. Deduplicated, ascending.
+    pub fn candidates_near(&self, rect: &Rect<f64>, radius_m: f64, space: Space) -> Vec<usize> {
+        let (w, s, e, n) = space.expand_rect_m(rect, radius_m);
+        match space {
+            Space::Geographic => self.candidates_wrapping(w, s, e, n),
+            Space::Planar => {
+                let grown = Rect::new(Coord { x: w, y: s }, Coord { x: e, y: n });
+                let mut out: Vec<usize> = self.candidates(&grown).collect();
+                out.sort_unstable();
+                out
+            }
+        }
+    }
+}
+
 /// Split a lon/lat query box that crosses the antimeridian (its west edge
 /// east of its east edge, or either edge outside ±180) into the one or
 /// two in-range boxes that cover it.
@@ -146,25 +166,52 @@ fn chord_for_metres(metres: f64) -> f64 {
 /// then ranked and filtered by the exact geodesic distance.
 const SPHERE_MARGIN: f64 = 1.007;
 
-/// A point set indexed on the unit sphere.
+/// A point set indexed on the unit sphere, or — for a set in a local
+/// frame — on its own plane (`z = 0`), where the tree's straight-line
+/// distance is already the distance in metres.
 pub struct PointIndex {
     tree: RTree<GeomWithData<[f64; 3], usize>>,
     points: Vec<Coord<f64>>,
+    space: Space,
 }
 
 impl PointIndex {
     /// Build from lon/lat points; the index of each point in `points` is
     /// what queries return.
     pub fn bulk_load(points: &[Coord<f64>]) -> Self {
+        Self::bulk_load_in(points, Space::Geographic)
+    }
+
+    /// [`Self::bulk_load`] for points in `space`: lon/lat degrees, or a
+    /// local frame's metres.
+    pub fn bulk_load_in(points: &[Coord<f64>], space: Space) -> Self {
         let entries = points
             .iter()
             .enumerate()
             .filter(|(_, c)| c.x.is_finite() && c.y.is_finite())
-            .map(|(i, c)| GeomWithData::new(unit_sphere(*c), i))
+            .map(|(i, c)| GeomWithData::new(Self::position(*c, space), i))
             .collect();
         Self {
             tree: RTree::bulk_load(entries),
             points: points.to_vec(),
+            space,
+        }
+    }
+
+    /// Where a point sits in the tree.
+    fn position(c: Coord<f64>, space: Space) -> [f64; 3] {
+        match space {
+            Space::Geographic => unit_sphere(c),
+            Space::Planar => [c.x, c.y, 0.0],
+        }
+    }
+
+    /// How much farther than the k-th candidate, in the tree's own
+    /// distance, a point may be and still rank ahead of it exactly.
+    fn margin(&self) -> f64 {
+        match self.space {
+            Space::Geographic => SPHERE_MARGIN,
+            Space::Planar => 1.0,
         }
     }
 
@@ -190,7 +237,7 @@ impl PointIndex {
         if k == 0 {
             return Vec::new();
         }
-        let q = unit_sphere(center);
+        let q = Self::position(center, self.space);
         let mut cand: Vec<(usize, f64)> = Vec::with_capacity(k + 4);
         let mut cutoff_chord2 = f64::INFINITY;
         for (entry, chord2) in self.tree.nearest_neighbor_iter_with_distance_2(q) {
@@ -201,11 +248,11 @@ impl PointIndex {
             if skip(i) {
                 continue;
             }
-            cand.push((i, measure::geodesic_distance_m(center, self.points[i])));
+            cand.push((i, self.space.distance_m(center, self.points[i])));
             if cand.len() == k {
                 // Anything farther than the k-th by more than the margin
                 // cannot rank ahead of it geodesically.
-                let chord = chord2.sqrt() * SPHERE_MARGIN + 1e-12;
+                let chord = chord2.sqrt() * self.margin() + 1e-12;
                 cutoff_chord2 = chord * chord;
             }
         }
@@ -217,13 +264,16 @@ impl PointIndex {
     /// Every point within `radius_m` (geodesic) of `center`, as
     /// `(index, metres)` in index order.
     pub fn within_m(&self, center: Coord<f64>, radius_m: f64) -> Vec<(usize, f64)> {
-        let q = unit_sphere(center);
-        let chord = chord_for_metres(radius_m * SPHERE_MARGIN) + 1e-12;
+        let q = Self::position(center, self.space);
+        let chord = match self.space {
+            Space::Geographic => chord_for_metres(radius_m * SPHERE_MARGIN) + 1e-12,
+            Space::Planar => radius_m + 1e-9,
+        };
         let mut out: Vec<(usize, f64)> = self
             .tree
             .locate_within_distance(q, chord * chord)
             .filter_map(|entry| {
-                let d = measure::geodesic_distance_m(center, self.points[entry.data]);
+                let d = self.space.distance_m(center, self.points[entry.data]);
                 (d <= radius_m).then_some((entry.data, d))
             })
             .collect();
@@ -357,6 +407,72 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(across, vec![3, 4]);
+    }
+
+    /// In a local frame the numbers are metres: a point 30 m away is
+    /// within 50 m, though read as degrees it would be 3,000 km off.
+    #[test]
+    fn a_planar_index_measures_in_the_frame_s_metres() {
+        let p = coords(&[(0.0, 0.0), (30.0, 0.0), (0.0, 40.0), (200.0, 0.0)]);
+        let tree = PointIndex::bulk_load_in(&p, Space::Planar);
+        let found = tree.within_m(Coord { x: 0.0, y: 0.0 }, 50.0);
+        assert_eq!(found, vec![(0, 0.0), (1, 30.0), (2, 40.0)]);
+        // The radius is inclusive, to the metre.
+        assert_eq!(tree.within_m(Coord { x: 0.0, y: 0.0 }, 30.0).len(), 2);
+        let near = tree.nearest(Coord { x: 30.0, y: 40.0 }, 2, |_| false);
+        assert_eq!(
+            near,
+            vec![(1, 40.0), (2, 30.0)]
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+        );
+        // The same numbers as degrees find only the query point itself.
+        let globe = PointIndex::bulk_load(&p);
+        assert_eq!(globe.within_m(Coord { x: 0.0, y: 0.0 }, 50.0).len(), 1);
+    }
+
+    #[test]
+    fn a_planar_knn_matches_brute_force() {
+        let mut p = Vec::new();
+        let mut seed = 7u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..300 {
+            p.push(Coord {
+                x: next() * 500.0 - 250.0,
+                y: next() * 80.0,
+            });
+        }
+        let tree = PointIndex::bulk_load_in(&p, Space::Planar);
+        for qi in [0usize, 41, 299] {
+            let got: Vec<usize> = tree
+                .nearest(p[qi], 6, |i| i == qi)
+                .into_iter()
+                .map(|(i, _)| i)
+                .collect();
+            let mut brute: Vec<(usize, f64)> = (0..p.len())
+                .filter(|i| *i != qi)
+                .map(|i| (i, measure::planar_distance_m(p[qi], p[i])))
+                .collect();
+            brute.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+            let want: Vec<usize> = brute.iter().take(6).map(|(i, _)| *i).collect();
+            assert_eq!(got, want, "query {qi}");
+        }
+    }
+
+    #[test]
+    fn boxes_near_a_box_grow_by_metres_in_a_frame() {
+        let gs = points(&[(0.0, 0.0), (12.0, 0.0), (40.0, 0.0)]);
+        let tree = SpatialIndex::bulk_load(&gs);
+        let at = Rect::new(Coord { x: 0.0, y: 0.0 }, Coord { x: 1.0, y: 1.0 });
+        assert_eq!(tree.candidates_near(&at, 15.0, Space::Planar), vec![0, 1]);
+        // As degrees, 15 m reaches nothing but the box itself.
+        assert_eq!(tree.candidates_near(&at, 15.0, Space::Geographic), vec![0]);
     }
 
     #[test]

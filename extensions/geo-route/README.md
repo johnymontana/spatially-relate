@@ -104,7 +104,13 @@ $ relate run geo-route --mode isochrone --origin 8,-3 --bands 30 --node-label Wa
     --edge-type LANE -d ./store
 ```
 
-An `--origin` or a pairs file given as coordinates is read in the frame's metres. Results
+An `--origin` or a pairs file given as coordinates is read in the frame's metres. A
+longitude and latitude given there by mistake would snap to whichever corner of the floor
+is nearest those numbers, so the package checks what it can: on a georeferenced frame
+(`geo-import --frame-origin --frame-bearing`) a position that lands on the network when
+read as WGS 84, and not when read as metres, is refused with the frame coordinates to pass
+instead; on a frame with no georeference the two cannot be told apart, and a position
+outside the network's extent is a warning. Results
 are stored in the frame and name it. A network whose nodes are in more than one space is
 refused, and so is a label of features in another space than the network's (a WGS 84 label
 snapped to a framed network). `--mode transit` reads the timetable and is not affected.

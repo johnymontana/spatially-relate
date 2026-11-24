@@ -115,14 +115,28 @@ Rules:
   `geo-route` refuses a network whose nodes are in more than one, and a label of features in
   another space than the network's. Relationships that are not spatial may join anything.
 - **Nothing is reprojected.** `geo-import --frame <key>` stores the source's coordinates as
-  they are. `--srid` and `--h3` do not go with it.
+  they are. `--srid` and `--h3` do not go with it. `--simplify-m` and `--bbox` are read in
+  the frame's metres.
 - **A network in a frame has the network shape** below: nodes with `loc`, one relationship
   per direction with `lengthM`. Results written by `geo-route` on it (`RoutePath`,
   `Isochrone`) are in the same frame and name it. An `--origin` or a pairs file given as
-  coordinates is read in the frame's metres.
-- **Not every package knows frames yet.** `geo-import`, `geo-route` and `geo-describe` do.
-  `geo-enrich`, `geo-export` and `geo-inspect` assume WGS 84 and must not be run on a framed
-  label; the dataset importers (OSM, GTFS, Overture) only write WGS 84.
+  coordinates is read in the frame's metres. A longitude and latitude given there by
+  mistake is refused when the frame is georeferenced (the other reading can be tested); on
+  a frame with no georeference the two cannot be told apart, and a position outside the
+  network's extent is a warning.
+- **Relationships computed in a frame are measured on its plane.** `geo-enrich` reads the
+  space of both labels first: in a frame every radius, tolerance, `distanceM`,
+  `overlapAreaM2` and `sharedBoundaryM` is the frame's metres, and a join between two
+  spaces (or `--predicate h3` in a frame) is refused before anything is written.
+- **A frame leaves the store as what it is.** `geo-export` writes a framed label to CSV
+  with its WKT in the frame's metres, exactly as stored. GeoJSON is WGS 84 by its
+  standard: a framed label goes to GeoJSON only when its frame is georeferenced (`origin`
+  and `bearingDeg`), converted on the way out; otherwise the export is refused, with the
+  CSV form named. A georeferenced position is the point reached from `origin` by the
+  geodesic of the same length, with the frame's +y along `bearingDeg`.
+- **Every package knows frames** except the dataset importers (OSM, GTFS, Overture), which
+  only write WGS 84. `geo-inspect --frame <key>` describes a file as `geo-import --frame`
+  would store it.
 
 ```cypher
 // Shelves within 5 m of a dock, straight-line (loc is Cartesian: metres).

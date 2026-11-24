@@ -5,6 +5,11 @@
 //! `geo-describe`. The fixture is `fixtures/warehouse/`, written by
 //! `examples/tools/make_warehouse.py`; its navigation lanes are created
 //! with plain Cypher, in the network shape the street importers write.
+//!
+//! The second half is the rest of the packages on the same floor:
+//! `geo-enrich` joining in the frame's metres, `geo-export` writing a
+//! framed label as CSV in metres or (georeferenced) as WGS 84 GeoJSON,
+//! `geo-inspect --frame`, and the two spaces kept apart throughout.
 
 use e2e::{fixture, Env};
 use serde_json::Value;
@@ -22,7 +27,14 @@ fn env() -> Option<(MutexGuard<'static, ()>, Env)> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let env = Env::new()?;
-    for package in ["geo-import", "geo-route", "geo-describe"] {
+    for package in [
+        "geo-import",
+        "geo-route",
+        "geo-describe",
+        "geo-enrich",
+        "geo-export",
+        "geo-inspect",
+    ] {
         env.install(package);
     }
     Some((serial, env))
@@ -346,4 +358,422 @@ fn describe_lists_the_frame_and_its_labels() {
     assert_eq!(room["followsConvention"], true);
     // The extent is the floor's, in metres.
     assert_eq!(room["extent"], serde_json::json!([0.0, -8.0, 56.0, 48.0]));
+}
+
+#[test]
+fn enrich_in_a_frame_joins_on_the_floor_s_metres() {
+    let Some((_serial, env)) = env() else { return };
+    let store = warehouse(&env, "frame-enrich");
+    import(&env, &store, "chargers.csv", "Charger", &["--key", "key"]);
+    let shelves = env.count(&store, "MATCH (s:Shelf) RETURN count(s) AS c");
+    assert_eq!(shelves, 84);
+
+    // Containment is the plane's: every shelf is in the storage hall.
+    let within = env.run_checked(
+        "geo-enrich",
+        &store,
+        &["--from", "Shelf", "--to", "Room", "--predicate", "within"],
+    );
+    assert_eq!(within["details"]["frame"], FRAME, "{within}");
+    assert_eq!(within["relationshipsCreated"], shelves, "{within}");
+    let elsewhere = env.count(
+        &store,
+        "MATCH (:Shelf)-[:WITHIN]->(r:Room) WHERE r.key <> 'hall' RETURN count(*) AS c",
+    );
+    assert_eq!(elsewhere, 0);
+
+    // A radius is the frame's metres: the shelves within 8 m of a charger
+    // are the ones the engine's own Cartesian distance says, to the metre.
+    let near = env.run_checked(
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Shelf",
+            "--to",
+            "Charger",
+            "--predicate",
+            "dwithin",
+            "--distance-m",
+            "8",
+            "--type",
+            "NEAR_CHARGER",
+            "--props",
+            "distanceM",
+        ],
+    );
+    let expected = env.count(
+        &store,
+        "MATCH (s:Shelf), (c:Charger) WHERE point.distance(s.loc, c.loc) <= 8 \
+         RETURN count(*) AS c",
+    );
+    assert!(expected > 0, "the fixture has shelves near a charger");
+    assert_eq!(near["relationshipsCreated"], expected, "{near}");
+    let off = env.count(
+        &store,
+        "MATCH (s:Shelf)-[r:NEAR_CHARGER]->(c:Charger) \
+         WHERE abs(r.distanceM - point.distance(s.loc, c.loc)) > 1e-6 RETURN count(r) AS c",
+    );
+    assert_eq!(off, 0, "distanceM is the straight line on the floor");
+
+    // Nearest neighbours rank by the same metres; --bbox is read in them.
+    let knn = env.run_checked(
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Charger",
+            "--to",
+            "Shelf",
+            "--predicate",
+            "knn",
+            "--k",
+            "1",
+            "--type",
+            "NEAREST_SHELF",
+            "--props",
+            "distanceM",
+            "--bbox",
+            "0,0,20,40",
+        ],
+    );
+    assert_eq!(
+        knn["relationshipsCreated"], 1,
+        "one charger in the box: {knn}"
+    );
+    let nearest = &rows(
+        &env,
+        &store,
+        "MATCH (c:Charger)-[r:NEAREST_SHELF]->(s:Shelf) \
+         WITH c, r, s MATCH (o:Shelf) \
+         RETURN c.key AS charger, r.distanceM AS d, min(point.distance(c.loc, o.loc)) AS best",
+    )[0];
+    assert_eq!(nearest["charger"], "charger1", "{nearest}");
+    assert!(
+        (nearest["d"].as_f64().unwrap() - nearest["best"].as_f64().unwrap()).abs() < 1e-6,
+        "{nearest}"
+    );
+
+    // Rooms that share a wall touch, and the shared wall is measured on
+    // the plane: the cold room's 22.4 m, the loading bay's 56 m.
+    let touches = env.run_checked(
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Room",
+            "--predicate",
+            "touches",
+            "--props",
+            "sharedBoundaryM",
+        ],
+    );
+    assert_eq!(touches["relationshipsCreated"], 2, "{touches}");
+    let walls = rows(
+        &env,
+        &store,
+        "MATCH (a:Room)-[t:TOUCHES]-(b:Room {key: 'hall'}) \
+         RETURN a.key AS room, t.sharedBoundaryM AS wall ORDER BY room",
+    );
+    let wall = |i: usize| walls[i]["wall"].as_f64().unwrap();
+    assert_eq!(walls[0]["room"], "bay");
+    assert!((wall(0) - 56.0).abs() < 1e-6, "{walls:?}");
+    assert!((wall(1) - 22.4).abs() < 1e-6, "{walls:?}");
+
+    // A mesh over the waypoints is triangulated on the floor.
+    let mesh = env.run_checked(
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Waypoint",
+            "--predicate",
+            "delaunay",
+            "--type",
+            "MESH",
+        ],
+    );
+    assert!(
+        mesh["relationshipsCreated"].as_i64().unwrap() > 60,
+        "{mesh}"
+    );
+    let off = env.count(
+        &store,
+        "MATCH (a:Waypoint)-[r:MESH]->(b:Waypoint) \
+         WHERE abs(r.distanceM - point.distance(a.loc, b.loc)) > 1e-6 RETURN count(r) AS c",
+    );
+    assert_eq!(off, 0);
+
+    // The two spaces are never joined, and H3 is on the globe.
+    env.query(
+        &store,
+        "CREATE (:Place {key: 'p1', loc: point({longitude: -122.68, latitude: 45.52}), \
+                 geom: 'POINT(-122.68 45.52)', geomType: 'Point'})",
+    );
+    let err = refused(
+        &env,
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Shelf",
+            "--to",
+            "Place",
+            "--predicate",
+            "knn",
+            "--k",
+            "1",
+        ],
+    );
+    assert!(err.contains("never joins two spaces"), "{err}");
+    assert!(err.contains("the local frame 'warehouse'"), "{err}");
+    let err = refused(
+        &env,
+        "geo-enrich",
+        &store,
+        &["--from", "Shelf", "--predicate", "h3"],
+    );
+    assert!(err.contains("H3 cells are on the globe"), "{err}");
+    assert_eq!(
+        env.count(&store, "MATCH (:Shelf)-[r]->(:Place) RETURN count(r) AS c"),
+        0
+    );
+}
+
+#[test]
+fn export_writes_a_frame_as_metres_or_converts_a_georeferenced_one() {
+    let Some((_serial, env)) = env() else { return };
+    let store = env.store("frame-export");
+    import(&env, &store, "rooms.geojson", "Room", &[]);
+    import(&env, &store, "shelves.csv", "Shelf", &["--key", "key"]);
+
+    // With no origin on record there is no longitude to write.
+    let out = env.path("rooms.geojson");
+    let err = refused(
+        &env,
+        "geo-export",
+        &store,
+        &["--label", "Room", "--out", out.to_str().unwrap()],
+    );
+    assert!(err.contains("has no origin and bearing on record"), "{err}");
+    assert!(err.contains("--format csv"), "{err}");
+    assert!(!out.exists(), "a refused export leaves no file");
+
+    // CSV carries the frame's metres as they are stored; --bbox is in them.
+    let csv = env.path("shelves.csv");
+    let summary = env.run_json(
+        "geo-export",
+        &store,
+        &[
+            "--label",
+            "Shelf",
+            "--out",
+            csv.to_str().unwrap(),
+            "--bbox",
+            "0,0,12,10",
+        ],
+    );
+    assert_eq!(summary["details"]["frame"], FRAME, "{summary}");
+    assert_eq!(summary["details"]["coordinates"], "frame", "{summary}");
+    assert_eq!(summary["details"]["features"], 4, "{summary}");
+    let text = std::fs::read_to_string(&csv).unwrap();
+    assert!(text.contains("POINT(6 4)"), "{text}");
+    assert!(text.lines().next().unwrap().contains("frame"), "{text}");
+
+    // The same file imports back into the frame unchanged.
+    let back = env.store("frame-export-back");
+    env.run_checked(
+        "geo-import",
+        &back,
+        &[
+            csv.to_str().unwrap(),
+            "--label",
+            "Shelf",
+            "--key",
+            "key",
+            "--wkt-column",
+            "geom",
+            "--frame",
+            FRAME,
+        ],
+    );
+    let moved = env.count(
+        &back,
+        "MATCH (s:Shelf) WHERE s.loc.x < 0 OR s.loc.x > 12 OR s.loc.y > 10 RETURN count(s) AS c",
+    );
+    assert_eq!(moved, 0);
+    assert_eq!(env.count(&back, "MATCH (s:Shelf) RETURN count(s) AS c"), 4);
+
+    // Georeferenced, the hall goes out as WGS 84: its corner is the
+    // origin, its long wall runs 56 m along the bearing, and its area on
+    // the ellipsoid is still the floor's.
+    import(
+        &env,
+        &store,
+        "rooms.geojson",
+        "Room",
+        &[
+            "--frame-origin",
+            "-122.6794,45.5189",
+            "--frame-bearing",
+            "0",
+        ],
+    );
+    let summary = env.run_json(
+        "geo-export",
+        &store,
+        &["--label", "Room", "--out", out.to_str().unwrap()],
+    );
+    assert_eq!(summary["details"]["coordinates"], "wgs84", "{summary}");
+    assert!(
+        summary["message"]
+            .as_str()
+            .unwrap()
+            .contains("converted from the local frame 'warehouse' to WGS 84"),
+        "{summary}"
+    );
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let hall = doc["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "hall")
+        .unwrap_or_else(|| panic!("no hall in {doc}"));
+    let ring = hall["geometry"]["coordinates"][0].as_array().unwrap();
+    let at = |i: usize| (ring[i][0].as_f64().unwrap(), ring[i][1].as_f64().unwrap());
+    assert!(
+        ring.iter()
+            .any(|c| (c[0].as_f64().unwrap() + 122.6794).abs() < 1e-7
+                && (c[1].as_f64().unwrap() - 45.5189).abs() < 1e-7),
+        "the frame's origin is a corner: {ring:?}"
+    );
+    // With +y north, the hall lies east and north of its origin.
+    assert!(ring
+        .iter()
+        .all(|c| c[0].as_f64().unwrap() >= -122.6794 - 1e-7
+            && c[1].as_f64().unwrap() >= 45.5189 - 1e-7));
+    let _ = at(0);
+
+    // Re-imported as WGS 84, the converted hall measures what the floor does.
+    let globe = env.store("frame-export-globe");
+    env.run_checked(
+        "geo-import",
+        &globe,
+        &[out.to_str().unwrap(), "--label", "Room"],
+    );
+    let hall = &rows(
+        &env,
+        &globe,
+        "MATCH (r:Room {key: 'hall'}) RETURN r.areaM2 AS area, r.perimeterM AS perimeter",
+    )[0];
+    assert!(
+        (hall["area"].as_f64().unwrap() - 2016.0).abs() < 1.0,
+        "{hall}"
+    );
+    assert!(
+        (hall["perimeter"].as_f64().unwrap() - 184.0).abs() < 0.05,
+        "{hall}"
+    );
+}
+
+#[test]
+fn inspect_reads_a_floor_plan_as_metres_and_import_simplifies_on_the_plane() {
+    let Some((_serial, env)) = env() else { return };
+    let store = env.store("frame-inspect");
+    let rooms = fixture("warehouse/rooms.geojson");
+    let report = env.run_json("geo-inspect", &store, &[rooms.as_str(), "--frame", FRAME]);
+    assert_eq!(report["details"]["crs"]["source"], "frame", "{report}");
+    assert_eq!(report["details"]["crs"]["frame"], FRAME, "{report}");
+    assert_eq!(
+        report["details"]["extent"],
+        serde_json::json!([0.0, -8.0, 56.0, 48.0])
+    );
+    let command = report["details"]["suggestedCommand"].as_str().unwrap();
+    assert!(command.contains("--frame warehouse"), "{command}");
+
+    // A lane surveyed with a 3 cm wobble straightens under a 1 m tolerance
+    // read on the floor; read as degrees, 1 m would not move a vertex of
+    // a line "two thousand kilometres" long.
+    let lane = env.path("lane.geojson");
+    std::fs::write(
+        &lane,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","id":"lane1","properties":{},
+           "geometry":{"type":"LineString","coordinates":[[0,0],[5,0.03],[10,0],[10,20]]}}]}"#,
+    )
+    .unwrap();
+    env.run_checked(
+        "geo-import",
+        &store,
+        &[
+            lane.to_str().unwrap(),
+            "--label",
+            "Survey",
+            "--frame",
+            FRAME,
+            "--simplify-m",
+            "1",
+        ],
+    );
+    let stored = &rows(
+        &env,
+        &store,
+        "MATCH (s:Survey) RETURN s.geom AS geom, s.lengthM AS length",
+    )[0];
+    assert_eq!(stored["geom"], "LINESTRING(0 0,10 0,10 20)", "{stored}");
+    assert_eq!(stored["length"].as_f64(), Some(30.0));
+}
+
+#[test]
+fn a_longitude_and_latitude_on_a_framed_network_is_caught() {
+    let Some((_serial, env)) = env() else { return };
+    let store = warehouse(&env, "frame-origin");
+    let network = ["--node-label", "Waypoint", "--edge-type", "LANE"];
+    let isochrone = |origin: &'static str| {
+        let mut args = vec!["--mode", "isochrone", "--origin", origin, "--bands", "12"];
+        args.extend(network);
+        args
+    };
+
+    // No georeference: the numbers cannot be told apart, so a position
+    // outside the floor is routed as metres and the run says so.
+    let summary = env.run_json("geo-route", &store, &isochrone("-122.6794,45.5189"));
+    let warnings = summary["warnings"].to_string();
+    assert!(
+        warnings.contains("outside the network's extent")
+            && warnings.contains("not as longitude and latitude"),
+        "{summary}"
+    );
+    // A position on the floor says nothing.
+    let summary = env.run_json("geo-route", &store, &isochrone("8,-3"));
+    assert!(
+        !summary["warnings"].to_string().contains("extent"),
+        "{summary}"
+    );
+
+    // Georeferenced, the frame can tell: the building's own longitude and
+    // latitude is refused, with the frame coordinates to pass instead.
+    import(
+        &env,
+        &store,
+        "rooms.geojson",
+        "Room",
+        &[
+            "--frame-origin",
+            "-122.6794,45.5189",
+            "--frame-bearing",
+            "0",
+        ],
+    );
+    // 8 m east and 3 m south of the origin: dock 1's apron.
+    let err = refused(
+        &env,
+        "geo-route",
+        &store,
+        &isochrone("-122.679297,45.518873"),
+    );
+    assert!(err.contains("is a longitude and latitude"), "{err}");
+    assert!(err.contains("pass 8"), "the frame coordinates: {err}");
+    // The frame's own metres still route.
+    let summary = env.run_checked("geo-route", &store, &isochrone("8,-3"));
+    assert_eq!(summary["status"], "complete", "{summary}");
 }

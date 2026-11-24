@@ -6,6 +6,7 @@
   "flags": [
     {"kind": "string", "name": "layer", "default": ""},
     {"kind": "integer", "name": "srid", "default": 0},
+    {"kind": "string", "name": "frame", "default": ""},
     {"kind": "integer", "name": "sample", "default": 10000},
     {"kind": "boolean", "name": "full", "default": false},
     {"kind": "string", "name": "bbox", "default": ""},

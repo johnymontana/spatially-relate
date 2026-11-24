@@ -137,7 +137,7 @@ the space (`--bbox -122.70,45.50,-122.64,45.54`). Repeatable flags are given onc
 | `--layer` | string | first layer | The GeoPackage layer. An error for a format without layers |
 | `--key` | string | — | The property to use as the merge key (else the native id, else a content hash). An error if the source declares its columns and has none by that name |
 | `--srid` | integer | — | The source CRS as an EPSG code; overrides what the file declares |
-| `--frame` | string | — | Import into the local frame of this key (see below). Not with `--srid`, `--h3` or `--simplify-m` |
+| `--frame` | string | — | Import into the local frame of this key (see below). Not with `--srid` or `--h3` |
 | `--floor` | string | — | With `--frame`: the storey (a whole number) of every feature of the file |
 | `--frame-origin`, `--frame-bearing` | string | — | With `--frame`: where the frame's origin is on the globe (`lon,lat`) and the direction of its +y axis in degrees clockwise from north |
 | `--wkt-column`, `--lon-column`, `--lat-column` | string | sniffed | CSV geometry columns |
@@ -168,10 +168,13 @@ $ relate run geo-import shelves.csv --label Shelf --key key --frame warehouse --
 ```
 
 A label is in one space throughout: an import that would put WGS 84 features and framed
-ones under one label, or two frames, is refused. `--bbox` is read in the frame's metres. A
+ones under one label, or two frames, is refused. `--bbox` and `--simplify-m` are read in
+the frame's metres (a tolerance of 1 is one metre of floor, under the same guards). A
 file that declares a CRS is still stored as it is, with a warning that says so.
-`--frame-origin` and `--frame-bearing` record where the frame sits on the globe, for the
-tools that will need it; they change nothing about what is stored for the features.
+`--frame-origin` and `--frame-bearing` record where the frame sits on the globe. They
+change nothing about what is stored for the features; `geo-export` needs them to write the
+frame as GeoJSON, and `geo-route` uses them to catch a longitude and latitude given where
+the frame's metres were meant.
 
 ## The summary
 

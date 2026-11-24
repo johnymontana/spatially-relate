@@ -56,7 +56,7 @@ A bug fix that restores documented behaviour needs none.
 | [0016](0016-browser-stores-ship-as-packs.md) | Curated browser stores ship as packs, loaded part by part | Proposed (implemented) |
 | [0017](0017-python-helper-reads-the-convention.md) | A Python helper reads the convention with Cypher of its own | Proposed (implemented) |
 | [0018](0018-the-agent-runs-on-an-in-browser-model.md) | The agent runs on a model inside the browser tab | Proposed (implemented) |
-| [0019](0019-local-coordinate-frames.md) | Features may live in a local coordinate frame (the 0.3 convention) | Proposed (implemented in the kernel, `geo-import`, `geo-route`, `geo-describe`) |
+| [0019](0019-local-coordinate-frames.md) | Features may live in a local coordinate frame (the 0.3 convention) | Proposed (implemented: the kernel and every feature package) |
 
 Records 0002 to 0009 are decisions D1 to D8 of `relate-spatial-remediation-plan.md` §3,
 accepted by the owner on 2026-11-21. Records 0010 to 0013 are choices made while

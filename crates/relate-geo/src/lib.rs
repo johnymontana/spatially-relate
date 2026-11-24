@@ -49,4 +49,4 @@ pub mod wkt_io;
 
 pub use error::{Error, Result};
 pub use model::{Feature, StoredGeometry};
-pub use space::Space;
+pub use space::{Georeference, Space};

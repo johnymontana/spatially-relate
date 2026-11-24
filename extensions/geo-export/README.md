@@ -25,7 +25,7 @@ exported 13043 features from :Buildings to buildings.geojson (GeoJSON, 12342103 
 | `--props` | repeatable | all | Export only these properties (and `key`): `--props name --props floors` |
 | `--no-props` | boolean | off | Export the geometry and `key` only |
 | `--where` | string | — | A Cypher predicate over `n` (nodes) or `r` (relationships; the endpoints are `a` and `b`): `--where "n.floors > 10"` |
-| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` in WGS 84. Nodes are selected by `loc`, their representative point; relationships by their own `bbox` |
+| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` in WGS 84 (`minX,minY,maxX,maxY` in metres for a label in a local frame). Nodes are selected by `loc`, their representative point; relationships by their own `bbox` |
 | `--limit` | integer | `0` (all) | Stop after this many features |
 | `--rels-as-lines` | boolean | off | With `--rel-type`: a relationship without a `geom` is drawn as a straight line between its endpoints' `loc`s (for `NEAR`, `NEXT_STOP`, …) |
 | `--json` | boolean | off | Print the run summary as one JSON object |
@@ -60,6 +60,20 @@ property, so any reader finds it.
 The file is written as `<out>.partial` and renamed once complete, so an interrupted or
 failed export never leaves half a document under the name you asked for. Memory is one page
 of the read (at most 4,096 rows) whatever the size of the export.
+
+## Local frames
+
+A label in a local frame (`docs/conventions.md`, "Local frames") holds metres from the
+frame's origin, not longitude and latitude. What the file holds depends on the format:
+
+| Format | A framed label |
+| --- | --- |
+| CSV | Written as stored: the `geom` column is WKT in the frame's metres, and `frame` is a column. `geo-import <file> --frame <key> --wkt-column geom` reads it back unchanged |
+| GeoJSON, GeoJSON Lines | Converted to WGS 84 when the frame is georeferenced (its `(:Frame)` has `origin` and `bearingDeg`, set with `geo-import --frame-origin --frame-bearing`). Refused otherwise: GeoJSON is longitude and latitude by RFC 7946, and metres from an unplaced origin are not |
+
+The headline says which happened, and `--json` adds `details.frame` and
+`details.coordinates` (`frame` or `wgs84`). A node whose `frame` differs from the rest of
+its label is left out and named in the warnings.
 
 ## Formats
 

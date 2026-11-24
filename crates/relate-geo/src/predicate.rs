@@ -6,8 +6,8 @@ use geo::{BoundingRect, Coord, Geometry, Line, MultiPolygon, Polygon, Rect, Rela
 use std::str::FromStr;
 
 use crate::error::{Error, Result};
-use crate::measure;
 use crate::simplify::LocalFrame;
+use crate::space::Space;
 
 /// The predicates `geo-enrich --predicate` accepts (§6.2); `DWithin`,
 /// `Knn`, `Delaunay`, `Voronoi` and `H3` are distance/lattice modes, not
@@ -146,6 +146,12 @@ pub fn is_symmetric(pred: Predicate) -> bool {
 /// This is what makes adjacency robust between independently rounded or
 /// independently digitised layers. Non-polygonal pairs are exact.
 pub fn touches_within(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64) -> bool {
+    touches_within_in(a, b, tol_m, Space::Geographic)
+}
+
+/// [`touches_within`] in `space`: a local frame's coordinates are metres
+/// already and are compared as they are.
+pub fn touches_within_in(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64, space: Space) -> bool {
     if eval(Predicate::Touches, a, b) {
         return true;
     }
@@ -155,10 +161,9 @@ pub fn touches_within(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64) -> bool 
     let (Some(pa), Some(pb)) = (as_multi_polygon(a), as_multi_polygon(b)) else {
         return false;
     };
-    let Some(frame) = pair_frame(a, b) else {
+    let Some((ma, mb)) = metric_pair(a, b, &pa, &pb, space) else {
         return false;
     };
-    let (ma, mb) = (to_metric(&pa, &frame), to_metric(&pb, &frame));
     use geo::{Area, BooleanOps, Distance, Euclidean};
     let near =
         shared_boundary_metric(&ma, &mb, tol_m) > 0.0 || Euclidean.distance(&ma, &mb) <= tol_m;
@@ -187,6 +192,12 @@ pub fn overlap(a: &Geometry<f64>, b: &Geometry<f64>) -> Overlap {
 
 /// [`overlap`] with an explicit boundary tolerance in metres.
 pub fn overlap_with(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64) -> Overlap {
+    overlap_in(a, b, tol_m, Space::Geographic)
+}
+
+/// [`overlap_with`] in `space`: geodesic areas in WGS 84, the plane's
+/// own in a local frame.
+pub fn overlap_in(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64, space: Space) -> Overlap {
     let (pa, pb) = (as_multi_polygon(a), as_multi_polygon(b));
     let (Some(pa), Some(pb)) = (pa, pb) else {
         return Overlap {
@@ -197,10 +208,10 @@ pub fn overlap_with(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64) -> Overlap
     };
     use geo::BooleanOps;
     let inter = pa.intersection(&pb);
-    let area: f64 = inter.0.iter().map(measure::geodesic_area_m2).sum();
-    let area_a: f64 = pa.0.iter().map(measure::geodesic_area_m2).sum();
-    let shared = pair_frame(a, b)
-        .map(|f| shared_boundary_metric(&to_metric(&pa, &f), &to_metric(&pb, &f), tol_m.max(0.0)));
+    let area: f64 = inter.0.iter().map(|p| space.area_m2(p)).sum();
+    let area_a: f64 = pa.0.iter().map(|p| space.area_m2(p)).sum();
+    let shared = metric_pair(a, b, &pa, &pb, space)
+        .map(|(ma, mb)| shared_boundary_metric(&ma, &mb, tol_m.max(0.0)));
     Overlap {
         area_m2: Some(area),
         fraction: (area_a > 0.0).then_some(area / area_a),
@@ -215,6 +226,29 @@ fn as_multi_polygon(g: &Geometry<f64>) -> Option<MultiPolygon<f64>> {
         Geometry::Rect(r) => Some(MultiPolygon(vec![r.to_polygon()])),
         Geometry::Triangle(t) => Some(MultiPolygon(vec![t.to_polygon()])),
         _ => None,
+    }
+}
+
+/// A pair of polygon sets in metres on one plane: projected to a local
+/// metric frame centred between them, or — in a local frame — as they
+/// are. `None` when either is empty.
+fn metric_pair(
+    a: &Geometry<f64>,
+    b: &Geometry<f64>,
+    pa: &MultiPolygon<f64>,
+    pb: &MultiPolygon<f64>,
+    space: Space,
+) -> Option<(MultiPolygon<f64>, MultiPolygon<f64>)> {
+    match space {
+        Space::Geographic => {
+            let frame = pair_frame(a, b)?;
+            Some((to_metric(pa, &frame), to_metric(pb, &frame)))
+        }
+        Space::Planar => {
+            bbox(a)?;
+            bbox(b)?;
+            Some((pa.clone(), pb.clone()))
+        }
     }
 }
 

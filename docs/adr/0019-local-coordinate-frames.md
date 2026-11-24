@@ -2,10 +2,10 @@
 
 - **Status:** Proposed
 - **Date:** 2026-11-23
-- **Implemented:** partly. The kernel, `geo-import`, `geo-route` and `geo-describe`
+- **Implemented:** yes. The kernel and every package that reads or writes features
+  (`geo-import`, `geo-inspect`, `geo-enrich`, `geo-route`, `geo-export`, `geo-describe`)
   implement it, the browser bridge with them, and `docs/conventions.md` (0.3) states it.
-  `geo-enrich`, `geo-export`, `geo-inspect` and the browser app's map do not know frames
-  yet; they are the second series.
+  The browser app's map does not draw a framed layer yet.
 
 ## Context
 
@@ -102,16 +102,46 @@ The seven steps above are done, with these points settled while building them:
   real `relate` binary), a wasm bridge test, kernel unit tests, and notebook 12 on a store
   that `examples/tools/build_data.sh warehouse` builds with the packages.
 
+## The second series, as built (2026-11-23)
+
+- **Kernel.** `PointIndex::bulk_load_in`, `SpatialIndex::candidates_near`,
+  `measure::geometry_distance_in`, `predicate::{touches_within_in, overlap_in}`,
+  `mesh::{delaunay_in, voronoi_in}` and `simplify::{simplify_in, enforce_vertex_cap_in}`
+  take a `Space`; the WGS 84 entry points call them with `Space::Geographic` and their
+  results are unchanged. `Georeference` (a frame's `origin` and `bearingDeg`) converts
+  frame metres to WGS 84 and back along the geodesic from the origin.
+- **`geo-enrich`** reads `frame` from one node of each label before it reads anything else.
+  Both sides in one frame: the join runs on the plane (radius, k nearest, tolerance,
+  measured properties, the mesh). Two spaces, or `--predicate h3` in a frame: refused.
+  `--bbox` is read in the label's own coordinates.
+- **`geo-export`** follows the rule settled above. CSV always carries the stored
+  coordinates (so a framed CSV re-imports with `--frame` unchanged), also for a
+  georeferenced frame; GeoJSON and GeoJSON Lines are converted or refused. A row whose
+  `frame` differs from its label's is left out and named, in either direction.
+- **`geo-inspect --frame <key>`** reads the file as `geo-import --frame` would: no
+  reprojection, no lon/lat range check, the extent in metres, planar row sizes, and the
+  flag repeated in the suggested command. A failed range check without it now names
+  `--frame` as one of the two ways out.
+- **`geo-import --simplify-m`** is no longer refused with `--frame`: the tolerance is the
+  frame's metres (whole metres, as the flag has always been).
+- **`geo-route` and a longitude and latitude.** The two readings of a pair of numbers
+  cannot be told apart in general. Where the frame is georeferenced the other reading is
+  tested: a position that lands on the network as WGS 84 and not (or farther off) as
+  metres is refused, with the frame coordinates to pass. Without a georeference a position
+  outside the junctions' extent is a warning, and a position that does not snap says which
+  unit it was read in.
+- **The browser app** does not draw a framed layer yet (next).
+- **Proof.** Four more end-to-end tests in `tests/e2e/tests/frames.rs` (enrich, export,
+  inspect and simplify, the caught longitude), one more wasm bridge test, kernel unit
+  tests for each planar path.
+
 ## Consequences
 
 - This changes the contract, so it is a **major version**: the convention is 0.3. It adds
   to 0.2 and changes nothing else, so a 0.2 store is a valid 0.3 store.
-- Until the second series, `geo-enrich`, `geo-export` and `geo-inspect` must not be run on
-  a framed label: they would read metres as degrees. The convention says so; nothing yet
-  refuses it in those packages.
-- The browser app cannot draw a framed layer on its map. A georeferenced frame can be
-  placed through `origin` and `bearingDeg`; an unreferenced one needs a plain Cartesian
-  view. Neither is built.
+- No package reads a frame's metres as degrees any more: each one that takes a label reads
+  its space first, and the dataset importers never write a frame.
+- The browser app's map still assumes WGS 84.
 - Engine support is already there: Relate stores Cartesian points and `point.distance` is
   Euclidean on them, which notebook 12 relies on.
 - The time-expanded transit shape (`StopTime`, `RIDE`, `AT`) needs no change to hold a

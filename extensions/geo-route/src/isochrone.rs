@@ -297,7 +297,7 @@ fn one_origin(
             })
             .ok_or_else(|| {
                 format!(
-                    "--origin {},{} is farther than {} m from the network{}",
+                    "--origin {},{} is farther than {} m from the network{}{}",
                     c.x,
                     c.y,
                     fmt_num(opts.max_snap_m),
@@ -305,7 +305,8 @@ fn one_origin(
                         ""
                     } else {
                         "'s largest connected component (pass --any-component to allow islands)"
-                    }
+                    },
+                    Street::frame_hint(opts)
                 )
             }),
     }
@@ -328,6 +329,14 @@ pub fn run(
     match origins {
         Origins::One(end) => {
             let origin_label = &opts.node_label;
+            if let Endpoint::At(c) = end {
+                let note = street
+                    .check_position(&snapper, *c)
+                    .map_err(|why| format!("--origin {why}"))?;
+                if let Some(note) = note {
+                    session.run().warn(format!("--origin {note}"));
+                }
+            }
             let origin = one_origin(net, &snapper, end, opts)?;
             let mut batch = Batch::default();
             batch.origins.push(origin.key.clone());

@@ -13,6 +13,7 @@ nothing.
 | --- | --- |
 | `--layer` | The layer of a GeoPackage |
 | `--srid` | Treat the file as this EPSG code (as `geo-import --srid` would) |
+| `--frame` | Read the file as metres in the local frame of this key (as `geo-import --frame` would): a floor plan, a robot's map |
 | `--sample` | Features to scan for types, null rates and uniqueness (default 10000) |
 | `--full` | Scan everything instead of a sample |
 | `--bbox` | Inspect only features inside `minLon,minLat,maxLon,maxLat` |
@@ -29,7 +30,7 @@ glob, `s3://`/`https://` GeoParquet) to nodes of one label.
 | `--key` | The property to use as each node's stable key. Without it: the format's own feature id, else a content hash |
 | `--props` | Repeatable: keep only these properties (default: all) |
 | `--srid` | The source's EPSG code, when the file does not declare it or declares it wrongly |
-| `--frame` | Import into the local frame of this key: the coordinates are metres and are stored as they are, not reprojected (indoor and robotics data). Not with `--srid` or `--h3` |
+| `--frame` | Import into the local frame of this key: the coordinates are metres and are stored as they are, not reprojected (indoor and robotics data). Not with `--srid` or `--h3`; `--simplify-m` and `--bbox` are then in the frame's metres |
 | `--floor` | With `--frame`: the storey every feature of the file is on |
 | `--frame-origin`, `--frame-bearing` | With `--frame`: where the frame's origin is (`lon,lat`) and which way its +y axis points (degrees clockwise from north), when it is georeferenced |
 | `--layer` | GeoPackage layer |
@@ -109,6 +110,9 @@ Relate two labels spatially. Needs `--from` and `--predicate`.
 | `--from-limit`, `--from-cursor` | Process a window of from-side nodes; the summary prints the continuation |
 | `--dry-run` | Count what would be written (`details.pairs`); write nothing |
 
+Both labels must be in one space: WGS 84, or the same local frame (then every distance is
+the frame's metres). A join across two spaces is refused; so is `h3` in a frame.
+
 ## geo-route
 
 Routing over a street network already in the store. Needs `--mode`.
@@ -151,6 +155,10 @@ Write a label (or relationships with geometry) to a file. Writes nothing to the 
 | `--bbox`, `--limit` | Restrict what is exported |
 | `--rels-as-lines` | With `--rel-type`: draw relationships without `geom` as straight lines between their endpoints |
 | `--overwrite` | Replace an existing file |
+
+A label in a local frame exports to CSV in the frame's metres. To GeoJSON it is converted
+to WGS 84 if its frame is georeferenced (`geo-import --frame-origin --frame-bearing`) and
+refused if not.
 
 ## geo-describe
 

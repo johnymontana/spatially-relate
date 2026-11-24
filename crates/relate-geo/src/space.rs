@@ -134,6 +134,67 @@ impl Space {
     }
 }
 
+/// Where a local frame sits on the globe: the WGS 84 position of its
+/// origin and the compass bearing of its +y axis (clockwise from north).
+/// With it a frame's metres convert to longitude and latitude and back;
+/// without it they cannot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Georeference {
+    /// Longitude (`x`) and latitude (`y`) of the frame's `(0, 0)`.
+    pub origin: Coord<f64>,
+    /// The direction the frame's +y axis points, in degrees clockwise
+    /// from true north; +x is a quarter turn clockwise of it.
+    pub bearing_deg: f64,
+}
+
+impl Georeference {
+    pub fn new(origin: Coord<f64>, bearing_deg: f64) -> Self {
+        Self {
+            origin,
+            bearing_deg,
+        }
+    }
+
+    /// A position in the frame's metres as longitude and latitude: the
+    /// point reached from the origin along the geodesic of the same
+    /// length and (rotated) direction. Exact at any size of frame; a
+    /// building is far inside the range where the plane and the
+    /// ellipsoid agree to a millimetre.
+    pub fn to_wgs84(&self, c: Coord<f64>) -> Coord<f64> {
+        use geographiclib_rs::{DirectGeodesic, Geodesic};
+        let distance = c.x.hypot(c.y);
+        if distance == 0.0 {
+            return self.origin;
+        }
+        // The bearing of the offset: +y is `bearing_deg`, +x a quarter
+        // turn clockwise of it.
+        let azimuth = self.bearing_deg + c.x.atan2(c.y).to_degrees();
+        let (lat, lon): (f64, f64) =
+            Geodesic::wgs84().direct(self.origin.y, self.origin.x, azimuth, distance);
+        Coord { x: lon, y: lat }
+    }
+
+    /// A longitude and latitude as a position in the frame's metres: the
+    /// inverse of [`Self::to_wgs84`].
+    pub fn from_wgs84(&self, c: Coord<f64>) -> Coord<f64> {
+        use geographiclib_rs::{Geodesic, InverseGeodesic};
+        let (distance, azimuth, _, _): (f64, f64, f64, f64) =
+            Geodesic::wgs84().inverse(self.origin.y, self.origin.x, c.y, c.x);
+        let angle = (azimuth - self.bearing_deg).to_radians();
+        Coord {
+            x: distance * angle.sin(),
+            y: distance * angle.cos(),
+        }
+    }
+
+    /// A whole geometry from the frame's metres to WGS 84.
+    pub fn geometry_to_wgs84(&self, geom: &Geometry<f64>) -> Geometry<f64> {
+        let mut out = geom.clone();
+        let _ = crate::crs::map_coords(&mut out, &mut |c| Ok(self.to_wgs84(c)));
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +252,42 @@ mod tests {
         );
         let (w, s, e, n) = Space::Geographic.expand_rect_m(&rect, 5.0);
         assert!(w > 9.99 && s > 19.99 && e < 12.01 && n < 21.01);
+    }
+
+    #[test]
+    fn a_georeferenced_frame_converts_to_longitude_and_latitude_and_back() {
+        let portland = coord! {x: -122.6765, y: 45.5231};
+        // +y points north: 100 m up the y axis is 100 m north.
+        let north_up = Georeference::new(portland, 0.0);
+        assert_eq!(north_up.to_wgs84(coord! {x: 0.0, y: 0.0}), portland);
+        let n = north_up.to_wgs84(coord! {x: 0.0, y: 100.0});
+        assert!((n.x - portland.x).abs() < 1e-9 && n.y > portland.y, "{n:?}");
+        assert!((measure::geodesic_distance_m(portland, n) - 100.0).abs() < 1e-6);
+        let e = north_up.to_wgs84(coord! {x: 100.0, y: 0.0});
+        assert!(e.x > portland.x && (e.y - portland.y).abs() < 1e-6, "{e:?}");
+        // Turned a quarter: +y points east, so +x points south.
+        let turned = Georeference::new(portland, 90.0);
+        let y = turned.to_wgs84(coord! {x: 0.0, y: 100.0});
+        assert!(y.x > portland.x && (y.y - portland.y).abs() < 1e-6, "{y:?}");
+        let x = turned.to_wgs84(coord! {x: 100.0, y: 0.0});
+        assert!(x.y < portland.y && (x.x - portland.x).abs() < 1e-9, "{x:?}");
+        // Distances survive the conversion, and it inverts.
+        let frame = Georeference::new(portland, 37.0);
+        let (a, b) = (coord! {x: 12.5, y: -3.0}, coord! {x: 56.0, y: 36.0});
+        let (ga, gb) = (frame.to_wgs84(a), frame.to_wgs84(b));
+        let planar = Space::Planar.distance_m(a, b);
+        assert!((measure::geodesic_distance_m(ga, gb) - planar).abs() < 1e-3);
+        let back = frame.from_wgs84(gb);
+        assert!(
+            (back.x - b.x).abs() < 1e-6 && (back.y - b.y).abs() < 1e-6,
+            "{back:?}"
+        );
+        let room = Geometry::Polygon(
+            polygon![(x: 0.0, y: 0.0), (x: 56.0, y: 0.0), (x: 56.0, y: 36.0), (x: 0.0, y: 36.0)],
+        );
+        let on_globe = frame.geometry_to_wgs84(&room);
+        let area = measure::measures(&on_globe).area_m2.unwrap();
+        assert!((area - 2016.0).abs() < 0.5, "{area}");
     }
 
     #[test]

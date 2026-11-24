@@ -730,3 +730,93 @@ fn a_local_frame_imports_and_routes_in_metres_in_the_browser() {
         "{report}"
     );
 }
+
+/// A refusal's text.
+fn message(e: JsError) -> String {
+    let v: JsValue = e.into();
+    js_sys::Reflect::get(&v, &"message".into())
+        .ok()
+        .and_then(|m| m.as_string())
+        .unwrap_or_default()
+}
+
+#[wasm_bindgen_test]
+fn a_local_frame_is_enriched_exported_and_inspected_in_the_browser() {
+    let db = memory_db();
+    warehouse(&db);
+
+    // The join is on the floor's metres: every waypoint inside the hall's
+    // 56 m by 36 m is WITHIN it.
+    let within = answer(relate_geo_web::enrich(
+        db.clone().into(),
+        r#"{"from": "Waypoint", "to": "Room", "predicate": "within"}"#,
+    ));
+    assert_eq!(within["details"]["frame"], "warehouse", "{within}");
+    let expected = count(
+        &db,
+        "MATCH (w:Waypoint) WHERE w.loc.x > 0 AND w.loc.x < 56 AND w.loc.y > 0 AND w.loc.y < 36 \
+         RETURN count(w) AS c",
+    );
+    assert!(expected > 0.0);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (:Waypoint)-[r:WITHIN]->(:Room {key: 'hall'}) RETURN count(r) AS c"
+        ),
+        expected
+    );
+
+    // GeoJSON is longitude and latitude; an unplaced frame has none.
+    let refusal = message(
+        relate_geo_web::export_store(db.clone().into(), r#"{"label": "Room"}"#).unwrap_err(),
+    );
+    assert!(
+        refusal.contains("has no origin and bearing on record"),
+        "{refusal}"
+    );
+    // CSV keeps the frame's metres.
+    let csv_text =
+        relate_geo_web::export_store(db.clone().into(), r#"{"label": "Room", "format": "csv"}"#)
+            .unwrap();
+    assert!(
+        csv_text.contains("POLYGON((0 0,56 0,56 36,0 36,0 0))"),
+        "{csv_text}"
+    );
+
+    // Placed on the globe, the same label converts on the way out.
+    let opts = json!({
+        "label": "Room", "frame": "warehouse", "floor": "0",
+        "frame-origin": "-122.6794,45.5189", "frame-bearing": "0",
+    })
+    .to_string();
+    import(&db, "geojson", ROOMS.to_vec(), "rooms.geojson", Some(opts));
+    let geojson = relate_geo_web::export_store(db.into(), r#"{"label": "Room"}"#).unwrap();
+    let fc: Value = serde_json::from_str(&geojson).unwrap();
+    let corner = &fc["features"][0]["geometry"]["coordinates"][0][0];
+    let (lon, lat) = (corner[0].as_f64().unwrap(), corner[1].as_f64().unwrap());
+    assert!(
+        (lon + 122.679).abs() < 0.01 && (lat - 45.519).abs() < 0.01,
+        "{corner}"
+    );
+
+    // The inspection of a floor plan says metres when told the frame.
+    let report: Value = serde_json::from_str(
+        &relate_geo_web::inspect(
+            "geojson",
+            ROOMS.to_vec(),
+            JsValue::UNDEFINED,
+            "rooms.geojson",
+            Some(r#"{"frame": "warehouse"}"#.into()),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["details"]["crs"]["source"], "frame", "{report}");
+    assert!(
+        report["details"]["suggestedCommand"]
+            .as_str()
+            .unwrap()
+            .contains("--frame warehouse"),
+        "{report}"
+    );
+}

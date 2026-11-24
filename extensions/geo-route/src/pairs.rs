@@ -90,10 +90,11 @@ fn resolve(
             })
             .ok_or_else(|| {
                 format!(
-                    "{},{} is farther than {} m from the network",
+                    "{},{} is farther than {} m from the network{}",
                     c.x,
                     c.y,
-                    fmt_num(opts.max_snap_m)
+                    fmt_num(opts.max_snap_m),
+                    Street::frame_hint(opts)
                 )
             }),
     }
@@ -204,8 +205,26 @@ pub fn run(
     let mut features = Vec::new();
     let mut computed = 0u64;
     let mut unreachable = 0u64;
+    // Positions outside a framed network's extent: one warning for all.
+    let mut outside: Vec<String> = Vec::new();
     for (i, (from, to)) in pairs.iter().enumerate() {
         let n = i + 1;
+        // A longitude and latitude on a network in a frame is refused
+        // where the frame can tell (`Street::check_position`).
+        let mut refused = None;
+        for end in [from, to] {
+            if let Endpoint::At(c) = end {
+                match street.check_position(&snapper, *c) {
+                    Ok(Some(note)) => outside.push(note),
+                    Ok(None) => {}
+                    Err(why) => refused = Some(why),
+                }
+            }
+        }
+        if let Some(why) = refused {
+            session.run().skip(format!("pair {n}: {why}"));
+            continue;
+        }
         let (a, b) = match (
             resolve(net, &snapper, from, opts),
             resolve(net, &snapper, to, opts),
@@ -259,6 +278,12 @@ pub fn run(
     }
     if let Some(out) = &opts.out {
         write_out(opts, out, features)?;
+    }
+    if let Some(first) = outside.first() {
+        session.run().warn(match outside.len() {
+            1 => first.clone(),
+            n => format!("{n} positions are outside the network's extent; the first: {first}"),
+        });
     }
     session.run().detail("pairs", pairs.len() as u64);
     session.run().detail("paths", computed);

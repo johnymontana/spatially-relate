@@ -93,6 +93,42 @@ pub fn label_frame(label: &str) -> Result<String, relate_geo::Error> {
     Ok(format!("MATCH (n:{l}) RETURN n.frame AS frame LIMIT 1"))
 }
 
+/// A float as a Cypher literal: always with a decimal point, never in
+/// exponent form.
+pub(crate) fn num(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{v:.1}")
+    } else {
+        format!("{v}")
+    }
+}
+
+/// The predicate "`var`'s `loc` lies in `[minX, minY, maxX, maxY]`",
+/// built from parsed numbers only, so it is safe to splice. `cartesian`
+/// reads the box in a local frame's metres (the label's points are
+/// Cartesian there); otherwise it is longitude and latitude. Index-backed
+/// where the label has a `POINT INDEX`.
+pub fn loc_in_bbox(var: &str, [min_x, min_y, max_x, max_y]: [f64; 4], cartesian: bool) -> String {
+    let (x, y) = if cartesian {
+        ("x", "y")
+    } else {
+        ("longitude", "latitude")
+    };
+    format!(
+        "point.withinBBox({var}.loc, point({{{x}: {}, {y}: {}}}), point({{{x}: {}, {y}: {}}}))",
+        num(min_x),
+        num(min_y),
+        num(max_x),
+        num(max_y)
+    )
+}
+
+/// One frame's georeference, when it has one: `origin` (a WGS 84 point)
+/// and `bearingDeg`. Binds `$key`; no rows when the frame is not recorded.
+pub fn frame_georeference() -> &'static str {
+    "MATCH (f:Frame {key: $key}) RETURN f.origin AS origin, f.bearingDeg AS bearingDeg LIMIT 1"
+}
+
 /// Record a local frame: `(:Frame {{key}})` with its unit, and its
 /// georeference when the caller has one (binds `$key`, `$name`,
 /// `$originLon`, `$originLat`, `$bearingDeg`; a null leaves what is stored).
@@ -207,6 +243,19 @@ mod tests {
         let s = merge_rel_by_id("Parcel", "FloodZone", "INTERSECTS").unwrap();
         assert!(s.contains("MATCH (a:`Parcel`) WHERE id(a) = row.a"), "{s}");
         assert!(paged_read("Parcel", &["geom; DROP"], None).is_err());
+    }
+
+    #[test]
+    fn a_bbox_predicate_is_in_the_label_s_own_coordinates() {
+        assert_eq!(
+            loc_in_bbox("n", [-123.0, 45.0, -122.5, 45.6], false),
+            "point.withinBBox(n.loc, point({longitude: -123.0, latitude: 45.0}), \
+             point({longitude: -122.5, latitude: 45.6}))"
+        );
+        assert_eq!(
+            loc_in_bbox("a", [0.0, 0.0, 56.0, 36.5], true),
+            "point.withinBBox(a.loc, point({x: 0.0, y: 0.0}), point({x: 56.0, y: 36.5}))"
+        );
     }
 
     #[test]

@@ -26,7 +26,7 @@ use geo::BoundingRect;
 use relate_geo::crs::{Crs, Transformer};
 use relate_geo::grid;
 use relate_geo::model::{is_reserved_prop, Feature, StoredGeometry};
-use relate_geo::simplify::{enforce_vertex_cap, simplify_m};
+use relate_geo::simplify::{enforce_vertex_cap_in, simplify_in};
 use relate_geo::Space;
 use relate_geo_child::{statements, Session};
 use relate_geo_io::{
@@ -179,9 +179,6 @@ impl Envelope {
         }
         if !self.h3.is_empty() {
             return Err("--h3 does not apply in a local frame: H3 cells are on the globe".into());
-        }
-        if self.simplify_m != 0 {
-            return Err("--simplify-m is not supported with --frame yet".into());
         }
         let floor = given(&self.floor)
             .then(|| {
@@ -458,9 +455,15 @@ impl Pipeline<'_> {
             self.renamed.insert(name.clone());
         }
         let named = |e: String| format!("feature '{}': {e}", f.key);
-        let geom = simplify_m(&geom, opts.simplify_m);
-        let geom =
-            enforce_vertex_cap(&geom, &f.key, opts.max_vertices).map_err(|e| e.to_string())?;
+        // A frame's geometry is simplified on its own plane, where the
+        // tolerance is the frame's metres.
+        let space = match opts.frame {
+            Some(_) => Space::Planar,
+            None => Space::Geographic,
+        };
+        let geom = simplify_in(&geom, opts.simplify_m, space);
+        let geom = enforce_vertex_cap_in(&geom, &f.key, opts.max_vertices, space)
+            .map_err(|e| e.to_string())?;
         if let Some(frame) = &opts.frame {
             return self
                 .framed_row(f.key.as_str(), frame, &geom, props)

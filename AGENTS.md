@@ -133,7 +133,8 @@ Release automation exists but is untested until the first tag.
 
 `relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent
 and robotics work, and says what of it is not built. Two things to know before relying on
-it: local coordinate frames (ADR 0019, the 0.3 convention) are implemented in the kernel,
-`geo-import`, `geo-route` and `geo-describe` only — `geo-enrich`, `geo-export`,
-`geo-inspect` and the browser app's map still assume WGS 84; and the changes to
-`ci.yml` and `site.yml` that build the wasm bridge in CI have not run on GitHub yet.
+it: local coordinate frames (ADR 0019, the 0.3 convention) are implemented in the kernel
+and in every package that reads or writes features (`geo-import`, `geo-inspect`,
+`geo-enrich`, `geo-route`, `geo-export`, `geo-describe`); the dataset importers only write
+WGS 84. And the changes to `ci.yml` and `site.yml` that build the wasm bridge in CI have
+not run on GitHub yet.
