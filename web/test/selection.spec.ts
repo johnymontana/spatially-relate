@@ -182,3 +182,53 @@ test("a result row that returns a node selects it", async ({ page }) => {
   await rows.nth(2).click({ modifiers: ["Shift"] });
   expect(await app.evaluate((a) => a.selection().length)).toBe(2);
 });
+
+test("the search box finds names, draws the hits by how well they match, and selects them", async ({
+  page,
+}) => {
+  await loadApp(page);
+  const app = await handleOf(page);
+  // A name the store really has, and a word out of the middle of it.
+  const name = await app.evaluate(
+    async (a) =>
+      String(
+        (
+          await a.client.rows(
+            "MATCH (p:Place) WHERE p.name CONTAINS ' ' RETURN p.name AS name ORDER BY name LIMIT 1",
+          )
+        )[0].name,
+      ),
+  );
+  const word = name.split(" ")[1].toLowerCase();
+  await page.locator("#find-input").fill(name);
+  await page.locator("#find-input").press("Enter");
+  await expect(page.locator("#console-results tr[data-ref]").first()).toContainText(name);
+  type Hit = { label: string; key: string; name: string; score: number; at: unknown };
+  const exact = await app.evaluate(
+    (a) => (a as unknown as { hits: () => Hit[] }).hits(),
+  );
+  // The name itself matches fully.
+  expect(exact[0].name).toBe(name);
+  expect(exact[0].score).toBe(1);
+
+  await page.locator("#find-input").fill(word);
+  await page.locator("#find-input").press("Enter");
+  await expect(page.locator("#console-stats")).toContainText(`“${word}”`);
+  const hits = await app.evaluate((a) => (a as unknown as { hits: () => Hit[] }).hits());
+  expect(hits.length).toBeGreaterThan(0);
+  for (const h of hits) expect(h.name.toLowerCase()).toContain(word);
+  // Best first, and a partial match is worth less than the whole name.
+  expect(hits.map((h) => h.score)).toEqual([...hits.map((h) => h.score)].sort((x, y) => y - x));
+  expect(hits[0].score).toBeLessThan(1);
+  const drawn = await app.evaluate(
+    (a) => (a as unknown as { resultCount: number }).resultCount,
+  );
+  expect(drawn).toBe(hits.filter((h) => h.at).length);
+
+  // One click selects every hit; the graph view then grows from them.
+  await page.locator("#find-select").click();
+  expect((await app.evaluate((a) => a.selection())).length).toBe(hits.length);
+  await page.locator("#graph-toggle").click();
+  await page.waitForFunction(() => (window as unknown as { __app: SelApp }).__app.graphNodeCount > 0);
+  expect(await app.evaluate((a) => a.graphFrom)).toBe("selection");
+});

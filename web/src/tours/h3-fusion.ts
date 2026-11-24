@@ -23,6 +23,10 @@ export const h3FusionTour: Tour = {
         "MATCH (n)-[:IN_CELL]->(c:H3Cell) " +
         "RETURN labels(n)[0] AS layer, count(*) AS features, " +
         "count(DISTINCT c) AS cells ORDER BY layer",
+      view: { center: [-122.672, 45.52], zoom: 13.4, pitch: 52, bearing: -18 },
+      hide: ["n:Place", "n:Building"],
+      // Each cell as tall as the places it holds, coloured by its buildings.
+      tool: { kind: "hexagons", height: "Place", color: "Building", res: 9 },
     },
     {
       title: "Places per cell",
@@ -33,6 +37,8 @@ export const h3FusionTour: Tour = {
         "MATCH (c:H3Cell)<-[:IN_CELL]-(p:Place) " +
         "RETURN c.key AS cell, count(p) AS places " +
         "ORDER BY places DESC LIMIT 8",
+      view: { center: [-122.678, 45.52], zoom: 14.2, pitch: 55, bearing: -18 },
+      tool: { kind: "hexagons", height: "Place", color: "Place", res: 9 },
     },
     {
       title: "Comparing the two layers",
@@ -50,6 +56,9 @@ export const h3FusionTour: Tour = {
         "RETURN c.key AS cell, places, buildings, round(footprint) AS footprintM2, " +
         "round(1000.0 * places / footprint) AS placesPer1000M2 " +
         "ORDER BY placesPer1000M2 DESC LIMIT 8",
+      view: { center: [-122.672, 45.52], zoom: 13.4, pitch: 52, bearing: -18 },
+      // The other way up: as tall as the buildings, coloured by the places.
+      tool: { kind: "hexagons", height: "Building", color: "Place", res: 9 },
     },
     {
       title: "Smoothing over the neighbours",
@@ -60,6 +69,9 @@ export const h3FusionTour: Tour = {
         "MATCH (c:H3Cell)-[:ADJACENT*0..1]-(n:H3Cell)<-[:IN_CELL]-(p:Place) " +
         "RETURN c.key AS cell, count(DISTINCT p) AS placesWithinOneRing " +
         "ORDER BY placesWithinOneRing DESC LIMIT 5",
+      view: { center: [-122.676, 45.52], zoom: 13.8, pitch: 40, bearing: 0 },
+      show: ["r:ADJACENT"],
+      tool: { kind: "hexagons", height: "Place", color: "Place", res: 9 },
     },
   ],
 };

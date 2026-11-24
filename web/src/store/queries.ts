@@ -91,6 +91,13 @@ export const TRANSFERS =
   "MATCH (a)-[t:TRANSFER]->(b) RETURN a.key AS a, b.key AS b, t.minTransferS AS s, " +
   "b.name AS name, b.loc AS loc, b.frame AS frame";
 
+/** Nodes whose `name` contains a lower-cased needle (binds $q, $limit):
+ * the search box's read. A scan, in any store, with no index to build. */
+export const FIND_BY_NAME =
+  "MATCH (n) WHERE n.name IS NOT NULL AND toLower(toString(n.name)) CONTAINS $q " +
+  "RETURN labels(n)[0] AS label, n.key AS key, toString(n.name) AS name, n.loc AS loc, " +
+  "n.frame AS frame LIMIT $limit";
+
 /** The store's run records, first to last: how it was built. */
 export const RUNS =
   "MATCH (r:GeoImportRun) RETURN properties(r) AS props ORDER BY r.startedAtMs, r.key";

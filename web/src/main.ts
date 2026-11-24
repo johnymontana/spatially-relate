@@ -20,6 +20,7 @@ import {
   type PackManifest,
 } from "./store/pack";
 import {
+  FIND_BY_NAME,
   INVENTORY_NODES,
   INVENTORY_RELS,
   RUNS,
@@ -243,6 +244,9 @@ const app = {
   runs: [] as Run[],
   soloRun: null as string | null,
   containment: null as { label: string; nodes: number; roots: number } | null,
+  /** The search box: find names, read the hits. */
+  find: (text: string) => find(text),
+  hits: () => hits,
   /** The link to what is on screen, and whether a link's view was applied. */
   shareUrl: () => shareUrl(),
   sharedApplied: false,
@@ -1142,6 +1146,7 @@ async function directView(s: TourStep): Promise<void> {
   closeMorph();
   timeView.hide();
   build.clear();
+  hexagons.clear();
   if (s.view) {
     map.easeTo({
       center: tourPosition(s.view.center),
@@ -1191,6 +1196,8 @@ async function runTool(s: TourStep): Promise<void> {
     if (!morphEl.hidden) el("morph-play").click();
   } else if (tool.kind === "reach") {
     await build.reachAt(tourPosition(tool.at), tool);
+  } else if (tool.kind === "hexagons") {
+    await hexagons.show(tool.height, tool.color, tool.res);
   } else if (tool.kind === "transit") {
     await timeView.show(tool.at, tool.cube === true);
     timeView.reachFrom(tool.from, tool.budget ?? 30);
@@ -1807,6 +1814,154 @@ el("morph-play").addEventListener("click", () => {
     if (s < 6.5) morphPlaying = requestAnimationFrame(frame);
   };
   morphPlaying = requestAnimationFrame(frame);
+});
+
+// --- Search that draws ---------------------------------------------------------
+//
+// The names in the store, searched as typed. Every hit that has a place
+// is drawn, larger the better it matches; the table lists them all, a row
+// selects its node, and one click selects every hit — after which the
+// graph view shows how they connect.
+
+const findInputEl = el<HTMLInputElement>("find-input");
+const findSelectEl = el<HTMLButtonElement>("find-select");
+const FIND_LIMIT = 500;
+
+interface Hit extends Ref {
+  name: string;
+  score: number;
+  at: [number, number] | null;
+}
+let hits: Hit[] = [];
+
+/** How well a name matches what was typed: 1 for the name itself, less
+ * for a name that starts with it, less again for a word that does, least
+ * for a match inside a word; a little more the more of the name it is. */
+function matchScore(name: string, needle: string): number {
+  const text = name.toLowerCase();
+  const at = text.indexOf(needle);
+  if (at < 0) return 0;
+  const share = needle.length / Math.max(needle.length, text.length);
+  if (text === needle) return 1;
+  const wordStart = at === 0 || /[^a-z0-9]/.test(text[at - 1]);
+  const base = at === 0 ? 0.7 : wordStart ? 0.5 : 0.3;
+  return Math.min(0.95, base + 0.25 * share);
+}
+
+async function find(text: string): Promise<Hit[]> {
+  const needle = text.trim().toLowerCase();
+  if (needle.length < 2) {
+    hits = [];
+    findSelectEl.hidden = true;
+    paintResults(null);
+    return hits;
+  }
+  const rows = await client.rows(FIND_BY_NAME, { q: needle, limit: FIND_LIMIT });
+  hits = rows
+    .map((r) => ({
+      label: String(r.label ?? ""),
+      key: String(r.key ?? ""),
+      name: String(r.name ?? ""),
+      score: matchScore(String(r.name ?? ""), needle),
+      at: pointOnMap(frames, r.loc, r.frame),
+    }))
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  const drawn = hits.filter((h) => h.at);
+  setResults(map, {
+    type: "FeatureCollection",
+    features: drawn.map((h) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: h.at! },
+      properties: { key: h.key, label: h.label, name: h.name, score: h.score },
+    })),
+  });
+  app.resultCount = drawn.length;
+  renderHits(needle);
+  return hits;
+}
+
+/** The hits as a table: the better the match the longer its bar. */
+function renderHits(needle: string): void {
+  consoleResultsEl.textContent = "";
+  const table = document.createElement("table");
+  const head = document.createElement("tr");
+  for (const c of ["match", "name", "label", "key"]) {
+    const th = document.createElement("th");
+    th.textContent = c;
+    head.appendChild(th);
+  }
+  table.appendChild(head);
+  for (const hit of hits) {
+    const tr = document.createElement("tr");
+    tr.dataset.ref = `${hit.label}\u0000${hit.key}`;
+    tr.classList.toggle("selected", selection.has(hit.label, hit.key));
+    tr.addEventListener("click", (e) => {
+      const ref = { label: hit.label, key: hit.key };
+      if (e.shiftKey) selection.toggle(ref);
+      else {
+        selection.set([ref]);
+        if (hit.at) map.easeTo({ center: hit.at });
+        openInspector(hit.label, hit.key).catch((err: unknown) => fail("inspect", err));
+      }
+    });
+    const score = document.createElement("td");
+    score.className = "score";
+    const bar = document.createElement("span");
+    bar.className = "score-bar";
+    bar.style.width = `${Math.round(hit.score * 56)}px`;
+    bar.title = hit.score.toFixed(2);
+    score.appendChild(bar);
+    tr.appendChild(score);
+    for (const text of [hit.name, hit.label, hit.key]) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      td.title = text;
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+  consoleResultsEl.appendChild(table);
+  const placed = hits.filter((h) => h.at).length;
+  const partial = manifest ? manifest.parts.length - loadedParts.size : 0;
+  consoleStatsEl.textContent =
+    `“${needle}”: ${hits.length}${hits.length === FIND_LIMIT ? "+" : ""} names` +
+    `  ·  ${placed} on the map` +
+    (partial > 0 ? `  ·  searched what is loaded (${partial} parts of the pack are not)` : "");
+  findSelectEl.hidden = hits.length === 0;
+  findSelectEl.textContent = `Select ${hits.length}`;
+  if (placed > 0) {
+    fitToFeatures(
+      map,
+      hits
+        .filter((h) => h.at)
+        .map((h) => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: h.at! },
+          properties: {},
+        })),
+      fitZoom(),
+    );
+  }
+}
+
+let findTimer = 0;
+findInputEl.addEventListener("input", () => {
+  window.clearTimeout(findTimer);
+  findTimer = window.setTimeout(() => {
+    find(findInputEl.value).catch((e: unknown) => fail("search", e));
+  }, 220);
+});
+findInputEl.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  window.clearTimeout(findTimer);
+  find(findInputEl.value).catch((err: unknown) => fail("search", err));
+});
+findSelectEl.addEventListener("click", () => {
+  selection.set(hits.map((h) => ({ label: h.label, key: h.key })));
+  setStatus(
+    `${hits.length} selected — open the graph view to see how they connect`,
+    "ready",
+  );
 });
 
 // --- The shared selection -------------------------------------------------------

@@ -136,6 +136,14 @@ statement the app itself issues).
   space-time cube the journey is a path that climbs, and each reached
   stop floats at the time it is reached. Nothing is written
   (`geo-route --mode transit` stores a journey as a `RoutePath`).
+- **Search that draws** — a box beside the console finds the names in
+  the store as you type. Every hit with a place is drawn, larger the
+  better it matches (the name itself, a name that starts with it, a word
+  that does, a match inside a word); the table lists them all with the
+  same score as a bar. A row selects its node, and one click selects
+  every hit — after which the graph view shows how they connect. It is a
+  scan over `name`, so it needs no index and works in any store; in a
+  pack it searches the parts that are loaded and says how many are not.
 - **Hexagons** — two labels that share no key, counted on one H3
   lattice (`src/hexagons.ts`): each cell stands as tall as it holds of
   the first label and is coloured by how many it holds of the second.

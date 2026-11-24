@@ -94,7 +94,7 @@ for (const tour of TOURS.filter((t) => stores.has(t.store))) {
 // committed store every one names something the pack can draw (or a
 // result layer a tool writes while the tour runs).
 const LAYER_ID = /^[nr]:[A-Za-z_][A-Za-z0-9_]*$/;
-const TOOLS = new Set(["morph", "day", "cube", "reach", "route", "transit"]);
+const TOOLS = new Set(["morph", "day", "cube", "reach", "route", "transit", "hexagons"]);
 const WRITTEN = new Set(["n:Isochrone", "n:RoutePath"]);
 let directed = 0;
 for (const tour of TOURS) {

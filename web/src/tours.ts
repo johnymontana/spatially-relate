@@ -51,6 +51,14 @@ export interface TourStep {
     | { kind: "morph" }
     | { kind: "day" | "cube"; at: number }
     | {
+        /** Two labels on one H3 lattice: each cell as tall as it holds
+         * of `height`, coloured by how many it holds of `color`. */
+        kind: "hexagons";
+        height: string;
+        color: string;
+        res: 8 | 9 | 10 | 11;
+      }
+    | {
         /** Reach by transit from a stop (its key) leaving at `at` seconds
          * into the service day, within `budget` minutes; `to` adds the
          * journey to another stop, `cube` draws both through the

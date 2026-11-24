@@ -1077,3 +1077,22 @@ body.embed #panel {
 .bars button.now {
   background: #fde757;
 }
+
+/* --- The search box: names in the store ---------------------------------------- */
+
+#find-input {
+  width: 170px;
+  padding: 4px 8px;
+}
+
+#console-results td.score {
+  width: 64px;
+}
+
+#console-results .score-bar {
+  display: inline-block;
+  height: 6px;
+  border-radius: 3px;
+  background: #ff922b;
+  vertical-align: middle;
+}

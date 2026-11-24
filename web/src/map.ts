@@ -287,7 +287,14 @@ export function createMap(container: HTMLElement): maplibregl.Map {
       source: RESULTS_SOURCE,
       filter: ["==", ["geometry-type"], "Point"],
       paint: {
-        "circle-radius": 6,
+        // A hit of the search box carries how well it matched: the
+        // better, the larger. Anything else is one size.
+        "circle-radius": [
+          "case",
+          ["has", "score"],
+          ["interpolate", ["linear"], ["to-number", ["get", "score"], 0.5], 0, 3.5, 1, 11],
+          6,
+        ],
         "circle-color": RESULT_COLOR,
         "circle-stroke-color": "#0d1117",
         "circle-stroke-width": 1.5,
