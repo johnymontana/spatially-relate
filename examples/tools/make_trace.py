@@ -36,7 +36,8 @@ two subcommands that open the store.
 
 import math
 import sys
-import xml.etree.ElementTree as ET
+# The trace is a download: parse it with a parser that refuses entity tricks.
+from defusedxml import ElementTree as ET
 
 
 def _metres(a, b):
