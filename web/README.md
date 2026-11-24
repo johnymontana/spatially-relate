@@ -132,7 +132,10 @@ statement the app itself issues).
   (`src/transit.ts`; a few milliseconds over 58,000 calls). The stops
   reached are coloured by the time they took, the bars are the same
   question asked at each hour of the service day, and moving the clock
-  moves the reach. *Journey to…* draws the legs to one stop; in the
+  moves the reach. Under the bars the same thing is drawn as **small
+  multiples**: one miniature map per hour, all on one extent, so the reach
+  at 07:00 and at 23:00 sit side by side; a click on one sets the clock.
+  *Journey to…* draws the legs to one stop; in the
   space-time cube the journey is a path that climbs, and each reached
   stop floats at the time it is reached. Nothing is written
   (`geo-route --mode transit` stores a journey as a `RoutePath`).

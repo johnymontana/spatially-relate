@@ -99,6 +99,9 @@ export class TimeView {
   private pick: ((stop: string) => void) | null = null;
   /** The last reach computed (for the tests and the info line). */
   private arrivals: Map<string, Arrival> = new Map();
+  /** The reach at each step of the day (an hour; a twelfth of a plan):
+   * what the bars count and the small multiples draw. */
+  private daySteps: Array<{ t: number; arrivals: Map<string, Arrival> }> = [];
 
   /** The time as the tab shows it: a clock for a day, a stopwatch for a plan. */
   private shown(seconds: number): string {
@@ -213,6 +216,8 @@ export class TimeView {
     deck?.set("time:reach", null);
     deck?.set("time:journey", null);
     el("transit-day").textContent = "";
+    el("transit-multiples").textContent = "";
+    this.daySteps = [];
     el("transit-info").textContent = "";
     el<HTMLButtonElement>("transit-journey").disabled = true;
     el<HTMLButtonElement>("transit-clear").disabled = true;
@@ -228,10 +233,13 @@ export class TimeView {
     const step = this.plan ? Math.max(1, (table.last - table.first) / 12) : 3600;
     const start = this.plan ? table.first : Math.floor(table.first / 3600) * 3600;
     const counts: Array<[number, number]> = [];
+    this.daySteps = [];
     for (let t = start; t <= table.last; t += step) {
       const reached = earliestArrivals(this.conns, this.walks, this.origin, t, this.budget());
       counts.push([t, reached.size - 1]);
+      this.daySteps.push({ t, arrivals: reached });
     }
+    this.renderMultiples();
     const most = Math.max(1, ...counts.map((c) => c[1]));
     for (const [t, n] of counts) {
       const bar = document.createElement("button");
@@ -245,6 +253,88 @@ export class TimeView {
         this.draw();
       });
       bars.appendChild(bar);
+    }
+  }
+
+  /** Small multiples: one miniature map per step of the day, all on one
+   * extent (everything reached at any step), each showing the stops
+   * reached leaving then, coloured by the share of the budget they took.
+   * Side by side they show what the animation shows in time: the reach
+   * swelling with the morning service and shrinking at night. A click
+   * sets the clock. */
+  private renderMultiples(): void {
+    const grid = el("transit-multiples");
+    grid.textContent = "";
+    const table = this.table;
+    if (!table || !this.origin || this.daySteps.length === 0) return;
+    // One extent for every panel: all the stops reached at any step.
+    let west = Infinity;
+    let east = -Infinity;
+    let south = Infinity;
+    let north = -Infinity;
+    for (const { arrivals } of this.daySteps) {
+      for (const stop of arrivals.keys()) {
+        const at = table.places[stop]?.at;
+        if (!at) continue;
+        west = Math.min(west, at[0]);
+        east = Math.max(east, at[0]);
+        south = Math.min(south, at[1]);
+        north = Math.max(north, at[1]);
+      }
+    }
+    if (!Number.isFinite(west)) return;
+    // Square panels of true shape: a degree of longitude is shorter.
+    const k = Math.cos((((south + north) / 2) * Math.PI) / 180);
+    const span = Math.max((east - west) * k, north - south, 1e-6) * 1.12;
+    const [cx, cy] = [(west + east) / 2, (south + north) / 2];
+    const SIZE = 148; // canvas pixels: about 74 CSS pixels at 2x
+    const place = (at: [number, number]): [number, number] => [
+      SIZE / 2 + (((at[0] - cx) * k) / span) * SIZE,
+      SIZE / 2 - ((at[1] - cy) / span) * SIZE,
+    ];
+    const budget = this.budget();
+    const stops = Object.values(table.places);
+    for (const { t, arrivals } of this.daySteps) {
+      const figure = document.createElement("figure");
+      figure.dataset.at = String(t);
+      figure.dataset.stops = String(arrivals.size - 1);
+      figure.title = `leaving at ${this.shown(t)}: ${(arrivals.size - 1).toLocaleString()} stops`;
+      const canvas = document.createElement("canvas");
+      canvas.width = SIZE;
+      canvas.height = SIZE;
+      const g = canvas.getContext("2d");
+      if (g) {
+        // Every stop the timetable has, faintly: where the service could go.
+        g.fillStyle = "rgba(139, 152, 169, 0.28)";
+        for (const s of stops) {
+          const [x, y] = place(s.at);
+          if (x >= 0 && x <= SIZE && y >= 0 && y <= SIZE) g.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
+        }
+        for (const [stop, a] of arrivals) {
+          const at = table.places[stop]?.at;
+          if (!at) continue;
+          const [x, y] = place(at);
+          const share = Math.min(0.999, (a.at - t) / budget);
+          const c = REACH_RAMP[Math.floor(share * REACH_RAMP.length)];
+          g.fillStyle = stop === this.origin ? "#ffffff" : `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+          g.beginPath();
+          g.arc(x, y, stop === this.origin ? 4.5 : 2.8, 0, 2 * Math.PI);
+          g.fill();
+        }
+      }
+      const caption = document.createElement("figcaption");
+      const when = document.createElement("span");
+      when.textContent = this.shown(t);
+      const count = document.createElement("span");
+      count.textContent = String(arrivals.size - 1);
+      caption.append(when, count);
+      figure.append(canvas, caption);
+      figure.addEventListener("click", () => {
+        this.pause();
+        this.now = t;
+        this.draw();
+      });
+      grid.appendChild(figure);
     }
   }
 
@@ -282,10 +372,14 @@ export class TimeView {
         updateTriggers: { getPosition: [this.now, this.cube], getFillColor: [this.now, budget] },
       }),
     );
-    for (const bar of Array.from(el("transit-day").children) as HTMLElement[]) {
-      const at = Number(bar.dataset.at);
-      const next = Number((bar.nextElementSibling as HTMLElement | null)?.dataset.at ?? Infinity);
-      bar.classList.toggle("now", this.now >= at && this.now < next);
+    for (const id of ["transit-day", "transit-multiples"]) {
+      for (const cell of Array.from(el(id).children) as HTMLElement[]) {
+        const at = Number(cell.dataset.at);
+        const next = Number(
+          (cell.nextElementSibling as HTMLElement | null)?.dataset.at ?? Infinity,
+        );
+        cell.classList.toggle("now", this.now >= at && this.now < next);
+      }
     }
     const name = (stop: string): string => table.places[stop]?.name ?? stop;
     let words =

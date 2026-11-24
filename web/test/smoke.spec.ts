@@ -164,6 +164,18 @@ test("Time: reach by transit depends on when you leave, and a journey is its leg
   await expect(page.locator("#transit-info")).toContainText("From First at 08:00: 3 stops within 15 min");
   await expect(page.locator("#transit-day button")).toHaveCount(1);
   await expect(page.locator("#transit-day button")).toHaveAttribute("data-stops", "3");
+  // The small multiples: one panel per hour, drawn, with the same count.
+  const panels = page.locator("#transit-multiples figure");
+  await expect(panels).toHaveCount(1);
+  await expect(panels.first()).toHaveAttribute("data-stops", "3");
+  await expect(panels.first().locator("figcaption")).toHaveText("08:003");
+  const inked = await panels.first().locator("canvas").evaluate((c: HTMLCanvasElement) => {
+    const data = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 200) n += 1;
+    return n;
+  });
+  expect(inked).toBeGreaterThan(40);
 
   // The journey to the fourth stop: one ride, then the walk.
   await page.evaluate(() => (window as unknown as { __app: TimeApp }).__app.time.journeyTo("s4"));

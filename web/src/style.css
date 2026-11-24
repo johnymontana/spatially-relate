@@ -1154,3 +1154,43 @@ body.embed #panel {
   border-radius: 7px 7px 0 0;
   background: var(--bg-sunken);
 }
+
+/* --- Small multiples: the reach at each hour, side by side --------------------- */
+
+.multiples {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.multiples:empty {
+  display: none;
+}
+
+.multiples figure {
+  margin: 0;
+  padding: 3px 3px 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-sunken);
+  cursor: pointer;
+}
+
+.multiples figure.now {
+  border-color: #fde757;
+}
+
+.multiples canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.multiples figcaption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
