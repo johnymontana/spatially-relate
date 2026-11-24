@@ -38,6 +38,7 @@ their downloads in `examples/data/downloads/`.
 | Overture release | `2026-11-18.0` (schema v2.0.0) | Overture places CDLA-Permissive 2.0; buildings and transportation derive from OpenStreetMap, ODbL |
 | TriMet GTFS | `https://developer.trimet.org/schedule/gtfs.zip`, service day `20261118` | TriMet open data |
 | Parcels | Metro RLIS "Taxlots (Public) - Download" item `9d3c396ffad44649bc7451465aa300f0` (`taxlots_public.zip`, ~220 MB, EPSG:2913) | [RLIS Open Database End User License Agreement](https://rlisdiscovery.oregonmetro.gov/pages/open-database-license) |
+| Countries | Natural Earth 1:110m `ne_110m_admin_0_countries` (GeoJSON from `nvkelso/natural-earth-vector` at tag `v5.1.2`, 0.8 MB) | [Public domain](https://www.naturalearthdata.com/about/terms-of-use/) |
 | Bbox | `-122.7000000,45.5000000,-122.6400000,45.5400000` (downtown Portland, `minLon,minLat,maxLon,maxLat`) | — |
 
 Each has an environment override: `OVERTURE_RELEASE`, `TRIMET_GTFS_URL`,

@@ -42,25 +42,56 @@ that pass locally; the list after the table says what is not built.
 | M6 the Ask tab on an in-browser model | Built (ADR 0018): WebLLM over WebGPU, a typed tool loop, a read-only guard. Run for real in headless Chrome: the 1B model loads and acts but answered the test question wrongly in four runs; the 3B default did not finish downloading here, so its quality is unverified |
 | M7 robotics | Local frames are in the convention (0.3) and implemented in the kernel, `geo-import`, `geo-route` and `geo-describe` (ADR 0019), with a warehouse fixture, end-to-end and wasm tests, and notebook 12 on a package-built store. The second series put frames into `geo-enrich`, `geo-export` and `geo-inspect` too, lifted the `--simplify-m` refusal and made `geo-route` catch a longitude and latitude on a framed network where it can. The app draws a framed store as a floor plan (`web/src/frames.ts`): the committed `warehouse` store has a story, live reach and route on its lanes, and its three-robot plan plays in the Time tab |
 
+Built after the table above was first written (2026-11-23, later the same day), each with
+browser tests on the committed packs unless it says otherwise:
+
+| Plan item | What exists |
+| --- | --- |
+| B1 shared selection | One selection by label and key: a lasso on the map, shift-click, a result row; the map rings it, the result table marks it, the graph view opens on it |
+| B2 geo-pinned graph | The graph view grows from the selection (or from the map in view) and opens pinned to the map, with a switch to topology alone. It no longer shows the store's first 1,500 nodes |
+| B4 the legend is a graph | The Layers tab opens on the schema drawn as a graph; a click shows or hides a layer |
+| B5 containment as nesting | An icicle over a hierarchy held inside one label (`PART_OF`); hover outlines, click selects |
+| B6 lineage | The run records as a pipeline; a run shows only the layers it names; a story on the fixtures store walks it |
+| A5 dual graph | A relationship layer coloured by a numeric property is weighted by it, as an arc or a line; used for rooms (warehouse) and countries (borders) |
+| C3 route explainer | The junctions a route's search expanded, drawn under the path with their count. Alternatives side by side and the `ROUTE_STEP` strip are not built |
+| C4 predicate preview | `geo-enrich --dry-run` names the first 300 pairs it found; the Build tab draws them before anything is written |
+| C5 hexagon fusion | Two labels counted per H3 cell, cells as tall as one and coloured by the other, with resolution stepping. The legend is a sentence, not a bivariate swatch |
+| C7 what-if closure | Close the street nearest a click in the network in memory; reach and route recompute; cut-off junctions are marked. Nothing is written |
+| D3 the breathing isochrone | Reach by transit from a stop at the clock's time, by an earliest-arrival scan in the tab, with a bar per hour of the day. It is computed live, not precomputed with `geo-route --mode transit`, and there are no small multiples |
+| D2 the earliest-arrival path in the cube | A journey's legs drawn as a path that climbs; reached stops sit at the time they are reached |
+| F1 search that draws | A name search (a scan, not a full-text or vector index); hits sized by how well they match; one click selects them all for the graph view |
+| Recipes as buttons | One: the walk-shed recipe on the open store, each run listed as it lands |
+| Share | Camera, layers, styling and the console's query in the URL hash; a query that writes is not run |
+| Scroll-driven stories, gallery | A story's prose scrolls and drives the view; each story card has a picture (`npm run gallery`) |
+| Stories | New: Borders (Natural Earth, a committed 0.3 MB pack), A robot's building (the warehouse), How this store was built. The hexagon story is on the hexagon tool; the Portland transit story gained the reach and the journey |
+| M7 the app's view of a frame | A store in a local frame is drawn as a floor plan; `geo-enrich`, `geo-export` and `geo-inspect` know frames (ADR 0019) |
+| §9.2 MCP recipe, §9.3 benchmark | `docs/recipes/mcp-agent.md`; `examples/bench` (66 questions, ground truth, a scorer, five arms). The three model arms have **not been run**: there was no API key (ADR 0020) |
+
 Not built, from the sections below:
 
-- **M1:** B1 lasso and shared selection with the graph view, B2 the geo-pinned NVL graph,
-  B4 the schema as a legend, B5 the containment icicle, B6 lineage, A5 dual graph, A7,
-  B7. The NVL graph view is still the store's first 1,500 nodes.
-- **M2:** C3's explored set, C4 as a drawn preview (the dry run gives a count), C5 hexagon
-  fusion, C7 what-if closures, recipes as buttons, the query workspace, sharing by URL,
-  Overture `transportation` and `divisions` in the tab (spike 7 not run).
-- **M3:** D3 the hourly transit isochrone; the earliest-arrival path drawn in the cube.
-- **M4:** scroll-driven layout, the gallery, the containment, parcels and H3 tours on the
-  new directives, and all of §7.2's new real-data stories (so the five unrecorded recipes
-  are still unrecorded).
-- **M5:** the `GraphMap` widget, notebooks 13 onward as numbered in §8.2, the rewrite of
-  01 to 08 on the helper, marimo versions, live OJS pages. Spike 6 (Pyodide) not run.
-- **M6:** the MCP recipe, the agent notebook, the spatial question benchmark, F1 search.
+- **M1:** A7 origin-destination bundles and B7 the embedding plane (both stretch).
+- **M2:** C3's alternatives side by side and the `ROUTE_STEP` strip; C6 (stretch); the
+  bivariate legend of C5; the query workspace (completion, saved queries, parameters bound
+  to the map); the Build panel generated from the package manifests; more than one recipe
+  button; a store export the app can load as a story; the store picker with a capacity
+  meter. **Overture `transportation` and `divisions` in the tab**: both need
+  `overture-to-graph`'s multi-pass theme code ported to async range reads (spike 7 not run).
+- **M3:** D3 as small multiples; D4 the release diff (stretch).
+- **M4:** of §7.2's new real-data stories, only Borders is built. One way out, Drawing
+  districts, Same place two names and Where the trace really went are not, so those four
+  recipes are still unrecorded. "Open in Workbench" and "open in notebook" links on a step.
+- **M6:** F2 agent attention; exporting a conversation as a tour; `show`, `fly_to`,
+  `geocode`, `isochrone` and `enrich` as tools of the in-browser agent.
 - **M7:** exploration on a lattice. A georeferenced frame is placed on the basemap and
   tested, but no curated store shows one.
+- **Known defect, not fixed:** in a store built with `gtfs-to-graph --max-trips` (the `pdx`
+  store), the `WAIT` chain has gaps: 47,113 `WAIT` relationships where an unbroken chain
+  over its 58,900 calls at 1,011 stops would have 57,889. A Cypher traversal over `WAIT`
+  misses connections there. `geo-route --mode transit` and the app's transit reach read the
+  calls directly and are not affected.
 - **Untested:** the edits to `ci.yml` and `site.yml` (they build the wasm bridge in CI)
-  have not run on GitHub.
+  have not run on GitHub. The h3-fusion pack is not built here, so its story's new
+  directives were only checked for syntax.
 
 This plan expands the three places a person meets a spatially-relate store outside the CLI:
 
