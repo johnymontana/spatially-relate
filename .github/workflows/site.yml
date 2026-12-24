@@ -80,6 +80,14 @@ jobs:
           npm ci
           npm run build
 
+      - name: Test the freshly generated stories before publishing
+        working-directory: web
+        run: |
+          for store in conflation districts one-way-out trace; do
+            test -s "public/stores/$store/manifest.json"
+          done
+          npm run test:smoke -- --grep @generated --workers=2 --retries=1 --forbid-only
+
       - name: Build the site (executes the notebooks)
         run: QUARTO_PYTHON=$PWD/.venv/bin/python quarto render examples/site --execute
 

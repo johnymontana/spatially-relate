@@ -271,8 +271,13 @@ loader, checks every step's view directives (layer ids, tools, views) and
 runs every committed tour query: none may error, and the tours of a
 committed store must return rows on it.
 
-CI runs every spec with freshly generated `fixtures`, `conflation`, `districts`,
-`one-way-out` and `trace` packs. Missing inputs fail the job. To run just
+PRs run every spec with a fresh CLI import of `fixtures` and the published
+`conflation`, `districts`, `one-way-out` and `trace` packs. Run
+`node scripts/fetch-stories.mjs` from a clean checkout in `web/` to download
+those four packs and verify the parts against their manifests. The script leaves
+existing builds intact and fails if the target already contains files. The site
+workflow also tests fresh builds of the four stories before deployment. Missing
+inputs fail either job. To run just
 the tests that depend on external services, use
 `npm run test:smoke -- --grep @live`. Use `--grep @generated` for the four
 large story packs, or `--grep-invert '@live|@generated'` for offline development

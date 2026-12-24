@@ -73,28 +73,23 @@ jobs:
             test "$want" = "$got" || { echo "$pkg: manifest version $got != crate version $want" >&2; exit 1; }
           done
 
-      # Reuse the just-checked executables. These inputs exercise the real
-      # native pipelines and supply every optional Chrome story fixture.
+      # Reuse the verified executables for a fresh reference graph.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Build native reference and story packs
+      - name: Build native reference pack
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gdal-bin
           python3 -m venv .venv
           .venv/bin/pip install -r examples/tools/requirements.txt
-          for store in fixtures conflation districts one-way-out trace; do
-            PYTHON="$PWD/.venv/bin/python" sh examples/tools/build_data.sh "$store"
-            test -s "web/public/stores/$store/manifest.json"
-          done
+          PYTHON="$PWD/.venv/bin/python" sh examples/tools/build_data.sh fixtures
+          test -s web/public/stores/fixtures/manifest.json
       - uses: actions/upload-artifact@v4
         with:
-          name: native-packs
-          path: web/public/stores
+          name: native-fixtures
+          path: web/public/stores/fixtures
           if-no-files-found: error
           retention-days: 1
 
@@ -148,7 +143,11 @@ jobs:
           SPATIALLY_RELATE_NETWORK_TESTS: "1"
           OSM_PBF: ${{ runner.temp }}/monaco.osm.pbf
         run: |
-          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 https://download.geofabrik.de/europe/monaco-latest.osm.pbf -o "$OSM_PBF"
+          # Both providers distribute real Monaco extracts under ODbL.
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 \
+            https://download.openstreetmap.fr/extracts/europe/monaco-latest.osm.pbf -o "$OSM_PBF" ||
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 \
+            https://download.geofabrik.de/europe/monaco-latest.osm.pbf -o "$OSM_PBF"
           test -s "$OSM_PBF"
           cargo test --locked -p relate-geo-io -p e2e --no-fail-fast -- --ignored --nocapture
 
@@ -245,8 +244,8 @@ jobs:
           node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          name: native-packs
-          path: web/public/stores
+          name: native-fixtures
+          path: web/public/stores/fixtures
       - uses: actions/download-artifact@v4
         with:
           name: spatial-wasm
@@ -263,6 +262,7 @@ jobs:
       - name: Run all Playwright specs in Chrome, including network and generated stories
         working-directory: web
         run: |
+          node scripts/fetch-stories.mjs
           for store in fixtures warehouse borders conflation districts one-way-out trace; do
             test -s "public/stores/$store/manifest.json"
           done
