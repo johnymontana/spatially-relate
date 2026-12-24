@@ -148,7 +148,7 @@ jobs:
           SPATIALLY_RELATE_NETWORK_TESTS: "1"
           OSM_PBF: ${{ runner.temp }}/monaco.osm.pbf
         run: |
-          curl -fsSL --retry 3 https://download.geofabrik.de/europe/monaco-latest.osm.pbf -o "$OSM_PBF"
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 https://download.geofabrik.de/europe/monaco-latest.osm.pbf -o "$OSM_PBF"
           test -s "$OSM_PBF"
           cargo test --locked -p relate-geo-io -p e2e --no-fail-fast -- --ignored --nocapture
 
