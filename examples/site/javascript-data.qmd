@@ -30,7 +30,7 @@ checkout, use `new URL("https://johnymontana.github.io/spatially-relate/fixtures
 for `samples` when the site is online.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 const graph = await openSpatial();
 const samples = new URL("./fixtures/", document.baseURI);

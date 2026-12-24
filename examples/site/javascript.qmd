@@ -7,7 +7,7 @@ toc-depth: 2
 
 **Getting started** · [Import and enrich](javascript-data.qmd) · [Route and export](javascript-routing.qmd)
 
-Use `@johnymonta/spatially-relate` to build a zoning lookup, test a street
+Use `@johnymontana/spatially-relate` to build a zoning lookup, test a street
 closure or match warehouse shelves to charging stations. The package runs
 the same nine spatial commands as the Relate extensions. A file selected
 by your user can stay on their device for the whole workflow.
@@ -117,11 +117,11 @@ npm ci
 npm pack
 
 # In your application
-npm install /path/to/browser/johnymonta-spatially-relate-0.3.0.tgz
+npm install /path/to/browser/johnymontana-spatially-relate-0.3.0.tgz
 ```
 
 Once the package is on npm, the equivalent command is
-`npm install @johnymonta/spatially-relate`. npm installs
+`npm install @johnymontana/spatially-relate`. npm installs
 `@relate/relate-wasm` 1.7.0 alongside it.
 
 ## Your first graph {#first-graph}
@@ -132,7 +132,7 @@ An app can use the cell key to group nearby records without sending its
 locations to a geocoding service.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 const graph = await openSpatial();
 try {
@@ -186,7 +186,7 @@ flag takes an array of strings, even for numeric bands. TypeScript can check
 the options for a particular command.
 
 ```ts
-import { commands, commandSpec, type CommandFlags } from "@johnymonta/spatially-relate";
+import { commands, commandSpec, type CommandFlags } from "@johnymontana/spatially-relate";
 
 for (const command of commands) {
   const { positional, flags } = commandSpec(command);
@@ -232,7 +232,7 @@ For a before-and-after comparison, open two independent stores. A label
 can have the same name on both sides without sharing any data.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 const [before, after] = await Promise.all([openSpatial(), openSpatial()]);
 try {
@@ -253,7 +253,7 @@ worker** on HTTPS or localhost. Send a `File` from your picker. The example
 closes the writer before reopening the project for read-only reporting.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 self.onmessage = async ({ data: file }) => {
   const uri = "opfs://site-survey";
@@ -318,7 +318,7 @@ original handle. Keep all storage and engine settings with the owner.
 
 ```js
 import init, { RelateDb } from "@relate/relate-wasm";
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 await init();
 const db = new RelateDb(false, "ontology", { maxTraversalDepth: 16 });
@@ -348,10 +348,10 @@ automatic discovery describes the actual labels, property types and
 relationship endpoints. The descriptions impose no constraints.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 import {
   ontologyProfiles, spatialOntology, storeOntology, isSpatialOntology
-} from "@johnymonta/spatially-relate/ontology";
+} from "@johnymontana/spatially-relate/ontology";
 
 console.log(ontologyProfiles);
 const template = spatialOntology("warehouse");
@@ -472,7 +472,7 @@ export default defineConfig({
   base: "./",
   build: { target: "esnext" },
   worker: { format: "es" },
-  optimizeDeps: { exclude: ["@johnymonta/spatially-relate", "@relate/relate-wasm"] }
+  optimizeDeps: { exclude: ["@johnymontana/spatially-relate", "@relate/relate-wasm"] }
 });
 ```
 
@@ -481,8 +481,8 @@ open in each worker. Declare `@relate/relate-wasm@1.7.0` as a direct
 dependency when importing it in application code.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
-import spatialWasm from "@johnymonta/spatially-relate/spatial.wasm?url";
+import { openSpatial } from "@johnymontana/spatially-relate";
+import spatialWasm from "@johnymontana/spatially-relate/spatial.wasm?url";
 import relateWasm from "@relate/relate-wasm/relate_bg.wasm?url";
 
 const graph = await openSpatial({ spatialWasm, relateWasm });
@@ -494,8 +494,8 @@ example, a custom integration can read the raw JSON report from an idle
 database after `openSpatial()` has initialized the bridge.
 
 ```js
-import { describe } from "@johnymonta/spatially-relate/bridge";
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { describe } from "@johnymontana/spatially-relate/bridge";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 const graph = await openSpatial();
 try {

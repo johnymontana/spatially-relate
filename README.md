@@ -92,13 +92,13 @@ The [browser app](https://johnymontana.github.io/spatially-relate/app/) links a 
 
 [JavaScript developer guide and editable Cypher examples](https://johnymontana.github.io/spatially-relate/javascript.html) · [Import and enrich](https://johnymontana.github.io/spatially-relate/javascript-data.html) · [Route and export](https://johnymontana.github.io/spatially-relate/javascript-routing.html)
 
-The [`@johnymonta/spatially-relate` npm package](browser/README.md) runs all nine commands in
+The [`@johnymontana/spatially-relate` npm package](browser/README.md) runs all nine commands in
 WebAssembly. Import a selected file, run spatial operations and query the graph
 in the same tab. Open a second instance for an independent graph. A dedicated
 worker can persist either graph in OPFS.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 const graph = await openSpatial();
 try {
