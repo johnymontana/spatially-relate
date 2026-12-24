@@ -1,0 +1,31 @@
+{
+  "name": "spatially-relate",
+  "version": "0.3.0",
+  "description": "Run the nine spatial Relate commands in a browser using WebAssembly, in memory or OPFS",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johnymontana/spatially-relate.git",
+    "directory": "browser"
+  },
+  "keywords": ["relate", "cypher", "geospatial", "wasm", "overture", "gtfs", "opfs"],
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./ontology": { "types": "./ontology/index.d.ts", "default": "./ontology/index.js" },
+    "./bridge": { "types": "./generated/relate_geo_web.d.ts", "default": "./generated/relate_geo_web.js" },
+    "./spatial.wasm": "./generated/relate_geo_web_bg.wasm"
+  },
+  "files": ["index.js", "index.d.ts", "commands.js", "metadata.js", "ontology/", "generated/"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test test/*.test.js",
+    "test:browser": "npm run build && node ../web/scripts/test-package.mjs"
+  },
+  "dependencies": {
+    "@relate/relate-wasm": "1.7.0"
+  }
+}

@@ -160,6 +160,85 @@ fn dump(env: &Env, store: &Path) -> (Value, Value) {
     (nodes, rels)
 }
 
+/// Exercise the actual timetable writer, route reader and file exporter
+/// together. A missed departure must change the itinerary in the export.
+#[test]
+fn imported_timetable_routes_and_exports_both_departures() {
+    let Some(env) = Env::new() else {
+        return;
+    };
+    for package in ["gtfs-to-graph", "geo-route", "geo-export"] {
+        env.install(package);
+    }
+    let store = env.store("journeys");
+    let feed = write_feed(env.dir.path(), "weekday service.zip", STOP_TIMES_UNGROUPED);
+    env.run_checked(
+        "gtfs-to-graph",
+        &store,
+        &[
+            feed.to_str().unwrap(),
+            "--date",
+            MONDAY,
+            "--time-expanded",
+            "--transfer-m",
+            "0",
+        ],
+    );
+
+    for depart in ["07:59", "08:01"] {
+        let route = env.run_checked(
+            "geo-route",
+            &store,
+            &[
+                "--mode",
+                "transit",
+                "--from-stop",
+                "s1",
+                "--to-stop",
+                "s4",
+                "--depart",
+                depart,
+            ],
+        );
+        assert_eq!(route["details"]["found"], true, "{route}");
+        assert_eq!(route["nodesCreated"], 1);
+    }
+    let file = env.path("answers.geojsonl");
+    let summary = env.run_checked(
+        "geo-export",
+        &store,
+        &[
+            "--label",
+            "RoutePath",
+            "--out",
+            file.to_str().unwrap(),
+            "--props",
+            "arriveS",
+            "--props",
+            "legs",
+        ],
+    );
+    assert_eq!(summary["recorded"], false);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(summary["details"]["bytes"], text.len());
+    let mut features: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    features.sort_by_key(|feature| feature["properties"]["arriveS"].as_i64().unwrap());
+    assert_eq!(features.len(), 2);
+    for (feature, trip, arrival) in [(&features[0], "t1", 29_400), (&features[1], "t2", 30_600)] {
+        let props = &feature["properties"];
+        assert_eq!(props["arriveS"], arrival);
+        let legs: Value = serde_json::from_str(props["legs"].as_str().unwrap()).unwrap();
+        assert_eq!(legs[0]["tripKey"], trip);
+        assert_eq!(feature["geometry"]["type"], "LineString");
+        let coordinates = feature["geometry"]["coordinates"].as_array().unwrap();
+        assert_eq!(coordinates.first(), Some(&json!([-122.678, 45.518])));
+        assert_eq!(coordinates.last(), Some(&json!([-122.67, 45.521])));
+    }
+}
+
 #[test]
 fn a_service_day_becomes_the_transit_graph() {
     let Some(env) = Env::new() else {

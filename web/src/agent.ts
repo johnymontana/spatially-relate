@@ -98,7 +98,7 @@ export function isReadOnly(cypher: string): boolean {
     .replace(/\/\/[^\n]*/g, " ")
     .replace(/\/\*[\s\S]*?\*\//g, " ")
     .replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''");
-  return !/\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|LOAD|FOREACH|ALTER|GRANT|DENY|REVOKE)\b/i.test(
+  return !/\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|APPLY|LOAD|FOREACH|ALTER|GRANT|DENY|REVOKE)\b/i.test(
     bare,
   );
 }

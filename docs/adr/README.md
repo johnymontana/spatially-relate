@@ -40,6 +40,9 @@ The notes follow the [freestyle-biathlon format](https://github.com/johnymontana
 | [0030](ADR/0030.md) | Browser | Give one tab ownership of the browser stores |
 | [0031](ADR/0031.md) | Browser | Keep basemap and place search separate from graph data |
 | [0032](ADR/0032.md) | Browser | Limit the data held for multi-pass Overture imports |
+| [0033](ADR/0033.md) | Browser | Read self-contained GeoPackage uploads with SQLite in WebAssembly |
+| [0034](ADR/0034.md) | Browser | Expose the nine shared spatial commands as an npm package |
+| [0035](ADR/0035.md) | Browser | Describe each spatial store with a managed Relate ontology |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
@@ -139,7 +142,7 @@ Run [the vault checks](../../tests/check_adr.py) with Python 3 and the Relate CL
 
 ```sh
 python3 tests/check_adr.py
-RELATE_PREVIEW=ontology relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl 'CALL db.ontology.get()'
+relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl 'CALL db.ontology.get()'
 ```
 
-Commit only Markdown and `ontology.yaml` in this vault. Keep generated indexes, locks, logs and local state out of Git.
+The [vault configuration](relate.yaml) enables ontology preview. Commit only Markdown, `relate.yaml` and `ontology.yaml` in this vault. Keep generated indexes, locks, logs and local state out of Git.

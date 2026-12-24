@@ -88,6 +88,7 @@
             The store's labels and relationship types. Click one to show or hide its layer.
           </p>
           <div id="schema-graph"></div>
+          <button id="export-ontology">Download ontology · JSON</button>
           <h2>Features</h2>
           <div id="layer-list"></div>
           <h2>Relationships</h2>
@@ -126,7 +127,7 @@
           <div id="dropzone" tabindex="0">
             Drop a file on the map, or click to browse.<br />
             <small>
-              .geojson .csv .shp (+ .shx/.dbf/.prj) .fgb .parquet .gpx .pbf .zip (GTFS)
+              .geojson .csv .shp (+ .shx/.dbf/.prj) .fgb .parquet .gpkg .gpx .pbf .zip (GTFS)
             </small>
             <input id="file-input" type="file" multiple hidden />
           </div>
@@ -445,6 +446,23 @@ MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea
         </section>
       </div>
     </main>
+
+    <dialog id="gpkg-dialog" aria-labelledby="gpkg-title">
+      <form method="dialog">
+        <h2 id="gpkg-title">Import a GeoPackage layer</h2>
+        <p class="muted" id="gpkg-name"></p>
+        <label for="gpkg-layer">Feature layer</label>
+        <select id="gpkg-layer" autofocus></select>
+        <label for="gpkg-label">Graph label</label>
+        <input id="gpkg-label" type="text" required pattern=".*\S.*" spellcheck="false" />
+        <p class="muted">Features with the same label and key merge. Use a separate label for each layer.</p>
+        <div class="row">
+          <span class="spacer"></span>
+          <button id="gpkg-cancel" type="button">Cancel</button>
+          <button value="import" class="primary">Import layer</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- The status bar: run messages, load progress, the viewport readout. -->
     <footer id="statusbar">

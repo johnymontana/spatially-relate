@@ -26,7 +26,7 @@ interface App {
   client: { rows: (cypher: string) => Promise<Row[]> };
 }
 
-test("One way out: a town as a graph, the hazard zones, the pockets, and one street closed", async ({
+test("One way out: a town as a graph, the hazard zones, the pockets, and one street closed", { tag: "@generated" }, async ({
   page,
 }) => {
   test.skip(!existsSync(MANIFEST), "the one-way-out pack is not built (build_data.sh one-way-out)");

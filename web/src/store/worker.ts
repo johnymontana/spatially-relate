@@ -6,6 +6,7 @@
 /// never downloads it. One request/response protocol, dispatched by
 /// `op`; pack loading progress travels as `{type: "progress", …}` events.
 
+import { syncOntology } from "../../../browser/metadata.js";
 import relateInit, { RelateDb } from "@relate/relate-wasm";
 import relateWasmUrl from "@relate/relate-wasm/relate_bg.wasm?url";
 import {
@@ -106,9 +107,10 @@ function execute(
   store: RelateDb,
   cypher: string,
   params?: Record<string, unknown> | null,
+  readOnly = false,
 ): Envelope {
   return JSON.parse(
-    store.execute(cypher, params ? JSON.stringify(params) : null),
+    store.execute(cypher, params ? JSON.stringify(params) : null, { readOnly }),
   ) as Envelope;
 }
 
@@ -253,7 +255,14 @@ async function open(
   const started = performance.now();
   let handle = stores.get(store);
   if (!handle) {
-    handle = await RelateDb.open(`opfs://${opfsName(store)}`);
+    handle = await RelateDb.open(`opfs://${opfsName(store)}`, false, "ontology");
+    try {
+      // A story includes the schema of parts the visitor has yet to load.
+      syncOntology(handle, store);
+    } catch (error) {
+      handle.free();
+      throw error;
+    }
     stores.set(store, handle);
   }
   if (current !== store) dropRouter();
@@ -450,6 +459,7 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         // Wipe the open store (its OPFS database is emptied and reopened).
         dropRouter();
         db().reset();
+        syncOntology(db(), current!);
         invalidateFrames();
         result = null;
         break;
@@ -459,6 +469,7 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
           db(),
           m.cypher as string,
           m.params as Record<string, unknown> | undefined,
+          m.readOnly === true,
         );
         // A statement that wrote may have added a frame or moved one.
         if (Object.values(envelope.stats ?? {}).some((n) => Number(n) > 0)) invalidateFrames();
@@ -481,6 +492,9 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         break;
       case "rel-layer":
         result = readRelLayer(rows, m.type as string, storeFrames().frames);
+        break;
+      case "gpkg-layers":
+        result = JSON.parse((await bridge()).geoPackageLayers(m.bytes as Uint8Array));
         break;
       case "inspect": {
         const b = await bridge();
@@ -611,6 +625,14 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
       }
       default:
         throw new Error(`unknown op '${m.op}'`);
+    }
+    if (current === "workspace" && (result as { recorded?: boolean } | null)?.recorded) {
+      try {
+        syncOntology(db(), current, true);
+      } catch (error) {
+        // The import has committed. Keep its counts and report the metadata error.
+        (result as { warnings: string[] }).warnings.push("Ontology refresh failed: " + String(error));
+      }
     }
     ctx.postMessage({ id: m.id, ok: true, result });
   } catch (e) {

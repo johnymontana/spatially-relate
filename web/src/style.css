@@ -525,6 +525,31 @@ pre {
   color: var(--text);
 }
 
+#gpkg-dialog {
+  color: var(--text);
+  background: var(--bg);
+  width: min(360px, 92vw);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+#gpkg-dialog::backdrop {
+  background: rgb(1 4 9 / 65%);
+}
+
+#gpkg-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+#gpkg-dialog :is(input, select) {
+  display: block;
+  width: 100%;
+  margin: 4px 0 12px;
+}
+
 /* --- The map, the graph view, the inspector --------------------------- */
 
 #center {

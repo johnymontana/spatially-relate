@@ -1,6 +1,7 @@
 /** The schema graph, the store's history and its containment
  * (`npm run test:smoke`), on the committed fixtures store. */
 
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 
 interface SchemaApp {
@@ -172,4 +173,16 @@ test("the story of how the store was built shows each run's own layers", async (
   await run(4);
   expect(await app.evaluate((a) => a.soloRun)).toBeNull();
   expect(await shown()).toContain("n:Place");
+});
+
+test("download the ontology of the active pack", async ({ page }) => {
+  await loadApp(page);
+  const pending = page.waitForEvent("download");
+  await page.locator("#export-ontology").click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("fixtures.ontology.json");
+  const doc = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(doc.id).toBe("spatially-relate-fixtures");
+  expect(doc.nodes.Building.properties.loc.type).toBe("POINT");
+  expect(doc.relationships.WITHIN.from.node).toBe("Building");
 });

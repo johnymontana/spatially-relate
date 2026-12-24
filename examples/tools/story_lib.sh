@@ -48,7 +48,9 @@ fetch_cached() {
   mkdir -p "$(dirname "$out")"
   echo "== downloading $url"
   if [ "${FETCH_RESUME:-}" = 1 ]; then resume="-C -"; else resume=""; rm -f "$out.part"; fi
-  curl -fSL --retry 3 --retry-delay 10 --connect-timeout 30 $resume \
+  # curl's default retry list excludes a refused TCP connection (exit 7).
+  # Every request here is a GET and writes only to the temporary file.
+  curl -fSL --retry 3 --retry-all-errors --retry-delay 10 --connect-timeout 30 $resume \
     -A "spatially-relate-examples (build script)" -o "$out.part" "$@" "$url" ||
     die "could not download $url"
   mv "$out.part" "$out"

@@ -5,7 +5,8 @@
 //! The host is `RELATE_BIN` when set, otherwise `relate` on `PATH`. The
 //! suite targets relate >= 1.2.0 (per-batch sessions without a stream
 //! cap, `{"data": [...]}` JSON output); an older or missing host makes
-//! every test skip with a note rather than fail.
+//! every test skip with a note locally. CI sets
+//! `SPATIALLY_RELATE_REQUIRE_HOST=1` so an unavailable host fails the suite.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -36,8 +37,17 @@ fn host_version(bin: &Path) -> Option<(u64, u64, u64)> {
 }
 
 /// The relate binary to test against, or `None` (with a note on stderr)
-/// when there is none new enough.
+/// when there is none new enough and a host was not required.
 pub fn relate_bin() -> Option<PathBuf> {
+    let host = find_host();
+    assert!(
+        host.is_some() || std::env::var("SPATIALLY_RELATE_REQUIRE_HOST").as_deref() != Ok("1"),
+        "SPATIALLY_RELATE_REQUIRE_HOST=1 requires a working Relate CLI for end-to-end tests"
+    );
+    host
+}
+
+fn find_host() -> Option<PathBuf> {
     let bin = match std::env::var_os("RELATE_BIN") {
         Some(p) => {
             let p = PathBuf::from(p);

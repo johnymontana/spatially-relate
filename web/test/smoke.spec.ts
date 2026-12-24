@@ -5,7 +5,8 @@
 //
 // Run with `npm run test:smoke` (see README.md).
 
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import type { StoreClient } from "../src/store/client";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +17,16 @@ const fixture = resolve(
 
 const COUNT_FEATURES = "MATCH (n:Feature) RETURN count(n) AS c";
 
-async function featureCount(page: import("@playwright/test").Page) {
+const clientOf = (page: Page) =>
+  page.evaluateHandle(() => (window as unknown as { __app: { client: StoreClient } }).__app.client);
+
+async function ontology(page: Page) {
+  const client = await clientOf(page);
+  const [row] = await client.evaluate((store) => store.rows("CALL db.ontology.get('json')"));
+  return JSON.parse(String(row.ontology));
+}
+
+async function featureCount(page: Page) {
   return page.evaluate(
     () => (window as unknown as { __app?: { featureCount?: number } }).__app?.featureCount ?? -1,
   );
@@ -49,6 +59,86 @@ test("import through the bridge persists across reload", async ({ page }) => {
   await page.locator("#console-input").fill(COUNT_FEATURES);
   await page.locator("#console-run").click();
   await expect(page.locator("#console-results")).toContainText("4");
+});
+
+test("workspace ontology follows imports and joins, persists in OPFS and resets with the graph", async ({
+  page,
+}) => {
+  await page.goto("/?store=workspace");
+  await expect(page.locator("#status")).toContainText("ready", { timeout: 60_000 });
+  const initial = await ontology(page);
+  expect(initial.id).toBe("spatially-relate-workspace");
+  expect(initial.extensions.custom.discovery).toBe("template");
+
+  await page.locator("#file-input").setInputFiles(fixture);
+  await expect(page.locator("#summary")).toContainText('"complete"', { timeout: 60_000 });
+  const imported = await ontology(page);
+  expect(imported.extensions.custom.discovery).toBe("exact");
+  expect(imported.nodes.Feature.properties.floors.type).toBe("INTEGER");
+  expect(Object.keys(imported.relationships ?? {})).toEqual([]);
+
+  const client = await clientOf(page);
+  const join = { from: "Feature", predicate: "touches", type: "NEIGHBOR", props: ["sharedBoundaryM"] };
+  await client.evaluate((store, opts) => store.enrich({ ...opts, "dry-run": true }), join);
+  expect(await ontology(page)).toEqual(imported);
+  await client.evaluate((store, opts) => store.enrich(opts), join);
+  const enriched = await ontology(page);
+  expect(enriched.relationships.NEIGHBOR).toMatchObject({
+    from: { node: "Feature" },
+    to: { node: "Feature" },
+    properties: { sharedBoundaryM: { type: "FLOAT" } },
+  });
+
+  await page.reload();
+  await expect(page.locator("#status")).toContainText("ready", { timeout: 60_000 });
+  expect(await ontology(page)).toEqual(enriched);
+
+  // Reset the OPFS database via the same worker operation used on pack changes.
+  const reopened = await clientOf(page);
+  await reopened.evaluate((store) => store.reset());
+  expect(await reopened.evaluate((store) => store.rows("MATCH (n) RETURN count(n) AS n")))
+    .toEqual([{ n: 0 }]);
+  expect(await ontology(page)).toEqual(initial);
+});
+
+test("GeoPackage selects a projected layer and preserves its keys and types", async ({ page }) => {
+  const gpkg = resolve(dirname(fixture), "adversarial/sites.gpkg");
+  await page.goto("/?store=workspace");
+  await expect(page.locator("#status")).toContainText("ready", { timeout: 60_000 });
+
+  const input = page.locator("#file-input");
+  const dialog = page.getByRole("dialog", { name: "Import a GeoPackage layer" });
+  await input.setInputFiles(gpkg);
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByLabel("Feature layer")).toHaveValue("sites");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("#status")).toContainText("import cancelled");
+  await expect(page.locator("#summary")).toHaveText("no run yet");
+
+  await input.setInputFiles(gpkg);
+  await dialog.getByLabel("Feature layer").selectOption("sites_utm");
+  await expect(dialog.getByLabel("Graph label")).toHaveValue("SitesUtm");
+  await dialog.getByLabel("Graph label").fill("Site");
+  await dialog.getByRole("button", { name: "Import layer" }).click();
+  await expect(page.locator("#status")).toContainText("imported sites.gpkg: complete", {
+    timeout: 60_000,
+  });
+  await expect(page.locator("#summary")).toContainText("EPSG:32610");
+  await expect.poll(() => featureCount(page)).toBe(5);
+  await page.locator("#console-input").fill(
+    "MATCH (s:Site {key: '10', open: true, visitors: 1000}) " +
+      "WHERE point.distance(s.loc, point({longitude: -122.6775, latitude: 45.5189})) < 200 " +
+      "RETURN s.name AS name",
+  );
+  await page.locator("#console-run").click();
+  await expect(page.locator("#console-results")).toContainText("Pioneer Square");
+
+  // The workspace ontology follows the chosen label and the actual
+  // stored types, including source columns alongside convention fields.
+  const properties = (await ontology(page)).nodes.Site.properties;
+  expect(properties.loc.type).toBe("POINT");
+  expect(properties.open.type).toBe("BOOLEAN");
+  expect(properties.visitors.type).toBe("INTEGER");
 });
 
 test("Time: a stored timetable becomes trips, then the space-time cube", async ({ page }) => {

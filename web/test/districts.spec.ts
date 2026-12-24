@@ -27,7 +27,7 @@ interface DistrictsApp {
   runTourStep: (id: string, step: number) => Promise<{ error: string | null; rows: Row[] } | null>;
 }
 
-test("the Drawing districts story: a dual graph, a plan that passes, a plan in pieces", async ({
+test("the Drawing districts story: a dual graph, a plan that passes, a plan in pieces", { tag: "@generated" }, async ({
   page,
 }) => {
   test.skip(!existsSync(PACK), "the districts pack is not built (build_data.sh districts)");

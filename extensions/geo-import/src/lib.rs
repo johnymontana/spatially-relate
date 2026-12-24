@@ -320,7 +320,7 @@ fn source_err(opts: &Opts, e: std::io::Error) -> String {
 /// The columns the reader must decode for `--key` and `--props`: `None`
 /// (everything) when no allow-list was given, or when the source has no
 /// declared schema to resolve a flattened name against.
-fn projection(opts: &Opts, schema: &Schema) -> Option<Vec<String>> {
+pub fn projection(opts: &Opts, schema: &Schema) -> Option<Vec<String>> {
     if opts.props.is_empty() {
         return None;
     }

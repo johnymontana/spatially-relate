@@ -71,8 +71,8 @@
 //!
 //! [`open_bytes`] is the same door for a buffer already in memory (a
 //! browser upload): the caller names the format, and a shapefile's
-//! sidecars come as named buffers. Every format but GeoPackage (SQLite
-//! needs a real file) reads from bytes exactly as from a path.
+//! sidecars come as named buffers. A GeoPackage upload is a standalone
+//! SQLite image held in memory and queried read-only.
 //!
 //! GeoParquet specifics (module [`geoparquet`]): row groups are pruned on
 //! the covering-bbox column statistics, only the needed columns are
@@ -625,13 +625,7 @@ fn open_remote(path: &Path, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSou
         return Err(no_layers(Format::GeoParquet));
     }
     let source = remote::open(&path.to_string_lossy(), opts)?;
-    if opts.types.is_empty() {
-        return Ok(source);
-    }
-    Ok(Box::new(Typed {
-        inner: source,
-        types: opts.types.clone(),
-    }))
+    Ok(with_types(source, opts))
 }
 
 #[cfg(not(feature = "remote"))]
@@ -653,42 +647,29 @@ pub fn open(path: &Path, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource
     }
     let mut sources = Vec::with_capacity(files.len());
     for f in &files {
-        sources.push(open_one(f, format, opts)?);
+        let name = f
+            .strip_prefix(path)
+            .unwrap_or(f)
+            .to_string_lossy()
+            .into_owned();
+        sources.push((name, open_one(f, format, opts)?));
     }
-    let source: Box<dyn FeatureSource> = if sources.len() == 1 {
-        sources.remove(0)
-    } else {
-        Box::new(MultiSource {
-            sources,
-            names: files
-                .iter()
-                .map(|f| {
-                    f.strip_prefix(path)
-                        .unwrap_or(f)
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect(),
-        })
-    };
+    let source = concatenate(sources)?;
     // CSV types its own cells from the text; the other formats carry
     // types, which an override coerces.
-    if !opts.types.is_empty() && format != Format::Csv {
-        return Ok(Box::new(Typed {
-            inner: source,
-            types: opts.types.clone(),
-        }));
-    }
-    Ok(source)
+    Ok(if format == Format::Csv {
+        source
+    } else {
+        with_types(source, opts)
+    })
 }
 
 /// Open a buffer held in memory with the reader for `format` — a browser
 /// upload, say. The reader is the one [`open`] gives a file of the
 /// format, over the bytes instead of a path. A shapefile's sidecars come
 /// as named buffers, matched on the extension either case (`.shx`, `.dbf`,
-/// `.prj`); the other formats take none and ignore them. A GeoPackage is
-/// a SQLite database and cannot be read from bytes: write it to a file
-/// for [`open`].
+/// `.prj`); the other formats take none and ignore them. A GeoPackage
+/// must be a self-contained database image without a write-ahead log.
 #[allow(unused_variables)]
 pub fn open_bytes(
     format: Format,
@@ -720,13 +701,10 @@ pub fn open_bytes(
         )),
         #[cfg(not(feature = "geoparquet"))]
         Format::GeoParquet => return not_built(format, "geoparquet"),
-        Format::GeoPackage => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a GeoPackage is a SQLite database and cannot be read from bytes; \
-                 write it to a file and open that",
-            ));
-        }
+        #[cfg(feature = "geopackage")]
+        Format::GeoPackage => Box::new(geopackage::GpkgSource::from_bytes(&bytes, opts)?),
+        #[cfg(not(feature = "geopackage"))]
+        Format::GeoPackage => return not_built(format, "geopackage"),
         #[cfg(feature = "gpx")]
         Format::Gpx => Box::new(gpx::GpxSource::from_bytes(bytes, opts)),
         #[cfg(not(feature = "gpx"))]
@@ -913,7 +891,7 @@ fn glob(pattern: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// `*` matches any run of characters, `?` exactly one.
-fn wildcard_match(pattern: &str, text: &str) -> bool {
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
     let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
     let (mut pi, mut ti) = (0usize, 0usize);
     let mut star: Option<(usize, usize)> = None;
@@ -933,6 +911,34 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
         }
     }
     p[pi..].iter().all(|c| *c == '*')
+}
+
+/// Read same-format files as one stream in the supplied order. A directory
+/// upload uses the same schema merge, CRS checks and error handling as paths.
+pub fn concatenate(
+    mut parts: Vec<(String, Box<dyn FeatureSource>)>,
+) -> io::Result<Box<dyn FeatureSource>> {
+    match parts.len() {
+        0 => Err(fatal("no files to read")),
+        1 => Ok(parts.remove(0).1),
+        _ => {
+            let (names, sources) = parts.into_iter().unzip();
+            Ok(Box::new(MultiSource { sources, names }))
+        }
+    }
+}
+
+/// Apply type overrides to an already open non-CSV source, including a
+/// GeoParquet stream over the browser's fetch API.
+pub fn with_types(source: Box<dyn FeatureSource>, opts: &ReadOptions) -> Box<dyn FeatureSource> {
+    if opts.types.is_empty() {
+        source
+    } else {
+        Box::new(Typed {
+            inner: source,
+            types: opts.types.clone(),
+        })
+    }
 }
 
 /// Several same-format files read as one source, in order.

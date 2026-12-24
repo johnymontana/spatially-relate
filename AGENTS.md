@@ -46,11 +46,15 @@ index and run `python3 tests/check_adr.py`.
 - `cargo build --workspace` — the extension executables.
 - `cargo test -p e2e` — end-to-end against a real `relate` binary: `RELATE_BIN` when set,
   else `relate` on `PATH`. It must be relate >= 1.2.0; otherwise the e2e tests skip with a
-  note. The harness runs the built executables, so build the packages first.
+  note. CI sets `SPATIALLY_RELATE_REQUIRE_HOST=1` to make an absent or incompatible
+  host a failure. The harness runs the built executables, so build the packages first.
 - `relate extension check ./dist/<name>` must pass before any release.
 - `cargo build --target wasm32-unknown-unknown -p relate-geo-web` — the browser bridge;
   `wasm-pack test --node` in `crates/relate-geo-web` (after `npm install` there) runs its
   wasm-bindgen suite against `@relate/relate-wasm`.
+- In [browser/](browser/README.md), `npm ci && npm test` runs the public API against
+  the compiled bridge. With `npm ci` also run in `web/`, `npm run test:browser` checks
+  the packed module with TypeScript, Vite and Chrome.
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI
   bar.
 
@@ -93,7 +97,7 @@ index and run `python3 tests/check_adr.py`.
 - The child never sees a store path; file paths come from flags/positional relative to the
   inherited CWD.
 - No new dependency without checking it is pure Rust. Named exceptions: a bundled C
-  SQLite for GeoPackage, (behind the `remote` cargo feature of `relate-geo-io`) the TLS
+  SQLite for GeoPackage (including read-only WASM uploads, ADR 0033), (behind the `remote` cargo feature of `relate-geo-io`) the TLS
   stack remote reads need, which builds on `ring`, and `zstd-sys` behind GeoParquet —
   which on wasm32 builds its bundled C through its own wasm shim (ADR 0014).
 
@@ -103,7 +107,7 @@ index and run `python3 tests/check_adr.py`.
   tag `v1.7.0`, Cargo lockfile and CLI versions in `ci.yml`, `site.yml` and
   `release.yml` in sync. The workspace follows upstream's Rust 1.99 baseline.
   Manifest `protocol` stays `2025-06-18`. The nightly e2e job checks newer host tags.
-- Keep `@relate/relate-wasm` aligned in `web/`, `crates/relate-geo-web/` and
+- Keep `@relate/relate-wasm` aligned in `browser/`, `web/`, `crates/relate-geo-web/` and
   `examples/site/live/live.js`. Use the matching `relate-db` wheel for the example
   stores. The CLI and Python open the same on-disk data.
 
@@ -123,6 +127,8 @@ crates/relate-geo-web     the browser bridge: the packages' inspect/import/expor
                           and describe over the stored graph, compiled to wasm32,
                           with statements executed through a JS `@relate/relate-wasm`
                           RelateDb (build/test in crates/relate-geo-web/README.md)
+browser/                  browser-only npm package, TypeScript declarations, two-store
+                          example and ontology profiles shared with the app and CLI
 vendor/proj4wkt           proj4wkt 0.2.0 patched in via [patch.crates-io], minus its
                           wasm32 entry point (see its README)
 examples/                 the showcase: dataset build scripts, the Python helper
@@ -159,5 +165,4 @@ and robotics work, and says what of it is not built. Two things to know before r
 it: local coordinate frames (ADR 0019, the 0.3 convention) are implemented in the kernel
 and in every package that reads or writes features (`geo-import`, `geo-inspect`,
 `geo-enrich`, `geo-route`, `geo-export`, `geo-describe`); the dataset importers only write
-WGS 84, and the browser app draws a framed store as a floor plan. And the changes to
-`ci.yml` and `site.yml` that build the wasm bridge in CI have not run on GitHub yet.
+WGS 84, and the browser app draws a framed store as a floor plan.

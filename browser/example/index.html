@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Buildings by zone · spatially-relate</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./example.css">
+    <script type="importmap">
+      {
+        "imports": {
+          "spatially-relate": "../index.js",
+          "@relate/relate-wasm": "../node_modules/@relate/relate-wasm/relate.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <strong>
+        <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+          <path d="M1 9 15 1 29 9 15 17Z" fill="#007c68"/>
+          <path d="M2 15 15 23 28 15M2 21 15 29 28 21" fill="none" stroke="#007c68" stroke-width="2"/>
+        </svg>
+        spatially-relate
+      </strong>
+      <span>Browser example</span>
+    </header>
+    <main>
+      <h1>Buildings by zone</h1>
+      <p>Two in-memory databases hold the same buildings and zoning polygons.
+        Database A links each building to its zone. Switch to B to try the spatial join yourself.</p>
+      <div class="toolbar">
+        <div class="switch" role="group" aria-label="Active database">
+          <button id="a" aria-pressed="true" disabled>Database A</button>
+          <button id="b" aria-pressed="false" disabled>Database B</button>
+        </div>
+        <span id="status" role="status">Opening Relate…</span>
+        <button id="join" disabled>Create links</button>
+      </div>
+      <section aria-label="Spatial query example">
+        <figure>
+          <figcaption>Downtown Portland <span>Synthetic data</span></figcaption>
+          <svg id="map" viewBox="0 0 480 360" role="img" aria-label="Four building footprints extruded by floor count, with dashed zone outlines"></svg>
+          <div class="legend"><span>Commercial · CX</span><span>Residential · RX</span></div>
+        </figure>
+        <article>
+          <nav aria-label="View">
+            <button id="results" aria-pressed="true" disabled>Query</button>
+            <button id="schema" aria-pressed="false" disabled>Ontology</button>
+          </nav>
+          <div id="query">
+            <select id="question" aria-label="Choose a Cypher query" disabled>
+              <option value="buildings">Buildings and their zones</option>
+              <option value="tallest">Count and max floors by zone</option>
+            </select>
+            <pre id="cypher"></pre>
+            <div class="scroll"><table id="rows"></table></div>
+          </div>
+          <div id="ontology" hidden>
+            <p>Labels, relationships and properties from this database.</p>
+            <div id="definitions"></div>
+            <button id="json" disabled>Download ontology JSON</button>
+          </div>
+        </article>
+      </section>
+      <footer>
+        <span>Data stays in this tab. Reload to start over.</span>
+        <button id="export" disabled>Download buildings · GeoJSON ↓</button>
+      </footer>
+    </main>
+    <script type="module" src="./example.js"></script>
+  </body>
+</html>

@@ -6,7 +6,7 @@
 [![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)
 [![Spatial extensions 0.3.0](https://img.shields.io/badge/spatial_extensions-0.3.0-164562)](#packages)
 
-[**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
+[**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
 
 ![Four building footprints and the resulting graph. Pioneer Tower, Morrison Block and Alder House are within CX. Yamhill Lofts is within RX.](docs/diagrams/zones.nifdi.svg)
 
@@ -88,6 +88,47 @@ The [browser app](https://johnymontana.github.io/spatially-relate/app/) links a 
 
 [Browse 20 notebooks](https://johnymontana.github.io/spatially-relate/gallery.html) · [Route robots in a warehouse](https://johnymontana.github.io/spatially-relate/app/?store=warehouse) · [Build the example stores](examples/tools/README.md) · [Use the Python helpers](examples/py/spatially_relate/)
 
+## Browser package
+
+The [`spatially-relate` npm package](browser/README.md) runs all nine commands in
+WebAssembly. Import a selected file, run spatial operations and query the graph
+in the same tab. Open a second instance for an independent graph. A dedicated
+worker can persist either graph in OPFS.
+
+```js
+import { openSpatial } from "spatially-relate";
+
+const graph = await openSpatial();
+try {
+  await graph.run("geo-import", { label: "Building" }, buildingsFile);
+  await graph.run("geo-import", { label: "Zoning" }, zoningFile);
+  await graph.run("geo-enrich", { from: "Building", to: "Zoning", predicate: "within" });
+  const { rows } = await graph.query(
+    "MATCH (b:Building)-[:WITHIN]->(z:Zoning) RETURN b.name, z.zone"
+  );
+  console.table(rows);
+  console.log(await graph.getOntology());
+} finally {
+  await graph.close();
+}
+```
+
+Use the [two-database example](browser/example/) to compare the four buildings
+above before and after the join. The package is available to build locally.
+See the [installation guide](browser/README.md#development) for the tarball,
+browser requirements and tests.
+
+### Store ontologies
+
+The browser package and example stores enable Relate’s ontology preview.
+The [profiles](browser/ontology/profiles.js) describe node labels, keys,
+property types, units and directed relationships. The app offers **Layers →
+Download ontology · JSON**. A workspace adapts to imported data. Each example
+describes its complete graph, including parts that load on demand.
+
+For an existing native example, follow the [installation instructions](examples/tools/README.md#store-ontologies).
+Read its document with `CALL db.ontology.get('json')`.
+
 ## Packages
 
 | Command | Use it to |
@@ -147,6 +188,25 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 python3 tests/check_adr.py
 ```
 
-The end-to-end tests use `RELATE_BIN` or `relate` on your path and skip without a compatible host. CI tests the released CLI matching the `relate-wire` tag. A nightly run checks the newest stable CLI tag. See [AGENTS.md](AGENTS.md) for build rules, dependency pins and the browser test workflow.
+The end-to-end tests use `RELATE_BIN` or `relate` on your path. Locally they skip
+without a compatible host. CI requires the pinned CLI and a nightly run also
+checks the newest stable CLI tag. See [AGENTS.md](AGENTS.md) for dependency pins.
+
+### What runs on a pull request
+
+| Suite | What it checks |
+| --- | --- |
+| Native | Formatting, Clippy, unit and integration tests on Linux and macOS, all nine extension handshakes and full CLI workflows |
+| Live data | Public S3 range reads, Overture imports, and routing on a real OpenStreetMap extract |
+| WebAssembly | [Bridge tests](crates/relate-geo-web/tests/web.rs) compiled for wasm32 and run with the embedded database in Node |
+| JavaScript | [Unit and integration tests](browser/test/), a fresh tarball install, TypeScript checks and a dedicated Chrome worker using OPFS |
+| Browser | Every [Playwright spec](web/test/), including live imports and four generated stories, plus guided queries and the production build |
+| Examples | Python helpers, native ontology installation, [benchmark graphs](examples/bench/fixtures/README.md), the ADR vault and Quarto rendering |
+
+The [workflow](.github/workflows/ci.yml) rebuilds the native fixtures pack and
+compares it to a browser import from the same revision. The comparison covers
+keys, properties, geometry, directed endpoints and relationship properties.
+The [browser guide](browser/README.md#development) and [app checks](web/README.md#checks)
+give the local commands.
 
 Edit the [three diagrams](docs/diagrams/) in [Nifdi](https://nifdi.app/) or with its local MCP server (`npx -y @nifdi/mcp`). Keep the `.nifdi.svg` extension and embedded model so each SVG stays editable.
