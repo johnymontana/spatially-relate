@@ -1,4 +1,4 @@
-# @johnymonta/spatially-relate
+# @johnymontana/spatially-relate
 
 Run the nine [spatial Relate commands](https://github.com/johnymontana/spatially-relate/tree/main/extensions)
 in a browser. Each store owns its graph and ontology. A page can hold several
@@ -10,7 +10,7 @@ spatial WebAssembly module. Its only runtime dependency is
 [Read the JavaScript developer guide and try the live queries](https://johnymontana.github.io/spatially-relate/javascript.html).
 
 **Try it before publication.** Install the local tarball in your application
-with `npm install ./johnymonta-spatially-relate-0.3.0.tgz`. To build it from source or
+with `npm install ./johnymontana-spatially-relate-0.3.0.tgz`. To build it from source or
 run the [two-store demo](https://github.com/johnymontana/spatially-relate/tree/main/browser/example),
 see [Development](#development).
 
@@ -21,7 +21,7 @@ each site in an H3 cell and reads the result through Cypher. All data stays
 in this tab.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 const graph = await openSpatial();
 try {
@@ -142,7 +142,7 @@ loads a snapshot of the current network. Its `path`, `isochrone`, `close`
 (temporarily close a street), `reopen` and `describe` methods return JSON
 strings. Call `router.free()` when finished. Reload after network changes.
 The [low-level bridge](https://github.com/johnymontana/spatially-relate/tree/main/crates/relate-geo-web)
-is available as `@johnymonta/spatially-relate/bridge`.
+is available as `@johnymontana/spatially-relate/bridge`.
 
 ## Independent databases and persistence
 
@@ -174,9 +174,9 @@ to avoid JavaScript integer precision loss.
 
 Serve both WASM assets with `application/wasm`. For Vite module workers use
 `worker: { format: "es" }`. If dependency optimization relocates the assets,
-exclude `@johnymonta/spatially-relate` and `@relate/relate-wasm` from `optimizeDeps`.
+exclude `@johnymontana/spatially-relate` and `@relate/relate-wasm` from `optimizeDeps`.
 Alternatively pass `spatialWasm` and `relateWasm` URLs on the first open.
-Vite can import these from `@johnymonta/spatially-relate/spatial.wasm?url` and
+Vite can import these from `@johnymontana/spatially-relate/spatial.wasm?url` and
 `@relate/relate-wasm/relate_bg.wasm?url`.
 
 ## Ontology preview
@@ -187,7 +187,7 @@ labels, property types and directed relationship endpoints. Known fields
 carry descriptions, units and conventions. No constraints are applied.
 
 ```js
-import { ontologyProfiles, spatialOntology, storeOntology } from "@johnymonta/spatially-relate/ontology";
+import { ontologyProfiles, spatialOntology, storeOntology } from "@johnymontana/spatially-relate/ontology";
 
 console.log(ontologyProfiles, spatialOntology("warehouse").relationships.LANE);
 const proposed = storeOntology(graph.db);  // inspect without installing

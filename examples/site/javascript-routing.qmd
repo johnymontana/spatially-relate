@@ -1,7 +1,7 @@
 ---
 body-classes: js-guide
 title: "Route and export"
-description: "Build a route planner with @johnymonta/spatially-relate. Compare street closures, find the next bus and export results from a browser tab."
+description: "Build a route planner with @johnymontana/spatially-relate. Compare street closures, find the next bus and export results from a browser tab."
 ---
 
 [Getting started](javascript.qmd) · [Import and enrich](javascript-data.qmd) · **Route and export**
@@ -24,7 +24,7 @@ are a test network set in downtown Portland. Use them to check your code
 before importing real streets.
 
 ```js
-import { openSpatial } from "@johnymonta/spatially-relate";
+import { openSpatial } from "@johnymontana/spatially-relate";
 
 async function fixture(path) {
   const response = await fetch(new URL("./fixtures/" + path, document.baseURI));
