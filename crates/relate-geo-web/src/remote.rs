@@ -129,6 +129,9 @@ async fn fetch_once(url: &str, range: Option<&str>) -> Result<Reply, String> {
         &JsValue::from_str("GET"),
     )
     .map_err(|e| js_text(&e))?;
+    // The default, "same-origin", can send cookies for an app-hosted
+    // upload. The command contract calls for anonymous reads everywhere.
+    Reflect::set(&init, &"credentials".into(), &"omit".into()).map_err(|e| js_text(&e))?;
     let headers = js_sys::Object::new();
     if let Some(range) = range {
         Reflect::set(&headers, &JsValue::from_str("Range"), &range.into())
@@ -348,38 +351,49 @@ pub(crate) async fn list_parquet_objects(
     Err(format!("{base}: the listing of '{prefix}' does not end"))
 }
 
-/// The part files of a `type=…` directory of a release, as `(name, url)`
-/// pairs in key order. `prefix` is the directory as the CLI names it:
-/// `s3://overturemaps-us-west-2/release/<id>/theme=<t>/type=<k>/`.
-pub(crate) async fn overture_parts(
-    prefix: &str,
+/// Resolve an HTTP object, an S3 object or an S3 prefix in key order.
+/// Overture's regional endpoint is known; other buckets use S3's global
+/// endpoint and the browser's normal redirect and CORS handling.
+pub(crate) async fn parquet_urls(
+    path: &str,
     traffic: &Traffic,
 ) -> Result<Vec<(String, String)>, String> {
-    let key = prefix
-        .strip_prefix("s3://")
-        .and_then(|rest| rest.strip_prefix(io_remote::OVERTURE_BUCKET))
-        .and_then(|rest| rest.strip_prefix('/'))
-        .ok_or_else(|| {
-            format!(
-                "{prefix}: not a prefix of the public Overture bucket (s3://{}/)",
-                io_remote::OVERTURE_BUCKET
-            )
-        })?;
-    let base = io_remote::s3_base(io_remote::OVERTURE_BUCKET, io_remote::OVERTURE_REGION);
-    let objects = list_parquet_objects(&base, key, traffic).await?;
+    use io_remote::{parse_url, Location};
+    let (bucket, key) = match parse_url(path).map_err(|e| e.to_string())? {
+        Location::Http(url) => {
+            let name = io_remote::base_name(shown(&url)).to_string();
+            return Ok(vec![(name, url)]);
+        }
+        Location::S3 { bucket, key } => (bucket, key),
+    };
+    let base = if bucket == io_remote::OVERTURE_BUCKET {
+        io_remote::s3_base(&bucket, io_remote::OVERTURE_REGION)
+    } else if bucket.contains('.') {
+        format!("https://s3.amazonaws.com/{bucket}")
+    } else {
+        format!("https://{bucket}.s3.amazonaws.com")
+    };
+    let object = |k: &str| {
+        (
+            io_remote::base_name(k).to_string(),
+            format!("{base}/{}", io_remote::encode(k, true)),
+        )
+    };
+    if io_remote::is_parquet_name(&key) {
+        return Ok(vec![object(&key)]);
+    }
+    let prefix = if key.is_empty() || key.ends_with('/') {
+        key
+    } else {
+        format!("{key}/")
+    };
+    let objects = list_parquet_objects(&base, &prefix, traffic).await?;
     if objects.is_empty() {
         return Err(format!(
-            "{prefix}: no part files there (is the release id right?)"
+            "{path}: no parquet part files found under this prefix"
         ));
     }
-    Ok(objects
-        .iter()
-        .map(|(k, _)| {
-            let name = k.rsplit('/').next().unwrap_or(k).to_string();
-            let url = format!("{base}/{}", io_remote::encode(k, true));
-            (name, url)
-        })
-        .collect())
+    Ok(objects.iter().map(|(k, _)| object(k)).collect())
 }
 
 /// The newest release id in the public Overture bucket (a `release/`
@@ -677,13 +691,6 @@ impl io::Read for FetchRead {
 // Sources
 // ---------------------------------------------------------------------------
 
-/// One part file: its reader (the footer's bytes, then the prefetched
-/// ranges) and its source.
-struct Part {
-    reader: FetchReader,
-    source: relate_geo_io::geoparquet::GeoparquetSource<FetchReader>,
-}
-
 /// A source over one fetched part file.
 fn source_over(
     name: &str,
@@ -703,12 +710,10 @@ fn source_over(
 /// reader stats carry the fetch traffic, so the summary shows the range
 /// requests and their bytes.
 pub(crate) struct Parts {
-    parts: Vec<Part>,
-    many: bool,
+    parts: Vec<relate_geo_io::geoparquet::GeoparquetSource<FetchReader>>,
     traffic: Arc<Traffic>,
-    /// The schema, when the parts were chosen from a [`Directory`] (which
-    /// read it from its first footer; no part may be left to ask).
-    schema: Option<Schema>,
+    /// Retain the schema even when the clip leaves no part files.
+    schema: Schema,
     /// Part files a [`Directory`] dropped on their footer, and the row
     /// groups they hold: read, so counted.
     pruned_files: u64,
@@ -814,8 +819,7 @@ struct Kept {
 /// columns or fewer; anything else is a miss the reader names).
 pub(crate) struct Directory {
     kept: Vec<Kept>,
-    clip: Option<geo::Rect<f64>>,
-    columns: Option<Vec<String>>,
+    opts: ReadOptions,
     /// The first part file's schema (feature count and extent removed
     /// when there are several: they would take every footer).
     schema: Schema,
@@ -831,8 +835,7 @@ impl Directory {
     pub(crate) fn empty(traffic: Arc<Traffic>) -> Self {
         Self {
             kept: Vec::new(),
-            clip: None,
-            columns: None,
+            opts: ReadOptions::default(),
             schema: Schema::default(),
             files: 0,
             pruned_files: 0,
@@ -854,8 +857,36 @@ impl Directory {
         what: &str,
         traffic: Arc<Traffic>,
     ) -> Result<Self, String> {
+        Self::open_with(
+            urls,
+            ReadOptions {
+                clip,
+                ..Default::default()
+            },
+            |schema, opts| {
+                opts.columns = project(schema);
+                Ok(())
+            },
+            budget,
+            what,
+            traffic,
+        )
+        .await
+    }
+
+    /// Plan a generic dataset's clip and projection after reading its CRS.
+    /// Both the one-object and directory paths then fetch only the ranges
+    /// needed by the decoder. Keep --srid overrides from the first footer.
+    pub(crate) async fn open_with(
+        urls: Vec<(String, String)>,
+        opts: ReadOptions,
+        configure: impl Fn(&Schema, &mut ReadOptions) -> Result<(), String>,
+        budget: &mut Budget,
+        what: &str,
+        traffic: Arc<Traffic>,
+    ) -> Result<Self, String> {
         let mut dir = Self::empty(traffic.clone());
-        dir.clip = clip;
+        dir.opts = opts;
         let many = urls.len() > 1;
         let mut smallest_footer = io_remote::DEFAULT_TAIL;
         // Eight footers at a time; each chunk guesses its tail from the
@@ -878,7 +909,7 @@ impl Directory {
                 smallest_footer = (smallest + smallest / 8 + 4096).min(io_remote::MAX_TAIL);
             }
             for (name, reader) in opened {
-                dir.admit(name, reader, many, &project, budget, what)?;
+                dir.admit(name, reader, many, &configure, budget, what)?;
             }
         }
         Ok(dir)
@@ -891,29 +922,23 @@ impl Directory {
         name: String,
         reader: FetchReader,
         many: bool,
-        project: &impl Fn(&Schema) -> Option<Vec<String>>,
+        configure: &impl Fn(&Schema, &mut ReadOptions) -> Result<(), String>,
         budget: &mut Budget,
         what: &str,
     ) -> Result<(), String> {
-        let mut source = source_over(
-            &name,
-            &reader,
-            &ReadOptions {
-                clip: self.clip,
-                ..Default::default()
-            },
-        );
+        let mut source = source_over(&name, &reader, &self.opts);
         if self.files == 0 {
             let mut schema = source.schema().map_err(|e| e.to_string())?;
             if many {
                 schema.feature_count = None;
                 schema.extent = None;
             }
-            self.columns = project(&schema);
+            configure(&schema, &mut self.opts)?;
             self.schema = schema;
         }
         self.files += 1;
-        source.set_columns(self.columns.clone());
+        source.set_columns(self.opts.columns.clone());
+        source.set_clip(self.opts.clip);
         let plan = source.data_plan().map_err(|e| e.to_string())?;
         if plan.row_groups_read == 0 {
             self.pruned_files += 1;
@@ -960,120 +985,49 @@ impl Directory {
         let opts = ReadOptions {
             clip,
             columns,
-            ..Default::default()
+            ..self.opts.clone()
         };
         Parts {
             parts: self
                 .kept
                 .iter()
-                .map(|k| Part {
-                    reader: k.reader.clone(),
-                    source: source_over(&k.name, &k.reader, &opts),
-                })
+                .map(|k| source_over(&k.name, &k.reader, &opts))
                 .collect(),
-            many: self.files > 1,
             traffic: self.traffic.clone(),
-            schema: Some(self.schema.clone()),
+            schema: self.schema.clone(),
             pruned_files: self.pruned_files,
             pruned_row_groups: self.pruned_row_groups,
         }
     }
-}
 
-impl Parts {
-    /// One remote GeoParquet object.
-    pub(crate) async fn one(
-        url: &str,
-        opts: &ReadOptions,
-        traffic: Arc<Traffic>,
-    ) -> Result<Self, String> {
-        let reader = FetchReader::open(url, io_remote::DEFAULT_TAIL, traffic.clone()).await?;
-        let source = source_over(io_remote::base_name(url), &reader, opts);
-        Ok(Self {
-            parts: vec![Part { reader, source }],
-            many: false,
-            traffic,
-            schema: None,
-            pruned_files: 0,
-            pruned_row_groups: 0,
-        })
-    }
-
-    /// The first part's schema; for several parts the feature count and
-    /// the extent are unknown (they would take every footer).
-    pub(crate) fn schema(&mut self) -> io::Result<Schema> {
-        if let Some(schema) = &self.schema {
-            return Ok(schema.clone());
-        }
-        let mut schema = self
-            .parts
-            .first_mut()
-            .expect("at least one part")
-            .source
-            .schema()?;
-        if self.many {
-            schema.feature_count = None;
-            schema.extent = None;
-        }
-        Ok(schema)
-    }
-
-    /// Set (or clear) the clip hint on every part.
-    pub(crate) fn set_clip(&mut self, clip: Option<geo::Rect<f64>>) {
-        for p in &mut self.parts {
-            p.source.set_clip(clip);
-        }
-    }
-
-    /// Set the projection on every part.
-    pub(crate) fn set_columns(&mut self, columns: Option<Vec<String>>) {
-        for p in &mut self.parts {
-            p.source.set_columns(columns.clone());
-        }
-    }
-
-    /// Plan and fetch what the decode will ask for: every part's
-    /// [`data_ranges`](relate_geo_io::geoparquet::GeoparquetSource::data_ranges),
-    /// merged into few requests, a few parts at a time.
-    pub(crate) async fn fetch(&mut self) -> Result<(), String> {
-        let planned: Vec<(FetchReader, Vec<Range<u64>>)> = self
-            .parts
-            .iter_mut()
-            .map(|p| {
-                Ok((
-                    p.reader.clone(),
-                    p.source.data_ranges().map_err(|e| e.to_string())?,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        in_parallel(planned, PARALLEL, |(reader, ranges)| async move {
-            reader.prefetch(&ranges).await
-        })
-        .await
-        .map(|_: Vec<()>| ())
+    /// The initial pass of an inspect or import uses the planned options.
+    pub(crate) fn planned_parts(&self) -> Parts {
+        self.parts(self.opts.clip, self.opts.columns.clone())
     }
 }
 
 impl FeatureSource for Parts {
     fn schema(&mut self) -> io::Result<Schema> {
-        Parts::schema(self)
+        Ok(self.schema.clone())
     }
 
     fn set_clip(&mut self, clip: Option<geo::Rect<f64>>) {
         for p in &mut self.parts {
-            p.source.set_clip(clip);
+            p.set_clip(clip);
         }
     }
 
     fn set_columns(&mut self, columns: Option<Vec<String>>) {
-        Parts::set_columns(self, columns)
+        for p in &mut self.parts {
+            p.set_columns(columns.clone());
+        }
     }
 
     fn features(&mut self) -> io::Result<FeatureIter<'_>> {
         let iters = self
             .parts
             .iter_mut()
-            .map(|p| p.source.features())
+            .map(|p| p.features())
             .collect::<io::Result<Vec<_>>>()?;
         Ok(Box::new(StopAfterFatal {
             inner: iters.into_iter().flatten(),
@@ -1084,12 +1038,12 @@ impl FeatureSource for Parts {
     fn stats(&self) -> ReadStats {
         let mut total = ReadStats::default();
         for p in &self.parts {
-            total.merge(&p.source.stats());
+            total.merge(&p.stats());
         }
         total.files_read = Some(
             self.parts
                 .iter()
-                .filter(|p| p.source.stats().row_groups_read.unwrap_or(0) > 0)
+                .filter(|p| p.stats().row_groups_read.unwrap_or(0) > 0)
                 .count() as u64,
         );
         if self.pruned_files > 0 {
@@ -1249,7 +1203,7 @@ impl Directory {
         what: &str,
     ) -> Result<Self, String> {
         let mut dir = Self::empty(Arc::new(Traffic::default()));
-        dir.clip = clip;
+        dir.opts.clip = clip;
         for (name, bytes) in files {
             let reader =
                 FetchReader::from_bytes(&format!("https://bucket.example/{name}"), bytes, 4096);
@@ -1258,7 +1212,10 @@ impl Directory {
                 name.clone(),
                 reader,
                 files.len() > 1,
-                &project,
+                &|schema, opts| {
+                    opts.columns = project(schema);
+                    Ok(())
+                },
                 budget,
                 what,
             )?;

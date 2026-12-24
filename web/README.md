@@ -65,7 +65,13 @@ The store registry is `src/registry.ts`.
 - The **workspace** (`My data`) is the OPFS database `spatial-web-import`.
   It starts empty and holds whatever is imported into it.
 
-The wasm bridge (3 MB gzipped, next to the engine's 2.5 MB) is loaded the
+The worker enables Relate's ontology preview. **Layers → Download ontology · JSON**
+saves the current store's document. Each curated store uses its complete
+[profile](../browser/ontology/profiles.js), including unloaded parts. **My data**
+discovers the imported labels, properties and relationship endpoints. You can
+inspect the document with `CALL db.ontology.get('json')` in the console.
+
+The wasm bridge is loaded the
 first time an import, export, enrich, route or describe is asked for; a
 visitor who only reads a story never downloads it. The map's layers are read
 with plain Cypher in the worker (`src/store/queries.ts` holds every
@@ -224,8 +230,12 @@ statement the app itself issues).
   over the map (`@neo4j-nvl/base`), capped at 1,500 nodes.
 - **Console** — any Cypher against the open store, Cmd/Ctrl+Enter to run.
 - **Import** — `.geojson`, `.csv` (WKT), `.shp` with its sidecars, `.fgb`,
-  `.parquet`, `.gpx`, `.pbf` (OSM) and `.zip` (GTFS) by drop or picker;
-  Overture `places`, `buildings`, `transportation` (a street network the
+  `.parquet`, `.gpkg`, `.gpx`, `.pbf` (OSM) and `.zip` (GTFS) by drop or picker.
+  For a GeoPackage, select the feature layer and its graph label. Use a
+  distinct label per layer to keep identical primary keys separate. The
+  browser opens the SQLite file read-only in memory. Checkpoint any
+  write-ahead log and switch to DELETE journal mode before uploading.
+  For remote data, import Overture `places`, `buildings`, `transportation` (a street network the
   Build tab can route on at once) or `divisions` (the admin hierarchy the
   area sits in) for a drawn bbox or polygon (or a Nominatim
   place search) over HTTP range requests; any `https://` GeoParquet or
@@ -260,6 +270,13 @@ npm run test:smoke   # the browser suite (Playwright, the installed Chrome)
 loader, checks every step's view directives (layer ids, tools, views) and
 runs every committed tour query: none may error, and the tours of a
 committed store must return rows on it.
+
+CI runs every spec with freshly generated `fixtures`, `conflation`, `districts`,
+`one-way-out` and `trace` packs. Missing inputs fail the job. To run just
+the tests that depend on external services, use
+`npm run test:smoke -- --grep @live`. Use `--grep @generated` for the four
+large story packs, or `--grep-invert '@live|@generated'` for offline development
+with the committed packs.
 
 `test:smoke` drives the app in a real browser (if Chrome is absent,
 `npx playwright install chromium` and drop `channel: "chrome"` from
@@ -300,7 +317,8 @@ committed store must return rows on it.
   21 countries with no border, and the morph of the border graph.
   Hermetic.
 - `test/smoke.spec.ts` — a fixture GeoJSON import into the workspace
-  persists across a reload; a timetable written in the convention's shape
+  persists across a reload, a GeoPackage layer can be selected and
+  reprojected or the import cancelled, and a timetable in the convention's shape
   is read into trips and the space-time cube. Hermetic.
 - `test/e2e.spec.ts` — the convention's node shape after an import, a
   one-block Overture `places` import from the real bucket, an Overture

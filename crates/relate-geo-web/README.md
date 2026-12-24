@@ -15,12 +15,24 @@ the `GeoImportRun` record stored at the end of every run.
 
 ## JavaScript API
 
-```js
-import init, {
-  inspect, importFile, importOverture, importUrl, exportStore, enrich, route, describe,
-} from "relate-geo-web";
+The [browser package](../../browser/) exposes this low-level API at
+`spatially-relate/bridge`. Use `openSpatial` from the package root to
+manage database lifetimes and install an ontology automatically. The
+example below owns its database handle, enables the ontology preview
+and reads `bytes` from a selected GeoJSON file.
 
-await init();
+```js
+import initRelate, { RelateDb } from "@relate/relate-wasm";
+import init, {
+  inspect, importFile, inspectFiles, importFiles, geoPackageLayers,
+  inspectGtfsFiles, importGtfsFiles, importOvertureFiles, importOverture,
+  inspectUrl, importUrl, importOvertureUrl, exportStore, exportReport,
+  enrich, route, describe,
+} from "spatially-relate/bridge";
+
+await Promise.all([initRelate(), init()]);
+const db = new RelateDb(false, "ontology"); // Call db.free() when finished.
+const bytes = new Uint8Array(await file.arrayBuffer());
 
 // What is in this upload, and what would an import do with it?
 const report = JSON.parse(inspect("geojson", bytes, undefined, "buildings.geojson"));
@@ -56,7 +68,7 @@ const csv = exportStore(db, JSON.stringify({ label: "Feature", format: "csv" }))
 ```
 
 - `inspect(format, bytes, sidecars?, name, optsJson?) → string` — the
-  report as JSON. For the six feature formats this is `geo-inspect`'s
+  report as JSON. For the seven feature formats this is `geo-inspect`'s
   report (declared schema plus a scan of the first features); for OSM PBF
   and GTFS it is the reader's headline numbers.
 - `importFile(db, format, bytes, sidecars?, name, optsJson?) → string` —
@@ -65,6 +77,8 @@ const csv = exportStore(db, JSON.stringify({ label: "Feature", format: "csv" }))
 - `exportStore(db, optsJson) → string` — the document text: a GeoJSON
   FeatureCollection (`"geojson"`), newline-delimited GeoJSON
   (`"geojsonl"`), or CSV with a WKT `geom` column (`"csv"`).
+- `exportReport(db, optsJson) → string` returns the export summary as JSON
+  with the document text in its `out` property, including warnings and skips.
 - `enrich(db, optsJson) → string` — `geo-enrich`: spatial relationships
   between two labelled sets, written back as graph relationships. The run
   summary as JSON. `"dry-run": true` counts the pairs and writes nothing.
@@ -116,11 +130,64 @@ route(db, JSON.stringify({
 ```
 
 `format` is one of `geojson`, `csv`, `shapefile`, `flatgeobuf`,
-`geoparquet`, `gpx`, `osm`, `gtfs` — the eight local input kinds.
-(GeoPackage is a SQLite database and cannot be read from bytes.)
+`geoparquet`, `geopackage` (or `gpkg`), `gpx`, `osm` or `gtfs`.
 `sidecars` is an array of `[name, Uint8Array]` pairs — a shapefile's
 `.shx`/`.dbf`/`.prj`; the other formats take none. `name` is how the
 upload is named in messages and the run record.
+
+### GeoPackage layers
+
+`JSON.parse(geoPackageLayers(bytes))` lists the feature tables and their
+suggested labels without scanning any features. Pass a table's name as
+`layer` when inspecting or importing. Omit it to read the first feature
+table. For example, with the [two-layer fixture](../../fixtures/adversarial/sites.gpkg),
+the projected layer stores the same five points as the first layer.
+
+```js
+const opts = JSON.stringify({ layer: "sites_utm", label: "Site" });
+const sites = JSON.parse(importFile(db, "gpkg", bytes, undefined, "sites.gpkg", opts));
+```
+
+Bundled SQLite opens the upload read-only in memory. The reader copies
+the file once into SQLite and pages through the selected table. Upload a
+standalone database image. A file in write-ahead logging mode needs a
+checkpoint and a switch to DELETE journal mode first.
+
+### Upload a directory
+
+Use an array of `[relativePath, Uint8Array]` pairs. Preserve each
+`File.webkitRelativePath` when selecting a directory, since two parts of
+an Overture extract can share a filename.
+
+```js
+const files = await Promise.all(Array.from(input.files, async file => [
+  file.webkitRelativePath || file.name,
+  new Uint8Array(await file.arrayBuffer()),
+]));
+
+// Read one theme of an uploaded release or a local extract.
+const graph = JSON.parse(importOvertureFiles(db, files, JSON.stringify({
+  theme: "transportation", subtypes: "road", "segment-nodes": true,
+})));
+```
+
+- `inspectFiles(files, name, optsJson?)` and `importFiles(db, files, name, optsJson?)`
+  use the same seven feature formats as individual uploads. Files run
+  in sorted path order and share a single window, summary and run record.
+  Use `name` to label the dataset or supply a glob such as `district/*.fgb`
+  to select one format. Keep shapefile sidecars next to their `.shp`.
+- `inspectGtfsFiles(files)` and `importGtfsFiles(db, files, name, optsJson?)`
+  accept the unzipped `.txt` tables of one feed. The service date,
+  timetable and walking options have the same meaning as for a zip.
+- `importOvertureFiles(db, files, optsJson)` accepts the
+  `overture-to-graph` flags. Provide `theme`, optionally `PATH_OR_URL`
+  as the label or glob, and omit `release`. A local extract can run
+  without a bounding box. Use `type=segment/` and `type=connector/`
+  directories, or set `segments` and `connectors` to their uploaded
+  paths. For divisions use `type=division/` and `type=division_area/`
+  folders, or provide one type alone. Either a flat file or a directory
+  of parts works for places and buildings. See the [fixtures](../../fixtures/overture/README.md)
+  for example layouts and expected graph counts.
 
 ## Remote imports
 
@@ -145,13 +212,35 @@ groups read against total.
   (`--release needs --bbox`). (`importUrl` takes `allow-full-remote` in
   its `optsJson`, as `geo-import` does; `importOverture` has no such
   flag.)
-- `importUrl` takes a `http(s)://` GeoParquet object (ranged read) or a
-  GeoJSON document (fetched whole — there is nothing to range over);
-  the pipeline is `geo-import`'s own, flags and all. Any other extension
-  is refused. Requests are anonymous: public buckets only, no
-  credentials are read.
-- The bucket must allow the page's origin (CORS) and expose
-  `Content-Range`; the public Overture bucket does.
+- `await inspectUrl(url, optsJson?)` runs `geo-inspect` without a store.
+  Include `bbox` to limit the scan. `await importUrl(db, url, optsJson?)`
+  accepts the `geo-import` flags, including `types`, `srid`, `props` and
+  `allow-full-remote`. Both can read one HTTP(S) GeoParquet object or
+  a public `s3://` GeoParquet object or prefix. For HTTP(S) GeoJSON,
+  CSV, FlatGeobuf, GeoPackage and GPX, the browser downloads the whole
+  document before applying the bounding box. Upload shapefiles with
+  their sidecars instead.
+- `await importOvertureUrl(db, optsJson)` accepts the same `theme` and
+  `bbox` as a release import. Set `PATH_OR_URL` to a public GeoParquet
+  object or an S3 release prefix. For a pair of network files supply
+  `segments` and `connectors` URLs together. For a polygon clip on an
+  Overture release use `importOverture` above.
+- The browser omits credentials. A cross-origin host must allow the
+  page's origin via CORS. For GeoParquet it must also honour HTTP
+  `Range` and expose `Content-Range`. The public Overture bucket does.
+  Other S3 buckets use the global endpoint and must permit redirects.
+  Use public URLs without tokens. The source and command arguments
+  appear in the run record.
+
+### Example remote inspection
+
+```js
+const extent = { bbox: "-123,45,-122,46" };
+const report = JSON.parse(await inspectUrl(url, JSON.stringify(extent)));
+const result = JSON.parse(await importUrl(db, url, JSON.stringify({
+  ...extent, label: "Site", key: "code", props: ["name"],
+})));
+```
 
 ### `transportation` and `divisions`
 
@@ -229,7 +318,8 @@ OSM takes `osm-to-graph`'s: `{"network": "drive", "pois": true}`; GTFS
 takes `gtfs-to-graph`'s: `{"date": "20260112", "time-expanded": true}`).
 `exportStore` takes `geo-export`'s (`label` or `rel-type`, `where`,
 `bbox`, `limit`, `props`, `no-props`, `rels-as-lines`, `format`);
-`out`/`overwrite` do not apply — the document is returned, not written.
+`out` can name the output format by extension. The document stays in
+memory, so `overwrite` has no effect.
 Overture's part files are zstd-compressed; the zstd codec (C, via
 `zstd-sys`) is built for wasm32 through zstd-sys's bundled wasm shim
 (ADR 0014), so zstd, snappy, gzip, lz4 and brotli pages all read.
@@ -245,18 +335,17 @@ upstream gates it.
 # From the repository root: the wasm build of the crate.
 cargo build --target wasm32-unknown-unknown -p relate-geo-web
 
-# From this directory: the npm package (pkg/).
+# Build the bridge in pkg/. The publishable npm package lives in browser/.
+cd crates/relate-geo-web
 wasm-pack build --target web
 
-# The end-to-end tests (imports of fixtures/ GeoJSON and OSM PBF and a
-# generated GTFS zip against an in-memory @relate/relate-wasm store,
-# counts read back from the store, GeoJSON/CSV export round-trip, and the
-# remote imports: Overture places, transportation and divisions for a
+# End-to-end tests cover GeoJSON, OSM PBF, GTFS feeds, GeoPackage and
+# all four local Overture themes against an in-memory @relate/relate-wasm store,
+# read actual graph counts, and round-trip GeoJSON/CSV exports.
+# Remote imports cover Overture places, transportation and divisions for a
 # small bbox from the real bucket — some 400 MB of footers and row
-# groups, so allow it a minute or two — plus GeoParquet/GeoJSON URLs served by a
-# local test server). Needs the one npm install first, and runs from this
-# directory:
-npm install
+# groups, so allow a few minutes. A loopback HTTP server tests URL imports.
+npm ci
 wasm-pack test --node
 
 # The zstd codec compiles C for wasm32 through zstd-sys's shim; on macOS

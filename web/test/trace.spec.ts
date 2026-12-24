@@ -21,7 +21,7 @@ interface App {
   build: { routed: { properties: Record<string, unknown> } | null };
 }
 
-test("Where the trace really went: fixes, their streets, the rebuilt path and where it is wrong", async ({
+test("Where the trace really went: fixes, their streets, the rebuilt path and where it is wrong", { tag: "@generated" }, async ({
   page,
 }) => {
   test.skip(!existsSync(MANIFEST), "the trace pack is not built (build_data.sh trace)");

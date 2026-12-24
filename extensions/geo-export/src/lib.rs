@@ -638,13 +638,35 @@ pub fn export<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), Str
     }
 
     let (partial, file) = Partial::create(&opts.out)?;
-    let Written {
+    let written = export_sink(session, &opts, BufWriter::new(file))?;
+    finish_export(session, &opts, written, partial.commit()?)
+}
+
+/// A browser export has the same summary and warnings as a file export.
+/// Its destination is a new buffer, so there is no file to overwrite.
+pub fn export_memory<S: Session>(
+    session: &mut S,
+    envelope: Envelope,
+    output: &mut Vec<u8>,
+) -> Result<(), String> {
+    session.run().read_only = true;
+    let opts = envelope.opts()?;
+    session.run().source = opts.target.pattern();
+    session.run().window = window_label(&opts);
+    let written = export_sink(session, &opts, &mut *output)?;
+    finish_export(session, &opts, written, output.len() as u64)
+}
+
+fn finish_export<S: Session>(
+    session: &mut S,
+    opts: &Opts,
+    Written {
         features: written,
         limit_reached,
         coordinates,
-    } = export_sink(session, &opts, BufWriter::new(file))?;
-    let bytes = partial.commit()?;
-
+    }: Written,
+    bytes: u64,
+) -> Result<(), String> {
     let pattern = opts.target.pattern();
     let run = session.run();
     run.detail("out", opts.out.display().to_string());

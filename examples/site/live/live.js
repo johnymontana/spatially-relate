@@ -55,13 +55,13 @@ export function writes(statement) {
     .replace(/'(?:[^'\\]|\\.)*'/g, "''")
     .replace(/"(?:[^"\\]|\\.)*"/g, '""')
     .replace(/`(?:[^`]|``)*`/g, "``");
-  return /\b(CREATE|MERGE|SET|DELETE|REMOVE|DROP|FOREACH|LOAD\s+CSV)\b/i.test(bare);
+  return /\b(CREATE|MERGE|SET|DELETE|REMOVE|DROP|APPLY|FOREACH|LOAD\s+CSV)\b/i.test(bare);
 }
 
 /** Run a statement and return the engine's envelope (`columns`, `rows`,
  * `stats`, or `error`). Throws only when the engine itself traps. */
-export function execute(db, statement, params) {
-  return JSON.parse(db.execute(statement, params ? JSON.stringify(params) : null));
+export function execute(db, statement, params, readOnly = false) {
+  return JSON.parse(db.execute(statement, params ? JSON.stringify(params) : null, { readOnly }));
 }
 
 function run(db, statement, params) {
@@ -114,9 +114,12 @@ export async function openStore(base) {
   const started = performance.now();
   const engine = await import(ENGINE);
   await engine.default();
-  const db = new engine.RelateDb();
+  const db = new engine.RelateDb(false, "ontology");
   try {
-    const manifest = await loadPack(db, new URL(base, document.baseURI));
+    const dir = new URL(base, document.baseURI);
+    const manifest = await loadPack(db, dir);
+    const doc = await (await fetchOk(new URL("../../ontologies/fixtures.json", dir))).text();
+    run(db, "CALL db.ontology.set($doc)", { doc });
     const nodes = run(db, "MATCH (n) RETURN count(n) AS n").rows[0].n;
     const relationships = run(db, "MATCH ()-[r]->() RETURN count(r) AS n").rows[0].n;
     if (nodes !== manifest.nodes || relationships !== manifest.relationships) {

@@ -462,22 +462,20 @@ pub(crate) fn parallel<T: Send, R: Send>(
 // ---------------------------------------------------------------------------
 
 /// Where a remote path points.
-#[cfg(feature = "remote")]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Location {
+pub enum Location {
     /// One object, by its `http(s)://` URL.
     Http(String),
     /// A bucket and a key (or key prefix; possibly empty).
     S3 { bucket: String, key: String },
 }
 
-#[cfg(feature = "remote")]
 fn invalid(text: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, text)
 }
 
-#[cfg(feature = "remote")]
-pub(crate) fn parse_url(url: &str) -> io::Result<Location> {
+/// Validate a remote object or prefix before the caller chooses its HTTP transport.
+pub fn parse_url(url: &str) -> io::Result<Location> {
     let Some((scheme, rest)) = url.split_once("://") else {
         return Err(invalid(format!("{url}: not a remote URL")));
     };

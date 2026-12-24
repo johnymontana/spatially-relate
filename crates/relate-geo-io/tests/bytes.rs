@@ -173,8 +173,51 @@ fn gpx_from_bytes() {
     assert_eq!(src.schema().unwrap().format, "GPX");
 }
 
+#[cfg(feature = "geopackage")]
 #[test]
-fn a_geopackage_cannot_be_read_from_bytes() {
+fn geopackage_from_bytes() {
+    let path = fixture("adversarial/sites.gpkg");
+    same_as_path(&path, Format::GeoPackage, Vec::new());
+    let opts = ReadOptions {
+        layer: Some("sites_utm".into()),
+        ..Default::default()
+    };
+    let mut disk = open(&path, &opts).unwrap();
+    let mut upload = open_bytes(Format::GeoPackage, read(&path), Vec::new(), &opts).unwrap();
+    let a = disk.schema().unwrap();
+    let b = upload.schema().unwrap();
+    assert_eq!(b.layers, ["sites", "sites_utm"]);
+    assert_eq!(b.layer.as_deref(), Some("sites_utm"));
+    assert_eq!(a.crs, b.crs);
+    assert_eq!(a.columns, b.columns);
+    assert_eq!(a.extent, b.extent);
+    assert_eq!(a.feature_count, b.feature_count);
+    let expected = comparable(&features(disk.as_mut()));
+    assert_eq!(expected, comparable(&features(upload.as_mut())));
+    assert_eq!(expected, comparable(&features(upload.as_mut())));
+}
+
+#[cfg(feature = "geopackage")]
+#[test]
+fn geopackage_upload_requires_a_self_contained_database() {
+    let mut wal = read(&fixture("adversarial/sites.gpkg"));
+    wal[18..20].copy_from_slice(&[2, 2]);
+    for (bytes, reason) in [(wal, "WAL"), (vec![0; 20], "SQLite header")] {
+        let err = open_bytes(
+            Format::GeoPackage,
+            bytes,
+            Vec::new(),
+            &ReadOptions::default(),
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+}
+
+#[cfg(not(feature = "geopackage"))]
+#[test]
+fn geopackage_requires_its_cargo_feature() {
     let err = open_bytes(
         Format::GeoPackage,
         read(&fixture("adversarial/sites.gpkg")),
@@ -184,5 +227,5 @@ fn a_geopackage_cannot_be_read_from_bytes() {
     .err()
     .unwrap();
     assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-    assert!(err.to_string().contains("SQLite"), "{err}");
+    assert!(err.to_string().contains("geopackage"), "{err}");
 }

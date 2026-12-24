@@ -102,7 +102,7 @@ async fn fetched(
     traffic: Arc<Traffic>,
 ) -> Result<Remote, String> {
     let label = path.display().to_string();
-    let urls = remote::overture_parts(&label, &traffic).await?;
+    let urls = remote::parquet_urls(&label, &traffic).await?;
     let dir = Directory::open(urls, clip, project, budget, what, traffic).await?;
     theme::check_wgs84(dir.schema(), &label)?;
     dir.fetch().await?;
@@ -120,7 +120,9 @@ fn start(
 ) -> Result<WebSession, JsError> {
     let mut session = WebSession::new(db, "overture-to-graph", args).map_err(js_err)?;
     session.run().window = window;
-    session.run().detail("release", release);
+    if !release.is_empty() {
+        session.run().detail("release", release);
+    }
     session.run().detail("theme", opts.theme.name());
     Ok(session)
 }
@@ -226,44 +228,76 @@ pub(crate) async fn divisions(
         .path
         .as_deref()
         .ok_or_else(|| JsError::new("the divisions theme needs a release"))?;
-    let found = divisions::inputs(base).map_err(js_err)?;
     let mut budget = Budget::bounded(Theme::Divisions.name(), MAX_READ_BYTES);
-    let columns = |wanted: Option<&'static [&'static str]>| {
-        move |schema: &Schema| wanted.map(|w| present_columns(schema, w))
-    };
-    let mut areas = match &found.areas {
-        None => None,
-        Some(path) => Some(
-            fetched(
-                path,
-                opts.bbox,
-                columns(divisions::area_columns(opts)),
-                &mut budget,
-                "division areas",
-                polygon.clone(),
-                traffic,
-            )
-            .await
-            .map_err(js_err)?,
-        ),
-    };
-    let mut rows = match &found.divisions {
-        None => None,
-        Some(path) => Some(
-            fetched(
-                path,
-                opts.bbox,
-                columns(divisions::division_columns(opts)),
-                &mut budget,
-                "divisions",
-                polygon.clone(),
-                Arc::new(Traffic::default()),
-            )
-            .await
-            .map_err(js_err)?,
-        ),
-    };
+    let (mut areas, mut rows) = if relate_geo_io::remote::is_parquet_name(
+        relate_geo_io::remote::base_name(&base.to_string_lossy()),
+    ) {
+        // An object is classified by its schema. Read the footer and
+        // selected rows only once even when there is no type directory.
+        let input = fetched(
+            base,
+            opts.bbox,
+            |schema| {
+                let wanted = if schema.has_column("division_id") == Some(true) {
+                    divisions::area_columns(opts)
+                } else {
+                    divisions::division_columns(opts)
+                };
+                wanted.map(|w| present_columns(schema, w))
+            },
+            &mut budget,
+            "divisions",
+            polygon,
+            traffic,
+        )
+        .await
+        .map_err(js_err)?;
+        let found = divisions::classify(base, input.dir.schema()).map_err(js_err)?;
+        if found.areas.is_some() {
+            (Some(input), None)
+        } else {
+            (None, Some(input))
+        }
+    } else {
+        let found = divisions::inputs(base).map_err(js_err)?;
+        let columns = |wanted: Option<&'static [&'static str]>| {
+            move |schema: &Schema| wanted.map(|w| present_columns(schema, w))
+        };
+        let areas = match &found.areas {
+            None => None,
+            Some(path) => Some(
+                fetched(
+                    path,
+                    opts.bbox,
+                    columns(divisions::area_columns(opts)),
+                    &mut budget,
+                    "division areas",
+                    polygon.clone(),
+                    traffic,
+                )
+                .await
+                .map_err(js_err)?,
+            ),
+        };
+        let rows = match &found.divisions {
+            None => None,
+            Some(path) => Some(
+                fetched(
+                    path,
+                    opts.bbox,
+                    columns(divisions::division_columns(opts)),
+                    &mut budget,
+                    "divisions",
+                    polygon.clone(),
+                    Arc::new(Traffic::default()),
+                )
+                .await
+                .map_err(js_err)?,
+            ),
+        };
 
+        (areas, rows)
+    };
     let mut session = start(db, args, opts, window, release)?;
     let planned = budget.planned();
     let source = base.display().to_string();
@@ -516,6 +550,63 @@ mod tests {
     const SOUTH_SIDE: &str = "-122.6805,45.5185,-122.6775,45.5195";
     /// The fixture town.
     const TOWN: &str = "-122.69,45.51,-122.67,45.53";
+
+    /// Match every parameter row and statement sent by the CLI using
+    /// the *same* named uploads a browser can supply. Include pass-specific
+    /// projections, multi-part data, raw properties and a resumed window.
+    #[test]
+    fn local_uploads_match_native_writes_across_all_overture_themes() {
+        for (theme, relative, flags) in [
+            (
+                "places",
+                "places",
+                json!({"raw-props": true, "offset": 3, "max-rows": 4}),
+            ),
+            (
+                "buildings",
+                "buildings.parquet",
+                json!({"raw-props": true, "simplify-m": 2}),
+            ),
+            (
+                "divisions",
+                "divisions",
+                json!({"raw-props": true, "bbox": TOWN}),
+            ),
+            (
+                "transportation",
+                "transportation",
+                json!({"segment-nodes": true, "subtypes": "road,rail"}),
+            ),
+            (
+                "transportation",
+                "transportation",
+                json!({"bbox": SOUTH_SIDE, "max-rows": 2}),
+            ),
+        ] {
+            let base = fixtures(relative);
+            let mut args = flags;
+            args["theme"] = json!(theme);
+            args["PATH_OR_URL"] = json!(base);
+            let envelope: overture_to_graph::Envelope = serde_json::from_value(args).unwrap();
+            let opts = envelope.opts().unwrap();
+            let files = relate_geo_io::resolve_paths(&base)
+                .unwrap()
+                .into_iter()
+                .map(|path| {
+                    let bytes = std::fs::read(&path).unwrap();
+                    (path, bytes)
+                })
+                .collect();
+            let (mut cli, mut web) = (Recorder::new(), Recorder::new());
+            overture_to_graph::import(&mut cli, envelope).unwrap();
+            crate::uploads::run_upload(&mut web, files, &opts).unwrap();
+            assert_eq!(web.ddl, cli.ddl, "{theme}");
+            assert_eq!(web.writes, cli.writes, "{theme}");
+            assert_eq!(web.details(), cli.details(), "{theme}");
+            assert_eq!(web.run.next_offset, cli.run.next_offset, "{theme}");
+            assert_eq!(web.run.source, cli.run.source, "{theme}");
+        }
+    }
 
     /// The browser's transportation import is the package's: over the
     /// fetched ranges alone — the segments' for the box, the connectors'

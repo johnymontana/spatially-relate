@@ -58,7 +58,9 @@ parquet = { version = "60", default-features = false, features = [
 ] }
 arrow-array = "60"
 arrow-schema = "60"
-rusqlite = { version = "0.32", features = ["bundled"] }
+# SQLite on both targets. The wasm32 backend uses rusqlite's bundled
+# sqlite-wasm-rs and host functions, with no extra JS runtime or VFS.
+rusqlite = { version = "0.44", features = ["bundled", "serialize", "wasm-bindgen"] }
 gpx = "0.10"
 osmpbf = "0.3"
 # Remote GeoParquet reads (relate-geo-io's `remote` feature): a synchronous

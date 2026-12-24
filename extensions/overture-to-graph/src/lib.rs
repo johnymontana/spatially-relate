@@ -358,16 +358,18 @@ pub fn typed_path(base: &Path, theme: Theme, type_name: &str) -> PathBuf {
     if is_remote(base) {
         let given = base.to_string_lossy();
         let text = given.trim_end_matches('/');
-        return PathBuf::from(if text.ends_with(".parquet") {
-            // One object.
-            text.to_string()
-        } else if text.contains("type=") {
-            format!("{text}/")
-        } else if text.contains("theme=") {
-            format!("{text}/{typed}/")
-        } else {
-            format!("{text}/{themed}/{typed}/")
-        });
+        return PathBuf::from(
+            if relate_geo_io::remote::is_parquet_name(relate_geo_io::remote::base_name(text)) {
+                // One object.
+                text.to_string()
+            } else if text.contains("type=") {
+                format!("{text}/")
+            } else if text.contains("theme=") {
+                format!("{text}/{typed}/")
+            } else {
+                format!("{text}/{themed}/{typed}/")
+            },
+        );
     }
     [base.join(&typed), base.join(&themed).join(&typed)]
         .into_iter()
@@ -379,7 +381,9 @@ pub fn typed_path(base: &Path, theme: Theme, type_name: &str) -> PathBuf {
 /// a remote directory, where the layout is taken on trust).
 pub fn has_typed_dir(base: &Path, theme: Theme, type_name: &str) -> bool {
     if is_remote(base) {
-        !base.to_string_lossy().ends_with(".parquet")
+        !relate_geo_io::remote::is_parquet_name(relate_geo_io::remote::base_name(
+            &base.to_string_lossy(),
+        ))
     } else {
         typed_path(base, theme, type_name) != base
     }

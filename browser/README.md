@@ -1,0 +1,228 @@
+# spatially-relate
+
+Run the nine [spatial Relate commands](https://github.com/johnymontana/spatially-relate/tree/main/extensions)
+in a browser. Each store owns its graph and ontology. A page can hold several
+in memory or keep named databases in the origin private file system (OPFS).
+The npm package contains JavaScript, TypeScript declarations and the compiled
+spatial WebAssembly module. Its only runtime dependency is
+[`@relate/relate-wasm` 1.7.0](https://www.npmjs.com/package/@relate/relate-wasm).
+
+**Try it before publication.** Install the local tarball in your application
+with `npm install ./spatially-relate-0.3.0.tgz`. To build it from source or
+run the [two-store demo](https://github.com/johnymontana/spatially-relate/tree/main/browser/example),
+see [Development](#development).
+
+## Import and query
+
+Run this ES module in a browser. It creates a database, imports a CSV, indexes
+each site in an H3 cell and reads the result through Cypher. All data stays
+in this tab.
+
+```js
+import { openSpatial } from "spatially-relate";
+
+const graph = await openSpatial();
+try {
+  const sites = new File([
+    "name,lon,lat\nPioneer Square,-122.6775,45.5189\nLibrary,-122.6830,45.5191\n"
+  ], "sites.csv");
+  await graph.run("geo-import", { label: "Site", key: "name" }, sites);
+  await graph.run("geo-enrich", { from: "Site", predicate: "h3", res: 9 });
+  const { rows } = await graph.query(
+    "MATCH (s:Site)-[:IN_CELL]->(c:H3Cell) WHERE c.res = $res RETURN s.name, c.key",
+    { res: 9 }
+  );
+  console.table(rows);
+  console.log(await graph.getOntology());
+} finally {
+  await graph.close();
+}
+```
+
+For large inputs, run the module in a dedicated worker. Local decoding,
+routing and Cypher execution use synchronous CPU time within the worker.
+
+## Commands
+
+Call `await graph.run(command, flags, input)`. The CLI's `--from-limit 10`
+becomes `{ "from-limit": 10 }`. Repeatable flags take arrays of strings,
+booleans take `true` or `false`. TypeScript offers completion for each
+command. Query the shipped manifest definitions at runtime with
+`commands` and `commandSpec("geo-import").flags`.
+
+| Command and flag reference | Browser input | Result |
+| --- | --- | --- |
+| [geo-inspect](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-inspect) | File, files or URL | Feature schema, extent, sample and warnings. PBF and GTFS uploads return headline counts. |
+| [geo-import](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-import) | GeoJSON, CSV, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX | Features with stable keys, points, WKT, bounds and measures. Supports WGS 84 and named local frames. |
+| [overture-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/overture-to-graph) | Local extract, URL or public release | Places, buildings, transportation or divisions with native keys and directed links. |
+| [osm-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) | One `.osm.pbf` file | Junctions and directed arcs, optional POIs, tags and turn restrictions. Routing does not enforce stored restrictions. |
+| [gtfs-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/gtfs-to-graph) | Zip or array of unzipped feed tables | Service-day network, optional time-expanded timetable and walking links. |
+| [geo-enrich](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich) | Stored layers | Spatial joins, proximity, nearest neighbors, H3, Delaunay or Voronoi. Use `"dry-run": true` to preview a join. |
+| [geo-route](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route) | Stored network, plus CSV file or text for `pairs` | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility` or `transit`. Geometry returns in `out` when requested. |
+| [geo-export](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-export) | Stored features or relationships | GeoJSON, GeoJSON Lines or CSV with WKT as a string in `out`. |
+| [geo-describe](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-describe) | Current database | Layer counts, extents, relationships and run history in `details`. |
+
+The [graph convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md)
+and Rust pipelines are shared with the native extensions. Results are already
+decoded, including when `json` is omitted. Except for inspection, each result
+includes a summary with engine counts, `phases`, `status`, `warnings`,
+`skipped`, `recorded` and `details`. A recorded command adds a `GeoImportRun`.
+Run IDs, timestamps, host version and source paths can differ across hosts.
+The fixture comparison checks keys, geometry, properties and directed edges
+with a relative or absolute tolerance of 1e-8 for numeric measurements.
+
+### Files and windows
+
+- Use a `File` from a file picker or `{ name, bytes, format? }`. Bytes can
+  be a `Uint8Array`, `ArrayBuffer` or `Blob`. A string input represents a
+  remote URL, except for route pairs where it is CSV text.
+- For a flat collection pass `Array.from(picker.files)`. The reader sorts
+  paths and shares one window across the collection. Keep shapefile
+  `.dbf`, `.shx` and `.prj` sidecars beside the `.shp`. Preserve
+  `webkitRelativePath` or use relative names for directory imports.
+- Use `await graph.layers(file)` to list GeoPackage feature tables and
+  suggested labels. Select a table with `{ layer: "sites", label: "Site" }`.
+  SQLite reads a copy in memory. Checkpoint a WAL database and switch it
+  to DELETE journal mode before uploading.
+- A `limit` reduces writes. The selected files still need to fit in memory.
+  For `status === "window"` use `nextOffset` with `offset`, `from-cursor`
+  for enrichment or `origins-cursor` for multi-origin routing. Keep the
+  input, filters and sort order fixed. Commits are per batch. A failed
+  command can leave earlier batches in the graph.
+
+```js
+await graph.run("geo-import", { label: "Building" }, buildingsFile);
+await graph.run("geo-import", { label: "Zone" }, { files, name: "zones/*.fgb" });
+const join = { from: "Building", to: "Zone", predicate: "within" };
+const preview = await graph.run("geo-enrich", { ...join, "dry-run": true });
+if (preview.details.pairs > 0) await graph.run("geo-enrich", join);
+const { out } = await graph.run("geo-export", { label: "Building", format: "geojson" });
+const download = new Blob([out], { type: "application/geo+json" });
+```
+
+`out` on export supplies a suggested filename for format detection. Your
+application controls downloads, file saving and overwrite prompts. No
+command accesses a native path.
+
+### Public data and routing
+
+```js
+await graph.run("overture-to-graph", {
+  theme: "transportation", release: "latest", bbox: "-122.685,45.515,-122.675,45.522"
+});
+const { out } = await graph.run("geo-route", {
+  mode: "isochrone", origin: "-122.678,45.521", weight: "time",
+  profile: "walk", bands: ["300", "600"], "no-write": true
+});
+console.log(out.features);
+```
+
+For a release, pass a bounding box in west,south,east,north order or pass
+`{ polygon: geometry }` as the third argument for an exact GeoJSON Polygon
+or MultiPolygon clip. For an uploaded extract, omit `release` and supply
+files. Preserve `type=segment/` and `type=connector/` directories for
+transportation, or select uploaded paths through `segments` and `connectors`.
+Division inputs use `type=division/` and `type=division_area/`.
+
+Remote reads use credential-free fetch. **Use public URLs without tokens.**
+The source and arguments can appear in stored run records. Cross-origin
+servers must allow CORS. HTTP(S) GeoParquet objects and public `s3://`
+objects or prefixes require range requests and an exposed `Content-Range`.
+HTTP(S) GeoJSON, CSV, FlatGeobuf, GeoPackage and GPX download in full.
+Remote inspection requires `bbox`. Generic remote import also accepts
+`"allow-full-remote": true`. The multi-pass Overture reader limits selected
+compressed ranges to 192 MiB for transportation and divisions. Decoded
+objects, file metadata and the graph use additional memory. Fetch OSM or
+GTFS separately and pass the resulting bytes with a filename.
+
+For interactive work, `const router = await graph.router({ profile: "walk" })`
+loads a snapshot of the current network. Its `path`, `isochrone`, `close`
+(temporarily close a street), `reopen` and `describe` methods return JSON
+strings. Call `router.free()` when finished. Reload after network changes.
+The [low-level bridge](https://github.com/johnymontana/spatially-relate/tree/main/crates/relate-geo-web)
+is available as `spatially-relate/bridge`.
+
+## Independent databases and persistence
+
+```js
+// In a dedicated module worker on HTTPS or localhost
+const [city, scratch] = await Promise.all([
+  openSpatial({ uri: "opfs://city" }),
+  openSpatial()
+]);
+try {
+  await city.run("osm-to-graph", { network: "drive" }, streetFile);
+  console.log((await scratch.query("MATCH (n) RETURN count(n) AS n")).rows);
+} finally {
+  await Promise.all([city.close(), scratch.close()]);
+}
+const reader = await openSpatial({ uri: "opfs://city", readOnly: true });
+console.log((await reader.run("geo-describe")).details);
+await reader.close();
+```
+
+Give each persistent database one owner. Browser storage quotas and eviction
+policies apply. Each handle queues commands and queries in order. `close()`
+waits for accepted operations and releases owned resources. You may supply
+`{ db }` to borrow an initialized `RelateDb` opened with preview `"ontology"`.
+The caller retains ownership. Avoid concurrent use of the raw `graph.db`
+while its queue is active. `query(cypher, params)` accepts JSON-compatible
+parameters and returns the engine envelope. Keep large numeric IDs as strings
+to avoid JavaScript integer precision loss.
+
+Serve both WASM assets with `application/wasm`. For Vite module workers use
+`worker: { format: "es" }`. If dependency optimization relocates the assets,
+exclude `spatially-relate` and `@relate/relate-wasm` from `optimizeDeps`.
+Alternatively pass `spatialWasm` and `relateWasm` URLs on the first open.
+Vite can import these from `spatially-relate/spatial.wasm?url` and
+`@relate/relate-wasm/relate_bg.wasm?url`.
+
+## Ontology preview
+
+New stores enable Relate's ontology preview. The empty `workspace` starts
+with the spatial vocabulary. After a recorded write it describes the actual
+labels, property types and directed relationship endpoints. Known fields
+carry descriptions, units and conventions. No constraints are applied.
+
+```js
+import { ontologyProfiles, spatialOntology, storeOntology } from "spatially-relate/ontology";
+
+console.log(ontologyProfiles, spatialOntology("warehouse").relationships.LANE);
+const proposed = storeOntology(graph.db);  // inspect without installing
+const current = await graph.getOntology(); // stored, canonical Relate document
+await graph.refreshOntology({ exact: true }); // after direct Cypher edits
+```
+
+`spatialOntology(profile)` includes templates for the nine commands,
+`fixtures`, `warehouse`, `borders`, `pdx`, `h3-fusion`, `districts`,
+`conflation`, `one-way-out`, `trace`, `pdx-raw`, `workspace` and `all`.
+Choose an initial template with `openSpatial({ profile: "fixtures" })`.
+
+Discovery scans up to 10,000 entities in full. Above that, automatic discovery
+samples 16 records per label and relationship type. Rare fields or endpoint
+pairs may be absent. Inspect `extensions.custom.discovery` or request an exact
+scan. Relate stores one document per database. Automatic refresh preserves
+custom documents without the package ownership marker. Use `ontology: false`
+to skip automatic installation and refresh. A successful import with an
+`ontologyWarning` has committed its data. Retry metadata discovery separately.
+
+## Development
+
+Use Node.js 22+, stable Rust 1.99+, Clang/LLVM, `wasm-pack` and the
+`wasm32-unknown-unknown` Rust target. From the repository root run
+
+```sh
+npm ci --prefix browser
+npm test --prefix browser
+npm ci --prefix web
+npm run test:browser --prefix browser
+(cd browser && npm pack)
+python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+Open [the local example](http://127.0.0.1:8000/browser/example/) and switch
+between databases to compare the same four buildings before and after a join.
+The browser test compiles a TypeScript consumer against the tarball, bundles
+a worker and runs all nine commands in Chrome. Set `CHROME_BIN` to use a
+specific Chromium executable. `npm pack` rebuilds the package and writes
+the tarball in `browser/`. It does not publish it.

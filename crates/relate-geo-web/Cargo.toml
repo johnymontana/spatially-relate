@@ -20,6 +20,7 @@ relate-geo-io = { path = "../relate-geo-io", default-features = false, features 
     "shapefile",
     "flatgeobuf",
     "geoparquet",
+    "geopackage",
     "gpx",
 ] }
 geo-import = { path = "../../extensions/geo-import" }

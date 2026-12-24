@@ -77,7 +77,7 @@ import { isReadOnly } from "./agent";
 import { DEFAULT_STORE, STORES, WORKSPACE, storeById } from "./registry";
 import { TOURS, tourById, type Tour, type TourStep } from "./tours";
 
-/** The eight local input kinds, by file extension (the bridge's
+/** The nine local input kinds, by file extension (the bridge's
  * `format` names). `.shx`/`.dbf`/`.prj` travel as shapefile sidecars. */
 const FORMATS: Record<string, string> = {
   geojson: "geojson",
@@ -86,6 +86,8 @@ const FORMATS: Record<string, string> = {
   shp: "shapefile",
   fgb: "flatgeobuf",
   parquet: "geoparquet",
+  geoparquet: "geoparquet",
+  gpkg: "geopackage",
   gpx: "gpx",
   pbf: "osm",
   zip: "gtfs",
@@ -1036,9 +1038,9 @@ containmentEl.addEventListener("toggle", () => {
 
 /** Run a statement against the open store, first loading the pack parts
  * its labels and relationship types name. */
-async function runQuery(cypher: string): Promise<QueryResult> {
+async function runQuery(cypher: string, readOnly = false): Promise<QueryResult> {
   await ensureLoaded(namesInQuery(cypher));
-  return client.query(cypher);
+  return client.query(cypher, undefined, readOnly);
 }
 
 // --- Query results on the map ------------------------------------------------
@@ -1392,10 +1394,10 @@ function renderEnvelope(env: Envelope, elapsedMs?: number): void {
 
 /** Run the console's query; `fit` moves the map to what it draws (a
  * shared view keeps the camera the link carries). */
-async function runConsole(fit = true): Promise<void> {
+async function runConsole(fit = true, readOnly = false): Promise<void> {
   try {
     const loaded = await ensureLoaded(namesInQuery(consoleInput.value));
-    const { envelope, elapsedMs } = await client.query(consoleInput.value);
+    const { envelope, elapsedMs } = await client.query(consoleInput.value, undefined, readOnly);
     paintResults(envelope, fit);
     renderEnvelope(envelope, elapsedMs);
     if (loaded > 0) setStatus(`loaded ${loaded} parts for this query`, "ready");
@@ -1693,7 +1695,7 @@ async function schemaText(): Promise<string> {
 
 const agent = new Agent({
   schema: schemaText,
-  query: (cypher) => runQuery(cypher),
+  query: (cypher) => runQuery(cypher, true),
   draw: (cypher, envelope, elapsedMs) => {
     consoleInput.value = cypher;
     paintResults(envelope);
@@ -2397,6 +2399,36 @@ function ext(name: string): string {
   return name.split(".").pop()!.toLowerCase();
 }
 
+const gpkgDialog = el<HTMLDialogElement>("gpkg-dialog");
+el("gpkg-cancel").addEventListener("click", () => gpkgDialog.close("cancel"));
+
+/** Select one feature table per run. Keep the suggested label editable,
+ * since unrelated layers frequently reuse the same integer primary keys. */
+async function chooseLayer(
+  name: string,
+  bytes: Uint8Array,
+): Promise<{ layer: string; label: string } | null> {
+  const tables = await client.geoPackageLayers(bytes);
+  if (!tables.length) throw new Error("The GeoPackage has no feature layers.");
+  if (gpkgDialog.open) throw new Error("Finish the current layer selection first.");
+  const select = el<HTMLSelectElement>("gpkg-layer");
+  const label = el<HTMLInputElement>("gpkg-label");
+  el("gpkg-name").textContent = name;
+  select.replaceChildren(...tables.map((t) => new Option(t.name, t.name)));
+  label.value = tables[0].label;
+  select.onchange = () => {
+    label.value = tables[select.selectedIndex].label;
+  };
+  gpkgDialog.returnValue = "";
+  gpkgDialog.showModal();
+  await new Promise<void>((resolve) => {
+    gpkgDialog.addEventListener("close", () => resolve(), { once: true });
+  });
+  return gpkgDialog.returnValue === "import"
+    ? { layer: select.value, label: label.value.trim() }
+    : null;
+}
+
 /** Import the dropped/chosen files: one primary file plus, for a
  * shapefile, its sidecar buffers from the same drop. */
 async function handleFiles(files: File[]): Promise<void> {
@@ -2409,6 +2441,7 @@ async function handleFiles(files: File[]): Promise<void> {
     setStatus("no store is open yet", "error");
     return;
   }
+  const mine = generation;
   const format = FORMATS[ext(primary.name)];
   let sidecars: [string, Uint8Array][] | undefined;
   if (format === "shapefile") {
@@ -2419,10 +2452,23 @@ async function handleFiles(files: File[]): Promise<void> {
       }
     }
   }
-  setStatus(`importing ${primary.name}…`);
+  setStatus(`reading ${primary.name}…`);
   try {
     const bytes = new Uint8Array(await primary.arrayBuffer());
-    await landed(primary.name, await client.importFile(format, bytes, sidecars, primary.name));
+    if (mine !== generation) return;
+    let optsJson: string | undefined;
+    if (format === "geopackage") {
+      const choice = await chooseLayer(primary.name, bytes);
+      if (!choice) {
+        setStatus("import cancelled", "ready");
+        return;
+      }
+      optsJson = JSON.stringify(choice);
+    }
+    if (mine !== generation) return;
+    setStatus(`importing ${primary.name}…`);
+    const summary = await client.importFile(format, bytes, sidecars, primary.name, optsJson);
+    if (mine === generation) await landed(primary.name, summary);
   } catch (e) {
     fail("import", e);
   }
@@ -2520,6 +2566,19 @@ function download(name: string, text: string, type: string): void {
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+el("export-ontology").addEventListener("click", async () => {
+  const store = currentStore;
+  try {
+    const [row] = await client.rows("CALL db.ontology.get('json')");
+    if (!store || store !== currentStore) return;
+    if (!row?.ontology) throw new Error("This store has no ontology.");
+    const pretty = JSON.stringify(JSON.parse(String(row.ontology)), null, 2);
+    download(store + ".ontology.json", pretty + "\n", "application/json");
+  } catch (error) {
+    fail("ontology download", error);
+  }
+});
 
 /** The labels geo-export can write: those whose nodes carry geometry. */
 async function exportLabels(): Promise<string[]> {
@@ -2621,7 +2680,7 @@ async function applyView(shared: SharedView): Promise<void> {
   }
   if (shared.query) {
     consoleInput.value = shared.query;
-    if (isReadOnly(shared.query)) await runConsole(false);
+    if (isReadOnly(shared.query)) await runConsole(false, true);
   }
   app.sharedApplied = true;
 }

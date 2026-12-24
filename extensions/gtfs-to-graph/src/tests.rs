@@ -113,6 +113,51 @@ fn a_feed_in_memory_computes_the_same_day_as_the_zip_on_disk() {
         .contains("not a GTFS zip"));
 }
 
+fn uploaded_tables() -> Vec<(String, Vec<u8>)> {
+    FILES
+        .iter()
+        .rev()
+        .map(|(name, text)| (format!("my city/service/{name}"), text.as_bytes().to_vec()))
+        .collect()
+}
+
+#[test]
+fn directory_upload_matches_the_zip_including_calendar_exceptions() {
+    let mut files = uploaded_tables();
+    files.push(("my city/preview.png".into(), vec![0xff, 0x00]));
+    // The exception adds the trip scheduled after midnight.
+    let date = Some(parse_service_date("20260113").unwrap());
+    let upload = compute_feed(Feed::from_tables(files).unwrap(), date, 200.0, 100);
+    let zip = compute_feed(
+        Feed::from_bytes(zip_bytes(&FILES)).unwrap(),
+        date,
+        200.0,
+        100,
+    );
+    assert_eq!(upload.trip_keys.len(), 3);
+    assert_eq!(upload.next["R2/-/S3/S4"]["props"]["firstDepartsS"], 90_300);
+    assert_eq!(upload.stops, zip.stops);
+    assert_eq!(upload.trip_keys, zip.trip_keys);
+    assert_eq!(upload.next, zip.next);
+    assert_eq!(upload.waits, zip.waits);
+    assert_eq!(upload.transfers, zip.transfers);
+}
+
+#[test]
+fn directory_upload_refuses_ambiguous_or_incomplete_feeds() {
+    let mut files = uploaded_tables();
+    files.push(("other city/stops.txt".into(), STOPS.as_bytes().to_vec()));
+    let error = Feed::from_tables(files).unwrap_err();
+    assert!(error.contains("more than one stops.txt"), "{error}");
+    let mut files = uploaded_tables();
+    files.retain(|(path, _)| !path.ends_with("/stop_times.txt"));
+    let error = Feed::from_tables(files).unwrap_err();
+    assert!(
+        error.contains("missing the required stop_times.txt"),
+        "{error}"
+    );
+}
+
 fn monday() -> ServiceDate {
     parse_service_date("20260112").unwrap()
 }

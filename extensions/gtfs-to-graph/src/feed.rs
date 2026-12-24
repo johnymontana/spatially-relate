@@ -67,6 +67,8 @@ enum Backing {
     ZipPath(PathBuf),
     /// A zip held in memory (a browser upload).
     ZipBytes(Arc<[u8]>),
+    /// Unzipped tables provided by a browser directory selection.
+    Tables(HashMap<String, Vec<u8>>),
 }
 
 /// A zip's table name (`stops.txt`) to the entry that holds it. The
@@ -138,7 +140,7 @@ impl Source {
     pub fn path(&self) -> Option<&Path> {
         match &self.backing {
             Backing::Dir(p) | Backing::ZipPath(p) => Some(p),
-            Backing::ZipBytes(_) => None,
+            Backing::ZipBytes(_) | Backing::Tables(_) => None,
         }
     }
 
@@ -147,6 +149,7 @@ impl Source {
         match &self.backing {
             Backing::Dir(p) | Backing::ZipPath(p) => p.display().to_string(),
             Backing::ZipBytes(_) => "the feed bytes".to_string(),
+            Backing::Tables(_) => "the uploaded feed".to_string(),
         }
     }
 
@@ -157,6 +160,12 @@ impl Source {
         name: &str,
         f: impl FnOnce(&mut dyn Read) -> Result<T, String>,
     ) -> Result<Option<T>, String> {
+        if let Backing::Tables(tables) = &self.backing {
+            return tables
+                .get(name)
+                .map(|bytes| f(&mut bytes.as_slice()))
+                .transpose();
+        }
         if let Backing::Dir(dir) = &self.backing {
             let path = dir.join(name);
             return match std::fs::File::open(&path) {
@@ -183,7 +192,7 @@ impl Source {
                     .map_err(|e| format!("{shown} is not a GTFS zip: {e}"))?;
                 read_member(&mut zip, entry, name, &shown, f)
             }
-            Backing::Dir(_) => unreachable!("a directory returns above"),
+            Backing::Dir(_) | Backing::Tables(_) => unreachable!("a directory returns above"),
         }
     }
 
@@ -393,6 +402,22 @@ impl Feed {
     /// same zip on disk.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Feed, String> {
         Self::from_source(Source::from_bytes(bytes)?)
+    }
+
+    /// An unzipped feed supplied as named buffers. Reject ambiguous
+    /// directories before reading or writing any records.
+    pub fn from_tables(files: Vec<(String, Vec<u8>)>) -> Result<Self, String> {
+        let mut tables = HashMap::new();
+        for (path, bytes) in files {
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            if name.ends_with(".txt") && tables.insert(name.to_string(), bytes).is_some() {
+                return Err(format!("more than one {name} in the uploaded feed"));
+            }
+        }
+        Self::from_source(Source {
+            backing: Backing::Tables(tables),
+            members: None,
+        })
     }
 
     fn from_source(source: Source) -> Result<Feed, String> {

@@ -191,6 +191,12 @@ pub fn inputs(base: &Path) -> Result<Inputs, String> {
         return Ok(Inputs { areas, divisions });
     }
     let (_, schema) = open(base, None, None)?;
+    classify(base, &schema)
+}
+
+/// Classify one extract by its columns, also used for in-memory uploads
+/// and HTTP objects where there is no directory to probe.
+pub fn classify(base: &Path, schema: &relate_geo_io::Schema) -> Result<Inputs, String> {
     match (
         schema.has_column("division_id") == Some(true),
         schema.has_column("parent_division_id") == Some(true),

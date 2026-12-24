@@ -114,7 +114,19 @@ test("a GeoJSON import writes the convention's node shape", async ({ page }) => 
   expect(north).toBeGreaterThanOrEqual(45.517);
 });
 
-test("an Overture places import for one block stores :Place nodes", async ({ page }) => {
+// An explicit fetch failure should report the server or CORS error immediately,
+// even when a successful multi-pass import can take several minutes.
+async function importOverture(page: import("@playwright/test").Page, theme: string) {
+  await page.locator("#overture-theme").selectOption(theme);
+  await page.locator("#overture-import").click();
+  const status = page.locator("#status");
+  await expect(status).toContainText(/imported Overture|Overture import failed/, {
+    timeout: theme === "places" ? 280_000 : 580_000,
+  });
+  expect(await status.textContent()).toContain("imported Overture " + theme);
+}
+
+test("an Overture places import for one block stores :Place nodes", { tag: "@live" }, async ({ page }) => {
   test.setTimeout(300_000); // the latest-release listing, footers, then the clipped ranges
   await waitReady(page);
 
@@ -122,11 +134,7 @@ test("an Overture places import for one block stores :Place nodes", async ({ pag
   await app(page).setArea({ bbox: BLOCK, label: "test block" });
   await expect(page.locator("#area-label")).toContainText("test block");
 
-  await page.locator("#overture-theme").selectOption("places");
-  await page.locator("#overture-import").click();
-  await expect(page.locator("#status")).toContainText("imported Overture places", {
-    timeout: 300_000,
-  });
+  await importOverture(page, "places");
   await expect(page.locator("#summary")).toContainText('"complete"');
 
   const places = await app(page).query("MATCH (n:Place) RETURN count(n) AS places");
@@ -146,18 +154,14 @@ test("an Overture places import for one block stores :Place nodes", async ({ pag
   expect(loc.srid).toBe(4326);
 });
 
-test("an Overture transportation import for a few blocks stores a street network the tab can route on", async ({
+test("an Overture transportation import for a few blocks stores a street network the tab can route on", { tag: "@live" }, async ({
   page,
 }) => {
   test.setTimeout(600_000); // about 300 MB of footers before the first row
   await waitReady(page);
   await app(page).setArea({ bbox: "-122.685,45.515,-122.675,45.522", label: "a few blocks" });
   await page.locator("#overture-release").selectOption("2026-11-18.0");
-  await page.locator("#overture-theme").selectOption("transportation");
-  await page.locator("#overture-import").click();
-  await expect(page.locator("#status")).toContainText("imported Overture transportation", {
-    timeout: 580_000,
-  });
+  await importOverture(page, "transportation");
   await expect(page.locator("#summary")).toContainText('"complete"');
 
   // The street-network shape: junctions, and one SEGMENT per direction of
@@ -199,16 +203,12 @@ test("an Overture transportation import for a few blocks stores a street network
   expect(reach.reached).toBeGreaterThan(5);
 });
 
-test("an Overture divisions import stores the hierarchy the area sits in", async ({ page }) => {
+test("an Overture divisions import stores the hierarchy the area sits in", { tag: "@live" }, async ({ page }) => {
   test.setTimeout(600_000);
   await waitReady(page);
   await app(page).setArea({ bbox: "-122.685,45.515,-122.675,45.522", label: "a few blocks" });
   await page.locator("#overture-release").selectOption("2026-11-18.0");
-  await page.locator("#overture-theme").selectOption("divisions");
-  await page.locator("#overture-import").click();
-  await expect(page.locator("#status")).toContainText("imported Overture divisions", {
-    timeout: 580_000,
-  });
+  await importOverture(page, "divisions");
   const chain = await app(page).query(
     "MATCH p = (d:Division)-[:PART_OF*]->(top:Division) WHERE NOT (top)-[:PART_OF]->() " +
       "RETURN [n IN nodes(p) | n.name] AS chain, length(p) AS hops ORDER BY hops DESC LIMIT 1",
@@ -555,7 +555,7 @@ test("the graph view: the imported nodes render and leaving it destroys the inst
 /** The default archive's origin (DEFAULT_BASEMAP_URL in src/map.ts). */
 const BASEMAP_ORIGIN = "https://data.source.coop";
 
-test("the basemap renders: tiles load from the default archive, no console errors from its origin", async ({
+test("the basemap renders: tiles load from the default archive, no console errors from its origin", { tag: "@live" }, async ({
   page,
 }) => {
   const tileStatuses: number[] = [];

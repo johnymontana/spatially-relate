@@ -427,10 +427,20 @@ fn past_window(opts: &Opts, ordinal: u64) -> bool {
 pub fn run<S: Session>(session: &mut S, opts: &Opts) -> Result<(String, Vec<String>), String> {
     let (segments_path, connectors_path) = locate(opts)?;
     let (mut segments, mut connectors) = (PathInput(segments_path), PathInput(connectors_path));
+    run_inputs(session, opts, &mut segments, &mut connectors)
+}
+
+/// Drive the same passes for already available inputs on disk or in memory.
+pub fn run_inputs<S: Session>(
+    session: &mut S,
+    opts: &Opts,
+    segments: &mut dyn Input,
+    connectors: &mut dyn Input,
+) -> Result<(String, Vec<String>), String> {
     let statements = begin(session, opts, &segments.label(), &connectors.label())?;
-    let needed = scan(opts, &mut segments)?;
-    let connectors = load_connectors(&mut connectors, needed)?;
-    write(session, opts, &statements, &mut segments, connectors)
+    let needed = scan(opts, segments)?;
+    let connectors = load_connectors(connectors, needed)?;
+    write(session, opts, &statements, segments, connectors)
 }
 
 /// Start a run: name its two sources in the run record, make the

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,11 @@ def derive(source: str, out: str) -> dict:
         labels_after, rels_after = _counts(conn)
     finally:
         conn.close()
+
+    # A clone inherits the enriched ontology. The raw view has its own
+    # profile without the routing and enrichment outputs removed above.
+    installer = Path(__file__).resolve().parents[1] / "tools/install_ontology.mjs"
+    subprocess.run(["node", str(installer), out, "pdx-raw"], check=True)
 
     def removed(before: dict, after: dict) -> dict:
         return {k: before[k] - after.get(k, 0) for k in sorted(before) if before[k] != after.get(k, 0)}

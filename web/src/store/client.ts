@@ -178,8 +178,8 @@ export class StoreClient {
   }
 
   /** Run one Cypher statement against the selected store. */
-  query(cypher: string, params?: Record<string, unknown>): Promise<QueryResult> {
-    return this.call("query", { cypher, params });
+  query(cypher: string, params?: Record<string, unknown>, readOnly = false): Promise<QueryResult> {
+    return this.call("query", { cypher, params, readOnly });
   }
 
   /** The same, as rows; an engine error rejects. */
@@ -212,6 +212,11 @@ export class StoreClient {
 
   relLayer(type: string): Promise<LayerRead> {
     return this.call("rel-layer", { type });
+  }
+
+  /** Only read the GeoPackage catalog so the user can pick a layer. */
+  geoPackageLayers(bytes: Uint8Array): Promise<{ name: string; label: string }[]> {
+    return this.call("gpkg-layers", { bytes });
   }
 
   importFile(

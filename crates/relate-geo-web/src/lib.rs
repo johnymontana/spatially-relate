@@ -23,6 +23,10 @@ mod overture;
 mod remote;
 mod router;
 mod session;
+mod uploads;
+mod urls;
+pub use uploads::*;
+pub use urls::*;
 
 pub use router::Router;
 
@@ -38,9 +42,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
-/// The local input kinds: the six byte-readable feature formats, an OSM
-/// PBF extract and a GTFS feed zip. (GeoPackage is a SQLite database and
-/// cannot be read from bytes.)
+/// The local input kinds: the seven feature formats, an OSM PBF
+/// extract and a GTFS feed zip.
 enum Kind {
     Feature(Format),
     Osm,
@@ -54,13 +57,14 @@ fn kind(format: &str) -> Result<Kind, JsError> {
         "shapefile" | "shp" => Kind::Feature(Format::Shapefile),
         "flatgeobuf" | "fgb" => Kind::Feature(Format::FlatGeobuf),
         "geoparquet" | "parquet" => Kind::Feature(Format::GeoParquet),
+        "geopackage" | "gpkg" => Kind::Feature(Format::GeoPackage),
         "gpx" => Kind::Feature(Format::Gpx),
         "osm" | "osm.pbf" | "pbf" => Kind::Osm,
         "gtfs" => Kind::Gtfs,
         other => {
             return Err(JsError::new(&format!(
                 "unknown format '{other}': expected geojson, csv, shapefile, flatgeobuf, \
-                 geoparquet, gpx, osm or gtfs"
+                 geoparquet, geopackage, gpx, osm or gtfs"
             )))
         }
     })
@@ -111,6 +115,23 @@ fn envelope(opts_json: Option<String>, positional: &str, name: &str) -> Result<V
         .ok_or_else(|| JsError::new("opts must be a JSON object"))?;
     obj.insert(positional.to_string(), Value::String(name.to_string()));
     Ok(v)
+}
+
+/// A GeoPackage's feature layers and the inspect command's suggested
+/// label for each. Only the SQLite catalog is read, so an unsupported
+/// projection in one layer cannot prevent selecting a different one.
+#[wasm_bindgen(js_name = geoPackageLayers)]
+pub fn geo_package_layers(bytes: &[u8]) -> Result<String, JsError> {
+    let source = relate_geo_io::geopackage::GpkgSource::from_bytes(bytes, &Default::default())
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    let names = source
+        .layer_names()
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    let layers: Vec<_> = names
+        .iter()
+        .map(|name| json!({"name": name, "label": geo_inspect::camel(name)}))
+        .collect();
+    Ok(Value::Array(layers).to_string())
 }
 
 /// What is in these bytes, and what would `importFile` do with them:
@@ -295,7 +316,6 @@ pub async fn import_overture(
     polygon: Option<String>,
     opts_json: Option<String>,
 ) -> Result<String, JsError> {
-    let read = read_of(Theme::parse(theme.trim()).map_err(js_err)?);
     let (bbox, clip) = area(bbox, polygon)?;
 
     let mut v: Value = match opts_json.as_deref().map(str::trim) {
@@ -312,39 +332,61 @@ pub async fn import_overture(
         obj.insert("bbox".into(), json!(bbox));
     }
 
-    let traffic = Arc::new(remote::Traffic::default());
-    let resolved = if release.trim() == "latest" {
-        remote::overture_latest_release(&traffic)
-            .await
-            .map_err(js_err)?
-    } else {
-        release.trim().to_string()
-    };
-    obj.insert("release".into(), json!(resolved));
-    let envelope: Envelope =
-        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
-    let opts: Opts = envelope.opts().map_err(js_err)?;
-    let window = envelope.window_label();
+    overture_source(db, v, clip).await
+}
 
+/// Read a GeoParquet object or public S3 prefix via PATH_OR_URL. For
+/// transportation, segments and connectors can instead name two objects.
+#[wasm_bindgen(js_name = importOvertureUrl)]
+pub async fn import_overture_url(db: JsValue, opts_json: &str) -> Result<String, JsError> {
+    overture_source(db, opts_object(opts_json)?, None).await
+}
+
+async fn overture_source(
+    db: JsValue,
+    mut v: Value,
+    clip: Option<geo::Geometry<f64>>,
+) -> Result<String, JsError> {
+    let mut envelope: Envelope = serde_json::from_value(v.clone())?;
+    // Refuse an unbounded or invalid request before listing the bucket.
+    let mut opts: Opts = envelope.opts().map_err(js_err)?;
+    if opts.bbox.is_none() {
+        return Err(JsError::new("a remote Overture read needs --bbox"));
+    }
+    let traffic = Arc::new(remote::Traffic::default());
+    if envelope.release.trim() == "latest" {
+        envelope.release = remote::overture_latest_release(&traffic)
+            .await
+            .map_err(js_err)?;
+        v["release"] = json!(envelope.release);
+        opts = envelope.opts().map_err(js_err)?;
+    }
+    let resolved = envelope.release.trim();
+    let window = envelope.window_label();
+    let read = read_of(opts.theme);
     let kind = match read {
         Read::Feature(kind) => kind,
         Read::Transportation => {
-            return overture::transportation(db, v, &opts, window, &resolved, clip, traffic).await
+            return overture::transportation(db, v, &opts, window, resolved, clip, traffic).await
         }
         Read::Divisions => {
-            return overture::divisions(db, v, &opts, window, &resolved, clip, traffic).await
+            return overture::divisions(db, v, &opts, window, resolved, clip, traffic).await
         }
     };
 
-    let prefix = relate_geo_io::remote::overture_release_prefix(
-        &resolved,
-        kind.theme.name(),
-        kind.type_name,
-    );
-    let urls = remote::overture_parts(&prefix, &traffic)
+    let base = opts
+        .path
+        .as_deref()
+        .ok_or_else(|| JsError::new("missing PATH_OR_URL"))?;
+    let prefix = overture_to_graph::typed_path(base, kind.theme, kind.type_name);
+    let urls = remote::parquet_urls(&prefix.to_string_lossy(), &traffic)
         .await
         .map_err(js_err)?;
-    let label = format!("theme={} ({} part files)", kind.theme.name(), urls.len());
+    let label = if resolved.is_empty() {
+        prefix.display().to_string()
+    } else {
+        format!("theme={} ({} part files)", kind.theme.name(), urls.len())
+    };
 
     // The projection the theme reads: the wasm read fetches exactly the
     // ranges of those columns (or all of them with --raw-props), from
@@ -375,7 +417,9 @@ pub async fn import_overture(
 
     let mut session = WebSession::new(db, "overture-to-graph", v).map_err(js_err)?;
     session.run().window = window;
-    session.run().detail("release", resolved);
+    if !resolved.is_empty() {
+        session.run().detail("release", resolved);
+    }
     session.run().detail("theme", kind.theme.name());
     run_import(&mut session, |s| {
         let (headline, starters) = features::run_source(s, &opts, kind, source, schema, &label)?;
@@ -389,84 +433,6 @@ pub async fn import_overture(
     })
 }
 
-/// Import a `http(s)://` URL into the store behind `db`: a GeoParquet
-/// object read over HTTP range requests (the same two phases as
-/// `importOverture`), or a GeoJSON document fetched whole. The pipeline is
-/// `geo-import`'s own, flags and all; the same rule as the CLI holds: a
-/// remote read without a `bbox` is refused with one sentence, unless
-/// `allow-full-remote` says otherwise. Any other extension is refused.
-#[wasm_bindgen(js_name = importUrl)]
-pub async fn import_url(
-    db: JsValue,
-    url: &str,
-    opts_json: Option<String>,
-) -> Result<String, JsError> {
-    let text = shown_url(url);
-    if !(text.starts_with("https://") || text.starts_with("http://")) {
-        return Err(JsError::new(&format!(
-            "{text}: not a remote URL — importUrl takes http(s):// URLs of GeoParquet or \
-             GeoJSON files"
-        )));
-    }
-    let v = envelope(opts_json, "FILE", url)?;
-    let envelope: geo_import::Envelope =
-        serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
-    let opts = envelope.opts().map_err(js_err)?;
-    let path = text.split(['?', '#']).next().unwrap_or(text);
-    let file = path.rsplit('/').next().unwrap_or_default();
-    let ext = file
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "parquet" | "geoparquet" => {
-            let traffic = Arc::new(remote::Traffic::default());
-            let mut parts =
-                remote::Parts::one(url, &relate_geo_io::ReadOptions::default(), traffic)
-                    .await
-                    .map_err(js_err)?;
-            let schema = parts.schema().map_err(|e| js_err(e.to_string()))?;
-            // The clip import_source will set, in the source's CRS (the
-            // ranges fetched now are the ranges it will ask for).
-            if let Some(bbox) = &opts.window.bbox {
-                let crs = match (opts.srid, &schema.crs) {
-                    (Some(s), _) => relate_geo::crs::Crs::from_epsg(Some(s)),
-                    (None, Some(c)) => c.clone(),
-                    (None, None) => relate_geo::crs::Crs::Wgs84,
-                };
-                let transformer =
-                    relate_geo::crs::Transformer::new(&crs).map_err(|e| js_err(e.to_string()))?;
-                parts.set_clip(transformer.rect_from_wgs84(bbox));
-            }
-            parts.fetch().await.map_err(js_err)?;
-            let source: Box<dyn relate_geo_io::FeatureSource> = Box::new(parts);
-            let mut session = WebSession::new(db, "geo-import", v).map_err(js_err)?;
-            run_import(&mut session, |s| {
-                geo_import::import_source(s, &opts, source)
-            })
-        }
-        "geojson" | "json" => {
-            let traffic = Arc::new(remote::Traffic::default());
-            let reply = remote::fetch_all(url, &traffic).await.map_err(js_err)?;
-            let source = relate_geo_io::open_bytes(Format::GeoJson, reply, Vec::new(), &opts.read)
-                .map_err(|e| js_err(format!("cannot read {text}: {e}")))?;
-            let mut session = WebSession::new(db, "geo-import", v).map_err(js_err)?;
-            run_import(&mut session, |s| {
-                geo_import::import_source(s, &opts, source)
-            })
-        }
-        other => Err(JsError::new(&format!(
-            "{text}: remote reads take GeoParquet (.parquet) and GeoJSON (.geojson) URLs; \
-             download the .{other} file and import it with importFile"
-        ))),
-    }
-}
-
-/// The URL as shown in messages: without its query string.
-fn shown_url(url: &str) -> &str {
-    url.split('?').next().unwrap_or(url)
-}
-
 /// Export the store behind `db`: the nodes of `label` or the
 /// relationships of `rel-type`, as a GeoJSON FeatureCollection
 /// (`format: "geojson"`), newline-delimited GeoJSON (`"geojsonl"`) or
@@ -476,11 +442,22 @@ fn shown_url(url: &str) -> &str {
 /// document is returned as a string, not written to a file.
 #[wasm_bindgen(js_name = exportStore)]
 pub fn export_store(db: JsValue, opts_json: &str) -> Result<String, JsError> {
-    let mut v: Value = serde_json::from_str(opts_json.trim())
-        .map_err(|e| JsError::new(&format!("opts is not a JSON object: {e}")))?;
-    let obj = v
-        .as_object_mut()
-        .ok_or_else(|| JsError::new("opts must be a JSON object"))?;
+    Ok(export_document(db, opts_json)?.1)
+}
+
+/// Return the CLI export summary, including warnings and skips, plus
+/// the UTF-8 document in `out`. The low-level exportStore stays text-only.
+#[wasm_bindgen(js_name = exportReport)]
+pub fn export_report(db: JsValue, opts_json: &str) -> Result<String, JsError> {
+    let (text, document) = export_document(db, opts_json)?;
+    let mut summary: Value = serde_json::from_str(&text)?;
+    summary["out"] = Value::String(document);
+    Ok(summary.to_string())
+}
+
+fn export_document(db: JsValue, opts_json: &str) -> Result<(String, String), JsError> {
+    let mut v = opts_object(opts_json)?;
+    let obj = v.as_object_mut().expect("opts_object checked the type");
     // `out` only resolves the format by extension and names errors here;
     // give it a name so a bare `label`+`format` opts object is complete.
     if obj
@@ -492,24 +469,18 @@ pub fn export_store(db: JsValue, opts_json: &str) -> Result<String, JsError> {
         let format = obj
             .get("format")
             .and_then(Value::as_str)
+            .filter(|f| !f.is_empty())
             .unwrap_or("geojson");
         obj.insert("out".into(), json!(format!("export.{format}")));
     }
     let envelope: geo_export::Envelope =
         serde_json::from_value(v.clone()).map_err(|e| JsError::new(&format!("opts: {e}")))?;
-    let opts = envelope.opts().map_err(js_err)?;
     let mut session = WebSession::new(db, "geo-export", v).map_err(js_err)?;
-    session.run().read_only = true;
-    session.run().source = match &opts.target {
-        geo_export::Target::Label(l) => format!(":{l}"),
-        geo_export::Target::RelType(r) => format!("[:{r}]"),
-    };
-    let mut buf: Vec<u8> = Vec::new();
-    if let Err(e) = geo_export::export_sink(&mut session, &opts, &mut buf) {
-        session.fail(&e);
-        return Err(JsError::new(&e));
-    }
-    String::from_utf8(buf).map_err(|e| JsError::new(&format!("the export is not UTF-8: {e}")))
+    let mut buf = Vec::new();
+    let summary = run_import(&mut session, |s| {
+        geo_export::export_memory(s, envelope, &mut buf)
+    })?;
+    Ok((summary, String::from_utf8(buf)?))
 }
 
 /// A package's opts argument: one JSON object of its flags (kebab-case
@@ -649,8 +620,12 @@ fn inspect_osm(bytes: Vec<u8>) -> Result<String, JsError> {
 /// A GTFS feed's headline numbers, from its small tables.
 fn inspect_gtfs(bytes: Vec<u8>) -> Result<String, JsError> {
     let feed = gtfs_to_graph::feed::Feed::from_bytes(bytes).map_err(js_err)?;
+    Ok(gtfs_report(feed))
+}
+
+fn gtfs_report(feed: gtfs_to_graph::feed::Feed) -> String {
     let span = gtfs_to_graph::feed::calendar_span(&feed);
-    Ok(json!({
+    json!({
         "format": "GTFS",
         "stops": feed.stops.len(),
         "routes": feed.routes.len(),
@@ -659,5 +634,5 @@ fn inspect_gtfs(bytes: Vec<u8>) -> Result<String, JsError> {
         "calendarEnd": span.map(|(_, hi)| hi),
         "skippedRecords": feed.notes.skipped,
     })
-    .to_string())
+    .to_string()
 }

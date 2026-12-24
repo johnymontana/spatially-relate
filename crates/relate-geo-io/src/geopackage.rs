@@ -5,13 +5,15 @@
 //! over standard WKB (module `wkb`). The integer primary key is the
 //! native feature id.
 //!
-//! Rows stream in pages of [`PAGE`] by primary key, so memory is one page
-//! whatever the table size. When the blob header carries an envelope, the
-//! clip hint is answered from it without decoding the geometry.
+//! The same read-only queries run against a file or an in-memory SQLite
+//! image. Rows stream in pages of [`PAGE`] by primary key. When the blob
+//! header carries an envelope, the clip hint is answered from it without
+//! decoding the geometry.
 
 use geo::Rect;
 use relate_geo::crs::Crs;
 use relate_geo::model::Feature;
+use rusqlite::config::DbConfig;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value};
@@ -29,9 +31,44 @@ use crate::{
 const PAGE: usize = 1000;
 
 pub struct GpkgSource {
-    path: PathBuf,
+    database: Database,
     opts: ReadOptions,
     stats: ReadStats,
+}
+
+enum Database {
+    Path(PathBuf),
+    Upload(Connection),
+}
+
+/// Free a file handle after each pass, including when enumerating the
+/// schemas of a directory of GeoPackages. An upload already owns its
+/// one connection and does not need to copy the database for each pass.
+enum Reader<'a> {
+    File(Connection),
+    Memory(&'a Connection),
+}
+
+impl std::ops::Deref for Reader<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::File(conn) => conn,
+            Self::Memory(conn) => conn,
+        }
+    }
+}
+
+impl Database {
+    fn connect(&self) -> io::Result<Reader<'_>> {
+        match self {
+            Self::Path(path) => Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map(Reader::File)
+                .map_err(sql_err),
+            Self::Upload(conn) => Ok(Reader::Memory(conn)),
+        }
+    }
 }
 
 /// What the GeoPackage metadata tables say about the chosen layer.
@@ -48,14 +85,41 @@ struct LayerInfo {
 impl GpkgSource {
     pub fn new(path: impl Into<PathBuf>, opts: &ReadOptions) -> Self {
         Self {
-            path: path.into(),
+            database: Database::Path(path.into()),
             opts: opts.clone(),
             stats: ReadStats::default(),
         }
     }
 
-    fn connect(&self) -> io::Result<Connection> {
-        Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(sql_err)
+    /// Load a self-contained database image once. SQLite owns the copy
+    /// until the source drops. The caller can discard the upload immediately.
+    pub fn from_bytes(bytes: &[u8], opts: &ReadOptions) -> io::Result<Self> {
+        if !bytes.starts_with(b"SQLite format 3\0") || bytes.len() < 100 {
+            return Err(fatal("not a GeoPackage: missing SQLite header"));
+        }
+        // sqlite3_deserialize cannot read a WAL or its uncheckpointed pages.
+        if bytes[18] == 2 || bytes[19] == 2 {
+            return Err(fatal(
+                "GeoPackage uploads need a standalone SQLite file. Checkpoint the WAL and switch journal_mode to DELETE before uploading",
+            ));
+        }
+        let mut conn = Connection::open_in_memory().map_err(sql_err)?;
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)
+            .map_err(sql_err)?;
+        conn.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), true)
+            .map_err(sql_err)?;
+        Ok(Self {
+            database: Database::Upload(conn),
+            opts: opts.clone(),
+            stats: ReadStats::default(),
+        })
+    }
+
+    /// Enumerate feature tables without scanning the first one or assuming
+    /// a coordinate system for it. A different layer may be selected later.
+    pub fn layer_names(&self) -> io::Result<Vec<String>> {
+        let conn = self.database.connect()?;
+        Self::layers(&conn)
     }
 
     fn layers(conn: &Connection) -> io::Result<Vec<String>> {
@@ -273,7 +337,7 @@ fn gpkg_blob(blob: &[u8]) -> Result<GpkgBlob<'_>, String> {
 
 impl FeatureSource for GpkgSource {
     fn schema(&mut self) -> io::Result<Schema> {
-        let conn = self.connect()?;
+        let conn = self.database.connect()?;
         let info = self.layer(&conn)?;
         let crs = match &self.opts.assume_crs {
             Some(c) => Some(c.clone()),
@@ -339,7 +403,7 @@ impl FeatureSource for GpkgSource {
     }
 
     fn features(&mut self) -> io::Result<FeatureIter<'_>> {
-        let conn = self.connect()?;
+        let conn = self.database.connect()?;
         let info = self.layer(&conn)?;
         let geom_idx = info
             .columns

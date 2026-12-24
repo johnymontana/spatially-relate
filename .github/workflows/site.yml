@@ -54,18 +54,25 @@ jobs:
       - name: Notebooks' Python environment
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
-          .venv/bin/pip install "relate-db==${RELATE_VERSION#v}" jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck anywidget anthropic defusedxml rasterio torch_geometric
+          # Notebook 20 uses PyG's SelectOutput, which still calls torch.jit.script.
+          .venv/bin/pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+          .venv/bin/pip install "relate-db==${RELATE_VERSION#v}" jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck anywidget anthropic defusedxml rasterio torch_geometric==2.7.0
           .venv/bin/pip install -e examples/py
 
       - name: GDAL (two story stores cut their sources with ogr2ogr)
         run: sudo apt-get update && sudo apt-get install -y gdal-bin
 
       - name: Build the datasets
-        # One invocation builds all three stores and dumps each to the app's
+        # One invocation builds all example stores and dumps each to the app's
         # store packs (web/public/stores/, via dump_pack.py —
         # hence the notebooks' venv, which has relate-db, on PATH).
         run: PATH="$PWD/.venv/bin:$PATH" sh examples/tools/build_data.sh
+
+      - name: Verify the example service day has a timetable
+        run: |
+          relate query -d examples/data/pdx --read-only --mode jsonl \
+            'MATCH (s:StopTime) RETURN count(s) AS calls' |
+            python3 -c 'import json, sys; assert json.load(sys.stdin)["calls"] > 0, "Select a GTFS_DATE covered by the TriMet feed"'
 
       - name: Build the app
         working-directory: web

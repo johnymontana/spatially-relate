@@ -27,7 +27,7 @@ interface ConflationApp {
   runTourStep: (id: string, step: number) => Promise<{ error: string | null; rows: Row[] } | null>;
 }
 
-test("the Same place, two names story: candidates, matches, conflicts, a review queue", async ({
+test("the Same place, two names story: candidates, matches, conflicts, a review queue", { tag: "@generated" }, async ({
   page,
 }) => {
   test.skip(!existsSync(PACK), "the conflation pack is not built (build_data.sh conflation)");

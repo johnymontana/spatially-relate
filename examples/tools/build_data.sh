@@ -17,7 +17,7 @@ set -eu
 # Pinned sources (see examples/tools/README.md); override via the environment.
 OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-11-18.0}"
 TRIMET_GTFS_URL="${TRIMET_GTFS_URL:-https://developer.trimet.org/schedule/gtfs.zip}"
-GTFS_DATE="${GTFS_DATE:-20261118}"
+GTFS_DATE="${GTFS_DATE:-20270113}"
 # Window of the time-expanded timetable (design D12): the full day is ~302k
 # StopTime nodes, more than a browser tab should hold; 1000 trips keeps the
 # earliest-arrival demos on a browser-sized slice.
@@ -50,7 +50,7 @@ die() { echo "build_data: $1" >&2; exit 1; }
 # open stores with it): a virtualenv's, when PYTHON names one.
 PYTHON="${PYTHON:-python3}"
 
-for tool in relate cargo curl unzip "$PYTHON"; do
+for tool in relate node cargo curl unzip "$PYTHON"; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
 done
 
@@ -258,6 +258,7 @@ build_borders() {
 # relationship pattern). The tiny fixtures pack is committed, so it is
 # written uncompressed: its parts diff.
 dump_store() {
+  node "$ROOT/examples/tools/install_ontology.mjs" "$DATA/$1"
   plain=""
   case "$1" in fixtures|warehouse|borders) plain="--plain" ;; esac
   mkdir -p "$ROOT/web/public/stores"

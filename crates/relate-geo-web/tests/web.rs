@@ -186,6 +186,57 @@ fn a_geojson_import_counts_what_the_store_holds() {
 }
 
 #[wasm_bindgen_test]
+fn geopackage_layers_keys_types_and_projection_match_the_cli() {
+    let bytes = include_bytes!("../../../fixtures/adversarial/sites.gpkg");
+    let layers: Value =
+        serde_json::from_str(&relate_geo_web::geo_package_layers(bytes).unwrap()).unwrap();
+    assert_eq!(
+        layers,
+        json!([{"name":"sites","label":"Sites"},{"name":"sites_utm","label":"SitesUtm"}])
+    );
+    let db = memory_db();
+    let report = relate_geo_web::inspect(
+        "gpkg",
+        bytes.to_vec(),
+        JsValue::UNDEFINED,
+        "sites.gpkg",
+        Some(json!({"layer":"sites_utm"}).to_string()),
+    )
+    .unwrap();
+    let report: Value = serde_json::from_str(&report).unwrap();
+    let d = &report["details"];
+    assert_eq!(d["format"], "GeoPackage");
+    assert_eq!(d["layers"]["all"], json!(["sites", "sites_utm"]));
+    assert_eq!(d["layers"]["selected"], "sites_utm");
+    assert_eq!(d["crs"]["used"], "EPSG:32610");
+    assert_eq!(d["crs"]["reprojected"], true);
+
+    let default = import(&db, "geopackage", bytes.to_vec(), "sites.gpkg", None);
+    assert_eq!(default["details"]["layer"], "sites");
+    assert_eq!(default["nodesCreated"], 5);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (n:Feature {key: '10', open: true, visitors: 1000}) RETURN count(n) AS c"
+        ),
+        1.0
+    );
+    let utm = import(
+        &db,
+        "gpkg",
+        bytes.to_vec(),
+        "sites.gpkg",
+        Some(json!({"layer":"sites_utm","label":"Utm","key":"code","props":["name"]}).to_string()),
+    );
+    assert_eq!(utm["details"]["sourceCrs"], "EPSG:32610");
+    assert_eq!(utm["nodesCreated"], 5);
+    assert_eq!(
+        count(&db, "MATCH (a:Feature), (b:Utm) WHERE a.code = b.key AND a.name = b.name AND b.visitors IS NULL AND point.distance(a.loc, b.loc) < 1 RETURN count(b) AS c"),
+        5.0
+    );
+}
+
+#[wasm_bindgen_test]
 fn an_osm_pbf_import_counts_what_the_store_holds() {
     let db = memory_db();
     let summary = import(&db, "osm", OSM_PBF.to_vec(), "contract.osm.pbf", None);
@@ -714,7 +765,7 @@ async fn a_geojson_url_import_fetches_the_document() {
     let (url, server) = serve(PARQUET).await;
     let err = error_of(relate_geo_web::import_url(
         db.into(),
-        &format!("{url}/fixture.csv"),
+        &format!("{url}/fixture.unsupported"),
         Some("{\"bbox\": \"-123,45,-122,46\"}".into()),
     ))
     .await;
@@ -1208,4 +1259,237 @@ fn count_all(db: &RelateDb) -> (f64, f64) {
         count(db, "MATCH (n) RETURN count(n) AS c"),
         count(db, "MATCH ()-[r]->() RETURN count(r) AS c"),
     )
+}
+
+fn uploads(files: &[(&str, &[u8])]) -> JsValue {
+    let list = js_sys::Array::new();
+    for (path, bytes) in files {
+        let item = js_sys::Array::new();
+        item.push(&JsValue::from_str(path));
+        item.push(&js_sys::Uint8Array::from(*bytes));
+        list.push(&item);
+    }
+    list.into()
+}
+
+#[wasm_bindgen_test]
+fn browser_source_directory_windows_and_sorts_once_across_files() {
+    let files = uploads(&[
+        ("b.geojson", ZONING),
+        ("a.geojson", BUILDINGS),
+        ("not-selected.parquet", PARQUET),
+    ]);
+    let report = answer(relate_geo_web::inspect_files(
+        files.clone(),
+        "*.geojson",
+        None,
+    ));
+    assert_eq!(report["details"]["features"]["count"], 6);
+    let db = memory_db();
+    let result = answer(relate_geo_web::import_files(
+        db.clone().into(),
+        files.clone(),
+        "*.geojson",
+        Some(json!({"offset":3, "limit":2}).to_string()),
+    ));
+    assert_eq!(result["nodesCreated"], 2);
+    assert_eq!(result["nextOffset"], 5);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (n:Feature) WHERE n.zone IS NOT NULL RETURN count(n) AS c"
+        ),
+        1.0
+    );
+    assert_eq!(
+        count(&db, "MATCH (r:GeoImportRun) RETURN count(r) AS c"),
+        1.0
+    );
+    assert!(relate_geo_web::inspect_files(files, "mixed", None).is_err());
+}
+
+#[wasm_bindgen_test]
+fn browser_source_gtfs_tables_and_zip_are_interchangeable() {
+    use std::io::Read;
+    let feed = gtfs_zip();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&feed)).unwrap();
+    let tables: Vec<_> = (0..archive.len())
+        .map(|i| {
+            let mut table = archive.by_index(i).unwrap();
+            let mut bytes = Vec::new();
+            table.read_to_end(&mut bytes).unwrap();
+            (format!("tiny/{}", table.name()), bytes)
+        })
+        .collect();
+    let files = uploads(
+        &tables
+            .iter()
+            .map(|(n, b)| (n.as_str(), b.as_slice()))
+            .collect::<Vec<_>>(),
+    );
+    let report = answer(relate_geo_web::inspect_gtfs_files(files.clone()));
+    assert_eq!(report["stops"], 3);
+    let options = Some(json!({"walk-to":"", "time-expanded":true, "date":"20260112"}).to_string());
+    let db = memory_db();
+    let first = answer(relate_geo_web::import_gtfs_files(
+        db.clone().into(),
+        files,
+        "tiny",
+        options.clone(),
+    ));
+    assert_eq!(first["status"], "complete", "{first}");
+    let again = import(&db, "gtfs", feed, "tiny.zip", options);
+    assert_eq!(again["nodesCreated"], 0);
+    assert_eq!(again["relationshipsCreated"], 0);
+    assert_eq!(count(&db, "MATCH (n:StopTime) RETURN count(n) AS c"), 3.0);
+}
+
+const SEGMENTS: &[u8] =
+    include_bytes!("../../../fixtures/overture/transportation/type=segment/part-00000.parquet");
+const CONNECTORS: &[u8] =
+    include_bytes!("../../../fixtures/overture/transportation/type=connector/part-00000.parquet");
+const DIVISIONS: &[u8] =
+    include_bytes!("../../../fixtures/overture/divisions/type=division/part-00000.parquet");
+const AREAS: &[u8] =
+    include_bytes!("../../../fixtures/overture/divisions/type=division_area/part-00000.parquet");
+
+#[wasm_bindgen_test]
+fn browser_source_overture_uploads_build_all_four_themes() {
+    let db = memory_db();
+    let files = uploads(&[
+        (
+            "theme=places/type=place/1.parquet",
+            include_bytes!("../../../fixtures/overture/places/part-00001.parquet"),
+        ),
+        ("theme=places/type=place/0.parquet", PARQUET),
+        (
+            "theme=buildings/type=building/0.parquet",
+            include_bytes!("../../../fixtures/overture/buildings.parquet"),
+        ),
+        ("theme=transportation/type=segment/0.parquet", SEGMENTS),
+        ("theme=transportation/type=connector/0.parquet", CONNECTORS),
+        ("theme=divisions/type=division/0.parquet", DIVISIONS),
+        ("theme=divisions/type=division_area/0.parquet", AREAS),
+    ]);
+    for theme in ["places", "buildings", "transportation", "divisions"] {
+        let summary = answer(relate_geo_web::import_overture_files(
+            db.clone().into(),
+            files.clone(),
+            &json!({"theme":theme}).to_string(),
+        ));
+        assert_eq!(summary["status"], "complete", "{summary}");
+        assert_eq!(summary["details"]["theme"], theme);
+        assert_eq!(summary["tool"], "overture-to-graph");
+    }
+    for (query, n) in [
+        ("MATCH (a:Place) RETURN count(a) AS c", 10.0),
+        ("MATCH (a:Building) RETURN count(a) AS c", 6.0),
+        ("MATCH (a:Junction:Connector) RETURN count(a) AS c", 9.0),
+        ("MATCH ()-[s:SEGMENT]->() RETURN count(s) AS c", 20.0),
+        ("MATCH (d:Division) RETURN count(d) AS c", 7.0),
+        (
+            "MATCH (:Division)-[p:PART_OF]->(:Division) RETURN count(p) AS c",
+            6.0,
+        ),
+        ("MATCH (a:GeoImportRun) RETURN count(a) AS c", 4.0),
+    ] {
+        assert_eq!(count(&db, query), n, "{query}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn browser_source_overture_accepts_explicit_network_names_and_flat_divisions() {
+    let db = memory_db();
+    let files = uploads(&[("roads.parquet", SEGMENTS), ("ends.parquet", CONNECTORS)]);
+    let args = json!({"theme":"transportation", "segments":"roads.parquet", "connectors":"ends.parquet", "offset":2, "max-rows":4, "segment-nodes":true});
+    let summary = answer(relate_geo_web::import_overture_files(
+        db.clone().into(),
+        files,
+        &args.to_string(),
+    ));
+    assert_eq!(summary["nextOffset"], 6, "{summary}");
+    assert_eq!(count(&db, "MATCH (s:Segment) RETURN count(s) AS c"), 4.0);
+    for data in [DIVISIONS, AREAS] {
+        let summary = answer(relate_geo_web::import_overture_files(
+            db.clone().into(),
+            uploads(&[("extract.parquet", data)]),
+            r#"{"theme":"divisions"}"#,
+        ));
+        assert_eq!(summary["status"], "complete");
+    }
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (n:Division) WHERE n.areaM2 > 0 RETURN count(n) AS c"
+        ),
+        4.0
+    );
+}
+
+#[wasm_bindgen_test]
+async fn browser_source_inspect_url_and_import_http_object() {
+    let db = memory_db();
+    let (url, server) = serve(PARQUET).await;
+    let path = format!("{url}/places.parquet");
+    let opts = json!({"bbox":"-123,45,-122,46"});
+    let report = answer(relate_geo_web::inspect_url(&path, Some(opts.to_string())).await);
+    assert_eq!(report["details"]["features"]["count"], 5);
+    assert_eq!(report["details"]["format"], "GeoParquet");
+    let summary = answer(
+        relate_geo_web::import_overture_url(
+            db.clone().into(),
+            &json!({"theme":"places", "PATH_OR_URL":path,"bbox":opts["bbox"], "raw-props":true})
+                .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(summary["nodesCreated"], 5);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (p:Place {name:'Lattice Coffee'}) RETURN count(p) AS c"
+        ),
+        1.0
+    );
+    let summary = answer(relate_geo_web::import_url(db.clone().into(), &path,
+        Some(json!({"label":"Parcel", "bbox":opts["bbox"],"props":["names_primary"],"flatten":true}).to_string())).await);
+    assert_eq!(summary["nodesCreated"], 5);
+    assert_eq!(
+        count(
+            &db,
+            "MATCH (p:Parcel {names_primary:'Lattice Coffee'}) RETURN count(p) AS c"
+        ),
+        1.0
+    );
+    close(&server);
+    let (url, server) = serve(DIVISIONS).await;
+    let summary = answer(relate_geo_web::import_overture_url(db.clone().into(),
+        &json!({"theme":"divisions", "PATH_OR_URL":format!("{url}/div.parquet"), "bbox":opts["bbox"]}).to_string()).await);
+    close(&server);
+    assert_eq!(summary["status"], "complete");
+    assert!(count(&db, "MATCH (n:Division) RETURN count(n) AS c") > 0.0);
+}
+
+#[wasm_bindgen_test]
+async fn browser_source_flatgeobuf_and_geopackage_urls_use_byte_readers() {
+    for (path, bytes) in [
+        (
+            "sites.fgb",
+            &include_bytes!("../../../fixtures/adversarial/sites.fgb")[..],
+        ),
+        (
+            "sites.gpkg",
+            &include_bytes!("../../../fixtures/adversarial/sites.gpkg")[..],
+        ),
+    ] {
+        let db = memory_db();
+        let (url, server) = serve(bytes).await;
+        let path = format!("{url}/{path}");
+        let opts = Some(json!({"bbox":"-123,45,-122,46"}).to_string());
+        let report = answer(relate_geo_web::inspect_url(&path, opts.clone()).await);
+        let summary = answer(relate_geo_web::import_url(db.into(), &path, opts).await);
+        close(&server);
+        assert_eq!(report["details"]["features"]["count"], 5, "{report}");
+        assert_eq!(summary["nodesCreated"], 5, "{summary}");
+    }
 }
