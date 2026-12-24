@@ -1,4 +1,4 @@
-import { openSpatial } from "spatially-relate";
+import { openSpatial } from "@johnymonta/spatially-relate";
 import { drawMap } from "./map.js";
 
 const $ = (id) => document.getElementById(id);

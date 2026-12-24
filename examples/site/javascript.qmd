@@ -1,0 +1,512 @@
+---
+body-classes: js-guide
+title: "JavaScript in the browser"
+description: "Import spatial data, query a local graph with Cypher and visualize the results. No database server or API key required."
+toc-depth: 2
+---
+
+**Getting started** · [Import and enrich](javascript-data.qmd) · [Route and export](javascript-routing.qmd)
+
+Use `@johnymonta/spatially-relate` to build a zoning lookup, test a street
+closure or match warehouse shelves to charging stations. The package runs
+the same nine spatial commands as the Relate extensions. A file selected
+by your user can stay on their device for the whole workflow.
+
+## Try a query {#playground}
+
+Choose a sample, edit the Cypher and press **Run** or **Ctrl/⌘ + Enter**.
+Switch between **Coordinates** and **Force** to see how distance and
+connectivity tell different stories. [Skip to installation](#install).
+
+```{=html}
+<section id="spatial-lab" aria-label="Editable Cypher playground">
+  <div class="lab-tabs" role="group" aria-label="Sample database">
+    <button id="zoning" data-example="zoning" aria-pressed="true">Zoning</button>
+    <button id="streets" data-example="streets">Streets</button>
+    <button id="transit" data-example="transit">Transit</button>
+    <button id="warehouse" data-example="warehouse">Warehouse</button>
+    <button id="divisions" data-example="divisions">Divisions</button>
+  </div>
+  <div class="lab-prompt">
+    <strong class="lab-question"></strong>
+    <div class="lab-hint"></div>
+  </div>
+  <label class="visually-hidden" for="lab-query">Cypher query</label>
+  <textarea id="lab-query" spellcheck="false" autocapitalize="off" rows="5"></textarea>
+  <div class="lab-bar">
+    <button data-action="run"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 0 12 6 2 12Z" fill="currentColor"/></svg> Run</button>
+    <button data-action="reset">Reset</button>
+    <span role="status" aria-live="polite">Loading the WebAssembly playground…</span>
+  </div>
+  <div class="lab-results" hidden>
+    <div class="lab-tools">
+      <div role="group" aria-label="Graph layout">
+        <button data-action="coordinates">Coordinates</button>
+        <button data-action="force">Force</button>
+        <button data-action="base" aria-pressed="true">Basemap</button>
+      </div>
+      <div role="group" aria-label="Zoom">
+        <button data-action="out" aria-label="Zoom out">−</button>
+        <button data-action="in" aria-label="Zoom in">+</button>
+        <button data-action="fit">Fit</button>
+      </div>
+    </div>
+    <div class="lab-legend"></div>
+    <div class="lab-stage">
+      <svg class="lab-map" aria-hidden="true"></svg>
+      <div class="lab-canvas"></div>
+      <svg class="lab-labels" aria-hidden="true"></svg>
+      <div class="lab-credit" hidden>
+        <a href="https://overturemaps.org/">Overture</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
+      </div>
+    </div>
+    <div class="lab-inspector" aria-live="polite"></div>
+    <div class="lab-rows" tabindex="0" role="region" aria-label="Query results"></div>
+  </div>
+  <noscript>Enable JavaScript to edit and run these examples.</noscript>
+</section>
+<script type="module" src="./app/guide.js"></script>
+```
+
+Each sample opens a fresh, in-memory database in a dedicated worker. **Run**
+executes your statement, including writes. **Reset** discards the database
+and restores the starting query. Switching samples does the same. The first
+100 rows drive the table and graph. Use `LIMIT` in the query to bound the
+result the engine produces.
+
+### What to try next
+
+- [Zoning](#zoning) uses `geo-import` and `geo-enrich` to match each building
+  to its zone. Replace the last two lines with
+  `RETURN z.zone AS zone, max(b.floors) AS tallest`. Scalar results stay in
+  the table. Return `b, r, z` to draw the nodes and relationship again.
+- [Streets](#streets) reads an OSM PBF with `osm-to-graph`. Try
+  `WHERE s.foot AND NOT s.car` to find pedestrian shortcuts. The arrows
+  represent directed graph edges. Follow the [routing example](javascript-routing.qmd#pairs)
+  to calculate an actual trip.
+- [Transit](#transit) uses `gtfs-to-graph` and `geo-route` to calculate a
+  [two-stop trip](javascript-routing.qmd#transit). With a single departure,
+  the median ride time equals the actual ride time. To inspect the exact
+  timetable, try `MATCH p=(:StopTime)-[:RIDE]->(:StopTime) RETURN p`.
+- [Warehouse](#warehouse) runs a [nearest-neighbor join](javascript-data.qmd#joins).
+  The floor plan uses local metres. Try `WHERE c.name = 'charger2' AND s.units >= 30`.
+- [Divisions](#divisions) imports an Overture hierarchy from two Parquet
+  files. One division appears only as a parent. Force layout keeps it visible
+  even though its coordinates are missing. Try returning a path with
+  `MATCH p=(:Division)-[:PART_OF*2]->(:Division) RETURN p`.
+
+The [example features](https://github.com/johnymontana/spatially-relate/tree/main/fixtures)
+are synthetic. The downtown background shows real Portland streets for
+orientation. The [local street extract](https://github.com/johnymontana/spatially-relate/blob/main/web/src/guide/portland.json)
+comes from Overture Maps Foundation transportation data, © OpenStreetMap
+contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+The page requests no remote tiles.
+
+## Install the package {#install}
+
+Until the scoped package is published, build a tarball from the repository.
+Use Node.js 22 (the CI version), Rust 1.99+, Clang/LLVM and `wasm-pack`. The resulting tarball
+includes the spatial WASM module and TypeScript declarations. Applications
+using the tarball need no Rust toolchain.
+
+```sh
+# In the spatially-relate checkout
+rustup target add wasm32-unknown-unknown
+cd browser
+npm ci
+npm pack
+
+# In your application
+npm install /path/to/browser/johnymonta-spatially-relate-0.3.0.tgz
+```
+
+Once the package is on npm, the equivalent command is
+`npm install @johnymonta/spatially-relate`. npm installs
+`@relate/relate-wasm` 1.7.0 alongside it.
+
+## Your first graph {#first-graph}
+
+Use a bundler such as [Vite](#bundle) to resolve the package imports.
+In a browser ES module, import a CSV and group the sites into H3 hexagons.
+An app can use the cell key to group nearby records without sending its
+locations to a geocoding service.
+
+```js
+import { openSpatial } from "@johnymonta/spatially-relate";
+
+const graph = await openSpatial();
+try {
+  const file = new File([
+    "name,lon,lat\nSquare,-122.6775,45.5189\nPark,-122.6818,45.5186\n"
+  ], "sites.csv");
+  const run = await graph.run("geo-import", { label: "Site", key: "name" }, file);
+  console.log(run.status, run.nodesCreated, run.warnings);
+  await graph.run("geo-enrich", { from: "Site", predicate: "h3", res: 9 });
+
+  const result = await graph.query(
+    `MATCH (s:Site)-[:IN_CELL]->(c:H3Cell)
+     WHERE c.res = $resolution
+     RETURN s.name AS site, c.key AS cell ORDER BY site`,
+    { resolution: 9 }
+  );
+  console.table(result.rows);  // Park and Square, each with a cell key
+} finally {
+  await graph.close();
+}
+```
+
+`query(statement, params)` resolves to an object with `columns`, `rows` and
+`stats`. Send values as JSON-compatible parameters. Keep large numeric IDs
+as strings to preserve precision. A query error rejects the promise and the
+next call can still run. A handle queues operations in order. `close()`
+waits for accepted work and rejects new calls.
+
+## Choose a command {#commands}
+
+Call `graph.run(name, flags, input)`. Leave out `input` when the command
+works on the current graph. Each guide below includes runnable examples.
+
+| Task | Command |
+| --- | --- |
+| Preview a file before committing memory | [geo-inspect](javascript-data.qmd#inspect) |
+| Load a file, directory or remote feature collection | [geo-import](javascript-data.qmd#import) |
+| Turn streets and one-way rules into a routing graph | [osm-to-graph](javascript-data.qmd#streets) |
+| Load places, buildings, divisions and transportation | [overture-to-graph](javascript-data.qmd#overture) |
+| Model a service day or a timetable | [gtfs-to-graph](javascript-data.qmd#gtfs) |
+| Connect layers by containment, distance or shared boundaries | [geo-enrich](javascript-data.qmd#joins) |
+| Build routes, travel bands or a matrix | [geo-route](javascript-routing.qmd#pairs) |
+| Discover layers, bounds and recent runs | [geo-describe](javascript-routing.qmd#describe) |
+| Download features or relationships | [geo-export](javascript-routing.qmd#export) |
+
+### Generate controls from the manifests
+
+To build an import form, look up the flag kinds and defaults of the installed
+version. Use the exact CLI flag name without the leading dashes. A repeatable
+flag takes an array of strings, even for numeric bands. TypeScript can check
+the options for a particular command.
+
+```ts
+import { commands, commandSpec, type CommandFlags } from "@johnymonta/spatially-relate";
+
+for (const command of commands) {
+  const { positional, flags } = commandSpec(command);
+  console.log(command, positional);
+  console.table(flags);
+}
+const options: CommandFlags["geo-import"] = {
+  label: "Site", "no-point-index": true, props: ["name", "kind"]
+};
+```
+
+### Handle partial results
+
+Inspect the summary before announcing success. For example, after importing
+a file, display warnings and a continuation option. Pass the same input
+and filters to the next window. The [data guide](javascript-data.qmd#import)
+shows a complete loop.
+
+```js
+function report(run) {
+  console.table(run.phases);
+  console.log(run.recorded, run.skipped, run.warnings);
+  if (run.ontologyWarning) console.warn(run.ontologyWarning);
+  switch (run.status) {
+    case "window": return "Continue at " + run.nextOffset;
+    case "capacity": return "Store full. Inspect the committed batches.";
+    case "dry-run": return "Preview only";
+    case "failed": return run.message;
+    case "complete": return "Created " + run.nodesCreated + " nodes";
+  }
+}
+```
+
+`geo-inspect` has its own inspection result. Other commands report engine
+counts, elapsed time, warnings and command-specific `details`. A recorded
+command also writes a `GeoImportRun`. Use `try/catch` for rejected commands.
+Batches commit independently, so check the run history after a failure.
+Stable keys let you retry the same source without duplicating features.
+
+## Keep projects separate {#stores}
+
+For a before-and-after comparison, open two independent stores. A label
+can have the same name on both sides without sharing any data.
+
+```js
+import { openSpatial } from "@johnymonta/spatially-relate";
+
+const [before, after] = await Promise.all([openSpatial(), openSpatial()]);
+try {
+  await after.query("MERGE (:Scenario {key: $key})", { key: "closure" });
+  const count = "MATCH (s:Scenario) RETURN count(s) AS scenarios";
+  console.log((await before.query(count)).rows[0]); // { scenarios: 0 }
+  console.log((await after.query(count)).rows[0]);  // { scenarios: 1 }
+} finally {
+  await Promise.all([before.close(), after.close()]);
+}
+```
+
+### Persist a project in a worker {#opfs}
+
+Use the origin private file system (OPFS) to reopen a user's project after
+a reload. Run the following as `project.worker.js` in a **dedicated module
+worker** on HTTPS or localhost. Send a `File` from your picker. The example
+closes the writer before reopening the project for read-only reporting.
+
+```js
+import { openSpatial } from "@johnymonta/spatially-relate";
+
+self.onmessage = async ({ data: file }) => {
+  const uri = "opfs://site-survey";
+  try {
+    const project = await openSpatial({ uri });
+    try {
+      await project.run("geo-import", { label: "Site", key: "name" }, file);
+    } finally {
+      await project.close();
+    }
+    const reader = await openSpatial({ uri, readOnly: true });
+    try {
+      const report = await reader.run("geo-describe", { runs: 1 });
+      self.postMessage({ inventory: report.details });
+    } finally {
+      await reader.close();
+    }
+  } catch (error) {
+    self.postMessage({ error: String(error) });
+  }
+};
+```
+
+In the page, attach a one-shot worker to a file input. Choosing a second file
+is safe after the first worker releases the database.
+
+```html
+<input id="survey" type="file" accept=".csv">
+<script type="module" src="./survey.js"></script>
+```
+
+```js
+// survey.js
+const input = document.querySelector("#survey");
+input.onchange = () => {
+  if (!input.files.length) return;
+  input.disabled = true;
+  const worker = new Worker(new URL("./project.worker.js", import.meta.url),
+    { type: "module" });
+  function finish(result) {
+    console.log(result);
+    worker.terminate();
+    input.disabled = false;
+  }
+  worker.onmessage = event => finish(event.data);
+  worker.onerror = event => finish(event.message);
+  worker.postMessage(input.files[0]);
+};
+```
+
+Choose a name with 1–64 ASCII letters, digits, underscores or hyphens. Give each
+persistent database one owner across tabs and workers. Browser storage
+quotas and eviction apply. Provide an [export](javascript-routing.qmd#export)
+when a user needs a portable copy. In-memory graphs can run in a worker too,
+which keeps CPU-intensive imports off the main thread.
+
+### Borrow an existing database {#borrow}
+
+If your application already initializes `@relate/relate-wasm`, wrap its
+`RelateDb` to add spatial commands. Enable the `ontology` preview on the
+original handle. Keep all storage and engine settings with the owner.
+
+```js
+import init, { RelateDb } from "@relate/relate-wasm";
+import { openSpatial } from "@johnymonta/spatially-relate";
+
+await init();
+const db = new RelateDb(false, "ontology", { maxTraversalDepth: 16 });
+try {
+  const spatial = await openSpatial({ db });
+  try {
+    console.table((await spatial.run("geo-describe")).details.labels);
+  } finally {
+    await spatial.close(); // the caller still owns db
+  }
+} finally {
+  db.free();
+}
+```
+
+For a database you want the package to own, use
+`openSpatial({ engineOptions: { maxTraversalDepth: 16 } })`. Avoid using
+`graph.db` directly while queued operations are running.
+
+## Discover the graph with an ontology {#ontology}
+
+A layer picker or query assistant can read the store's ontology to explain
+a property, suggest a traversal or distinguish an indoor frame from a
+geographic point. Every new database enables the ontology preview.
+The initial profile supplies a vocabulary. After a recorded write,
+automatic discovery describes the actual labels, property types and
+relationship endpoints. The descriptions impose no constraints.
+
+```js
+import { openSpatial } from "@johnymonta/spatially-relate";
+import {
+  ontologyProfiles, spatialOntology, storeOntology, isSpatialOntology
+} from "@johnymonta/spatially-relate/ontology";
+
+console.log(ontologyProfiles);
+const template = spatialOntology("warehouse");
+console.log(template.relationships.LANE.description);
+
+const graph = await openSpatial({ profile: "warehouse" });
+try {
+  const initial = await graph.getOntology();
+  console.log(isSpatialOntology(initial)); // true
+  await graph.query("MERGE (:Cart {key: 'cart-7', capacity: 12})");
+  const candidate = storeOntology(graph.db, "warehouse", { exact: true });
+  console.log(candidate.nodes.Cart.properties.capacity.type); // INTEGER
+  await graph.refreshOntology({ exact: true });
+  const current = await graph.getOntology();
+  console.log(current.nodes.Cart);
+} finally {
+  await graph.close();
+}
+```
+
+- `spatialOntology(profile)` needs no database. Choose `workspace`, a command,
+  a curated example store or `all`. `storeOntology` inspects a live database
+  without changing it.
+- `getOntology()` reads the installed document. After direct Cypher edits,
+  call `refreshOntology()` to update a package-managed document. With more
+  than 10,000 entities, automatic discovery samples 16 per label and
+  relationship type. Use `exact: true` to include rare fields and endpoints.
+- Use `openSpatial({ ontology: false })` to manage the document yourself.
+  `getOntology()` can then return `null`. Custom documents without the
+  package's ownership marker survive automatic refresh. If a command
+  returns `ontologyWarning`, its data already committed. Retry metadata
+  discovery separately.
+
+## Render query results in NVL {#visualization}
+
+The playground uses the Neo4j Visualization Library (NVL). It is an
+optional UI dependency. Check the [NVL license](https://unpkg.com/@neo4j-nvl/base@2.1.0/LICENSE.txt)
+before using it in an application. Version 2.1.0's bundled license restricts
+use to specified Neo4j offerings. Confirm that your agreement covers your
+use case.
+
+If covered, install the library with `npm install @neo4j-nvl/base@2.1.0`.
+Start with the [zoning join](javascript-data.qmd#joins)
+and a container such as `<div id="network" style="height:380px"></div>`.
+Return both endpoints and the relationship. A zone may occur in several
+rows. Deduplicate by engine ID, keeping node IDs and edge IDs in distinct
+namespaces. This also handles ID zero.
+
+```js
+import { NVL } from "@neo4j-nvl/base";
+
+const { rows } = await graph.query(
+  "MATCH (b:Building)-[r:WITHIN]->(z:Zone) RETURN b, r, z"
+);
+const nodes = new Map();
+const edges = new Map();
+for (const { b, r, z } of rows) {
+  for (const n of [b, z]) {
+    const id = "n" + n.id;
+    nodes.set(id, {
+      id, caption: n.properties.name ?? n.properties.zone,
+      color: n.labels.includes("Zone") ? "#f8ad50" : "#147d83"
+    });
+  }
+  const id = "r" + r.id;
+  edges.set(id, {
+    id, from: "n" + r.start_node, to: "n" + r.end_node, caption: r.type
+  });
+}
+const view = new NVL(document.querySelector("#network"),
+  [...nodes.values()], [...edges.values()],
+  { renderer: "canvas", disableTelemetry: true });
+```
+
+A force layout is useful for hierarchies and other relationships where
+the positions carry little meaning. To compare physical distance with
+connectivity, create the view with `layout: "free"` in the options above
+and set the positions after construction. For this small Portland example,
+convert degrees to approximate metres relative to a common origin. Screen
+y increases downwards.
+
+```js
+const positions = new Map();
+for (const { b, z } of rows) {
+  for (const n of [b, z]) {
+    const { longitude, latitude } = n.properties.loc;
+    const id = "n" + n.id;
+    positions.set(id, {
+      id, x: (longitude + 122.678) * 78130, y: (45.52 - latitude) * 111140
+    });
+  }
+}
+view.setNodePositions([...positions.values()]);
+view.fit([...positions.keys()]);
+// Call view.destroy() when the component unmounts.
+```
+
+The [playground renderer](https://github.com/johnymontana/spatially-relate/tree/main/web/src/guide)
+projects the local street basemap and polygons the same way. It tracks NVL's
+pan and zoom so the layers stay aligned. Use a map projection appropriate
+to your own extent. For a warehouse, keep `loc.x` and `loc.y` in metres and
+draw the floor plan behind the nodes. If coordinates are missing or come
+from incompatible frames, choose Force. A line between two points shows
+a relationship. For the shape of a street or route, use its `geom` WKT or
+[export its geometry](javascript-routing.qmd#export).
+
+## Bundle and deploy {#bundle}
+
+The package is ESM. Serve both WASM files with `Content-Type: application/wasm`
+and test your production build at its real subpath. With Vite, keep the
+engine and bridge next to their assets and emit ES module workers. The
+examples use top-level `await`, so target a modern browser with support for it.
+
+```js
+// vite.config.js
+import { defineConfig } from "vite";
+export default defineConfig({
+  base: "./",
+  build: { target: "esnext" },
+  worker: { format: "es" },
+  optimizeDeps: { exclude: ["@johnymonta/spatially-relate", "@relate/relate-wasm"] }
+});
+```
+
+If your bundler relocates the binaries, provide explicit URLs on the first
+open in each worker. Declare `@relate/relate-wasm@1.7.0` as a direct
+dependency when importing it in application code.
+
+```js
+import { openSpatial } from "@johnymonta/spatially-relate";
+import spatialWasm from "@johnymonta/spatially-relate/spatial.wasm?url";
+import relateWasm from "@relate/relate-wasm/relate_bg.wasm?url";
+
+const graph = await openSpatial({ spatialWasm, relateWasm });
+await graph.close();
+```
+
+The low-level `/bridge` export exposes the generated WASM bindings. For
+example, a custom integration can read the raw JSON report from an idle
+database after `openSpatial()` has initialized the bridge.
+
+```js
+import { describe } from "@johnymonta/spatially-relate/bridge";
+import { openSpatial } from "@johnymonta/spatially-relate";
+
+const graph = await openSpatial();
+try {
+  const json = describe(graph.db, JSON.stringify({ runs: 3 }));
+  console.log(JSON.parse(json).details);
+} finally {
+  await graph.close();
+}
+```
+
+For ordinary app code, `graph.run("geo-describe", { runs: 3 })` provides
+the decoded report and queues it with other operations. For troubleshooting,
+start with the [package README](https://github.com/johnymontana/spatially-relate/tree/main/browser)
+and [TypeScript declarations](https://github.com/johnymontana/spatially-relate/blob/main/browser/index.d.ts).

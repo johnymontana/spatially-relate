@@ -2,6 +2,11 @@
 title: "The spatially-relate showcase"
 ---
 
+**Building a browser application?** The [JavaScript guide](javascript.qmd)
+lets you run Cypher against an in-memory Relate database. Compare a street map
+with the same graph laid out by connectivity, then follow the examples to
+[import and enrich data](javascript-data.qmd) or [route and export results](javascript-routing.qmd).
+
 The examples in this repository show what a spatial knowledge graph built with
 [Relate](https://relate.run) looks like when it leaves the command line. Every
 store here was written by this repository's spatial extension packages

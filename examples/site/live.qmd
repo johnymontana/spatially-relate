@@ -7,6 +7,9 @@ resources:
   - live/live.js
 ---
 
+For editable queries with an NVL graph, a street basemap and a warehouse floor
+plan, try the [JavaScript playground](javascript.qmd#playground).
+
 The box below is a Cypher prompt on a real store, and there is nothing behind it: no
 server, no notebook kernel. The page loads the Relate engine compiled to WebAssembly, loads
 the `fixtures` example store into memory in this tab, and runs the statement each time you

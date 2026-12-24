@@ -91,6 +91,10 @@ jobs:
       - name: Build the site (executes the notebooks)
         run: QUARTO_PYTHON=$PWD/.venv/bin/python quarto render examples/site --execute
 
+      - name: Check the interactive guide under the Pages path
+        working-directory: web
+        run: node scripts/test-guide.mjs
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

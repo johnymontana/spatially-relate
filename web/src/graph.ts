@@ -10,7 +10,7 @@
  * its relationships to the ones that do — the same picture as the map,
  * with the non-spatial part of the graph hung on it. */
 
-import { NVL, type Node } from "@neo4j-nvl/base";
+import { NVL, type Node, type NodeWithClientPosition } from "@neo4j-nvl/base";
 import {
   ClickInteraction,
   DragNodeInteraction,
@@ -149,34 +149,47 @@ export function pinnedLayout(
   return out;
 }
 
+/** An embedded graph lets its page own wheel scrolling and draw the
+ * labels and backdrop. Include the full feature shapes when fitting. */
+interface GraphOverlay {
+  bounds?: DOMRect;
+  render(nodes: NodeWithClientPosition[], scale: number, panX: number, panY: number): void;
+}
+
 export class GraphView {
   private nvl: NVL;
   private interactions: Array<{ destroy(): void }>;
   private nodes: GraphNode[];
   private pinned: boolean;
+  private frame = 0;
 
   constructor(
-    container: HTMLElement,
+    private container: HTMLElement,
     nodes: GraphNode[],
     rels: GraphRelationship[],
     onNodeClick: (node: GraphNode, additive: boolean) => void,
     pinned = false,
+    private overlay?: GraphOverlay,
   ) {
     this.nodes = nodes;
     this.pinned = pinned && nodes.some((n) => n.at);
-    const positions = this.pinned ? pinnedLayout(nodes, rels) : null;
+    const fixed = overlay && this.pinned && nodes.every((n) => n.at);
+    // Preserve the supplied scale when a backdrop shares these coordinates.
+    const positions = fixed ? new Map(nodes.map((n) => [n.id, n.at!]))
+      : this.pinned ? pinnedLayout(nodes, rels) : null;
     this.nvl = new NVL(
       container,
       nodes.map((n) => {
         const at = positions?.get(n.id);
         return {
           id: n.id,
-          caption: n.caption,
+          caption: overlay ? "" : n.caption,
+          ...(overlay ? { size: (fixed ? 13 : 18) / window.devicePixelRatio } : {}),
           ...(n.color ? { color: n.color } : {}),
           ...(at ? { x: at[0], y: at[1], pinned: true } : {}),
         };
       }),
-      rels.map((r) => ({ id: r.id, from: r.from, to: r.to, type: r.type, caption: r.type })),
+      rels.map((r) => ({ id: r.id, from: r.from, to: r.to, type: r.type, caption: overlay ? "" : r.type })),
       {
         renderer: "canvas",
         disableTelemetry: true,
@@ -188,6 +201,15 @@ export class GraphView {
           selectedBorderColor: "#22d3ee",
         },
       },
+      // Zoom, fit and pan are deferred until NVL renders the next frame.
+      // Only small embedded maps need to mirror the viewport on that frame.
+      overlay ? {
+        onLayoutStep: (rendered) => {
+          const { x, y } = this.nvl.getPan();
+          overlay.render(rendered, this.nvl.getScale() / window.devicePixelRatio, x, y);
+        },
+        onLayoutDone: () => { if (!this.pinned) this.fit(); },
+      } : undefined,
     );
     if (positions) {
       this.nvl.setNodePositions(
@@ -197,7 +219,10 @@ export class GraphView {
         }),
       );
       // The whole picture in view, once NVL has the positions.
-      requestAnimationFrame(() => this.nvl.fit(nodes.map((n) => n.id)));
+      this.frame = requestAnimationFrame(() => {
+        if (overlay) this.fit();
+        else this.nvl.fit(nodes.map((n) => n.id));
+      });
     }
     const click = new ClickInteraction(this.nvl);
     click.updateCallback("onNodeClick", (node, _hits, event) => {
@@ -207,10 +232,26 @@ export class GraphView {
     this.interactions = [
       click,
       new HoverInteraction(this.nvl, { drawShadowOnHover: true }),
-      new DragNodeInteraction(this.nvl),
+      ...(fixed ? [] : [new DragNodeInteraction(this.nvl)]),
       new PanInteraction(this.nvl),
-      new ZoomInteraction(this.nvl),
+      ...(overlay ? [] : [new ZoomInteraction(this.nvl)]),
     ];
+  }
+
+  fit(): void {
+    const bounds = this.overlay?.bounds;
+    if (bounds && this.pinned && bounds.width && bounds.height) {
+      const scale = Math.min(1.5, (this.container.clientWidth - 36) / bounds.width,
+        (this.container.clientHeight - 42) / bounds.height);
+      this.nvl.setZoomAndPan(scale * devicePixelRatio,
+        bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      return;
+    }
+    this.nvl.fit(this.nodes.map((n) => n.id), { animated: false, maxZoom: 1.5 * devicePixelRatio });
+  }
+
+  zoom(factor: number): void {
+    this.nvl.setZoom(this.nvl.getScale() * factor);
   }
 
   /** True when located nodes sit where the map has them. */
@@ -235,6 +276,7 @@ export class GraphView {
   /** Leave the graph view: every interaction handler, then the NVL
    * instance. */
   destroy(): void {
+    cancelAnimationFrame(this.frame);
     for (const handler of this.interactions) handler.destroy();
     this.nvl.destroy();
   }

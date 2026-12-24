@@ -16,7 +16,7 @@ the `GeoImportRun` record stored at the end of every run.
 ## JavaScript API
 
 The [browser package](../../browser/) exposes this low-level API at
-`spatially-relate/bridge`. Use `openSpatial` from the package root to
+`@johnymonta/spatially-relate/bridge`. Use `openSpatial` from the package root to
 manage database lifetimes and install an ontology automatically. The
 example below owns its database handle, enables the ontology preview
 and reads `bytes` from a selected GeoJSON file.
@@ -28,7 +28,7 @@ import init, {
   inspectGtfsFiles, importGtfsFiles, importOvertureFiles, importOverture,
   inspectUrl, importUrl, importOvertureUrl, exportStore, exportReport,
   enrich, route, describe,
-} from "spatially-relate/bridge";
+} from "@johnymonta/spatially-relate/bridge";
 
 await Promise.all([initRelate(), init()]);
 const db = new RelateDb(false, "ontology"); // Call db.free() when finished.
