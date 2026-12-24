@@ -104,7 +104,8 @@ def _(DIM, EXAMPLES, atexit, embed, os, relate, shutil, tempfile):
         )
     conn.execute(
         "CREATE VECTOR INDEX place_text FOR (p:Place) ON (p.embedding) "
-        f"OPTIONS {{indexConfig: {{`vector.dimensions`: {DIM}, `vector.similarity_function`: 'cosine'}}}}"
+        f"OPTIONS {{indexConfig: {{`vector.dimensions`: {DIM}, `vector.similarity_function`: 'cosine', "
+        "`vector.quantization.type`: 'NONE'}}"
     )
     embedded = len(_vectors)
     return conn, embedded

@@ -4,6 +4,6 @@
   "version": "0.3.0",
   "type": "module",
   "devDependencies": {
-    "@relate/relate-wasm": "1.2.0"
+    "@relate/relate-wasm": "1.7.0"
   }
 }

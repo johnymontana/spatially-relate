@@ -89,12 +89,15 @@ class StoreTools:
         reply = json.loads(self._call("read_cypher", statement=statement))
         rows = reply.get("rows", [])
         cut: list[int] = []
-        result = {"columns": reply.get("columns", []), "rows": _clip(rows[: self.max_rows], self.max_string, cut)}
-        if len(rows) > self.max_rows:
-            result["truncated"] = f"{len(rows)} rows; the first {self.max_rows} are shown. Aggregate or add LIMIT."
+        # Relate can cut the reply by row count or byte size before our own limit.
+        total = reply.get("rowCap", {}).get("total", len(rows))
+        shown = rows[: self.max_rows]
+        result = {"columns": reply.get("columns", []), "rows": _clip(shown, self.max_string, cut)}
+        if total > len(shown):
+            result["truncated"] = f"Showing the first {len(shown)} of {total} rows. Aggregate or add LIMIT."
         if cut:
             result["clipped"] = f"{len(cut)} string values longer than {self.max_string} characters were cut."
-        self.calls[-1]["rows"] = len(rows)
+        self.calls[-1]["rows"] = total
         return json.dumps(result, ensure_ascii=False)
 
     def close(self) -> None:

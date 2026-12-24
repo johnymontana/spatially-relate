@@ -202,7 +202,7 @@ def to_geoarrow(
     ``relate.Database`` (``relate.Database(path, read_only=True)``), whose
     ``execute_arrow`` returns the result as an Arrow IPC stream. A
     ``relate.connect`` connection is accepted too, through its private
-    native handle (``conn._db`` in relate-db 1.2.0).
+    native handle (``conn._db`` in relate-db 1.7.0).
 
     Columns: ``key``, the properties named in ``columns``, ``loc`` (the
     representative point) and ``geometry`` (the node's ``geom``; null for a
@@ -214,7 +214,7 @@ def to_geoarrow(
     the one pass over the rows outside Arrow. ``where`` is a Cypher
     predicate over ``n`` (not validated).
 
-    ``cursor.to_arrow()`` is the other Arrow route in relate-db 1.2.0. It
+    ``cursor.to_arrow()`` is the other Arrow route in relate-db 1.7.0. It
     builds the table from Python rows and cannot convert a point column,
     which is why this does not use it.
     """
@@ -483,8 +483,8 @@ def run(extension: str, store: str, *positional: str, config_home: str | None = 
     ``config_home`` names the relate config directory the packages are
     installed in, when that is not your own: the example build installs
     them under ``examples/data/xdg``. It is passed to the subprocess as an
-    absolute ``XDG_CONFIG_HOME`` (relate 1.2.0 ignores a relative one, or
-    one with ``..`` in it).
+    absolute ``XDG_CONFIG_HOME`` with ``..`` components resolved. Relate
+    ignores relative config paths.
     """
     relate_bin = shutil.which("relate")
     if relate_bin is None:

@@ -10,9 +10,9 @@ import { readFileSync } from "node:fs";
 
 const require = createRequire(`${process.cwd()}/`);
 const relate = require("@relate/relate-wasm");
-relate.initSync(
-  new WebAssembly.Module(readFileSync(require.resolve("@relate/relate-wasm/relate_bg.wasm"))),
-);
+relate.initSync({
+  module: new WebAssembly.Module(readFileSync(require.resolve("@relate/relate-wasm/relate_bg.wasm"))),
+});
 
 export function memoryDb() {
   return new relate.RelateDb();

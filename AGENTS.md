@@ -13,16 +13,31 @@ Three documents bind the work, in this order when they disagree:
 
 ## Decisions
 
-`docs/adr/` holds one record per decision that shapes the project: what was decided, why,
-and what follows. Read the index (`docs/adr/README.md`) before proposing a change to the
-design; the reason a thing is the way it is is usually there.
+Read the [decision index](docs/adr/README.md) before proposing a design change.
+The [numbered notes](docs/adr/ADR/) are the source of truth for the decisions. Check
+the linked code and tests for current behavior. Review status and implementation are
+independent. A record with `status: proposed` and `availability: implemented` still
+needs a maintainer decision.
+
+With the reference Relate CLI, query the [Markdown vault](docs/adr/ontology.yaml)
+from the repository root. These examples find the decisions governing a file and
+trace incoming links to the directed network convention.
+
+```sh
+relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl \
+  --param 'file="crates/relate-geo-child/src/session.rs"' \
+  'MATCH (a:ADR) WHERE $file IN a.governs RETURN a.name, a.title, a.status ORDER BY a.name'
+relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl \
+  'MATCH (a:ADR)-[r]->(:ADR {name: "0004"}) RETURN a.name, a.title, type(r) ORDER BY a.name'
+```
 
 **Write a new ADR before merging** a change that alters the convention, adds, removes or
 relaxes a hard rule below, adds a dependency that is not pure Rust or a new network or
 file-system capability, or changes a default that alters what an import writes or what a
-route means. Accepted records are not rewritten: a new ADR supersedes the old one. A record
-marked `Proposed` with "Implemented: yes" describes what the code does today and is still
-the owner's to accept or reject; do not treat it as settled.
+route means. Preserve accepted decisions and supersede them with a new record when
+needed. Follow the [template and review process](docs/adr/README.md#add-a-record).
+Use the next four-digit ID in `docs/adr/ADR/NNNN.md`, link the evidence, update the
+index and run `python3 tests/check_adr.py`.
 
 ## Build and test
 
@@ -84,10 +99,13 @@ the owner's to accept or reject; do not treat it as settled.
 
 ## Dependency pins
 
-- `relate-wire` by git tag `v1.2.0`. Manifest `protocol` stays `2025-06-18`. The same
-  version is `RELATE_VERSION` in `.github/workflows/ci.yml`; bump the two together. A
-  nightly job runs the e2e suite against the newest relate release to show drift early.
-- The reference host is the released relate binary of that version.
+- The reference host is the released Relate **1.7.0** binary. Keep the `relate-wire`
+  tag `v1.7.0`, Cargo lockfile and CLI versions in `ci.yml`, `site.yml` and
+  `release.yml` in sync. The workspace follows upstream's Rust 1.99 baseline.
+  Manifest `protocol` stays `2025-06-18`. The nightly e2e job checks newer host tags.
+- Keep `@relate/relate-wasm` aligned in `web/`, `crates/relate-geo-web/` and
+  `examples/site/live/live.js`. Use the matching `relate-db` wheel for the example
+  stores. The CLI and Python open the same on-disk data.
 
 ## Layout
 

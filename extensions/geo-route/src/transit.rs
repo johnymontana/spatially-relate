@@ -10,7 +10,7 @@
 //! earliest time a rider can be there.
 
 use geo::Coord;
-use relate_geo::model::{Feature, StoredGeometry};
+use relate_geo::model::{sorted_json, Feature, StoredGeometry};
 use relate_geo::wire;
 use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
@@ -579,7 +579,10 @@ pub fn run(
     props.insert("departS".into(), json!(journey.depart_s));
     props.insert("arriveS".into(), json!(journey.arrive_s));
     props.insert("transfers".into(), json!(journey.transfers() as i64));
-    props.insert("legs".into(), json!(journey.legs_json().to_string()));
+    props.insert(
+        "legs".into(),
+        Value::String(sorted_json(journey.legs_json())),
+    );
     props.insert("nodes".into(), json!(stops.len() as i64));
 
     session.run().detail("found", true);

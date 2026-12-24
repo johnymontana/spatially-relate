@@ -15,8 +15,8 @@ tools that read that form: [lonboard](https://developmentseed.org/lonboard/) for
 and [DuckDB](https://duckdb.org)'s spatial extension for joins. GeoPandas is not imported
 anywhere in it.
 
-It is also a record of what `relate-db` 1.2.0 does and does not do with Arrow, checked
-by running it, because the two routes it offers behave differently.
+The two Arrow APIs in `relate-db` 1.7.0 handle point columns differently.
+The first example shows when to choose each one.
 
 Dependencies: `relate-db`, `pyarrow`, `duckdb` (its `spatial` extension is downloaded on
 first use), `lonboard`, `shapely`, and the `spatially_relate` helper
@@ -245,7 +245,7 @@ con.sql("SELECT count(*) AS buildings_with_places, sum(places) AS places_in_buil
 ```
 
 The two agree. Treat this route as a way to look inside a store, not as an interface.
-The layout is the engine's own and is not documented as stable (this is format version 5).
+The layout is the engine's own and is not documented as stable (Relate 1.7.0 writes format version 9).
 The files hold what was checkpointed, so writes still in the write-ahead log are missing
 from them. Points are inside the JSON column, which is why the query above parses `p_geom`
 instead. And it only reads: anything written this way would bypass the engine entirely.

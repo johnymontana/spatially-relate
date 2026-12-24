@@ -103,6 +103,17 @@ def test_rows_are_capped_and_the_cap_is_said(store):
     assert "300 rows" in result["truncated"]
 
 
+@pytest.mark.parametrize("limit", ["RELATE_MAX_ROWS", "RELATE_MAX_OUTPUT_BYTES"])
+def test_server_limit_reports_the_true_total_and_number_shown(store, monkeypatch, limit):
+    # One row still comes through even if it exceeds the server's byte limit.
+    monkeypatch.setenv(limit, "1")
+    with tools.StoreTools(store) as t:
+        result = json.loads(t.read_cypher("MATCH (n:Thing) RETURN n.key AS key"))
+    assert len(result["rows"]) == 1
+    assert "first 1 of 300 rows" in result["truncated"]
+    assert t.calls[-1]["rows"] == 300
+
+
 def test_long_strings_are_cut_and_the_cut_is_said(store):
     with tools.StoreTools(store, max_string=40) as t:
         result = json.loads(t.read_cypher("MATCH (n:Thing {key: '1'}) RETURN n.geom AS geom, n.key AS key"))

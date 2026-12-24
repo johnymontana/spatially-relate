@@ -289,7 +289,7 @@ geometry as WKT in `geom`.
   reactive (loading the engine, reading the store pack, finding the geometry in a result)
   is a plain module the cells import, `live/live.js`.
 - The engine is [`@relate/relate-wasm`](https://www.npmjs.com/package/@relate/relate-wasm)
-  1.2.0, fetched from the jsDelivr CDN, as are Observable's input and HTML libraries. The
+  1.7.0, fetched from the jsDelivr CDN, as are Observable's input and HTML libraries. The
   store is the pack the browser app loads (`web/public/stores/fixtures/`: a manifest and
   one JSON Lines file per label and per relationship pattern), read from this site's copy
   of the app. Both need the network, and the pack is only there once the site has been

@@ -271,7 +271,9 @@ impl ColumnType {
         match (self, v) {
             (_, Value::Null) => Ok(Value::Null),
             (Self::String, Value::String(_)) => Ok(v.clone()),
-            (Self::String, other) => Ok(Value::String(other.to_string())),
+            (Self::String, other) => {
+                Ok(Value::String(relate_geo::model::sorted_json(other.clone())))
+            }
             (Self::Nested, _) => Ok(v.clone()),
             (Self::Int, Value::Number(n)) => {
                 if let Some(i) = n.as_i64() {

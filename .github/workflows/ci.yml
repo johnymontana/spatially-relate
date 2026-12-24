@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   # The relate release every job tests against. Bump together with the
   # `relate-wire` tag in Cargo.toml.
-  RELATE_VERSION: v1.2.0
+  RELATE_VERSION: v1.7.0
   PACKAGES: geo-import geo-enrich geo-inspect geo-describe osm-to-graph gtfs-to-graph overture-to-graph geo-route geo-export
 
 jobs:
@@ -131,11 +131,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: ./.github/actions/install-relate
+        with:
+          version: ${{ env.RELATE_VERSION }}
+      - name: Check the Markdown decision vault
+        run: python3 tests/check_adr.py
       - name: Hermetic store-pack tests
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r examples/tools/requirements.txt
           (cd examples/tools && ../../.venv/bin/python -m pytest test_dump_pack.py -q)
+          .venv/bin/python -m pytest examples/bench/test_tools.py -q
       - name: Hermetic helper tests (examples/py, on in-memory stores)
         run: |
           .venv/bin/pip install -e "examples/py[test]"

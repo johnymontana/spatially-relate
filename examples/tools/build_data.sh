@@ -54,13 +54,13 @@ for tool in relate cargo curl unzip "$PYTHON"; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
 done
 
-# The packages use the relate >= 1.2.0 host surface (per-batch sessions).
+# The CLI and the Python pack builder share a store on disk.
 RELATE_VERSION=$(relate --version)
 RELATE_MAJOR=$(echo "$RELATE_VERSION" | sed -n 's/^Relate v\([0-9]*\)\..*/\1/p')
 RELATE_MINOR=$(echo "$RELATE_VERSION" | sed -n 's/^Relate v[0-9]*\.\([0-9]*\)\..*/\1/p')
 [ -n "$RELATE_MAJOR" ] || die "cannot parse a version from: $RELATE_VERSION"
-[ "$RELATE_MAJOR" -gt 1 ] || { [ "$RELATE_MAJOR" -eq 1 ] && [ "$RELATE_MINOR" -ge 2 ]; } || \
-  die "relate >= 1.2.0 is required (found $RELATE_VERSION)"
+[ "$RELATE_MAJOR" -gt 1 ] || { [ "$RELATE_MAJOR" -eq 1 ] && [ "$RELATE_MINOR" -ge 7 ]; } || \
+  die "relate >= 1.7.0 is required (found $RELATE_VERSION)"
 
 # Assemble dist/<pkg> (extension.json + executable). cargo rebuilds only
 # what changed; a package whose executable is newer than the assembled

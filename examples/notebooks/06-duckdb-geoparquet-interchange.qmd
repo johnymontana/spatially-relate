@@ -43,7 +43,7 @@ arrow.schema
 duckdb.sql("SELECT category, count(*) AS n FROM arrow GROUP BY category ORDER BY n DESC").df()
 ```
 
-Two things to know about `to_arrow()` in `relate-db` 1.2.0. It builds the table from the
+Two things to know about `to_arrow()` in `relate-db` 1.7.0. It builds the table from the
 cursor's Python rows, so it is a convenience and not a zero-copy path out of the engine.
 And it cannot convert a `Point`, which is why the query above returns `p.loc.x` and
 `p.loc.y` as numbers. Notebook 14 uses the engine's native Arrow output, which has

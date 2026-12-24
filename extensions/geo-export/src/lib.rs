@@ -33,7 +33,7 @@
 #![deny(unused_must_use)]
 
 use geo::Geometry;
-use relate_geo::{wire, wkt_io, Georeference};
+use relate_geo::{model::sorted_json, wire, wkt_io, Georeference};
 use relate_geo_child::statements::{self, export as stmts};
 use relate_geo_child::{check_fragment, Session};
 use relate_geo_io::csv_writer::CsvWriter;
@@ -298,14 +298,14 @@ pub fn export_value(v: &Value) -> Option<Value> {
             if items.iter().all(scalar) {
                 Some(v.clone())
             } else {
-                Some(Value::String(v.to_string()))
+                Some(Value::String(sorted_json(v.clone())))
             }
         }
         Value::Object(_) => match wire::decode_point(v) {
             Some(c) => Some(Value::String(wkt_io::to_wkt(&Geometry::Point(geo::Point(
                 c,
             ))))),
-            None => Some(Value::String(v.to_string())),
+            None => Some(Value::String(sorted_json(v.clone()))),
         },
     }
 }

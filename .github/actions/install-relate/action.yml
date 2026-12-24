@@ -4,7 +4,7 @@ description: >
   SHA256SUMS, put it on PATH and export RELATE_BIN.
 inputs:
   version:
-    description: The relate release tag, for example v1.2.0, or "latest".
+    description: The relate release tag, for example v1.7.0, or "latest".
     required: true
 runs:
   using: composite
@@ -21,11 +21,18 @@ runs:
           Darwin-x86_64) asset=relate-darwin-amd64 ;;
           *) echo "no relate release binary for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
         esac
-        case "$RELATE_VERSION_INPUT" in
-          latest) base=https://github.com/relatedb/relate/releases/latest/download ;;
-          v[0-9]*.[0-9]*.[0-9]*) base=https://github.com/relatedb/relate/releases/download/$RELATE_VERSION_INPUT ;;
-          *) echo "not a relate release tag: $RELATE_VERSION_INPUT" >&2; exit 1 ;;
-        esac
+        # The repository also publishes extension releases. GitHub's
+        # /releases/latest can point to one with no CLI binaries.
+        if [[ "$RELATE_VERSION_INPUT" == latest ]]; then
+          RELATE_VERSION_INPUT=$(git ls-remote --tags --refs https://github.com/relatedb/relate.git 'v*' |
+            awk -F/ 'NF == 3 && $3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ {print $3}' |
+            sort -V | tail -1)
+        fi
+        if [[ ! "$RELATE_VERSION_INPUT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "not a relate release tag: $RELATE_VERSION_INPUT" >&2
+          exit 1
+        fi
+        base=https://github.com/relatedb/relate/releases/download/$RELATE_VERSION_INPUT
         dir="$RUNNER_TEMP/relate-bin"
         mkdir -p "$dir"
         curl -sSfL --retry 3 -o "$dir/$asset" "$base/$asset"
