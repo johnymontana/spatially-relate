@@ -1,6 +1,8 @@
 // Copy the shared spatial bridge into Vite's source tree before dev/build.
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { spatialOntology } from "../../browser/ontology/index.js";
+// The guide worker imports the public package, including the generated flag table.
+import "../../browser/scripts/build.mjs";
 import { pkg } from "../../browser/scripts/bridge.mjs";
 
 cpSync(pkg, new URL("../src/gen/", import.meta.url), { recursive: true });

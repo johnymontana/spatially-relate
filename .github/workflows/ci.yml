@@ -233,6 +233,9 @@ jobs:
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
         run: quarto render examples/site
+      - name: Run the JavaScript guide examples and query the rendered site in Chrome
+        working-directory: web
+        run: npm run test:guide
 
   browser-e2e:
     needs: [browser, extension-check]

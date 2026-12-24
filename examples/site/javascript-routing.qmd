@@ -1,0 +1,424 @@
+---
+body-classes: js-guide
+title: "Route and export"
+description: "Build a route planner with @johnymonta/spatially-relate. Compare street closures, find the next bus and export results from a browser tab."
+---
+
+[Getting started](javascript.qmd) · [Import and enrich](javascript-data.qmd) · **Route and export**
+
+Closing one block of Main Street increases a 313 m walk to 535 m. Where does
+the detour go? Build a small street graph, save the original route and
+[try the closure](#router) without changing the saved trip.
+
+Use `graph.run("geo-route", …)` to save answers for later Cypher queries.
+Use `graph.router()` to recalculate as a user drags a marker. Both run on the
+device. The [transit example](#transit) uses a timetable instead of streets.
+
+## Load the network {#network}
+
+Use a fresh browser module with the [package installed](javascript.qmd).
+Put the [sample files](javascript-data.qmd#setup) in your site's
+`fixtures/` directory. Run the blocks in order with the same `graph`.
+The [synthetic streets](https://github.com/johnymontana/spatially-relate/tree/main/fixtures/osm)
+are a test network set in downtown Portland. Use them to check your code
+before importing real streets.
+
+```js
+import { openSpatial } from "@johnymonta/spatially-relate";
+
+async function fixture(path) {
+  const response = await fetch(new URL("./fixtures/" + path, document.baseURI));
+  if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+  return { name: path, bytes: await response.arrayBuffer() };
+}
+
+const graph = await openSpatial();
+await graph.run("osm-to-graph", { pois: true },
+  await fixture("osm/contract.osm.pbf"));
+await graph.run("geo-import", { label: "Poi", key: "name" },
+  await fixture("downtown-pois.csv"));
+```
+
+The OSM file supplies three starting points (`Place`) and the network
+`(:Junction)-[:SEGMENT]->(:Junction)`. The CSV supplies four candidate
+destinations (`Poi`). Each directed segment represents one direction of
+travel. Explore the network shape in [Street directions](javascript.qmd#streets).
+
+### Check the graph before routing {#describe}
+
+A route planner can use `geo-describe` to populate a layer picker, fit a map
+to a layer's extent or show which imports still need attention.
+
+```js
+const inventory = await graph.run("geo-describe", { runs: 2 });
+console.table(inventory.details.labels);
+console.table(inventory.details.relationships);
+console.table(inventory.details.runs);
+
+const junctions = await graph.run("geo-describe", { label: "Junction" });
+const layer = junctions.details.labels[0];
+console.log(layer.nodes, layer.withLoc, layer.extent, layer.properties);
+```
+
+Look for **13 junctions** with locations, **27 directed segments** and two
+completed runs. Specifying a label adds a sample of property names.
+Description is read-only and scans the data, so cache the result between
+imports on a large graph.
+
+## Save a route for each trip {#pairs}
+
+Use `pairs` to precompute trips for a dispatcher. Each CSV row pairs an
+origin with a destination. Pass the CSV text or a `File` as the third
+argument. Set `steps` to keep the sequence of junctions for each trip.
+
+```js
+const trip = await graph.run("geo-route", {
+  mode: "pairs", profile: "walk", weight: "distance",
+  steps: true, out: "routes.geojson"
+}, "fromKey,toKey\nn1,n5\n");
+console.log(trip.details.paths, trip.skipped, trip.warnings);
+console.log(trip.out.features[0]?.geometry);
+
+const steps = await graph.query(`
+  MATCH (p:RoutePath)-[s:ROUTE_STEP]->(j:Junction)
+  WHERE p.originKey = $start AND p.destKey = $end
+  RETURN s.seq AS step, j.key AS junction, round(p.cost) AS metres
+  ORDER BY step`, { start: "n1", end: "n5" });
+console.table(steps.rows);
+```
+
+Expect `n1 → n3 → n4 → n5`, about **313 m** end to end. The `RoutePath`
+holds a line that follows the streets, including bends between junctions.
+Unknown keys and unreachable pairs can leave you with fewer paths than
+input rows. Check the counts and warnings before displaying a result.
+
+With `out`, the command also returns a GeoJSON FeatureCollection object.
+Use `"no-write": true` for a preview in `pairs`, `isochrone` or `transit`
+mode. The preview returns geometry without writing results or a run record.
+For a map click, use longitude and latitude instead of keys.
+
+```js
+const preview = await graph.run("geo-route", {
+  mode: "pairs", profile: "bike", weight: "time", "no-write": true
+}, "fromLon,fromLat,toLon,toLat\n-122.680,45.521,-122.676,45.521\n");
+console.log(preview.status, preview.out.features[0]?.properties.costS);
+```
+
+### Choose the cost
+
+| Question | Flags | Read the answer |
+|---|---|---|
+| How far is the shortest walk? | `profile: "walk", weight: "distance"` | `distanceM` in metres |
+| How long is the quickest drive? | `profile: "drive", weight: "time"` | `costS` in seconds using road classes and speeds |
+| How long at a fixed pace? | `weight: "time", "speed-mps": "1.2"` | Seconds at 1.2 m/s |
+| Which path consumes the least energy? | `weight: "energyWh"` | `cost` in your own units, after you add that numeric property to the arcs |
+
+The profile (`walk`, `bike` or `drive`) filters the directed arcs. The default
+is walking by distance. Arcs missing the required cost are omitted, and an
+empty usable network raises an error. Stored turn restrictions are currently
+ignored. For a [warehouse](javascript-data.qmd#local-frames), supply
+`"node-label": "Waypoint", "edge-type": "LANE"` and use x, y in the same
+local frame of metres throughout.
+
+## Test a closure interactively {#router}
+
+Load the network once for a route editor. Each router method runs
+synchronously and returns JSON text, so parse it before drawing the result.
+
+```js
+const router = await graph.router({ profile: "walk", weight: "distance" });
+try {
+  console.log(JSON.parse(router.describe()));
+  const walk = () => JSON.parse(
+    router.path(-122.680, 45.521, -122.676, 45.521)
+  );
+  const before = walk();
+  const change = JSON.parse(router.close(-122.679, 45.521));
+  const after = walk();
+  console.log(change.closed, change.cutOff);
+  console.log(before?.properties.lengthM, after?.properties.lengthM);
+  console.log(after?.geometry.coordinates);
+
+  const area = JSON.parse(router.isochrone(-122.678, 45.521, [100, 200]));
+  console.log(area.bands.features, area.reached);
+  console.log(JSON.parse(router.closures()));
+  router.reopen();
+} finally {
+  router.free();
+}
+```
+
+`close` removes both directions between `n1` and `n3` in this snapshot.
+The detour via Elm Street and the steps is about **535 m**. A route may be
+`null` if a closure disconnects the destination. Coordinates too far from the
+network raise an error. `closures()` lists active closures and counts
+junctions cut off from the main network. `reopen()` clears all closures.
+
+::: {.callout-tip}
+## Trace the detour in the graph
+
+Paste this query into [Street directions](javascript.qmd#streets).
+Returning both endpoints and the relationship gives NVL the five segments
+to draw. Replace the first three pairs with `['n1','n3']` and run it again
+to see the original walk.
+
+```cypher
+MATCH (a:Junction)-[road:SEGMENT]->(b:Junction)
+WHERE road.foot = true AND [a.key, b.key] IN [
+  ['n1','n12'], ['n12','n13'], ['n13','n3'],
+  ['n3','n4'], ['n4','n5']
+]
+RETURN a, road, b
+```
+:::
+
+Draw `area.bands` as polygons or animate the search using the flat
+`[x, y, cost, …]` triples in `area.reached`. Here the numeric limits are metres.
+All coordinates use the network's own space. Reload the router after a
+network edit, and call `free()` when the view unmounts. The saved trip above
+still measures 313 m.
+
+## Measure access to services {#access}
+
+### Audit the connection to a street {#snap}
+
+Before publishing a service area, check how far each address lies from a
+usable street. A strict 25 m threshold leaves one of these three places
+unmatched.
+
+```js
+const snapped = await graph.run("geo-route", {
+  mode: "snap", "snap-label": "Place", "max-snap-m": 25
+});
+console.log(snapped.details.unsnapped, snapped.warnings);
+console.table((await graph.query(`
+  MATCH (p:Place)-[r:NEAREST_NODE]->(j:Junction)
+  RETURN p.key AS place, j.key AS junction, r.segmentKey AS street,
+         round(r.distanceM) AS offsetM, round(r.alongM) AS alongM
+  ORDER BY place`)).rows);
+```
+
+`distanceM` measures the gap to the nearest point on the street. `alongM`
+measures the distance from there to the nearer junction. Network costs
+cover only the journey between junctions. Add the approach separately for
+a door-to-door estimate.
+
+Each routing command snaps again using its own options. By default, it
+searches up to 250 m in the largest weakly connected component. Pass
+`"any-component": true` to include isolated streets. Keys bypass snapping.
+
+### Find the next stop on a delivery round {#matrix}
+
+Use `matrix` when the candidates and starting points belong to the same
+label. It stores the cheapest `k` **other** destinations per origin. Start
+with a small `k` to keep the graph sparse.
+
+```js
+await graph.run("geo-route", {
+  mode: "matrix", "snap-label": "Place", k: 1
+});
+console.table((await graph.query(`
+  MATCH (a:Place)-[r:NETWORK_DISTANCE]->(b:Place)
+  RETURN a.key AS origin, b.key AS destination, round(r.distanceM) AS metres
+  ORDER BY origin`)).rows);
+```
+
+`n40` and `n41` each choose the other. `n42` also chooses `n41`. A directed
+network can give different costs for the return journey.
+
+### Rank destinations from a second layer {#nearest-facility}
+
+For a service finder, keep a backup in case the first choice is closed.
+Calculate travel **from each place to each candidate**, ranking the best
+two at a constant 2 m/s.
+
+```js
+await graph.run("geo-route", {
+  mode: "nearest-facility", "snap-label": "Place",
+  "facility-label": "Poi", profile: "walk",
+  weight: "time", "speed-mps": "2", k: 2
+});
+console.table((await graph.query(`
+  MATCH (p:Place)-[r:NEAREST_FACILITY]->(f:Poi)
+  RETURN p.key AS origin, r.rank AS choice, f.name AS destination,
+         round(r.costS) AS seconds
+  ORDER BY origin, choice`)).rows);
+```
+
+From `n40`, the first choice is Pioneer Courthouse at **56 seconds**.
+Recomputing with `k: 1` removes the old second choices for that profile and
+weight. Different profiles keep separate answers. To compare two speeds
+with the same profile and weight, retain the first result in your app
+before running the second.
+
+### Draw a service area {#isochrone}
+
+For an address search, preview how much of the network a pedestrian can
+reach in one or two minutes. Command flags take an array of **strings**
+for repeated band limits. The units follow the weight.
+
+```js
+const reach = await graph.run("geo-route", {
+  mode: "isochrone", origin: "-122.678,45.521",
+  weight: "time", bands: ["60", "120"], "no-write": true
+});
+console.table(reach.out.features.map(feature => feature.properties));
+```
+
+The two polygons cover **2 and 6 reached junctions**, respectively.
+Polygons approximate the shape of the reached junctions. For exact
+membership save the `REACHABLE` relationships. Here a second calculation
+uses **metres**, all three places as origins and two origins per batch.
+
+```js
+let cursor = 0;
+while (cursor !== null) {
+  const batch = await graph.run("geo-route", {
+    mode: "isochrone", "origins-from": "Place",
+    "origins-limit": 2, "origins-cursor": cursor,
+    weight: "distance", bands: ["100", "250"], reachable: true
+  });
+  if (batch.status === "complete") break;
+  if (batch.status !== "window" || batch.nextOffset === null) {
+    throw new Error(batch.message);
+  }
+  cursor = batch.nextOffset;
+}
+
+console.table((await graph.query(`
+  MATCH (j:Junction)-[:REACHABLE]->(i:Isochrone)-[:ISOCHRONE_OF]->(p:Place)
+  RETURN p.key AS origin, i.band AS metres, count(j) AS newlyReached
+  ORDER BY origin, metres`)).rows);
+```
+
+For each origin, a junction links to the **smallest** band that contains
+it. Sum the counts through 250 m to get the cumulative total. Use
+`"origins-where": "n.key = 'n40'"` to recompute one place. Keep filters
+fixed while following the cursor. Each batch loads the whole street network,
+so allow memory for the network even with a small origin limit.
+
+## Find the earliest arrival {#transit}
+
+A journey planner needs specific departure times. Copy the `feed` array
+definition from the [two-stop GTFS example](javascript-data.qmd#gtfs).
+Import it into the same graph with `"time-expanded": true` to retain the
+individual calls at each stop.
+
+```js
+await graph.run("gtfs-to-graph", {
+  date: "20260112", "time-expanded": true, "transfer-m": 0
+}, feed);
+
+const bus = await graph.run("geo-route", {
+  mode: "transit", "from-stop": "S1", "to-stop": "S2",
+  depart: "07:59", out: "journey.geojson"
+});
+if (bus.details.found) {
+  const journey = await graph.query(`
+    MATCH (p:RoutePath {mode: 'transit'})
+    WHERE p.originKey = $start AND p.destKey = $end
+    RETURN p.arriveS AS arrival, p.costS AS seconds, p.legs AS legs`,
+    { start: "S1", end: "S2" });
+  for (const row of journey.rows) {
+    console.log(row.arrival, row.seconds, JSON.parse(row.legs));
+  }
+} else {
+  console.log("No remaining service for this trip.");
+}
+```
+
+The rider is ready at 07:59, boards at 08:00 and arrives at 08:02.
+The **180 seconds** include waiting. [Compare waiting and riding](javascript.qmd#transit)
+in the editable graph. Times are seconds from service
+midnight, so a late trip can depart at `25:10`. Search uses the stored
+day's stop times and transfers. Include access to and from the stops in
+your app. Store each service day separately.
+
+## Export for maps and analysis {#export}
+
+`geo-export` reads the current graph. Choose either a node `label` or a
+relationship `"rel-type"`. Its `out` is always **text**. Parse GeoJSON
+before handing it to a map, or save the text directly. Check
+`details.features`, `details.withoutGeometry` and `warnings` before
+shipping the result.
+
+### A layer for a map
+
+Create a map overlay from the saved service areas. `props` selects
+attributes and preserves the feature key. Use `"no-props": true` for
+just the geometry and key. Write fixed predicates over `n` for nodes or
+`r` for relationships. Keep untrusted input out of predicate strings.
+
+```js
+const areas = await graph.run("geo-export", {
+  label: "Isochrone", format: "geojson",
+  where: "n.band = 250", props: ["originKey", "band", "areaM2"]
+});
+const collection = JSON.parse(areas.out);
+console.log(collection.features.length, areas.warnings); // 3 polygons
+```
+
+Use `bbox: "-122.68,45.518,-122.67,45.522"` to restrict a map request
+and `limit` to bound the feature count. A bounding box selects nodes by
+their representative point and relationships by their own bounds.
+
+### Street lines and assignment links
+
+Export the 18 drivable segments as newline-delimited GeoJSON for a GIS
+pipeline. Each line is a Feature with endpoint keys `from` and `to`.
+
+```js
+const streets = await graph.run("geo-export", {
+  "rel-type": "SEGMENT", format: "geojsonl",
+  where: "r.car = true", props: ["name", "lengthM"]
+});
+console.log(streets.details.features, streets.out.split("\n", 1)[0]);
+
+const assignments = await graph.run("geo-export", {
+  "rel-type": "NEAREST_FACILITY", "rels-as-lines": true,
+  where: "r.rank = 1", props: ["costS"], format: "geojson"
+});
+console.log(JSON.parse(assignments.out).features);
+```
+
+`SEGMENT` carries its street geometry. `NEAREST_FACILITY` stores a cost.
+`"rels-as-lines"` draws the latter as straight links between the endpoints.
+To show the actual journey, export `RoutePath` after running [pairs](#pairs).
+A line file imported through `geo-import` creates feature nodes. To
+reconstruct edges, use the endpoint keys.
+
+### Download CSV with WKT
+
+CSV works well for a GIS table with a `geom` column in Well-Known Text.
+A local frame keeps its coordinates in metres in CSV. GeoJSON and
+GeoJSON Lines require a georeferenced frame to convert to WGS 84.
+
+```js
+const csv = await graph.run("geo-export", {
+  label: "Poi", format: "csv", props: ["kind"]
+});
+console.log(csv.out.split("\n", 1)[0]); // key,geom,kind
+
+function addDownload(text, type, filename) {
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  link.href = url;
+  link.download = filename;
+  link.textContent = "Download " + filename;
+  document.body.append(link);
+  return () => {
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+}
+
+const removeDownload = addDownload(csv.out, "text/csv;charset=utf-8", "pois.csv");
+await graph.close();
+```
+
+Call `removeDownload()` when your view unmounts. The Blob remains usable
+after closing the graph. For larger exports, budget for the entire string
+in browser memory, including any parsed copy. In production, close the
+store in a `finally` block or your application's teardown handler.
+
+[Routing flags](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route) · [Export flags](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-export) · [Geometry and network conventions](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md)

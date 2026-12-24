@@ -65,3 +65,114 @@
   color: #6b7580;
   margin-top: 2px;
 }
+
+.js-guide :not(pre) > code { white-space: normal; overflow-wrap: anywhere; }
+.js-guide main table:not(.lab-rows table) { overflow-wrap: anywhere; }
+
+/* The inline guide is a small application inside a Quarto article. */
+#spatial-lab {
+  --ink: #153449;
+  --teal: #096862;
+  --line: #d3dfe0;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin: 1.25rem 0;
+  scroll-margin-top: 6rem;
+  font-size: .93rem;
+  box-shadow: 0 5px 20px #1636480c;
+}
+#spatial-lab [hidden] { display: none !important; }
+.lab-tabs, .lab-tools, .lab-bar, .lab-legend, .lab-tools [role="group"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.lab-tabs, .lab-tools, .lab-bar { padding: 9px 14px; }
+.lab-tabs { background: #eef5f4; border-bottom: 1px solid var(--line); }
+#spatial-lab button {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 600 14px/1.35 system-ui, sans-serif;
+  min-height: 34px;
+  padding: 5px 11px;
+  color: var(--ink);
+  cursor: pointer;
+  scroll-margin-top: 6rem;
+}
+#spatial-lab .lab-tabs button { border-color: transparent; background: transparent; }
+#spatial-lab button:hover { border-color: var(--teal); color: var(--teal); }
+#spatial-lab button[aria-pressed="true"] { background: #dbf0eb; color: #08584c; border-color: #96cbc1; }
+#spatial-lab .lab-tabs button[aria-pressed="true"], #spatial-lab button[data-action="run"] {
+  background: var(--teal); color: white; border-color: var(--teal);
+}
+#spatial-lab button:disabled { cursor: default; opacity: .5; }
+#spatial-lab :focus-visible { outline: 3px solid #348bc7; outline-offset: -3px; }
+.lab-prompt { padding: 13px 17px; }
+.lab-hint, .lab-inspector { font-size: 14px; color: #465d6c; }
+#lab-query {
+  display: block;
+  background: #102b3b;
+  color: #e5f7f6;
+  width: 100%;
+  min-height: 7em;
+  padding: 13px 17px;
+  font: 14px/1.5 var(--bs-font-monospace);
+  border: none;
+  border-radius: 0;
+  resize: vertical;
+}
+.lab-bar { border-bottom: 1px solid var(--line); }
+.lab-bar [role="status"] { margin-left: auto; font: 13px/1.5 var(--bs-font-monospace); }
+.lab-bar .lab-error { color: #a7351a; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lab-tools { justify-content: space-between; }
+.lab-tools [data-action="out"], .lab-tools [data-action="in"] { min-width: 35px; }
+.lab-legend { padding: 0 14px 10px; font-size: 13px; gap: 12px; flex-wrap: wrap; }
+.lab-legend span::before {
+  content: ""; width: 10px; height: 10px; display: inline-block;
+  background: var(--color); border-radius: 100%; margin-right: 5px;
+}
+.lab-stage { height: 380px; position: relative; overflow: hidden; background-color: #f2f7f8; }
+.lab-stage[data-frame="WGS 84"]:has(.lab-credit:not([hidden])) { background: #e4eae7; }
+.lab-stage[data-frame="Warehouse"] {
+  background-image: radial-gradient(#9eb8b9 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+.lab-map, .lab-labels, .lab-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lab-map, .lab-labels { pointer-events: none; }
+.lab-labels text {
+  font: 600 12px system-ui, sans-serif; fill: var(--ink); paint-order: stroke;
+  stroke: white; stroke-width: 3.5px; stroke-linejoin: round;
+  dominant-baseline: central; text-anchor: middle;
+}
+.lab-map path { vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.lab-map .road-border { stroke: #d1dcd8; stroke-width: 11px; fill: none; }
+.lab-map .road { stroke: #fff; stroke-width: 8px; fill: none; }
+.lab-map .polygon { fill-opacity: .18; stroke-width: 1.5; stroke-opacity: .75; fill-rule: evenodd; }
+.lab-map .room { fill: #e5eff0; fill-opacity: .7; stroke: #93b2b5; stroke-width: 2; }
+.lab-map .zoomed-out text { display: none; }
+.lab-map text {
+  text-anchor: middle; dominant-baseline: central; fill: #5a6e70;
+  font-weight: 500; paint-order: stroke; stroke: #fff; stroke-width: .3em;
+}
+.lab-credit { position: absolute; bottom: 0; right: 0; font-size: 11px; padding: 1px 5px; background: #fffffff2; }
+.lab-credit a { color: #305975; }
+.lab-inspector { padding: 9px 14px; overflow-wrap: anywhere; max-height: 8em; overflow-y: auto; }
+.lab-rows { max-height: 215px; overflow: auto; }
+.lab-rows table { min-width: 100%; font-size: 14px; margin: 0; }
+.lab-rows th, .lab-rows td {
+  padding: 6px 14px; border-top: 1px solid var(--line); white-space: nowrap;
+}
+.lab-rows th { background: #eef5f4; position: sticky; top: 0; }
+@media (max-width: 560px) {
+  .lab-tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
+  #spatial-lab button { padding: 5px 7px; font-size: 13px; }
+  #lab-query { font-size: 13px; padding: 11px; min-height: 11.5em; }
+  .lab-tabs, .lab-tools, .lab-bar { padding: 8px; }
+  .lab-bar [role="status"] { margin-left: 0; }
+  .lab-stage { height: 310px; }
+}

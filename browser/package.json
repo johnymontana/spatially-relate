@@ -1,5 +1,5 @@
 {
-  "name": "spatially-relate",
+  "name": "@johnymonta/spatially-relate",
   "version": "0.3.0",
   "description": "Run the nine spatial Relate commands in a browser using WebAssembly, in memory or OPFS",
   "type": "module",

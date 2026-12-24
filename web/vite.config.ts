@@ -7,6 +7,17 @@ export default defineConfig({
   // Relative asset URLs, so the built app serves from a sub-path (GitHub
   // Pages hosts it under the showcase site's /app/).
   base: "./",
+  // The Quarto developer guide loads the same browser package and NVL
+  // dependencies as the app. Only its entry URL needs to stay stable.
+  resolve: { dedupe: ["@relate/relate-wasm"] },
+  build: {
+    rollupOptions: {
+      input: { app: "index.html", guide: "src/guide/index.ts" },
+      output: {
+        entryFileNames: (chunk) => chunk.name === "guide" ? "guide.js" : "assets/[name]-[hash].js",
+      },
+    },
+  },
   server: {
     port: 5199,
     strictPort: true,

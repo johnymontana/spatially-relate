@@ -1,6 +1,6 @@
 // Compiled against the npm tarball and executed in a real dedicated worker.
-import { commands, commandSpec, openSpatial } from "spatially-relate";
-import { spatialOntology } from "spatially-relate/ontology";
+import { commands, commandSpec, openSpatial } from "@johnymonta/spatially-relate";
+import { spatialOntology } from "@johnymonta/spatially-relate/ontology";
 
 async function sample(path: string) {
   const res = await fetch("/fixtures/" + path);

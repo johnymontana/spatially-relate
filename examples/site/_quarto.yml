@@ -25,6 +25,14 @@ website:
     left:
       - href: index.qmd
         text: Overview
+      - text: JavaScript
+        menu:
+          - href: javascript.qmd
+            text: "Getting started and live queries"
+          - href: javascript-data.qmd
+            text: "Import and enrich"
+          - href: javascript-routing.qmd
+            text: "Route and export"
       - text: Notebooks
         menu:
           - href: notebooks/01-first-queries.qmd

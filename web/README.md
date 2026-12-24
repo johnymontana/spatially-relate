@@ -336,3 +336,28 @@ The page exposes a `window.__app` handle for the assertions (`map`,
 `currentStore`, `featureCount`, `resultCount`, `lastSummary`, `query`,
 `selectStore`, `runTourStep`, `setArea`, `layers`, `renderedCount`,
 `inspect`, `spokeCount`, `morph`, `graphNodeCount`, `graphNodeLabels`).
+
+### JavaScript developer guide
+
+The three `examples/site/javascript*.qmd` pages use the public package in
+`browser/`. Vite emits `guide.js`, the worker and its assets alongside the
+explorer. Quarto's post-render hook copies the bundle and the sample files.
+Rebuild the app before rendering after TypeScript or Rust changes.
+
+```sh
+# From the repository root
+npm ci --prefix browser
+npm ci --prefix web
+npm run build --prefix web
+quarto render examples/site
+npm run test:guide --prefix web
+```
+
+Use `CHROME_BIN` to specify a Chromium executable. The tests execute the
+examples with the actual WASM binaries and synthetic S3 responses, then
+serve the rendered guide under `/spatially-relate/` and exercise the five
+query presets, edits, resets, mobile layout and NVL alignment. The local
+[Portland street layer](src/guide/portland.json) is derived from Overture Maps
+Foundation transportation data, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+[Regenerate the layer](scripts/portland.py) from the archived PDX graph.

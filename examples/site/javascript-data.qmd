@@ -1,0 +1,631 @@
+---
+body-classes: js-guide
+title: "Import and enrich spatial data"
+description: "Turn files, public datasets and transit feeds into a browser graph. Check a projection, resume a window and turn spatial tests into Cypher traversals."
+---
+
+[Getting started](javascript.qmd) · **Import and enrich** · [Route and export](javascript-routing.qmd)
+
+Suppose a planner selects a building on a map. Your app needs its zoning
+district, the buildings that share a wall and the nearest public space.
+Import the features once, compute those relationships, then answer each click
+with a short graph query. [Try the zoning query](javascript.qmd#zoning) or
+build the graph below.
+
+## Set up the sample files {#setup}
+
+Use the [JavaScript setup](javascript.qmd) and an ES module. Copy the
+[synthetic fixtures](https://github.com/johnymontana/spatially-relate/tree/main/fixtures)
+into your app's static directory, preserving folders. For Vite, run this
+from your application root, substituting the path to your checkout.
+
+```sh
+mkdir -p public
+cp -R /path/to/spatially-relate/fixtures public/
+```
+
+Run these snippets in the same module. Keep `graph` open across examples and
+call `await graph.close()` on teardown. For a quick experiment without a
+checkout, use `new URL("https://johnymontana.github.io/spatially-relate/fixtures/")`
+for `samples` when the site is online.
+
+```js
+import { openSpatial } from "@johnymonta/spatially-relate";
+
+const graph = await openSpatial();
+const samples = new URL("./fixtures/", document.baseURI);
+
+async function fixture(path) {
+  const response = await fetch(new URL(path, samples));
+  if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+  return { name: path, bytes: await response.arrayBuffer() };
+}
+```
+
+For user data, pass the browser's `File` directly. A named upload also accepts
+a `Blob`, `ArrayBuffer` or `Uint8Array` in `bytes`. A name like `blocks.csv`
+selects the reader. Use `format: "csv"` on the upload if it has no extension.
+For example, connect a file picker to an inspection panel.
+
+```html
+<input type="file" id="source">
+<pre id="report"></pre>
+```
+
+```js
+document.querySelector("#source").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const panel = document.querySelector("#report");
+  try {
+    const report = await graph.run("geo-inspect", {}, file);
+    panel.textContent = JSON.stringify(report, null, 2);
+  } catch (error) {
+    panel.textContent = String(error);
+  }
+};
+```
+
+## Check a dataset before writing {#inspect}
+
+`geo-inspect` helps catch swapped axes, a missing projection or a bad choice of
+ID before you commit any data. Run a full scan on this small GeoJSON file.
+
+```js
+const buildings = await fixture("downtown-buildings.geojson");
+const report = await graph.run("geo-inspect", { full: true }, buildings);
+if ("headline" in report) {
+  console.log(report.headline, report.warnings);
+  console.table(report.details.columns);
+  console.log(report.details.crs, report.details.key);
+}
+```
+
+Expect four polygons in EPSG 4326, each with a unique native ID. For larger
+files, use `{ sample: 500 }` and check `details.features.exact` before quoting a
+count. A sampled key may repeat later in the file. OSM PBF and GTFS inspections
+return format-specific counts, shown below.
+
+## Give features stable identities {#import}
+
+Run the [inspection](#inspect) first to define `buildings`. Use `geo-import`
+to assign each layer a label. Pick a key that survives changes
+to a name or geometry. The importer uses your `key` column first, then a native
+feature ID when available, then a hash of geometry and properties. A changed
+hash creates a new identity. A source field called `key` is stored as `src_key`
+to protect the graph's merge key.
+
+```js
+const result = await graph.run("geo-import", {
+  label: "Building", props: ["name", "floors"], h3: ["8", "9"]
+}, buildings);
+console.log(result.nodesCreated, result.skipped, result.warnings);
+
+await graph.run("geo-import", { label: "Zone" },
+  await fixture("downtown-zoning.geojson"));
+
+console.table((await graph.query(`
+  MATCH (b:Building) WHERE b.floors >= $min
+  RETURN b.key, b.name, b.loc, b.geom, b.areaM2, b.h3r9
+  ORDER BY b.floors DESC`, { min: 10 })).rows);
+```
+
+You should see Pioneer Tower and Morrison Block. Use `loc` for a pin, `geom`
+for a WKT outline and `areaM2` for the footprint in square metres. The
+`h3r8` and `h3r9` properties support grouping without extra nodes. The
+[graph convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md)
+lists the fields for points, lines and polygons.
+
+### Resume an import {#windows}
+
+A file importer can update a progress bar between windows. Load the four
+points of interest in two-feature windows. For these sample points the name
+is unique. For a production feed use a durable ID instead.
+
+```js
+const pois = await fixture("downtown-pois.csv");
+let offset = 0;
+while (true) {
+  const page = await graph.run("geo-import", {
+    label: "Poi", key: "name", limit: 2, offset,
+    "lon-column": "lon", "lat-column": "lat", types: "name:string"
+  }, pois);
+  console.log(page.status, page.rowsSent, page.skipped, page.warnings);
+  if (page.status === "complete") break;
+  if (page.status !== "window" || page.nextOffset == null) {
+    throw new Error(page.message);
+  }
+  offset = page.nextOffset;
+}
+```
+
+Use the returned cursor, since filtered or skipped features can make row
+counts misleading. Keep files, filters and ordering fixed. A window bounds
+writes. The selected uploads must still fit in memory.
+
+| Command | Limit and next cursor | Unit |
+|---|---|---|
+| `geo-import` | `limit`, `offset` | Features after bounding-box selection |
+| `osm-to-graph` | `max-ways`, `offset` | Selected ways |
+| `overture-to-graph` | `max-rows`, `offset` | Places, buildings or transport segments. Divisions require a whole run |
+| `gtfs-to-graph` | `max-trips`, `offset` | Trips in the optional timetable. Each run rebuilds the base graph |
+| `geo-enrich` | `from-limit`, `from-cursor` | Source nodes, except whole-set H3 and mesh operations |
+
+::: {.callout-important}
+## Handle partial writes
+
+The engine commits per batch. Check `skipped` and `warnings` even on success.
+Use `strict: true` on `geo-import` to stop at the first bad feature. Earlier
+batches can survive a rejection. On `capacity`, address the storage limit
+before retrying. Replaying the same input with stable keys merges matching
+features. It leaves any old features that disappeared from the source.
+:::
+
+## Turn spatial tests into links {#joins}
+
+### Which zone applies?
+
+After the [building and zone imports](#import), preview `geo-enrich` to
+estimate the cost of the join. A dry run returns counts and up to 300
+sample key pairs for a join without writing edges or a run record.
+
+```js
+const zoning = { from: "Building", to: "Zone", predicate: "within" };
+const preview = await graph.run("geo-enrich", { ...zoning, "dry-run": true });
+console.table(preview.details.samplePairs);
+if (preview.details.pairs === 4) await graph.run("geo-enrich", zoning);
+
+console.table((await graph.query(`
+  MATCH (b:Building)-[:WITHIN]->(z:Zone)
+  RETURN z.zone AS district, count(b) AS buildings
+  ORDER BY district`)).rows);
+```
+
+Three buildings are in CX and one is in RX. Reversing the question changes
+the predicate. Use `contains` for a zone containing a building, or `covers`
+to include features lying entirely on the boundary.
+
+```js
+for (const predicate of ["contains", "covers"]) {
+  await graph.run("geo-enrich", { from: "Zone", to: "Building", predicate });
+}
+```
+
+Paste this into [the zoning example](javascript.qmd#zoning) to show only
+commercial buildings. Returning both endpoints and the relationship gives
+NVL the complete graph.
+
+```cypher
+MATCH (b:Building)-[r:WITHIN]->(z:Zone {zone: 'CX'})
+RETURN b, r, z, b.floors AS floors
+ORDER BY floors DESC
+```
+
+### Who shares a wall?
+
+A touch can be just a corner. Store the common boundary length and require
+a positive value to identify shared walls.
+
+```js
+await graph.run("geo-enrich", {
+  from: "Building", predicate: "touches", "tolerance-m": "0",
+  props: ["sharedBoundaryM"]
+});
+console.table((await graph.query(`
+  MATCH (a:Building)-[wall:TOUCHES]->(b:Building)
+  WHERE wall.sharedBoundaryM > 0
+  RETURN a.name, b.name, round(wall.sharedBoundaryM) AS metres`)).rows);
+```
+
+Pioneer Tower shares about 111 m with Morrison Block and 78 m with Alder
+House. The latter two touch at one corner. Omit `"tolerance-m"` to allow
+the default 5 cm tolerance. A symmetric self-join stores each pair once,
+from smaller to larger key. Match `(a)-[:TOUCHES]-(b)` to find either
+neighbour of a selected building, or pass `directed: true` to write both directions.
+
+### What would a proposed development affect?
+
+Read a polygon and a utility line as WKT from CSV. `intersects` catches any
+contact, `overlaps` selects partial area overlaps and `crosses` finds a line
+passing through a polygon. To audit duplicate footprints, compare two
+surveys with `equals`.
+
+```js
+const plans = new File([
+  'id,wkt\n',
+  'p1,"POLYGON((-122.6775 45.5182,-122.6765 45.5182,-122.6765 45.5188,',
+  '-122.6775 45.5188,-122.6775 45.5182))"\n'
+], "plans.csv");
+const pipes = new File([
+  'id,wkt\np2,"LINESTRING(-122.679 45.5185,-122.675 45.5185)"\n'
+], "pipes.csv");
+
+await graph.run("geo-import", { label: "Plan", key: "id" }, plans);
+await graph.run("geo-import", { label: "Pipe", key: "id" }, pipes);
+await graph.run("geo-import", { label: "Survey" }, buildings);
+for (const rule of [
+  { from: "Plan", predicate: "intersects" },
+  { from: "Plan", predicate: "overlaps", props: ["overlapAreaM2", "overlapFraction"] },
+  { from: "Pipe", predicate: "crosses" },
+  { from: "Survey", predicate: "equals" }
+]) {
+  const impact = await graph.run("geo-enrich", { ...rule, to: "Building" });
+  console.log(rule.predicate, impact.details.pairs);
+}
+```
+
+The plan overlaps two buildings and the pipe crosses both. The second survey
+copies the original four footprints, so all four compare equal.
+
+### Which places are nearby?
+
+After the [CSV import](#windows), use `knn` to shortlist the two closest
+points of interest to each tall building. Use `dwithin` for a fixed radius.
+Set `geometry: true` to measure from the building outline. By default,
+both predicates use the representative points.
+
+```js
+await graph.run("geo-enrich", {
+  from: "Building", "from-where": "n.floors >= 10", to: "Poi",
+  predicate: "knn", k: 2, type: "NEAREST_POI", props: ["distanceM"]
+});
+await graph.run("geo-enrich", {
+  from: "Building", to: "Poi", "to-where": "n.kind = 'plaza'",
+  predicate: "dwithin", "distance-m": 100, geometry: true,
+  type: "NEAR_PLAZA", props: ["distanceM"]
+});
+console.table((await graph.query(`
+  MATCH (b:Building)-[r:NEAREST_POI]->(p:Poi)
+  RETURN b.name, p.name, r.rank, r.distanceM ORDER BY b.name, r.rank`)).rows);
+```
+
+Keep the filter fragments over `n` under application control. For user
+parameters, pass bindings to `graph.query`. For a distance **along streets**
+use the [routing guide](javascript-routing.qmd).
+
+### Group by cell or build a neighbour graph
+
+For an aggregate map, H3 can give each building a cell node shared by all
+features at the same resolution and location. For a sensor network without
+a natural grid, Delaunay and Voronoi produce adjacency edges between
+sample points. Both store distances and yield the same five pairs here.
+
+```js
+await graph.run("geo-enrich", { from: "Building", predicate: "h3", res: 8 });
+console.table((await graph.query(`
+  MATCH (b:Building)-[:IN_CELL]->(c:H3Cell)
+  WHERE c.res = 8 RETURN c.key, count(b) AS buildings
+  ORDER BY buildings DESC`)).rows);
+
+for (const predicate of ["delaunay", "voronoi"]) {
+  const mesh = await graph.run("geo-enrich", {
+    from: "Poi", predicate, type: predicate.toUpperCase()
+  });
+  console.log(predicate, mesh.relationshipsCreated);
+}
+```
+
+The four buildings occupy three cells. Neighbouring occupied cells have
+`ADJACENT` edges each way. Mesh edges connect sites and can serve as
+candidate links for your own network. These operations need the complete set.
+
+## Choose the right file reader {#formats}
+
+The following examples each need only the [setup](#setup). A single
+`geo-import` call can take multiple files of one format. Give them unique
+relative paths. For a directory picker, pass `Array.from(picker.files)` to
+preserve `webkitRelativePath`. The reader sorts paths and applies one
+window across the files.
+
+### GeoPackage and Shapefile
+
+A layer picker saves users from importing every table in a GIS project.
+List the GeoPackage layers and use the projected one. Its CRS tells the
+reader how to transform the five points to WGS 84.
+
+```js
+const gpkg = await fixture("adversarial/sites.gpkg");
+const layers = await graph.layers(gpkg.bytes);
+console.table(layers); // name and suggested label for each feature table
+await graph.run("geo-import", {
+  layer: "sites_utm", label: "ProjectedSite"
+}, gpkg);
+```
+
+`graph.layers` accepts a `File` directly too. SQLite reads an in-memory copy.
+Checkpoint a database using a write-ahead log and switch it to DELETE
+journal mode before sharing the standalone file.
+
+A Shapefile upload should include its attribute table, index and projection
+with the same base name. Here the `.prj` supplies UTM zone 10N. For a
+missing projection, specify `srid: 32610` only if you know that's the
+correct source EPSG code. A bounding box always uses west, south, east,
+north for geographic output, even if the input is projected.
+
+```js
+const shape = await Promise.all(["shp", "dbf", "shx", "prj"].map(ext =>
+  fixture("adversarial/utm10n-esri-prj." + ext)));
+await graph.run("geo-import", {
+  label: "SurveySite", key: "site_id", bbox: "-122.70,45.50,-122.66,45.54"
+}, shape);
+```
+
+### FlatGeobuf, GeoParquet and GPX
+
+Use a spatially indexed file for a viewport, select only the columns your
+interface needs from a wide table, or keep a recorded track's pauses.
+
+```js
+await graph.run("geo-import", {
+  label: "Site", bbox: "-122.70,45.50,-122.66,45.54"
+}, await fixture("adversarial/sites.fgb"));
+
+const selected = await graph.run("geo-import", {
+  label: "Venue", bbox: "-123,44.99,-122.98,45.01",
+  flatten: true, props: ["names_primary"]
+}, await fixture("adversarial/places.parquet"));
+console.log(selected.details.reader);
+
+await graph.run("geo-import", { label: "TrackFeature" },
+  await fixture("adversarial/paused-track.gpx"));
+console.table((await graph.query(`
+  MATCH (t:TrackFeature) RETURN t.kind, t.geomType, t.lengthM`)).rows);
+```
+
+`flatten` lifts one level of nested objects. Otherwise complex values
+are JSON strings listed in `details.jsonProps`. The paused GPX track is a
+`MultiLineString`, so the length excludes the gap between recordings.
+For dense outlines, use `"simplify-m": 1` to simplify within a metre and
+`"max-vertices"` to bound the vertices per feature. Inspect the warnings
+for any skipped geometry.
+
+## Measure inside a building {#local-frames}
+
+A warehouse robot needs distances in metres from the warehouse origin.
+Import shelves and chargers into the same named Cartesian frame. Find the
+closest charger to each shelf, then flag shelves far from a charge.
+
+```js
+for (const [label, source] of [["Shelf", "shelves"], ["Charger", "chargers"]]) {
+  await graph.run("geo-import", {
+    label, key: "key", frame: "Warehouse", floor: "0"
+  }, await fixture(`warehouse/${source}.csv`));
+}
+await graph.run("geo-enrich", {
+  from: "Shelf", to: "Charger", predicate: "knn", k: 1,
+  type: "NEAREST", props: ["distanceM"]
+});
+console.table((await graph.query(`
+  MATCH (s:Shelf)-[r:NEAREST]->(c:Charger)
+  RETURN s.key, c.key, round(r.distanceM) AS metres
+  ORDER BY metres DESC LIMIT 5`)).rows);
+```
+
+Try this in [the warehouse visualization](javascript.qmd#warehouse).
+The query measures straight-line distance directly from the points.
+A robot following the aisles may travel farther.
+
+```cypher
+MATCH (s:Shelf)-[r:NEAREST]->(c:Charger)
+RETURN s, r, c, round(point.distance(s.loc, c.loc), 1) AS metres
+ORDER BY metres DESC LIMIT 5
+```
+
+Keep one coordinate system per label. A spatial join requires matching
+frames. A local frame supports neither `srid` nor H3. Local `bbox` coordinates
+are in metres. For [GeoJSON export](javascript-routing.qmd#export), supply
+`"frame-origin": "-122.678,45.521"` and `"frame-bearing": "90"` at import
+if those describe your surveyed origin and clockwise bearing of the
+positive y-axis from north. The stored coordinates stay local.
+
+## Build a street network from OSM {#streets}
+
+A delivery app needs to know **which direction** a driver can travel.
+Load one small OpenStreetMap PBF and compare both directions on Oak Avenue.
+[Explore the street graph](javascript.qmd#streets) or
+[route a pair of points](javascript-routing.qmd#pairs).
+
+```js
+const streets = await fixture("osm/contract.osm.pbf");
+console.log(await graph.run("geo-inspect", {}, streets));
+await graph.run("osm-to-graph", {
+  network: "all", pois: true, "turn-restrictions": true
+}, streets);
+console.table((await graph.query(`
+  MATCH (a:Junction)-[s:SEGMENT]->(b:Junction)
+  WHERE s.name = 'Oak Avenue'
+  RETURN a.key, b.key, s.foot, s.bike, s.car`)).rows);
+```
+
+Cars can travel from `n8` to `n3`. Pedestrians can travel both ways.
+To find more directions open only to walkers, paste this into
+[the street example](javascript.qmd#streets).
+
+```cypher
+MATCH (a:Junction)-[s:SEGMENT]->(b:Junction)
+WHERE s.foot AND NOT s.bike AND NOT s.car
+RETURN a, s, b, s.name AS street
+```
+
+Use `network: "walk"`, `"bike"` or `"drive"` to select ways for that mode.
+Each selected direction still has its own access flags. Shape points stay
+in the edge's WKT unless you set `"no-simplify": true` to turn them into
+junctions. Avoid mixing simplification modes in one graph.
+
+`pois: true` imports nodes tagged with amenity, shop or tourism as `Place`.
+Use `tags: ["historic", "leisure"]` to replace that list. Experimental
+`NO_TURN` and `ONLY_TURN` links are available for analysis. The router
+does **not** enforce them.
+
+## Connect a transit timetable {#gtfs}
+
+A route map needs the sequence of stops. A departure planner also needs
+the actual times. Here a two-stop bus runs once on 12 January 2026. The
+miniature feed is complete for this importer. In an app, replace `feed`
+with a GTFS ZIP `File` or a list of named `.txt` files.
+
+```js
+const feed = Object.entries({
+  stops: `stop_id,stop_name,stop_lat,stop_lon
+S1,First,45.518,-122.677
+S2,Second,45.518,-122.678`,
+  routes: `route_id,route_short_name,route_long_name,route_type
+R1,1,Blue,3`,
+  trips: `route_id,service_id,trip_id
+R1,WKDY,T1`,
+  stop_times: `trip_id,arrival_time,departure_time,stop_id,stop_sequence
+T1,08:00:00,08:00:00,S1,1
+T1,08:02:00,08:02:00,S2,2`,
+  calendar_dates: `service_id,date,exception_type
+WKDY,20260112,1`
+}).map(([name, text]) => new File([text + "\n"], name + ".txt"));
+
+console.log(await graph.run("geo-inspect", {}, feed));
+await graph.run("gtfs-to-graph", {
+  date: "20260112", "time-expanded": true, "transfer-m": 0,
+  "walk-to": "Junction", "walk-max-m": 250
+}, feed);
+console.table((await graph.query(`
+  MATCH (a:Stop)-[r:NEXT_STOP]->(b:Stop)
+  RETURN a.name, b.name, r.trips, r.medianSeconds`)).rows);
+```
+
+[Try the transit query](javascript.qmd#transit). Expect one trip from
+First to Second in 120 seconds. Import streets first
+to connect nearby stops to junctions with `WALK`, or use `"walk-to": ""` to
+skip that step. Setting `"transfer-m": 0` keeps only feed-declared transfers.
+
+`NEXT_STOP` summarizes the service day. `"time-expanded": true` adds
+`StopTime`, `AT`, `RIDE` and `WAIT` for [transit routing](javascript-routing.qmd#transit).
+Times are seconds since service-day midnight and can exceed 86,400. Use
+one database per date. Omitting `date` combines all service patterns.
+
+## Import Overture themes {#overture}
+
+Use `overture-to-graph` when you need Overture's standard IDs, nested names
+and categories, administrative hierarchy or routable streets. These
+[synthetic extracts](https://github.com/johnymontana/spatially-relate/tree/main/fixtures/overture)
+exercise all four themes. Use an independent graph to keep the two
+street networks separate.
+
+```js
+const city = await openSpatial();
+try {
+  const parts = (...paths) =>
+    Promise.all(paths.map(path => fixture("overture/" + path)));
+
+  const places = await city.run("overture-to-graph", {
+    theme: "places", "raw-props": true
+  }, await parts("places/part-00000.parquet", "places/part-00001.parquet"));
+  console.log(places.skipped, places.warnings); // one malformed geometry
+
+  await city.run("overture-to-graph", { theme: "buildings" },
+    await fixture("overture/buildings.parquet"));
+
+  await city.run("overture-to-graph", { theme: "divisions" }, await parts(
+    "divisions/type=division/part-00000.parquet",
+    "divisions/type=division_area/part-00000.parquet"
+  ));
+  await city.run("overture-to-graph", {
+    theme: "transportation", "segment-nodes": true
+  }, await parts(
+    "transportation/type=segment/part-00000.parquet",
+    "transportation/type=connector/part-00000.parquet"
+  ));
+
+  console.table((await city.query(`
+    MATCH (d:Division)-[:PART_OF]->(parent:Division)
+    RETURN d.name, parent.name, parent.stub`)).rows);
+} finally {
+  await city.close();
+}
+```
+
+- **Places and buildings** use the source ID as `key`. A directory search can
+  read `Place.name` and `Place.category` directly. `"raw-props": true` also
+  preserves source columns at the cost of a wider read.
+- **Divisions** combine attributes and the chosen polygon by division ID.
+  A parent outside the extract can appear as a stub without geometry.
+  [Follow the hierarchy](javascript.qmd#divisions).
+- **Transportation** uses `:Connector:Junction` nodes and directed
+  `SEGMENT` edges. `"segment-nodes": true` also keeps whole roads as
+  `Segment` nodes for joins through `ENDPOINT`. Preserve type folders or
+  specify the uploaded paths with `segments` and `connectors`. Missing
+  connectors can cause pieces to be skipped. Check the warnings before routing.
+
+To find which missing parent the extract references, paste this into
+[the division example](javascript.qmd#divisions). The stub has no coordinate,
+so use the force layout to see its relationship to Farpoint.
+
+```cypher
+MATCH (d:Division)-[r:PART_OF]->(parent:Division {stub: true})
+RETURN d, r, parent
+```
+
+## Load only the area you need {#remote}
+
+For a viewport-based importer, pass a public URL to the reader. A bounding
+box is required for remote inspection. This example uses the same
+small file as [the local import](#import).
+
+```js
+const url = new URL("downtown-buildings.geojson", samples);
+const bbox = "-122.678,45.518,-122.676,45.520";
+console.log(await graph.run("geo-inspect", { bbox }, url));
+await graph.run("geo-import", { label: "VisibleBuilding", bbox }, url);
+```
+
+HTTP(S) GeoJSON, CSV, FlatGeobuf, GPX and GeoPackage downloads read the
+whole object before filtering. GeoParquet can skip row groups using
+HTTP ranges on a single URL or a public `s3://` object or prefix. It needs
+a covering `bbox` column for pruning. Set `"allow-full-remote": true` on
+`geo-import` only for a known, manageable full read. Fetch OSM PBF and GTFS
+separately and pass the bytes with a name.
+
+For an Overture **release**, choose either a viewport or a drawn polygon.
+These optional calls read the public bucket. Use a release ID in place
+of `"latest"` for repeatable results. A GeoJSON Polygon or MultiPolygon
+geometry in the third argument selects features that intersect the shape.
+The importer keeps each selected feature whole.
+
+```js
+const region = await openSpatial();
+try {
+  await region.run("overture-to-graph", {
+    theme: "places", release: "latest", bbox
+  });
+  const polygon = {
+    type: "Polygon",
+    coordinates: [[
+      [-122.678, 45.518], [-122.676, 45.518],
+      [-122.677, 45.520], [-122.678, 45.518]
+    ]]
+  };
+  const selectedBuildings = await region.run("overture-to-graph", {
+    theme: "buildings", release: "latest"
+  }, { polygon });
+  console.log(selectedBuildings.nodesCreated, selectedBuildings.details);
+} finally {
+  await region.close();
+}
+```
+
+For a hosted Overture extract, omit `release` and pass the public
+GeoParquet URL as the third argument with `theme` and `bbox` in the flags.
+Even a small box can involve many file footers. The browser caps selected
+compressed ranges for transportation and divisions at 192 MiB. The decoded
+features and graph need additional memory.
+
+::: {.callout-note}
+## Check remote access
+
+Use public, token-free URLs. Runs can retain source URLs and arguments.
+Cross-origin hosts need CORS and range reads require the server to honour
+`Range` and expose `Content-Range`. The browser sends these requests without
+credentials. For private data, let the user pick a local file or pass the
+bytes your app has already obtained.
+:::
+
+Next, [compute a route, inspect the store and export results](javascript-routing.qmd).
+
+**Command references** · [Inspect](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-inspect) · [Import](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-import) · [Enrich](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich) · [OSM](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) · [GTFS](https://github.com/johnymontana/spatially-relate/tree/main/extensions/gtfs-to-graph) · [Overture](https://github.com/johnymontana/spatially-relate/tree/main/extensions/overture-to-graph)
