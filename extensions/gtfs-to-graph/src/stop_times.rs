@@ -147,7 +147,7 @@ impl RowParser {
             return Parsed::Skipped;
         };
         let mut time = |col: Option<usize>, name: &str| -> Result<Option<i32>, ()> {
-            let bytes = col.map(&cell).unwrap_or(b"");
+            let bytes = col.map(cell).unwrap_or(b"");
             if bytes.is_empty() {
                 return Ok(None);
             }

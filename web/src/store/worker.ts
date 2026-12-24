@@ -248,7 +248,7 @@ function routeOpts(optsJson: string): { optsJson: string; frame: Placement | nul
 async function open(
   store: string,
 ): Promise<{ loaded: boolean; nodes: number; openMs: number }> {
-  if (!engine) engine = relateInit(relateWasmUrl);
+  if (!engine) engine = relateInit({ module_or_path: relateWasmUrl });
   await engine;
   const started = performance.now();
   let handle = stores.get(store);

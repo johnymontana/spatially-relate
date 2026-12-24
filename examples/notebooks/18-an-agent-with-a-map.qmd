@@ -456,9 +456,9 @@ shows. Notebook 19 is the measurement.
   (ADR 0018). This one calls a hosted model from Python.
 - Not drawn on a shared map widget. The figures above are static; the plan's `GraphMap`
   widget, which would draw each tool call as it happens, is not built.
-- `read_cypher` here has no time limit: `relate-db` has none to set. The benchmark's
-  version of the tool (`examples/bench/tools.py`) runs the store in a separate process so
-  that a runaway statement can be stopped.
+- The connection has no time limit by default. With `relate-db` 1.7.0, set
+  `conn.statement_timeout = 20` to cancel statements that exceed 20 seconds.
+  The benchmark (`examples/bench/tools.py`) enforces its own deadline in a separate process.
 
 ```{python}
 conn.close()

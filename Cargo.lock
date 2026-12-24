@@ -375,7 +375,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
+ "serde",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -1227,6 +1230,8 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -1851,10 +1856,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "relate-wire"
-version = "1.2.0"
-source = "git+https://github.com/relatedb/relate.git?tag=v1.2.0#e0ea5364737f4b005190d13f59802eac311422bb"
+name = "relate-model"
+version = "1.7.0"
+source = "git+https://github.com/relatedb/relate.git?tag=v1.7.0#16f88549f2349d4c66f78b4ccee1f3391c6350b3"
 dependencies = [
+ "base64",
+ "chrono",
+ "indexmap",
+ "semver",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "relate-wire"
+version = "1.7.0"
+source = "git+https://github.com/relatedb/relate.git?tag=v1.7.0#16f88549f2349d4c66f78b4ccee1f3391c6350b3"
+dependencies = [
+ "relate-model",
  "serde",
  "serde_json",
 ]
@@ -2135,6 +2154,8 @@ version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

@@ -75,6 +75,14 @@ pub fn storable(v: &Value) -> bool {
     }
 }
 
+/// JSON used as text in a property or feature key. Relate 1.7 enables
+/// serde_json's `preserve_order` feature in native builds. Keep the same
+/// sorted object keys as earlier imports and wasm, including inside lists.
+pub fn sorted_json(mut value: Value) -> String {
+    value.sort_all_objects();
+    value.to_string()
+}
+
 /// Apply `--props` and make every value storable. A nested value becomes
 /// a JSON string (and is noted in `json_props`), or with `flatten` an
 /// object's fields are lifted one level to `parent_child` (deeper values
@@ -96,7 +104,7 @@ pub fn stored_props(
             out.insert(name, v);
         } else {
             json_props.insert(name.clone());
-            out.insert(name, Value::String(v.to_string()));
+            out.insert(name, Value::String(sorted_json(v)));
         }
     };
     let mut lifted: Vec<(String, Value)> = Vec::new();
@@ -119,6 +127,7 @@ pub fn stored_props(
     for (name, v) in lifted {
         put(name, v, json_props);
     }
+    out.sort_keys();
     out
 }
 
@@ -161,7 +170,7 @@ impl Feature {
                         "a feature's '{col}' property is null; it cannot be the key"
                     )))
                 }
-                other => other.to_string(),
+                other => sorted_json(other.clone()),
             };
             if self.key.is_empty() {
                 return Err(Error::msg(format!(
@@ -188,13 +197,8 @@ impl Feature {
         let mut h = Sha256::new();
         h.update(wkt_io::to_wkt(&canonical(geometry)).as_bytes());
         if !props.is_empty() {
-            let sorted: std::collections::BTreeMap<&String, &Value> = props.iter().collect();
             h.update(b"\n");
-            h.update(
-                serde_json::to_string(&sorted)
-                    .unwrap_or_default()
-                    .as_bytes(),
-            );
+            h.update(sorted_json(Value::Object(props.clone())).as_bytes());
         }
         let digest = h.finalize();
         let mut s = String::with_capacity(64);
@@ -587,6 +591,20 @@ mod tests {
             Feature::content_key_with(&p, &m1),
             Feature::content_key_with(&p, &m2)
         );
+    }
+
+    #[test]
+    fn nested_object_order_does_not_change_feature_keys_or_stored_text() {
+        let p = parse("POINT(1 2)").unwrap();
+        let a = json!({"z": 0, "a": [{"y": 2, "x": 1}, {"b": 0}]});
+        let b = json!({"a": [{"x": 1, "y": 2}, {"b": 0}], "z": 0});
+        let props = a.as_object().unwrap();
+        assert_eq!(
+            Feature::content_key_with(&p, props),
+            Feature::content_key_with(&p, b.as_object().unwrap())
+        );
+        let stored = stored_props(props.clone(), &[], false, &mut Default::default());
+        assert_eq!(stored["a"], r#"[{"x":1,"y":2},{"b":0}]"#);
     }
 
     #[test]

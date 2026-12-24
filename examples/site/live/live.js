@@ -11,7 +11,7 @@
 // of its own for format 1: the site is static and does not build against
 // the app's sources.
 
-export const ENGINE = "https://cdn.jsdelivr.net/npm/@relate/relate-wasm@1.2.0/relate.js";
+export const ENGINE = "https://cdn.jsdelivr.net/npm/@relate/relate-wasm@1.7.0/relate.js";
 const PACK_FORMAT = 1;
 const BATCH = 2000;
 

@@ -675,7 +675,7 @@ mod tests {
                     "{} {} {}",
                     f.key,
                     relate_geo::wkt_io::to_wkt(&f.geometry),
-                    Value::Object(f.props)
+                    relate_geo::model::sorted_json(Value::Object(f.props))
                 ),
                 Err(e) => format!("unreadable: {e}"),
             })

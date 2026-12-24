@@ -1,148 +1,152 @@
 # spatially-relate
 
-Spatial extension packages for [Relate](https://github.com/relatedb/relate), built entirely
-on the shipped extension mechanism (`relate run <name>`, MCP over stdio). No engine changes.
+**Turn spatial joins and routes into relationships you can query with Cypher.** Import buildings and zoning polygons into [Relate](https://github.com/relatedb/relate), compute containment once, then follow `(:Building)-[:WITHIN]->(:Zoning)` to answer questions about the neighborhood.
 
-**What this is:** a spatial *graph builder*. It loads everyday GIS formats and open datasets,
-computes spatial relationships out of process, and stores them as graph relationships, so
-your Cypher traversals never compute geometry at query time. A result of a spatial
-computation is itself a node: a walk-shed is an `(:Isochrone)` with a polygon that
-everything else can then be related to.
+[![CI](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml)
+[![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)
+[![Spatial extensions 0.3.0](https://img.shields.io/badge/spatial_extensions-0.3.0-164562)](#packages)
 
-**What this is not:** query-time spatial functions. The engine gives you `point()`,
-`point.distance`, `point.withinBBox` and `POINT INDEX`; everything else here is precomputed.
+[**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
 
-```console
-$ BB="-122.70,45.50,-122.64,45.54"                       # downtown Portland
-$ relate run overture-to-graph --theme places         --release latest --bbox $BB -d ./pdx
-$ relate run overture-to-graph --theme transportation --release latest --bbox $BB -d ./pdx
-$ relate run geo-route --mode isochrone --origin -122.6794,45.5189 --bands 800 -d ./pdx
-$ relate run geo-enrich --from Place --to Isochrone --predicate within --type IN_WALKSHED -d ./pdx
-$ relate query -d ./pdx "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone)
-                         RETURN p.category, count(*) ORDER BY count(*) DESC LIMIT 10"
+![Four building footprints and the resulting graph. Pioneer Tower, Morrison Block and Alder House are within CX. Yamhill Lofts is within RX.](docs/diagrams/zones.nifdi.svg)
+
+*The same four synthetic buildings appear in the map, the graph and the quick start below. Each dashed outline is a zoning polygon.*
+
+## Quick start
+
+Use a current stable Rust toolchain (1.99 or later), a C compiler and the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path. From the repository root, build and install the nine extensions. Each package consists of a manifest and an executable.
+
+```sh
+relate --version
+cargo build --release --locked
+for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
+           geo-enrich geo-route geo-export geo-describe; do
+  dir="dist/$pkg"
+  mkdir -p "$dir"
+  cp "extensions/$pkg/package/extension.json" "target/release/$pkg" "$dir/"
+  relate extension check "./$dir" && relate extension install "$pkg" --from "./$dir"
+done
 ```
 
-Under a minute from nothing to "what is within an 800 m walk of Pioneer Courthouse Square",
-with the data read straight from the public Overture Maps bucket.
-[docs/recipes](docs/recipes/README.md) has this and six other worked examples with their
-recorded output.
+### Which zone has the tallest building?
+
+Start with the [building footprints](fixtures/downtown-buildings.geojson) and [zoning polygons](fixtures/downtown-zoning.geojson) included in this checkout. These commands work offline after installation. Use a fresh store for the example.
+
+```sh
+db=./out/zoning
+relate run geo-inspect fixtures/downtown-buildings.geojson -d :memory:
+relate run geo-import fixtures/downtown-buildings.geojson --label Building -d "$db"
+relate run geo-import fixtures/downtown-zoning.geojson --label Zoning -d "$db"
+relate run geo-enrich --from Building --to Zoning --predicate within -d "$db"
+
+relate query -d "$db" --markdown '
+  MATCH (b:Building)-[:WITHIN]->(z:Zoning)
+  RETURN z.zone AS zone, count(b) AS buildings, max(b.floors) AS tallest
+  ORDER BY zone'
+```
+
+| Zone | Buildings | Tallest (floors) |
+| :--- | ---: | ---: |
+| CX | 3 | 42 |
+| RX | 1 | 6 |
+
+**CX contains the 42-story Pioneer Tower.** To get the name, return `b.name` and `b.floors` and order by `b.floors DESC`. The four `WITHIN` relationships are already in the store, so you can change the question without running the join again.
+
+Try [shared walls and nearest neighbors](docs/recipes/buildings-and-zoning.md) with the same files. For your own data, `geo-inspect` reports the coordinate system, extent, columns and candidate keys, then suggests an import command.
+
+## An 800 m walk through Portland
+
+Which places lie inside an 800 m walk from Pioneer Courthouse Square? Import streets and places from Overture Maps. The routing step creates an `Isochrone` node with a polygon. The enrichment step connects each place inside that polygon to the new node.
+
+![Street junctions and arcs feed geo-route, which produces an 800 m isochrone. geo-enrich tests Overture places against the polygon and writes IN_WALKSHED relationships.](docs/diagrams/walkshed.nifdi.svg)
+
+This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release.
+
+```sh
+bb="-122.70,45.50,-122.64,45.54"
+db=./out/pdx
+relate run overture-to-graph --theme places --release latest --bbox "$bb" -d "$db"
+relate run overture-to-graph --theme transportation --release latest --bbox "$bb" -d "$db"
+relate run geo-route --mode isochrone --origin -122.6794,45.5189 --bands 800 -d "$db"
+relate run geo-enrich --from Place --to Isochrone --predicate within \
+  --to-where "n.band = 800" --type IN_WALKSHED -d "$db"
+relate query -d "$db" '
+  MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 800})
+  RETURN p.category AS category, count(*) AS places
+  ORDER BY places DESC LIMIT 10'
+```
+
+The polygon is a hull around reachable junctions. It approximates the walkable area. A place inside the hull may still require a longer route to its entrance. See the [recorded walk](docs/recipes/walkshed.md) for two distance bands, sample results and a GeoJSON export.
+
+## Explore the graph
+
+The [browser app](https://johnymontana.github.io/spatially-relate/app/) links a map, a graph view and a results table. Open a guided story or choose **My data** to import a file into a separate browser store. Larger stories load in parts. Load every part before counting the entire graph.
+
+| [Buildings in 3D](examples/notebooks/03-lonboard-deckgl-maps.qmd) | [Walkable places](examples/notebooks/09-the-graph-on-the-map.qmd) | [A day of transit](examples/notebooks/10-a-day-of-transit.qmd) |
+| :---: | :---: | :---: |
+| [![Blue building footprints extruded above a street map](examples/site/thumbs/03.jpg)](examples/notebooks/03-lonboard-deckgl-maps.qmd) | [![Selected places linked to a Portland walk-shed](examples/site/thumbs/09.jpg)](examples/notebooks/09-the-graph-on-the-map.qmd) | [![Color-coded transit lines crossing downtown Portland](examples/site/thumbs/10.jpg)](examples/notebooks/10-a-day-of-transit.qmd) |
+
+[Browse 20 notebooks](https://johnymontana.github.io/spatially-relate/gallery.html) · [Route robots in a warehouse](https://johnymontana.github.io/spatially-relate/app/?store=warehouse) · [Build the example stores](examples/tools/README.md) · [Use the Python helpers](examples/py/spatially_relate/)
 
 ## Packages
 
-| Package | What it does |
+| Command | Use it to |
 | --- | --- |
-| [`geo-inspect`](extensions/geo-inspect/README.md) | Describe a file before importing: format, CRS, count, extent, columns, a key recommendation, a ready-to-run import command. Read-only |
-| [`geo-import`](extensions/geo-import/README.md) | GeoJSON, CSV (WKT or lon/lat), Shapefile, FlatGeobuf, GeoParquet (local or remote), GeoPackage, GPX → nodes with `loc`, WKT `geom`, `bbox`, geodesic measures, optional H3 cells |
-| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Overture Maps places, buildings, divisions and the street network, from the public bucket (by bounding box) or a local extract |
-| [`osm-to-graph`](extensions/osm-to-graph/README.md) | An OpenStreetMap PBF extract → a street network, optionally with places |
-| [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | One service day of a GTFS feed → stops, routes, aggregated service, transfers, and optionally the full timetable |
-| [`geo-enrich`](extensions/geo-enrich/README.md) | Spatial joins as relationships: DE-9IM predicates, radius, nearest neighbours, H3 lattice, Delaunay/Voronoi adjacency |
-| [`geo-route`](extensions/geo-route/README.md) | Isochrones, routes, snapping, cost matrices, nearest facility, transit earliest arrival, written back as graph |
-| [`geo-export`](extensions/geo-export/README.md) | Labels or relationships → GeoJSON, newline-delimited GeoJSON or CSV. Read-only |
-| [`geo-describe`](extensions/geo-describe/README.md) | What a store holds and how it got there: labels, extents, relationship types, run records. Read-only |
+| [`geo-inspect`](extensions/geo-inspect/README.md) | Check a file and choose a key before importing. |
+| [`geo-import`](extensions/geo-import/README.md) | Load GeoJSON, CSV with WKT or coordinates, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX. |
+| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Read places, buildings, divisions and street networks from the public bucket or a local extract. |
+| [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network and optional places from an OpenStreetMap PBF extract. |
+| [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | Import a service day with stops, routes, frequencies, transfers and an optional timetable. |
+| [`geo-enrich`](extensions/geo-enrich/README.md) | Store topology, proximity and nearest-neighbor joins, H3 cells or Delaunay and Voronoi adjacency. |
+| [`geo-route`](extensions/geo-route/README.md) | Snap locations, compute paths, isochrones and cost matrices, or find the earliest transit arrival. |
+| [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON or CSV. |
+| [`geo-describe`](extensions/geo-describe/README.md) | Inspect labels, extents, relationship types and recorded runs in a store. |
 
-All are version 0.3.0 and need relate 1.2.0 or newer. `geo-enrich-py` (GEOS/PROJ-grade
-enrichment through Shapely) is a design only: [docs/geo-enrich-py.md](docs/geo-enrich-py.md).
+Run `relate run <package> --help` for flags. Use `--flag value` with a space, even for negative coordinates. Boolean flags stand alone. For example, add `--dry-run --json` to a `geo-enrich` command to inspect candidate pairs before writing.
 
-## Install
+### What gets stored
 
-```console
-$ cargo build --release
-$ for p in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
-           geo-enrich geo-route geo-export geo-describe; do
-    mkdir -p dist/$p
-    cp extensions/$p/package/extension.json target/release/$p dist/$p/
-    relate extension check ./dist/$p && relate extension install $p --from ./dist/$p
-  done
+- **Features** have a stable `key`, a representative point in `loc`, full WKT geometry in `geom`, `geomType`, `bbox` and applicable measures. Relate’s point functions and point indexes work on `loc`. Use the full shape for containment or shared boundaries.
+- **Coordinates** default to WGS 84 with seven decimal places. For floor plans and robotics, `geo-import --frame` stores local metres to millimetre precision. Keep one coordinate space per label. Spatial joins require both labels to use the same space.
+- **Networks** use directed `SEGMENT` relationships with `foot`, `bike` and `car` flags. A computed path is a `RoutePath`. A transit line is a `Route`.
+- **Runs** report the host’s actual write counts. Reimporting features with unchanged keys merges them. Writing runs record a `GeoImportRun` and `--json` prints the summary. Check warnings for skipped features and use the continuation command after a windowed run. A store capacity stop leaves earlier committed batches intact.
+
+Read the [full convention](docs/conventions.md) before writing your own Cypher. Recompute affected joins and routes when the underlying geometry changes.
+
+### Limits to keep in mind
+
+OSM imports skip multipolygon and boundary relations. Routing currently ignores stored turn restrictions. Transit optimizes earliest arrival and can require substantial memory for a full timetable. Remote reads require anonymous access. Datum grid shifts are unavailable, and GeoParquet and FlatGeobuf support is read-only.
+
+## Architecture
+
+![The Relate CLI uses McpSession over standard I/O. A browser worker uses the WebAssembly bridge and a JavaScript database handle. Both call the same spatial packages, geometry kernel and statement builders.](docs/diagrams/architecture.nifdi.svg)
+
+The **CLI** launches each extension as a separate process. The [session layer](crates/relate-geo-child/) sends parameterized Cypher over MCP. Only the host opens the store. In the **browser**, the [WebAssembly bridge](crates/relate-geo-web/README.md) runs the same package logic against `@relate/relate-wasm` in a worker. The [app](web/README.md) saves its stores in the browser’s origin private file system (OPFS).
+
+Both paths use the [geometry and routing kernel](crates/relate-geo/), [format readers and writers](crates/relate-geo-io/) and [shared statements](crates/relate-geo-child/src/statements.rs). The [agent skill](skills/spatially-relate/SKILL.md) walks coding agents through inspecting, importing, previewing and querying a graph.
+
+### Architecture decisions
+
+Browse the [decision index](docs/adr/README.md) or query the Markdown vault directly. For example, find the decisions that depend on the [directed street model](docs/adr/ADR/0004.md).
+
+```sh
+relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl \
+  'MATCH (a:ADR)-[:DEPENDS_ON]->(:ADR {name: "0004"}) RETURN a.name, a.title ORDER BY a.name'
 ```
 
-## Using it
-
-- **Flags:** booleans are bare (`--dry-run`). Write `--flag value`, never `--flag=value`. A
-  value that starts with `-`, like a western-hemisphere `--bbox`, is fine after the space.
-  `relate run <package> --help` lists the flags; each package README says what they mean.
-- **Every run tells the truth about itself.** The summary's counts are the database's own
-  write counters. `--json` prints the summary as one object (`status`, `rowsSent`,
-  `nodesCreated`, `relationshipsCreated`, `skipped`, `warnings`, `continuation`, …), and the
-  same record is stored as a `(:GeoImportRun)` node.
-- **Re-running is safe.** Every write is a `MERGE` on a stable `key`; a re-run reports the
-  same rows merged and `0 created`.
-- **A run is one session of any size.** To bound one on purpose use the package's window
-  flags; the summary then prints the complete command that continues. If the store runs out
-  of capacity the run stops cleanly and says so.
-- **Bad records do not sink a run.** A feature that cannot be read or encoded is skipped,
-  counted and named in the warnings.
-
-## The convention
-
-Every imported node carries `key`, `loc` (POINT, WGS 84), `geom` (WKT, 7-decimal
-coordinates, rings oriented per RFC 7946), `geomType`, `bbox`, and geodesic
-`lengthM`/`areaM2`/`perimeterM` where they apply. Geometry is reprojected to WGS 84 on
-import — unless it is imported into a **local frame** (`geo-import --frame`), for indoor and
-robotics data in metres: then it is stored as it is, on a plane, and `geo-route` routes on
-it in metres. Street networks, transit and routing results have fixed shapes too.
-[docs/conventions.md](docs/conventions.md) is the contract to write your own Cypher against.
-
-## For agents
-
-[skills/spatially-relate](skills/spatially-relate/SKILL.md) is a skill for coding agents:
-the inspect → import → dry-run → enrich → query loop, a table from question to package, the
-rules that prevent wrong answers, and a flag reference. Copy the directory to your agent's
-skills folder (for Claude Code, `~/.claude/skills/spatially-relate/`). An agent given only
-that skill and the CLI completed the walk-shed task above on a city it had not seen, with
-no failed commands and numbers that matched the store.
-
-## Repository layout
-
-```
-crates/relate-geo         the geometry kernel: convention encoder, geodesic measures,
-                          predicates, spatial indexes, CRS, simplification, H3, travel
-                          profiles, the street-arc builder, the routing graph
-crates/relate-geo-io      format readers and writers behind one FeatureSource trait,
-                          including remote GeoParquet over HTTP range requests
-crates/relate-geo-child   the session layer over relate-wire: counted writes, the
-                          capacity guard, paged reads, the run record, all Cypher
-extensions/<package>      one executable + package/extension.json each
-skills/spatially-relate   the agent skill
-examples/                 the showcase: dataset build scripts, the explorer app, the notebooks and the Quarto site
-fixtures/                 small original or synthetic test data
-tests/e2e/                drives a real relate binary
-docs/                     the convention, recipes, benchmarks
-docs/adr/                 architecture decision records: what was decided and why
-```
+The [research](relate-spatial-extension-research.md), [original plan](relate-spatial-t3-implementation-plan.md), [review](relate-spatial-adversarial-review.md), [remediation plan](relate-spatial-remediation-plan.md) and [experience plan](relate-spatial-experience-plan.md) provide historical context. [`geo-enrich-py`](docs/geo-enrich-py.md) remains a design proposal.
 
 ## Development
 
-```console
-$ cargo test --workspace --exclude e2e   # unit, property and integration tests (hermetic)
-$ cargo build --workspace && cargo test -p e2e   # end to end against a real relate >= 1.2.0
-                                                 # (RELATE_BIN, else `relate` on PATH)
-$ cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
+```sh
+cargo test --locked --workspace --exclude e2e
+cargo build --locked --workspace
+cargo test --locked -p e2e
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+python3 tests/check_adr.py
 ```
 
-`relate-wire` is pinned by git tag (`v1.2.0`), and CI installs the same relate release;
-bump the two together. A nightly job runs the e2e suite against the newest relate release.
-[AGENTS.md](AGENTS.md) has the rules the code keeps.
+The end-to-end tests use `RELATE_BIN` or `relate` on your path and skip without a compatible host. CI tests the released CLI matching the `relate-wire` tag. A nightly run checks the newest stable CLI tag. See [AGENTS.md](AGENTS.md) for build rules, dependency pins and the browser test workflow.
 
-## Background
-
-- [relate-spatial-extension-research.md](relate-spatial-extension-research.md): what is
-  possible, and what engine additions would change.
-- [relate-spatial-t3-implementation-plan.md](relate-spatial-t3-implementation-plan.md): the
-  original design.
-- [relate-spatial-adversarial-review.md](relate-spatial-adversarial-review.md) and
-  [relate-spatial-remediation-plan.md](relate-spatial-remediation-plan.md): the review of
-  0.1 and the plan that produced 0.2.
-
-## Known limits
-
-- OSM import has been exercised on synthetic PBF files only; no real extract has been run
-  through it yet. Relations other than turn restrictions (multipolygons, boundaries) are
-  not read.
-- Turn restrictions are stored, not honoured in routing. Isochrone polygons are hulls of
-  the reached junctions. Transit routing finds the earliest arrival and does not minimise
-  transfers.
-- No datum grid shifts (NAD27 and similar are approximate). Remote reads are anonymous
-  only. GeoParquet and FlatGeobuf writers are not implemented.
-- The `relate` host holds the store in memory: a whole-region transit timetable (2.6
-  million calls) took it to about 6 GB.
+Edit the [three diagrams](docs/diagrams/) in [Nifdi](https://nifdi.app/) or with its local MCP server (`npx -y @nifdi/mcp`). Keep the `.nifdi.svg` extension and embedded model so each SVG stays editable.

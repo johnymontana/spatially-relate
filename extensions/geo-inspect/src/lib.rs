@@ -27,7 +27,9 @@
 use geo::{BoundingRect, Coord, Geometry, Rect};
 use relate_geo::budget::row_bytes;
 use relate_geo::crs::{Crs, Transformer};
-use relate_geo::model::{is_reserved_prop, storable, stored_props, Feature, StoredGeometry};
+use relate_geo::model::{
+    is_reserved_prop, sorted_json, storable, stored_props, Feature, StoredGeometry,
+};
 use relate_geo::wkt_io;
 use relate_geo::Space;
 use relate_geo_child::run::shell_quote;
@@ -266,7 +268,7 @@ impl Uniq {
 pub fn example_text(v: &Value) -> String {
     let text = match v {
         Value::String(s) => s.clone(),
-        other => other.to_string(),
+        other => sorted_json(other.clone()),
     };
     if text.chars().count() <= EXAMPLE_CHARS {
         text
@@ -534,7 +536,7 @@ impl Scan {
     /// `measure`, the row `geo-import` would send is built and sized.
     pub fn observe(
         &mut self,
-        feature: Feature,
+        mut feature: Feature,
         geometry: &Geometry<f64>,
         measure: bool,
         source_srid: Option<i64>,
@@ -566,6 +568,9 @@ impl Scan {
         if vertices > IMPORT_MAX_VERTICES {
             self.over_vertex_cap += 1;
         }
+        // Preserve declared column order. Discover additional columns in
+        // key order for a stable tie-break between candidate identifiers.
+        feature.props.sort_keys();
         for (name, value) in &feature.props {
             self.column(name).observe(value);
         }

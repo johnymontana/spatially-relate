@@ -59,3 +59,12 @@ examples/site/app/
 
 # Agent worktrees
 .claude/worktrees/
+
+# Relate Markdown vault state and generated indexes
+/docs/adr/.relate/
+/docs/adr/.relate.lock
+/docs/adr/.relate.writer
+/docs/adr/.obsidian/
+/docs/adr/index.md
+/docs/adr/log.md
+/docs/adr/ADR/index.md

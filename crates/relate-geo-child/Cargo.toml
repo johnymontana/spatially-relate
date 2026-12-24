@@ -2,6 +2,8 @@
 name = "relate-geo-child"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 license.workspace = true
 
 # The thin layer over relate-wire every spatially-relate package shares

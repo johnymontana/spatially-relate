@@ -94,15 +94,9 @@ fn building_features() -> f64 {
 }
 
 fn import(db: &RelateDb, format: &str, bytes: Vec<u8>, name: &str, opts: Option<String>) -> Value {
-    let text = relate_geo_web::import_file(
-        db.clone().into(),
-        format,
-        bytes,
-        JsValue::UNDEFINED,
-        name,
-        opts,
-    )
-    .unwrap();
+    let text =
+        relate_geo_web::import_file(db.into(), format, bytes, JsValue::UNDEFINED, name, opts)
+            .unwrap();
     serde_json::from_str(&text).unwrap()
 }
 

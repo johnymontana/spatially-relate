@@ -1,4 +1,4 @@
-relate-db>=1.2.0
+relate-db>=1.7.0
 
 [geo]
 geopandas

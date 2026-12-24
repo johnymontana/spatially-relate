@@ -27,7 +27,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Bump together with the `relate-wire` tag in Cargo.toml (see ci.yml).
-  RELATE_VERSION: v1.2.0
+  RELATE_VERSION: v1.7.0
 
 jobs:
   build:
@@ -55,7 +55,7 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
-          .venv/bin/pip install relate-db jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck anywidget anthropic defusedxml rasterio torch_geometric
+          .venv/bin/pip install "relate-db==${RELATE_VERSION#v}" jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck anywidget anthropic defusedxml rasterio torch_geometric
           .venv/bin/pip install -e examples/py
 
       - name: GDAL (two story stores cut their sources with ogr2ogr)

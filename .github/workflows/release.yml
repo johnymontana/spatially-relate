@@ -96,7 +96,7 @@ jobs:
           sparse-checkout: .github/actions
       - uses: ./.github/actions/install-relate
         with:
-          version: v1.2.0
+          version: v1.7.0
       - name: Install and run through the mount
         run: |
           set -euo pipefail

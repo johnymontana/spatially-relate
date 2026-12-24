@@ -110,7 +110,7 @@ pub fn cell(v: Option<&Value>) -> String {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
-        Some(other) => serde_json::to_string(other).unwrap_or_default(),
+        Some(other) => relate_geo::model::sorted_json(other.clone()),
     }
 }
 

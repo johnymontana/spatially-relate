@@ -11,7 +11,7 @@ A live version of the site and app is deployed at
 
 ## The stores
 
-Three example stores, all written by this repository's packages
+Five core example stores, all written by this repository's packages
 (`overture-to-graph`, `gtfs-to-graph`, `geo-import`, `geo-enrich`,
 `geo-route`) into `examples/data/` (a generated, gitignored directory):
 
@@ -23,19 +23,20 @@ Three example stores, all written by this repository's packages
 | `borders` | Natural Earth's 177 countries and the 314 borders between them, each a `TOUCHES` relationship with the length shared — small, world-scale, and the app's globe story |
 | `warehouse` | a synthetic warehouse in a local frame of metres: rooms, shelves, a navigation graph and a three-robot plan — offline, and the app's floor-plan story |
 
-Build them with the build script in [`tools/`](tools/README.md), which pins
-its sources and installs its own data-local relate config (nothing outside
-`examples/data/` is written):
+Use the Relate 1.7.0 CLI with the matching Python wheel. The [build
+script](tools/README.md) installs the extensions under `examples/data/xdg`
+and writes browser packs to `web/public/stores/`.
 
 ```console
-$ sh examples/tools/build_data.sh              # all five
+$ python3 -m pip install -r examples/tools/requirements.txt
+$ sh examples/tools/build_data.sh              # all stores
 $ sh examples/tools/build_data.sh pdx          # downtown Portland (networked, ~220 MB of downloads)
 $ sh examples/tools/build_data.sh h3-fusion    # the H3 lattice store (networked)
 $ sh examples/tools/build_data.sh fixtures     # the tiny offline store
 ```
 
-`tools/README.md` has the full requirements (`relate` >= 1.2.0, `cargo`,
-`curl`, `unzip`) and the exact commands each store runs.
+See [requirements](tools/README.md#requirements) for the other tools and the
+commands each store runs.
 
 ## The app
 

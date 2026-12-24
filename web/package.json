@@ -23,7 +23,7 @@
     "@neo4j-nvl/base": "^2.1.0",
     "@neo4j-nvl/interaction-handlers": "^2.1.0",
     "@protomaps/basemaps": "^5.7.2",
-    "@relate/relate-wasm": "1.2.0",
+    "@relate/relate-wasm": "1.7.0",
     "d3-force": "^3.0.1",
     "maplibre-gl": "^6.19.0",
     "pmtiles": "^4.5.0"

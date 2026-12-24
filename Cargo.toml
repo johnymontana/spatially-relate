@@ -12,7 +12,7 @@ proj4wkt = { path = "vendor/proj4wkt" }
 [workspace.package]
 version = "0.3.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.99"
 license = "Apache-2.0"
 repository = "https://github.com/johnymontana/spatially-relate"
 
@@ -20,7 +20,7 @@ repository = "https://github.com/johnymontana/spatially-relate"
 # The extension wire kit, pinned to the relate release the e2e suite and
 # CI run against (MCP revision 2025-06-18). Bump this tag together with
 # RELATE_VERSION in .github/workflows/ci.yml.
-relate-wire = { git = "https://github.com/relatedb/relate.git", tag = "v1.2.0" }
+relate-wire = { git = "https://github.com/relatedb/relate.git", tag = "v1.7.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

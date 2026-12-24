@@ -724,7 +724,7 @@ mod tests {
     /// `remaining` of them free, under `policy`.
     fn facts_json(policy: &str, limit: u64, remaining: u64) -> Value {
         json!({
-            "serverInfo": {"name": "relate", "version": "1.2.0"},
+            "serverInfo": {"name": "relate", "version": "1.7.0"},
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": false}},
             "freshStoreRequired": false,
@@ -750,8 +750,12 @@ mod tests {
         Response::success(json!(id), result).to_line() + "\n"
     }
 
+    fn tool_success(text: &str) -> Value {
+        tool_result(text, false)
+    }
+
     fn written(remaining: u64, nodes: u64) -> Value {
-        tool_result(
+        tool_success(
             &json!({"counts": {"nodes_created": nodes}, "storeRemainingBytes": remaining})
                 .to_string(),
         )
@@ -870,8 +874,8 @@ mod tests {
             json!({}),
             vec![
                 written(512 * 1024, 1000),
-                tool_result("{}"),
-                tool_result("{}"),
+                tool_success("{}"),
+                tool_success("{}"),
             ],
         )
         .unwrap();
@@ -942,14 +946,14 @@ mod tests {
 
     #[test]
     fn read_paged_pages_by_id() {
-        let page1 = tool_result(
+        let page1 = tool_success(
             &serde_json::to_string(&json!({
                 "columns": ["id", "key"],
                 "rows": [{"id": 3, "key": "a"}, {"id": 7, "key": "b"}],
             }))
             .unwrap(),
         );
-        let page2 = tool_result(
+        let page2 = tool_success(
             &serde_json::to_string(&json!({
                 "columns": ["id", "key"],
                 "rows": [{"id": 9, "key": "c"}],
@@ -986,7 +990,7 @@ mod tests {
         let (mut s, spy) = fake_session(
             unlimited(),
             json!({"label": "Building", "offset": 0, "json": true}),
-            vec![written(u64::MAX, 2), tool_result("{}"), tool_result("{}")],
+            vec![written(u64::MAX, 2), tool_success("{}"), tool_success("{}")],
         )
         .unwrap();
         let report = s
@@ -1004,7 +1008,7 @@ mod tests {
         assert_eq!(row["status"], "window");
         assert_eq!(row["nextOffset"], 2);
         assert_eq!(row["nodesCreated"], 2);
-        assert_eq!(row["hostVersion"], "1.2.0");
+        assert_eq!(row["hostVersion"], "1.7.0");
         assert_eq!(
             row["continuation"],
             "relate run test --label Building --offset 2 -d <store>"
@@ -1019,12 +1023,12 @@ mod tests {
         assert_eq!(summary["phases"][0]["name"], "features");
         // The starters are inside the object, not printed after it.
         assert_eq!(summary["starters"][0], "MATCH (n) RETURN count(n)");
-        assert!(calls[2]["params"]["arguments"].get("starters").is_none());
+        assert_eq!(calls[2]["params"]["arguments"]["starters"], json!([]));
     }
 
     #[test]
     fn a_dry_run_stores_nothing() {
-        let (mut s, spy) = fake_session(unlimited(), json!({}), vec![tool_result("{}")]).unwrap();
+        let (mut s, spy) = fake_session(unlimited(), json!({}), vec![tool_success("{}")]).unwrap();
         s.run().dry_run = true;
         s.finish("dry run: 5 pairs", &[]).unwrap();
         let calls = calls(&spy);

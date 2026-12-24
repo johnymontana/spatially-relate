@@ -24,10 +24,10 @@ their downloads in `examples/data/downloads/`.
 
 ## Requirements
 
-- `relate` >= 1.2.0 on `PATH` (the script checks).
+- `relate` >= 1.7.0 on `PATH` (the script checks).
 - `cargo` (release channel), `curl`, `unzip`.
-- `python3` with the `relate-db` wheel installed (`examples/tools/requirements.txt`),
-  for the pack dump every build ends with.
+- `python3` with `relate-db` 1.7.0 for dumping the browser packs. Install it
+  from the repository root with `python3 -m pip install -r examples/tools/requirements.txt`.
 - The five extension packages the builds use — `geo-import`, `geo-enrich`,
   `geo-route`, `overture-to-graph`, `gtfs-to-graph` — are built from this repo
   on first run (`cargo build --release`) and installed into a data-local

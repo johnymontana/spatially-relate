@@ -101,7 +101,8 @@ conn.execute("MATCH (p:Place) WHERE p.embedding IS NOT NULL RETURN count(p) AS e
 ```{python}
 conn.execute(
     "CREATE VECTOR INDEX place_text FOR (p:Place) ON (p.embedding) "
-    "OPTIONS {indexConfig: {`vector.dimensions`: 256, `vector.similarity_function`: 'cosine'}}"
+    "OPTIONS {indexConfig: {`vector.dimensions`: 256, `vector.similarity_function`: 'cosine', "
+    "`vector.quantization.type`: 'NONE'}}"
 )
 [
     (row["name"], row["type"], row["labelsOrTypes"], row["properties"])
@@ -189,9 +190,10 @@ ORDER BY score DESC LIMIT 8
 ask(SHED_FIRST, "vietnamese restaurant", band=900.0)
 ```
 
-Both are exhaustive here. A vector index in Relate 1.2.0 is an exact scan over the
-indexed vectors, not an approximate structure, so the index and the function rank
-identically. A check: the index's fifty nearest are the fifty highest by the function.
+Relate 1.7.0 defaults to binary quantization, which can miss some neighbours.
+Setting `vector.quantization.type` to `NONE` above makes the index scan every
+vector. Compare the top fifty scores against the function, allowing for
+rounding and ties at the cutoff.
 
 ```{python}
 q = embed("bike repair")

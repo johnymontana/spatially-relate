@@ -6,7 +6,7 @@
 //! a property of their own and lifts them out here. `--raw-props` keeps
 //! everything else too, whole, under `raw_<column>`.
 
-use relate_geo::model::storable;
+use relate_geo::model::{sorted_json, storable};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
@@ -293,7 +293,7 @@ pub fn add_raw(
             out.insert(key, v);
         } else {
             json_props.insert(key.clone());
-            out.insert(key, Value::String(v.to_string()));
+            out.insert(key, Value::String(sorted_json(v)));
         }
     }
 }
@@ -493,6 +493,10 @@ mod tests {
         assert_eq!(out["operatingStatus"], "open");
         assert!(!out.contains_key("operating_status"));
         // Nested columns ride whole, as JSON strings.
+        assert_eq!(
+            out["raw_names"],
+            r#"{"common":{"es":"Café"},"primary":"Cafe"}"#
+        );
         let names: Value = serde_json::from_str(out["raw_names"].as_str().unwrap()).unwrap();
         assert_eq!(names["common"]["es"], "Café");
         assert!(out["raw_brand"].is_string());
