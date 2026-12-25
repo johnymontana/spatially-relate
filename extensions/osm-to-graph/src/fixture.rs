@@ -556,6 +556,8 @@ pub fn contract() -> Osm {
         &[
             ("highway", "residential"),
             ("name", "Oak Avenue"),
+            ("width", "narrow"),
+            ("surface", "unknown_shale"),
             ("oneway", "yes"),
         ],
     );
@@ -565,6 +567,8 @@ pub fn contract() -> Osm {
         &[
             ("highway", "residential"),
             ("name", "Pine Lane"),
+            ("width", "4.25 m"),
+            ("tunnel", "yes"),
             ("oneway", "-1"),
         ],
     );
@@ -607,6 +611,19 @@ pub fn contract() -> Osm {
             ("highway", "residential"),
             ("name", "Main Street"),
             ("maxspeed", "50"),
+            ("surface", "cobblestone"),
+            ("smoothness", "good"),
+            ("width", "18 ft"),
+            ("tracktype", "grade1"),
+            ("lanes", "3"),
+            ("lanes:forward", "2"),
+            ("lanes:backward", "1"),
+            ("bridge", "yes"),
+            ("layer", "1"),
+            ("incline", "4%"),
+            ("ref", "A1"),
+            ("key", "way-key"),
+            ("geom", "way-geom"),
         ],
     );
     osm.way(

@@ -35,6 +35,7 @@ use parquet::errors::{ParquetError, Result as ParquetResult};
 use parquet::file::reader::{ChunkReader, Length};
 use relate_geo_io::remote as io_remote;
 use relate_geo_io::{FeatureIter, FeatureSource, ReadOptions, ReadStats, Schema};
+use serde_json::{json, Value};
 use std::io;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,6 +55,7 @@ const ATTEMPTS: u32 = 3;
 /// What a run's requests cost, for the summary's reader stats.
 #[derive(Debug, Default)]
 pub(crate) struct Traffic {
+    control: Option<JsValue>,
     requests: AtomicU64,
     bytes: AtomicU64,
     footer_requests: AtomicU64,
@@ -61,6 +63,29 @@ pub(crate) struct Traffic {
 }
 
 impl Traffic {
+    pub(crate) fn for_db(db: &JsValue) -> Self {
+        Self {
+            control: Reflect::get(db, &"spatialControl".into())
+                .ok()
+                .filter(JsValue::is_function),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn tell(&self, event: &str, data: Value) -> Result<JsValue, String> {
+        let Some(control) = &self.control else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        control
+            .unchecked_ref::<Function>()
+            .call2(&JsValue::UNDEFINED, &event.into(), &data.to_string().into())
+            .map_err(|e| js_text(&e))
+    }
+
+    pub(crate) fn checkpoint(&self) -> Result<(), String> {
+        self.tell("ready", Value::Null).map(|_| ())
+    }
+
     fn request(&self, footer: bool) {
         self.requests.fetch_add(1, Ordering::Relaxed);
         if footer {
@@ -187,6 +212,23 @@ async fn get(
     traffic: &Traffic,
     footer: bool,
 ) -> Result<Reply, String> {
+    if traffic.control.is_some() {
+        let request = traffic.tell("fetch", json!({"url":url,"range":range,"footer":footer}))?;
+        let result = JsFuture::from(Promise::unchecked_from_js(request))
+            .await
+            .map_err(|e| js_text(&e))?;
+        let reply = js_sys::Array::from(&result);
+        let body = js_sys::Uint8Array::new(&reply.get(2)).to_vec();
+        if !reply.get(3).is_truthy() {
+            traffic.request(footer);
+            traffic.received(footer, body.len());
+        }
+        return Ok(Reply {
+            status: reply.get(0).as_f64().unwrap_or(0.) as u16,
+            content_range: reply.get(1).as_string(),
+            body,
+        });
+    }
     let mut last = String::new();
     for attempt in 0..ATTEMPTS {
         if attempt > 0 {
@@ -256,7 +298,17 @@ async fn get_range(
     )
     .await?;
     match reply.status {
-        206 if reply.body.len() == want => Ok(Bytes::from(reply.body)),
+        206 if reply.body.len() == want
+            && reply
+                .content_range
+                .as_deref()
+                .and_then(io_remote::parse_content_range)
+                .is_some_and(|(first, last, total)| {
+                    first == range.start && last == range.end - 1 && last < total
+                }) =>
+        {
+            Ok(Bytes::from(reply.body))
+        }
         206 => Err(format!(
             "{}: asked for bytes {}-{} and received {} bytes",
             shown(url),
@@ -483,7 +535,10 @@ impl FetchReader {
                     .ok_or_else(|| {
                         format!("{}: a 206 reply without a usable Content-Range", shown(url))
                     })?;
-                if last + 1 != total || reply.body.len() as u64 != last + 1 - first {
+                if last.checked_add(1) != Some(total)
+                    || first != total.saturating_sub(tail)
+                    || reply.body.len() as u64 != total - first
+                {
                     return Err(format!(
                         "{}: asked for the last {tail} bytes and received bytes {first}-{last} \
                          of {total} ({} bytes)",
@@ -493,7 +548,8 @@ impl FetchReader {
                 }
                 (first, total, reply.body)
             }
-            200 => (0, reply.body.len() as u64, reply.body),
+            200 if reply.body.len() as u64 <= tail => (0, reply.body.len() as u64, reply.body),
+            200 => return Err(format!("{}: server ignored range", shown(url))),
             416 => (0, 0, Vec::new()),
             s => return Err(status_error(url, s)),
         };
@@ -946,6 +1002,29 @@ impl Directory {
             return Ok(());
         }
         budget.charge(plan.bytes(), what)?;
+        let missing: Vec<_> = plan
+            .ranges
+            .iter()
+            .filter(|r| {
+                !reader
+                    .cache()
+                    .iter()
+                    .any(|s| s.start <= r.start && r.end <= s.end())
+            })
+            .cloned()
+            .collect();
+        let transfer: u64 = io_remote::plan_requests(
+            &missing,
+            reader.size(),
+            io_remote::COALESCE_GAP,
+            io_remote::MAX_PART,
+        )
+        .iter()
+        .map(|(r, _)| r.end - r.start)
+        .sum();
+        self.traffic.tell("file",json!({"name":name,"source":shown(&reader.inner.url),"size":reader.size(),
+            "phase":what,"columns":self.opts.columns,"schema":self.schema.column_names(),
+            "rows":plan.rows,"projectedBytes":plan.bytes(),"transferBytes":transfer,"uncompressedBytes":plan.uncompressed_bytes}))?;
         self.kept.push(Kept {
             name,
             reader,

@@ -264,6 +264,7 @@ pub fn way_rules(t: &WayTags<'_>) -> Option<Rules> {
 /// The properties of a way its arcs carry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WayAttrs {
+    pub selected: Map<String, Value>,
     /// The raw `highway` value (`class` is its normalised form).
     pub highway: String,
     pub rules: Rules,
@@ -279,11 +280,77 @@ impl WayAttrs {
             return None;
         }
         Some(Self {
+            selected: Map::new(),
             highway: t.highway?.to_string(),
             rules,
             maxspeed_kph: t.maxspeed.and_then(parse_maxspeed),
             name: t.name.map(str::to_string),
         })
+    }
+}
+
+/// An injective ASCII identifier for any UTF-8 OSM tag key. Escape the
+/// escape character too, so "lanes:forward" and "lanes_3Aforward" differ.
+pub fn way_property(key: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("osm_");
+    for byte in key.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            out.push(char::from(byte));
+        } else {
+            write!(out, "_{byte:02X}").expect("writing to a string");
+        }
+    }
+    out
+}
+
+fn width_m(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    let (value, factor) = if let Some(feet) = s.strip_suffix("ft") {
+        (feet, 0.3048)
+    } else if let Some(cm) = s.strip_suffix("cm") {
+        (cm, 0.01)
+    } else {
+        (s.strip_suffix('m').unwrap_or(s), 1.0)
+    };
+    let width = value.trim().parse::<f64>().ok()? * factor;
+    (width.is_finite() && width > 0.0).then_some(width)
+}
+
+impl WayAttrs {
+    /// Keep only selected keys. Width and counts are supplementary values,
+    /// never inputs to routing. Report malformed measurements once per way.
+    pub fn retain_tags<'a>(
+        &mut self,
+        tags: impl Iterator<Item = (&'a str, &'a str)>,
+        wanted: &std::collections::HashSet<String>,
+    ) -> Vec<String> {
+        let mut invalid = Vec::new();
+        for (key, value) in tags.filter(|(key, _)| wanted.contains(*key)) {
+            self.selected.insert(way_property(key), json!(value));
+            let (name, number) = match key {
+                "width" => ("osmWidthM", width_m(value).map(|x| json!(x))),
+                "layer" => (
+                    "osmLayer",
+                    value.trim().parse::<i32>().ok().map(|x| json!(x)),
+                ),
+                "lanes" | "lanes:forward" | "lanes:backward" => (
+                    match key {
+                        "lanes:forward" => "osmForwardLanes",
+                        "lanes:backward" => "osmBackwardLanes",
+                        _ => "osmLanes",
+                    },
+                    value.trim().parse::<u32>().ok().map(|x| json!(x)),
+                ),
+                _ => continue,
+            };
+            if let Some(v) = number {
+                self.selected.insert(name.to_owned(), v);
+            } else {
+                invalid.push(key.to_owned());
+            }
+        }
+        invalid
     }
 }
 
@@ -575,7 +642,7 @@ pub fn way_rows(
         ..WayRows::default()
     };
     let source_key = way_key(way_id);
-    let mut extra = Map::new();
+    let mut extra = attrs.selected.clone();
     extra.insert("highway".into(), json!(attrs.highway));
     for piece in &split.pieces {
         let (a, b) = (piece.nodes[0], piece.nodes[piece.nodes.len() - 1]);

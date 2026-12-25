@@ -1,0 +1,73 @@
+name: Browser package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version in browser/package.json
+        type: string
+        required: true
+      publish:
+        description: Create a new GitHub release with the tested archive
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: curl -fsSL --retry 3 https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
+      - name: Build both WASM modules from the lockfiles
+        working-directory: browser
+        run: |
+          npm ci
+          npm ci --prefix ../web
+          npm test
+      - name: Test the exact archive and report size changes
+        working-directory: browser
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '[.[] | .tagName | select(startswith("browser-v"))][0] // empty')
+          if [ -n "$previous" ]; then
+            gh release download "$previous" --pattern sizes.json --dir "$RUNNER_TEMP"
+          fi
+          node scripts/artifact.mjs "$VERSION" "$RUNNER_TEMP/sizes.json"
+          echo '### Browser package sizes (bytes)' >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' "../dist/browser-v$VERSION/sizes.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser
+          path: dist/browser-v${{ inputs.version }}/
+          if-no-files-found: error
+  publish:
+    needs: archive
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser
+      - name: Create a release without replacing existing assets
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "browser-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Spatially Relate browser $VERSION" --notes-file compatibility.md \
+            *.tgz SHA256SUMS compatibility.md sizes.json

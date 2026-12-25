@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml)
 [![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)
-[![Spatial extensions 0.3.0](https://img.shields.io/badge/spatial_extensions-0.3.0-164562)](#packages)
+[![Spatial extensions 0.4.0](https://img.shields.io/badge/spatial_extensions-0.4.0-164562)](#packages)
 
 [**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
 
@@ -116,9 +116,25 @@ try {
 ```
 
 Use the [two-database example](browser/example/) to compare the four buildings
-above before and after the join. The package is available to build locally.
-See the [installation guide](browser/README.md#development) for the tarball,
-browser requirements and tests.
+above before and after the join. Build the [package locally](browser/README.md#development)
+or, when available, install the archive from a [versioned browser release](https://github.com/johnymontana/spatially-relate/releases).
+The [release workflow](.github/workflows/browser-release.yml) tests the exact
+tarball and produces checksums, compatibility notes and compressed sizes.
+
+### Build a regional map
+
+Start with the [regional workflow guide](docs/regional-workflows.md) or try
+the [roadside example](examples/roadside/README.md). Two short street sections
+share two nearby buildings. The worker measures distance to each footprint
+and sends one copy of its geometry with all four associations.
+
+| Task | Guide and example |
+| --- | --- |
+| Select terrain features, building parts and road attributes | [Regional imports and coverage](docs/recipes/regional-imports.md) with [synthetic Overture extracts](fixtures/overture/README.md#regional-extracts) and [OSM ways](fixtures/osm/README.md) |
+| Estimate network reads, cancel a job or transfer results | [Browser import controls and feature pages](docs/browser-imports.md), [worker source](examples/roadside/worker.js) and [geometry transfer measurements](docs/column-benchmark.md) |
+| Cut a corridor, route through stops and match a track | [Line operations and routing](docs/linear-routing.md) and [TypeScript worker](examples/route-worker.ts) |
+| Locate crossings, sample slopes and check visibility | [Route encounters and terrain](docs/terrain.md) with [Rust and browser examples](examples/terrain/README.md) |
+| Compare sources and update reviewed relationships | [Match proposals and reconciliation](docs/recipes/derived-evidence.md) |
 
 ### Store ontologies
 
@@ -137,13 +153,13 @@ Read its document with `CALL db.ontology.get('json')`.
 | --- | --- |
 | [`geo-inspect`](extensions/geo-inspect/README.md) | Check a file and choose a key before importing. |
 | [`geo-import`](extensions/geo-import/README.md) | Load GeoJSON, CSV with WKT or coordinates, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX. |
-| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Read places, buildings, divisions and street networks from the public bucket or a local extract. |
-| [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network and optional places from an OpenStreetMap PBF extract. |
+| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Import selected Base layers, places, buildings and parts, divisions or streets. Optionally retain source provenance and road attribute intervals. |
+| [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network from a PBF extract. Select way tags for directed arcs independently of points of interest. |
 | [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | Import a service day with stops, routes, frequencies, transfers and an optional timetable. |
-| [`geo-enrich`](extensions/geo-enrich/README.md) | Store topology, proximity and nearest-neighbor joins, H3 cells or Delaunay and Voronoi adjacency. |
-| [`geo-route`](extensions/geo-route/README.md) | Snap locations, compute paths, isochrones and cost matrices, or find the earliest transit arrival. |
+| [`geo-enrich`](extensions/geo-enrich/README.md) | Join nearby or intersecting features, review possible matches, refresh derived links, or compute H3 cells and mesh adjacency. |
+| [`geo-route`](extensions/geo-route/README.md) | Snap locations to junctions or street edges, compute paths, isochrones and cost matrices, or find the earliest transit arrival. |
 | [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON or CSV. |
-| [`geo-describe`](extensions/geo-describe/README.md) | Inspect labels, extents, relationship types and recorded runs in a store. |
+| [`geo-describe`](extensions/geo-describe/README.md) | Inspect layers and runs, audit missing fields and measure the physical road length covered by an attribute. |
 
 Run `relate run <package> --help` for flags. Use `--flag value` with a space, even for negative coordinates. Boolean flags stand alone. For example, add `--dry-run --json` to a `geo-enrich` command to inspect candidate pairs before writing.
 
@@ -167,6 +183,10 @@ OSM imports skip multipolygon and boundary relations. Routing currently ignores 
 The **CLI** launches each extension as a separate process. The [session layer](crates/relate-geo-child/) sends parameterized Cypher over MCP. Only the host opens the store. In the **browser**, the [WebAssembly bridge](crates/relate-geo-web/README.md) runs the same package logic against `@relate/relate-wasm` in a worker. The [app](web/README.md) saves its stores in the browser’s origin private file system (OPFS).
 
 Both paths use the [geometry and routing kernel](crates/relate-geo/), [format readers and writers](crates/relate-geo-io/) and [shared statements](crates/relate-geo-child/src/statements.rs). The [agent skill](skills/spatially-relate/SKILL.md) walks coding agents through inspecting, importing, previewing and querying a graph.
+
+The [raster crate](crates/relate-geo-raster/) also runs independently in
+Rust or through the browser package's `/raster` module. Applications supply
+pixels or a tile reader and choose limits on decoded bytes and cells.
 
 ### Architecture decisions
 
@@ -208,6 +228,9 @@ checks the newest stable CLI tag. See [AGENTS.md](AGENTS.md) for dependency pins
 The [workflow](.github/workflows/ci.yml) rebuilds the native fixtures pack and
 compares it to a browser import from the same revision. The comparison covers
 keys, properties, geometry, directed endpoints and relationship properties.
+The [offline road and building comparison](tests/parity/README.md) also
+replays a join and a route in both the CLI and a worker using the packed
+JavaScript library, with full and windowed imports.
 The [browser guide](browser/README.md#development) and [app checks](web/README.md#checks)
 give the local commands.
 

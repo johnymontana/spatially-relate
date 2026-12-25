@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roadside buildings</title>
+<style>
+body { font: 1.1rem/1.6 system-ui; color: #153333; background: #f4f6f2; max-width: 42rem; margin: 8vh auto; padding: 1rem }
+h1 { font-size: 2.4rem; line-height: 1.1 }
+button { font: inherit; background: #125e51; color: white; border: none; border-radius: .3rem; padding: .5rem 1rem }
+button:disabled { opacity: .55 }
+pre { white-space: pre-wrap; background: white; border-left: .3rem solid #deac52; padding: 1.25rem }
+</style>
+<h1>Roadside buildings</h1>
+<p>Find buildings within 100 metres of two adjoining road sections. Switch to representative points to see why the long building drops out.</p>
+<p><label><input id="geometry" type="checkbox" checked> Measure from the full footprint</label></p>
+<button id="run">Find buildings</button> <button id="stop" disabled>Cancel</button>
+<pre id="report" aria-live="polite">Three synthetic buildings · Two 39 m sections</pre>
+<script type="module" src="./main.js"></script>
+</html>

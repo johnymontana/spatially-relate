@@ -39,6 +39,8 @@ Booleans are bare flags (`--steps`, never `--steps true`). Values follow a space
 | `--weight` | `distance` | `distance` (metres), `time` (seconds), or the name of a numeric relationship property |
 | `--speed-mps` | | With `--weight time`: one constant speed in metres per second for every arc, in place of the profile's speeds |
 | `--pairs` | | CSV with `fromKey,toKey` (node keys) or `fromLon,fromLat,toLon,toLat` columns (mode `pairs`) |
+| `--snap-mode` | `junction` | Set `edge` to include partial roads in pairs mode |
+| `--prorate-custom` | off | Permit proportional allocation of a custom weight in edge mode |
 | `--steps` | off | Also write `ROUTE_STEP` relationships (mode `pairs`) |
 | `--origin` | | A node key, or `lon,lat` to snap (mode `isochrone`) |
 | `--origins-from` | | A label: one band set per feature of it, each snapped to the network (mode `isochrone`) |
@@ -161,6 +163,24 @@ facilities), so one-way streets count the right way round. `cost` is junction to
 on the network; the snap offsets at either end are not added.
 
 ## Snapping
+
+For exact pairs, supply the usual coordinate CSV and enable edge positions.
+
+```sh
+relate run geo-route --mode pairs --pairs pins.csv --snap-mode edge \
+  --weight time --speed-mps 10 -d city
+```
+
+Two pins at 25% and 75% of a 1,000 m road now cover 500 m in 50 seconds.
+Coordinates project onto a permitted arc. A reverse trip needs a permitted
+reverse arc or a detour. A stationary trip costs zero. A custom weight
+requires `--prorate-custom` and should be uniform along each road.
+Interior endpoints require stable segment keys. Results keep source
+fractions, actual junction steps and separate off-road approach distances.
+See [the edge route convention](../../docs/conventions.md#routing-results)
+and [ordered stops, alternatives and matching](../../docs/linear-routing.md).
+
+The following rules describe default junction snapping.
 
 Features and `lon,lat` endpoints are snapped to the **nearest point on an arc's geometry**
 (the straight line between its junctions when it has none), found through an R-tree, and

@@ -1,6 +1,6 @@
 {
   "name": "@johnymontana/spatially-relate",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Run the nine spatial Relate commands in a browser using WebAssembly, in memory or OPFS",
   "type": "module",
   "license": "Apache-2.0",
@@ -16,11 +16,14 @@
     ".": { "types": "./index.d.ts", "default": "./index.js" },
     "./ontology": { "types": "./ontology/index.d.ts", "default": "./ontology/index.js" },
     "./bridge": { "types": "./generated/relate_geo_web.d.ts", "default": "./generated/relate_geo_web.js" },
+    "./raster": { "types": "./raster.d.ts", "default": "./raster.js" },
+    "./raster.wasm": "./generated/relate_geo_raster_bg.wasm",
     "./spatial.wasm": "./generated/relate_geo_web_bg.wasm"
   },
-  "files": ["index.js", "index.d.ts", "commands.js", "metadata.js", "ontology/", "generated/"],
+  "files": ["*.js", "*.d.ts", "ontology/", "generated/"],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "release:check": "npm test && node scripts/artifact.mjs",
     "prepack": "npm run build",
     "test": "npm run build && node --test test/*.test.js",
     "test:browser": "npm run build && node ../web/scripts/test-package.mjs"

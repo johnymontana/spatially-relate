@@ -19,10 +19,14 @@
 
 #![deny(unused_must_use)]
 
+mod columns;
+mod crossings;
+mod linear;
 mod overture;
 mod remote;
 mod router;
 mod session;
+mod stac;
 mod uploads;
 mod urls;
 pub use uploads::*;
@@ -218,25 +222,6 @@ pub fn import_file(
     }
 }
 
-/// How the browser reads an Overture theme: the feature themes in one
-/// pass over one directory of the release; `transportation` and
-/// `divisions` in several passes over two, each fetched before the pass
-/// that reads it (`overture.rs`).
-enum Read {
-    Feature(&'static features::Kind),
-    Transportation,
-    Divisions,
-}
-
-fn read_of(theme: Theme) -> Read {
-    match theme {
-        Theme::Places => Read::Feature(&features::PLACES),
-        Theme::Buildings => Read::Feature(&features::BUILDINGS),
-        Theme::Transportation => Read::Transportation,
-        Theme::Divisions => Read::Divisions,
-    }
-}
-
 /// The import area: a `minLon,minLat,maxLon,maxLat` bbox, or a GeoJSON
 /// Polygon/MultiPolygon geometry (whose bounding box stands in for the
 /// remote read and the window, the polygon itself for the exact test).
@@ -251,6 +236,16 @@ fn area(
         Some(text) => {
             let geom: geojson::Geometry = serde_json::from_str(text)
                 .map_err(|e| JsError::new(&format!("polygon is not a GeoJSON geometry: {e}")))?;
+            if geom
+                .foreign_members
+                .as_ref()
+                .and_then(|m| m.get("frame"))
+                .is_some_and(|f| f != "WGS84")
+            {
+                return Err(JsError::new(
+                    "a local polygon must be georeferenced before a remote read",
+                ));
+            }
             let geom = geo::Geometry::try_from(geom)
                 .map_err(|e| JsError::new(&format!("polygon is not a GeoJSON geometry: {e}")))?;
             match geom {
@@ -353,7 +348,7 @@ async fn overture_source(
     if opts.bbox.is_none() {
         return Err(JsError::new("a remote Overture read needs --bbox"));
     }
-    let traffic = Arc::new(remote::Traffic::default());
+    let traffic = Arc::new(remote::Traffic::for_db(&db));
     if envelope.release.trim() == "latest" {
         envelope.release = remote::overture_latest_release(&traffic)
             .await
@@ -362,57 +357,67 @@ async fn overture_source(
         opts = envelope.opts().map_err(js_err)?;
     }
     let resolved = envelope.release.trim();
+    traffic.tell("release", json!(resolved)).map_err(js_err)?;
     let window = envelope.window_label();
-    let read = read_of(opts.theme);
-    let kind = match read {
-        Read::Feature(kind) => kind,
-        Read::Transportation => {
+    match opts.theme {
+        Theme::Transportation => {
             return overture::transportation(db, v, &opts, window, resolved, clip, traffic).await
         }
-        Read::Divisions => {
+        Theme::Divisions => {
             return overture::divisions(db, v, &opts, window, resolved, clip, traffic).await
         }
-    };
-
-    let base = opts
-        .path
-        .as_deref()
-        .ok_or_else(|| JsError::new("missing PATH_OR_URL"))?;
-    let prefix = overture_to_graph::typed_path(base, kind.theme, kind.type_name);
-    let urls = remote::parquet_urls(&prefix.to_string_lossy(), &traffic)
+        Theme::Places | Theme::Buildings | Theme::Base => {}
+    }
+    // Plan all selected directories together before fetching any data ranges.
+    let mut budget = remote::Budget::unbounded();
+    let mut directories = Vec::new();
+    for kind in features::kinds(&opts) {
+        let prefix = kind.path(&opts).map_err(js_err)?;
+        let urls = stac::urls(&prefix.to_string_lossy(), opts.bbox, &traffic)
+            .await
+            .map_err(js_err)?;
+        let label = if resolved.is_empty() {
+            prefix.display().to_string()
+        } else {
+            format!(
+                "theme={} type={} ({} part files)",
+                kind.theme.name(),
+                kind.type_name,
+                urls.len()
+            )
+        };
+        let dir = remote::Directory::open(
+            urls,
+            opts.bbox,
+            |schema| kind.projection_for(schema, &opts),
+            &mut budget,
+            kind.phase,
+            traffic.clone(),
+        )
         .await
         .map_err(js_err)?;
-    let label = if resolved.is_empty() {
-        prefix.display().to_string()
-    } else {
-        format!("theme={} ({} part files)", kind.theme.name(), urls.len())
-    };
-
-    // The projection the theme reads: the wasm read fetches exactly the
-    // ranges of those columns (or all of them with --raw-props), from
-    // the part files the box touches.
-    let dir = remote::Directory::open(
-        urls,
-        opts.bbox,
-        |schema| (!opts.raw_props).then(|| kind.projection(schema)),
-        &mut remote::Budget::unbounded(),
-        kind.phase,
-        traffic,
-    )
-    .await
-    .map_err(js_err)?;
-    let schema = dir.schema().clone();
-    overture_to_graph::theme::check_wgs84(&schema, &label).map_err(js_err)?;
-    dir.fetch().await.map_err(js_err)?;
-    let mut source: Box<dyn relate_geo_io::FeatureSource> = Box::new(dir.parts(
-        opts.bbox,
-        (!opts.raw_props).then(|| kind.projection(&schema)),
-    ));
-    let mut outside_polygon = None;
-    if let Some(polygon) = clip {
-        let clip = remote::PolygonClip::new(source, polygon);
-        outside_polygon = Some(clip.dropped_handle());
-        source = Box::new(clip);
+        overture_to_graph::theme::check_wgs84(dir.schema(), &label).map_err(js_err)?;
+        directories.push((kind, label, dir));
+    }
+    let mut sources = Vec::new();
+    let mut outside_polygon = Vec::new();
+    traffic.checkpoint().map_err(js_err)?;
+    for (kind, label, dir) in directories {
+        dir.fetch().await.map_err(js_err)?;
+        let schema = dir.schema().clone();
+        let mut source: Box<dyn relate_geo_io::FeatureSource> =
+            Box::new(dir.parts(opts.bbox, kind.projection_for(&schema, &opts)));
+        if let Some(polygon) = &clip {
+            let clipped = remote::PolygonClip::new(source, polygon.clone());
+            outside_polygon.push(clipped.dropped_handle());
+            source = Box::new(clipped);
+        }
+        sources.push(features::Layer {
+            kind,
+            label,
+            source,
+            schema,
+        });
     }
 
     let mut session = WebSession::new(db, "overture-to-graph", v).map_err(js_err)?;
@@ -420,13 +425,16 @@ async fn overture_source(
     if !resolved.is_empty() {
         session.run().detail("release", resolved);
     }
-    session.run().detail("theme", kind.theme.name());
+    session.run().detail("theme", opts.theme.name());
     run_import(&mut session, |s| {
-        let (headline, starters) = features::run_source(s, &opts, kind, source, schema, &label)?;
-        if let Some(dropped) = &outside_polygon {
+        let (headline, starters) = features::run_sources(s, &opts, sources)?;
+        if !outside_polygon.is_empty() {
             s.run().detail(
                 "outsidePolygon",
-                dropped.load(std::sync::atomic::Ordering::Relaxed),
+                outside_polygon
+                    .iter()
+                    .map(|n| n.load(std::sync::atomic::Ordering::Relaxed))
+                    .sum::<u64>(),
             );
         }
         s.finish(&headline, &starters).map_err(|e| e.to_string())

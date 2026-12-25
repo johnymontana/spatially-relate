@@ -9,6 +9,8 @@
 //! without that street, and the junctions that lost their way to the rest
 //! of the network are named. The store is never touched.
 
+mod requests;
+
 use crate::session::WebSession;
 use geo::Coord;
 use geo_route::isochrone;
@@ -36,6 +38,8 @@ struct Closure {
     a: usize,
     b: usize,
     line: Vec<Coord<f64>>,
+    // Edge mode closes only the selected physical piece when keys exist.
+    directions: Vec<String>,
 }
 
 /// The most positions a what-if or a search hands back for drawing.
@@ -63,11 +67,9 @@ impl Router {
     #[wasm_bindgen(js_name = load)]
     pub fn load(db: JsValue, opts_json: &str) -> Result<Router, JsError> {
         let mut v = crate::opts_object(opts_json)?;
-        // The loader only reads the network flags; a complete envelope
-        // needs a mode, so this is an isochrone that is never run.
-        v["mode"] = json!("isochrone");
-        v["origin"] = json!("0,0");
-        v["bands"] = json!(["1"]);
+        // Validate pair options once, including custom weight semantics.
+        v["mode"] = json!("pairs");
+        v["pairs"] = json!("memory");
         v["no-write"] = json!(true);
         v["out"] = json!("memory");
         let envelope: geo_route::Envelope =
@@ -91,9 +93,15 @@ impl Router {
     fn apply_closures(&mut self) {
         let closed = &self.closed;
         let net = self.base.without_arcs(|arc| {
-            closed
-                .iter()
-                .any(|c| (arc.from == c.a && arc.to == c.b) || (arc.from == c.b && arc.to == c.a))
+            closed.iter().any(|c| {
+                if c.directions.is_empty() {
+                    (arc.from == c.a && arc.to == c.b) || (arc.from == c.b && arc.to == c.a)
+                } else {
+                    arc.key
+                        .as_deref()
+                        .is_some_and(|k| c.directions.iter().any(|s| s == k))
+                }
+            })
         });
         self.street.comps = net.components();
         self.street.net = net;
@@ -143,6 +151,15 @@ impl Router {
             a: arc.from,
             b: arc.to,
             line: net.arc_line(snap.arc),
+            directions: if self.opts.edge_snap {
+                std::iter::once(snap.arc)
+                    .chain(net.opposite(snap.arc))
+                    .map(|id| net.arc(id).key.as_deref().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default()
+            } else {
+                vec![]
+            },
         };
         self.closed.push(closure);
         self.apply_closures();
@@ -176,6 +193,7 @@ impl Router {
             // The local frame the network is in (null: WGS 84). Positions
             // go in and come out in the network's own coordinates.
             "frame": self.street.frame,
+            "snapMode": if self.opts.edge_snap {"edge"} else {"junction"},
         })
         .to_string()
     }
@@ -257,6 +275,9 @@ impl Router {
         to_lon: f64,
         to_lat: f64,
     ) -> Result<String, JsError> {
+        if self.opts.edge_snap {
+            return self.edge_path(from_lon, from_lat, to_lon, to_lat);
+        }
         let a = self.snap(from_lon, from_lat)?;
         let b = self.snap(to_lon, to_lat)?;
         let net = &self.street.net;

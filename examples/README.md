@@ -1,13 +1,28 @@
 # Examples
 
-The spatial extension packages build spatial knowledge graphs on the command
-line. The examples here show what one of those graphs looks like once it
-leaves the CLI: the same built stores, opened in the browser as an interactive
-explorer and from Python through `relate-db` — one store directory, many
-clients.
+Run a spatial workflow in a dedicated browser worker or build a store on
+the command line and query it from Python through `relate-db`. The browser
+app also opens packs exported from the example stores.
 
 A live version of the site and app is deployed at
 **<https://johnymontana.github.io/spatially-relate/>**.
+
+## Browser workers and regional data
+
+These examples use the [browser package](../browser/README.md) and small
+synthetic inputs. They run independently of the generated stores below.
+The [regional guide](../docs/regional-workflows.md) connects the operations.
+
+| Example | How to try it | What to check |
+| --- | --- | --- |
+| [Roadside buildings](roadside/README.md) | Build the standalone Vite app and switch its distance policy | The full footprints give four section-to-building links. Each building crosses the worker boundary once. |
+| [Route editor](route-worker.ts) | Use the [worker client](../docs/linear-routing.md#match-a-private-recording-offline) and the [OSM contract fixture](../fixtures/osm/contract.osm.pbf) | Pass a missing stop key, correct the failed leg and compare alternate paths. A local GPX or GeoJSON track is optional. |
+| [Terrain profiles](terrain/README.md) | Try the TypeScript worker or the [native Rust example](../crates/relate-geo-raster/examples/terrain.rs) | The analytic surface has a cross slope of 2. The [terrain guide](../docs/terrain.md) also covers repeated crossings, missing pixels and visibility. |
+
+For a local Overture extract, start with [selected fields and layers](../docs/recipes/regional-imports.md).
+For remote data, [plan the read and set limits](../docs/browser-imports.md).
+The [transfer benchmark](../docs/column-benchmark.md) compares geometry pages
+with a text export on the same joined buildings.
 
 ## The stores
 

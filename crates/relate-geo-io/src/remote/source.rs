@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use super::{parallel, RangeReader, Traffic, DEFAULT_TAIL, MAX_TAIL, WORKERS};
 use crate::geoparquet::{
-    clip_mask, covering_leaves, layout_of, projection_roots, row_group_box, schema_of, Counters,
+    clip_mask, covering_leaves, layout_of, projection_mask, row_group_box, schema_of, Counters,
     Layout, Rows,
 };
 use crate::{
@@ -487,8 +487,7 @@ impl RemoteRows {
 fn next_unit(plan: &mut FilePlan, context: &Context) -> io::Result<Rows> {
     let parquet = plan.meta.metadata().clone();
     let descr = parquet.file_metadata().schema_descr_ptr();
-    let roots = projection_roots(plan.meta.schema(), &plan.layout, &context.opts);
-    let mask = ProjectionMask::roots(&descr, roots);
+    let mask = projection_mask(&plan.meta, &plan.layout, &context.opts);
     let leaves: Vec<usize> = (0..descr.num_columns())
         .filter(|leaf| mask.leaf_included(*leaf))
         .collect();

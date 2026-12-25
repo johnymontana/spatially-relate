@@ -1,0 +1,9 @@
+{
+  "pair": ["s","river"], "atM": 50, "lengthM": 120, "occurrence": 7, "toleranceM": 0.1,
+  "assertions": [
+    { "id": "deck", "subject": "s", "source": "local", "method": "survey", "startM": 45, "endM": 55,
+      "elevation": { "datum": "D", "metres": 5.5 }, "structure": "bridge" },
+    { "id": "stream", "subject": "river", "source": "local", "method": "survey", "startM": 45, "endM": 55,
+      "context": "water", "elevation": { "datum": "D", "metres": 0 } }
+  ]
+}

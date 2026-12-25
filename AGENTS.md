@@ -4,7 +4,7 @@ Spatial extensions for Relate on the shipped T3 command-extension mechanism.
 
 Three documents bind the work, in this order when they disagree:
 
-1. `docs/conventions.md` — the contract users write Cypher against (the 0.3 convention).
+1. `docs/conventions.md` — the contract users write Cypher against (the 0.4 convention).
 2. `relate-spatial-remediation-plan.md` — the plan that followed the adversarial review
    (`relate-spatial-adversarial-review.md`); its §3 decisions are settled and recorded as
    ADRs 0002 to 0009.

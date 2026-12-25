@@ -31,15 +31,18 @@
 
 pub mod arcs;
 pub mod budget;
+pub mod crossing;
 pub mod crs;
 pub mod error;
 pub mod grid;
 pub mod hull;
 pub mod index;
+pub mod linear;
 pub mod measure;
 pub mod mesh;
 pub mod model;
 pub mod network;
+pub mod overlay;
 pub mod predicate;
 pub mod profile;
 pub mod simplify;

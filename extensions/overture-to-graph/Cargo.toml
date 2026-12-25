@@ -22,6 +22,7 @@ relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 geo = { workspace = true }
+geojson = { workspace = true }
 
 # Native builds read straight from the bucket over HTTP range requests.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

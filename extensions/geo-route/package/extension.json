@@ -1,7 +1,7 @@
 {
   "kind": "command",
   "name": "geo-route",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "mode", "default": ""},
@@ -10,6 +10,8 @@
     {"kind": "string", "name": "profile", "default": "walk"},
     {"kind": "string", "name": "weight", "default": "distance"},
     {"kind": "string", "name": "speed-mps", "default": ""},
+    {"kind": "string", "name": "snap-mode", "default": "junction"},
+    {"kind": "boolean", "name": "prorate-custom", "default": false},
     {"kind": "string", "name": "pairs", "default": ""},
     {"kind": "boolean", "name": "steps", "default": false},
     {"kind": "string", "name": "origin", "default": ""},

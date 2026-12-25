@@ -30,7 +30,7 @@ pub mod window;
 #[allow(dead_code)]
 mod fixture;
 
-use geo::Rect;
+use geo::{BoundingRect, Rect, Validation};
 use relate_geo_child::Session;
 use relate_geo_io::{is_remote, Window};
 use serde::{Deserialize, Serialize};
@@ -48,9 +48,22 @@ pub struct Envelope {
         skip_serializing_if = "Option::is_none"
     )]
     pub path_or_url: Option<String>,
-    /// `places`, `buildings`, `divisions` or `transportation`.
+    /// `places`, `buildings`, `base`, `divisions` or `transportation`.
     #[serde(default)]
     pub theme: String,
+    /// Base layers or building/part selection, in canonical order after validation.
+    #[serde(rename = "type", default)]
+    pub types: Vec<String>,
+    #[serde(default)]
+    pub field: Vec<String>,
+    #[serde(default)]
+    pub provenance: bool,
+    #[serde(default)]
+    pub intervals: bool,
+    #[serde(default)]
+    pub parts: String,
+    #[serde(default)]
+    pub polygon: String,
     /// `minLon,minLat,maxLon,maxLat`.
     #[serde(default)]
     pub bbox: String,
@@ -119,6 +132,7 @@ fn default_subtypes() -> String {
 /// An Overture theme this package imports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Theme {
+    Base,
     Places,
     Buildings,
     Divisions,
@@ -127,10 +141,11 @@ pub enum Theme {
 
 impl Theme {
     pub const NAMES: &'static [&'static str] =
-        &["places", "buildings", "divisions", "transportation"];
+        &["places", "buildings", "divisions", "transportation", "base"];
 
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
+            "base" => Ok(Self::Base),
             "places" => Ok(Self::Places),
             "buildings" => Ok(Self::Buildings),
             "divisions" => Ok(Self::Divisions),
@@ -150,6 +165,7 @@ impl Theme {
     /// directory of a release.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Base => "base",
             Self::Places => "places",
             Self::Buildings => "buildings",
             Self::Divisions => "divisions",
@@ -160,8 +176,9 @@ impl Theme {
     /// The feature types (`type=<name>` directories) the theme reads.
     pub fn types(self) -> &'static [&'static str] {
         match self {
+            Self::Base => &["infrastructure", "water", "land", "land_cover", "land_use"],
             Self::Places => &["place"],
-            Self::Buildings => &["building"],
+            Self::Buildings => &["building", "building_part"],
             Self::Divisions => &["division_area", "division"],
             Self::Transportation => &["segment", "connector"],
         }
@@ -175,6 +192,8 @@ pub const SUBTYPES: &[&str] = &["road", "rail", "water"];
 #[derive(Debug, Clone)]
 pub struct Opts {
     pub theme: Theme,
+    pub selection: Selection,
+    pub intervals: bool,
     /// The positional, exactly as given.
     pub path: Option<PathBuf>,
     pub segments: Option<PathBuf>,
@@ -189,6 +208,17 @@ pub struct Opts {
     pub max_vertices: usize,
 }
 
+/// Opt-in settings for one-pass feature themes.
+#[derive(Debug, Clone, Default)]
+pub struct Selection {
+    pub types: Vec<&'static str>,
+    pub fields: Vec<String>,
+    pub provenance: bool,
+    pub release: Option<String>,
+    pub parts: Option<PathBuf>,
+    pub polygon: Option<geo::Geometry<f64>>,
+}
+
 impl Envelope {
     /// Validate the flags. A flag the theme does not read is an error,
     /// not a no-op.
@@ -201,6 +231,93 @@ impl Envelope {
         // `--release` stands in for the path: the theme is read from the
         // public bucket. (`latest` is resolved to an id before this runs.)
         let release = self.release.trim();
+        let parts = given(&self.parts);
+        if parts.is_some() && (theme != Theme::Buildings || !release.is_empty()) {
+            return Err("--parts names a separate building_part extract for --theme buildings without --release".into());
+        }
+        if !self.types.is_empty() && !matches!(theme, Theme::Buildings | Theme::Base) {
+            return Err("--type selects layers in --theme base or buildings".into());
+        }
+        if theme == Theme::Base && self.types.is_empty() {
+            return Err(format!(
+                "--theme base needs at least one --type from {}",
+                theme.types().join(", ")
+            ));
+        }
+        for t in &self.types {
+            if !theme.types().contains(&t.as_str()) {
+                return Err(format!(
+                    "unsupported --type '{t}' for {name}. Choose {}",
+                    theme.types().join(", ")
+                ));
+            }
+        }
+        let types = theme
+            .types()
+            .iter()
+            .copied()
+            .filter(|t| {
+                if self.types.is_empty() {
+                    *t != "building_part" || parts.is_some()
+                } else {
+                    self.types.iter().any(|chosen| chosen == t)
+                }
+            })
+            .collect::<Vec<_>>();
+        if parts.is_some() && types.len() != 2 {
+            return Err("--parts needs a building input alongside building_part".into());
+        }
+        if matches!(theme, Theme::Transportation | Theme::Divisions)
+            && (!self.field.is_empty() || self.provenance || !self.polygon.is_empty())
+        {
+            return Err(
+                "--field, --provenance and --polygon apply to places, buildings and base".into(),
+            );
+        }
+        if !self.field.is_empty() && self.raw_props {
+            return Err("choose --field or --raw-props, not both".into());
+        }
+        for path in &self.field {
+            theme::features::validate_field(theme, path)?;
+        }
+        if self.intervals && theme != Theme::Transportation {
+            return Err("--intervals requires --theme transportation".into());
+        }
+        let polygon = if self.polygon.is_empty() {
+            None
+        } else {
+            let value: geojson::Geometry = serde_json::from_str(&self.polygon)
+                .map_err(|e| format!("invalid --polygon GeoJSON geometry: {e}"))?;
+            if value
+                .foreign_members
+                .as_ref()
+                .and_then(|m| m.get("frame"))
+                .is_some_and(|f| f != "WGS84")
+            {
+                return Err("--polygon must use WGS84".into());
+            }
+            let g: geo::Geometry<f64> = value
+                .try_into()
+                .map_err(|e| format!("invalid --polygon: {e}"))?;
+            if !matches!(
+                g,
+                geo::Geometry::Polygon(_) | geo::Geometry::MultiPolygon(_)
+            ) {
+                return Err("--polygon needs a GeoJSON Polygon or MultiPolygon".into());
+            }
+            let bounds = g.bounding_rect().ok_or("--polygon must not be empty")?;
+            if bounds.min().x < -180.0
+                || bounds.max().x > 180.0
+                || bounds.min().y < -90.0
+                || bounds.max().y > 90.0
+                || !g.is_valid()
+            {
+                return Err(
+                    "--polygon needs valid rings and WGS84 longitude,latitude coordinates".into(),
+                );
+            }
+            Some(g)
+        };
         let path = match (path, release.is_empty()) {
             (Some(_), false) => {
                 return Err(
@@ -213,7 +330,7 @@ impl Envelope {
                 if segments.is_some() || connectors.is_some() {
                     return Err("--release cannot be combined with --segments/--connectors".into());
                 }
-                if self.bbox.trim().is_empty() {
+                if self.bbox.trim().is_empty() && polygon.is_none() {
                     return Err(format!(
                         "--release needs --bbox: the {name} theme of a release is tens to \
                          hundreds of gigabytes, and only the part inside the box is fetched"
@@ -246,19 +363,19 @@ impl Envelope {
         }
         if transport && self.raw_props {
             return Err(
-                "--raw-props applies to places, buildings and divisions; a SEGMENT arc keeps \
+                "--raw-props applies to places, buildings, base and divisions; a SEGMENT arc keeps \
                  the properties the network contract names"
                     .into(),
             );
         }
-        let polygons = matches!(theme, Theme::Buildings | Theme::Divisions);
+        let polygons = matches!(theme, Theme::Buildings | Theme::Divisions | Theme::Base);
         for (flag, value) in [
             ("simplify-m", self.simplify_m),
             ("max-vertices", self.max_vertices),
         ] {
             if value != 0 && !polygons {
                 return Err(format!(
-                    "--{flag} applies to the polygon themes (buildings, divisions), not \
+                    "--{flag} applies to the polygon themes (buildings, divisions, base), not \
                      --theme {name}"
                 ));
             }
@@ -308,12 +425,21 @@ impl Envelope {
         }
 
         let bbox = if self.bbox.trim().is_empty() {
-            None
+            polygon.as_ref().and_then(|p| p.bounding_rect())
         } else {
             Some(Window::parse_bbox(self.bbox.trim())?)
         };
         Ok(Opts {
             theme,
+            intervals: self.intervals,
+            selection: Selection {
+                types,
+                fields: self.field.clone(),
+                provenance: self.provenance,
+                release: (!release.is_empty()).then(|| release.to_owned()),
+                parts,
+                polygon,
+            },
             path,
             segments,
             connectors,
@@ -402,6 +528,8 @@ pub fn source_err(path: &Path, e: impl std::fmt::Display) -> String {
 /// One import over the session.
 pub fn import(session: &mut impl Session, mut envelope: Envelope) -> Result<(), String> {
     if envelope.release.trim() == "latest" {
+        // Validate selections and require an area before listing any releases.
+        envelope.opts()?;
         envelope.release = latest_release()?;
     }
     if !envelope.release.trim().is_empty() {
@@ -411,8 +539,7 @@ pub fn import(session: &mut impl Session, mut envelope: Envelope) -> Result<(), 
     session.run().window = envelope.window_label();
     session.run().detail("theme", opts.theme.name());
     let (headline, starters) = match opts.theme {
-        Theme::Places => theme::features::run(session, &opts, &theme::features::PLACES),
-        Theme::Buildings => theme::features::run(session, &opts, &theme::features::BUILDINGS),
+        Theme::Places | Theme::Buildings | Theme::Base => theme::features::run(session, &opts),
         Theme::Divisions => theme::divisions::run(session, &opts),
         Theme::Transportation => theme::transportation::run(session, &opts),
     }?;
@@ -470,6 +597,27 @@ mod tests {
             args[k] = v.clone();
         }
         serde_json::from_value(args).unwrap()
+    }
+
+    #[test]
+    fn invalid_layer_and_field_flags_fail_before_opening_a_file() {
+        for flags in [
+            json!({"theme":"base"}),
+            json!({"theme":"base","type":["building"]}),
+            json!({"theme":"places","type":["water"]}),
+            json!({"theme":"places","field":["names.prmary"]}),
+            json!({"theme":"places","field":["confidence"],"raw-props":true}),
+            json!({"theme":"buildings","intervals":true}),
+            json!({"theme":"places","polygon":json!({"type":"Polygon","coordinates":[[[0,0],[0,1],[1,0],[1,1],[0,0]]]}).to_string()}),
+            json!({"theme":"places","polygon":json!({"type":"Polygon","coordinates":[[[0,0],[0,1],[181,1],[0,0]]]}).to_string()}),
+            json!({"theme":"places","polygon":json!({"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[0,0]]],"frame":"local"}).to_string()}),
+        ] {
+            assert!(envelope(flags).opts().is_err());
+        }
+        let selected = envelope(json!({"theme":"base","type":["water","infrastructure","water"]}))
+            .opts()
+            .unwrap();
+        assert_eq!(selected.selection.types, ["infrastructure", "water"]);
     }
 
     #[test]

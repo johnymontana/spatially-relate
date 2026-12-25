@@ -9,13 +9,13 @@ const crate = join(web, "..", "crates", "relate-geo-web");
 export const pkg = join(crate, "pkg");
 
 /** The newest modification time under a source tree (skipping build output). */
-function newest(dir) {
+export function newest(dir) {
   let at = 0;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (["target", "pkg", "node_modules", ".git"].includes(entry.name)) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) at = Math.max(at, newest(path));
-    else if (/(\.(rs|toml)$|^extension\.json$)/.test(entry.name)) at = Math.max(at, statSync(path).mtimeMs);
+    else if (/(\.(rs|toml)$|^(extension|fields)\.json$)/.test(entry.name)) at = Math.max(at, statSync(path).mtimeMs);
   }
   return at;
 }

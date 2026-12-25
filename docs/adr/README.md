@@ -43,6 +43,16 @@ The notes follow the [freestyle-biathlon format](https://github.com/johnymontana
 | [0033](ADR/0033.md) | Browser | Read self-contained GeoPackage uploads with SQLite in WebAssembly |
 | [0034](ADR/0034.md) | Browser | Expose the nine shared spatial commands as an npm package |
 | [0035](ADR/0035.md) | Browser | Describe each spatial store with a managed Relate ontology |
+| [0036](ADR/0036.md) | Import | Import selected Overture layers and join building parts by GERS ID |
+| [0037](ADR/0037.md) | Routing | Preserve source road evidence separately from routing decisions |
+| [0038](ADR/0038.md) | Extensions | Account for directed features and physical road coverage separately |
+| [0039](ADR/0039.md) | Routing | Measure local and geographic lines by horizontal distance |
+| [0040](ADR/0040.md) | Routing | Offer query-local positions on directed roads |
+| [0041](ADR/0041.md) | Enrichment | Separate route encounters from crossing evidence |
+| [0042](ADR/0042.md) | Browser | Load raster analysis separately and bound tile reads |
+| [0043](ADR/0043.md) | Browser | Plan and control reads per browser operation |
+| [0044](ADR/0044.md) | Enrichment | Publish derived geographic assertions by complete partition |
+| [0045](ADR/0045.md) | Convention | Ship the expanded graph convention and browser archive as 0.4.0 |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

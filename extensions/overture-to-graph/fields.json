@@ -1,0 +1,19 @@
+{
+  "places": [
+    "names.primary", "sources.dataset", "categories.primary", "categories.alternate",
+    "taxonomy.primary", "taxonomy.alternates", "taxonomy.hierarchy", "basic_category",
+    "addresses.freeform", "addresses.locality", "addresses.region", "addresses.postcode",
+    "addresses.country", "brand.names.primary", "brand.wikidata",
+    "phones", "emails", "websites", "socials", "operating_status", "confidence"
+  ],
+  "buildings": [
+    "names.primary", "sources.dataset", "class", "subtype", "building_id", "has_parts",
+    "height", "is_underground", "num_floors", "num_floors_underground", "min_height",
+    "min_floor", "facade_color", "facade_material", "roof_material", "roof_shape",
+    "roof_direction", "roof_orientation", "roof_color", "roof_height"
+  ],
+  "base": [
+    "names.primary", "sources.dataset", "class", "subtype", "is_salt", "is_intermittent",
+    "elevation", "surface", "height", "wikidata"
+  ]
+}

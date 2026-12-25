@@ -1,10 +1,14 @@
 {
   "kind": "command",
   "name": "geo-describe",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "label", "default": ""},
+    {"kind": "repeatable", "name": "field", "default": []},
+    {"kind": "string", "name": "rel-type", "default": ""},
+    {"kind": "string", "name": "inferred-field", "default": ""},
+    {"kind": "boolean", "name": "length-weighted", "default": false},
     {"kind": "integer", "name": "runs", "default": 10},
     {"kind": "boolean", "name": "json", "default": false}
   ],

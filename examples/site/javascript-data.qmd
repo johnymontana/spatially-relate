@@ -147,7 +147,7 @@ writes. The selected uploads must still fit in memory.
 |---|---|---|
 | `geo-import` | `limit`, `offset` | Features after bounding-box selection |
 | `osm-to-graph` | `max-ways`, `offset` | Selected ways |
-| `overture-to-graph` | `max-rows`, `offset` | Places, buildings or transport segments. Divisions require a whole run |
+| `overture-to-graph` | `max-rows`, `offset` | Places, selected Base types, buildings and parts, or transport segments. Divisions require a whole run |
 | `gtfs-to-graph` | `max-trips`, `offset` | Trips in the optional timetable. Each run rebuilds the base graph |
 | `geo-enrich` | `from-limit`, `from-cursor` | Source nodes, except whole-set H3 and mesh operations |
 
@@ -505,8 +505,9 @@ one database per date. Omitting `date` combines all service patterns.
 Use `overture-to-graph` when you need Overture's standard IDs, nested names
 and categories, administrative hierarchy or routable streets. These
 [synthetic extracts](https://github.com/johnymontana/spatially-relate/tree/main/fixtures/overture)
-exercise all four themes. Use an independent graph to keep the two
-street networks separate.
+cover five themes. The first example imports the four themes with default
+type selections. Use an independent graph to keep the two street networks
+separate.
 
 ```js
 const city = await openSpatial();
@@ -552,6 +553,24 @@ try {
   `Segment` nodes for joins through `ENDPOINT`. Preserve type folders or
   specify the uploaded paths with `segments` and `connectors`. Missing
   connectors can cause pieces to be skipped. Check the warnings before routing.
+
+For **Base**, set `theme: "base"` and choose one or more layers, such as
+`type: ["water", "infrastructure"]`. Keep the `type=…` folders to let
+the reader skip unrequested uploads. For buildings, use
+`type: ["building", "building_part"]` to link the parts to their parent.
+The [regional import examples](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/regional-imports.md)
+show both queries and how to select individual fields with `field` and
+add lineage with `provenance`.
+
+To audit road data, import Overture streets with `intervals: true` or OSM
+streets with `"way-tag": ["surface"]`. Run `geo-describe` with
+`"rel-type": "SEGMENT"`, `field: ["roadSurface", "osm_surface"]` and
+`"length-weighted": true`. In `details.coverage.fields`, compare
+`fraction` (known arcs divided by all selected arcs) with `lengthFraction`
+(known metres divided by all measurable physical metres). Opposite arcs
+share one physical length. Inspect the exclusions before interpreting
+the result. This costs an extra paged read and holds the physical piece
+IDs and intervals in memory.
 
 To find which missing parent the extract references, paste this into
 [the division example](javascript.qmd#divisions). The stub has no coordinate,
@@ -625,6 +644,40 @@ Cross-origin hosts need CORS and range reads require the server to honour
 credentials. For private data, let the user pick a local file or pass the
 bytes your app has already obtained.
 :::
+
+## Measure woodland and sample a height grid {#terrain}
+
+A spatial join identifies the woodland beside a road. To measure distance
+inside it, pass the WKT of the ordered road and each polygon to
+`graph.overlay`. Each feature declares its frame. This example uses a
+synthetic 100 m line and a woodland with a clearing. A second polygon
+overlaps the first. `interiorMetres` counts the overlap once.
+
+```js
+import { interiorMetres } from "@johnymontana/spatially-relate";
+const overlayInput = await (await fetch(new URL("terrain/overlay.json", samples))).json();
+const encounters = graph.overlay(overlayInput);
+const wooded = encounters.filter(row => ["forest", "grove"].includes(row.target));
+console.log(interiorMetres(wooded)); // 60
+```
+
+For terrain, load the optional raster module where you need it. A
+5 × 5 tilted grid has one-metre cells and a slope of two in the positive
+y direction. Sample the centre and both shoulders at each station.
+`validMetres` counts adjacent supported intervals for each offset.
+
+```js
+const { openRaster } = await import("@johnymontana/spatially-relate/raster");
+const plane = await (await fetch(new URL("terrain/raster.json", samples))).json();
+const dem = await openRaster(plane.band, { data: Float32Array.from(plane.data) });
+const sections = await dem.profile(plane.profile, { maxBytes: 200 });
+console.log(sections.validMetres, sections.coverage); // [4, 4, 4], 1
+```
+
+Check the validity mask before using a height. A missing sample carries
+`NaN`. A valid height can be zero. [Terrain and crossing evidence](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md)
+covers tiled readers, height arithmetic, zone statistics, visibility and
+the [module worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/terrain/worker.ts).
 
 Next, [compute a route, inspect the store and export results](javascript-routing.qmd).
 

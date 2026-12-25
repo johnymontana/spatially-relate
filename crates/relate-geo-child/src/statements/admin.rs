@@ -71,6 +71,40 @@ pub fn run_statuses() -> &'static str {
      ORDER BY runs DESC"
 }
 
+/// The optional coverage scan returns just the requested properties and
+/// the evidence needed to combine opposite directions of a physical piece.
+pub fn coverage(
+    label: &str,
+    relationships: bool,
+    fields: &[String],
+    inferred: &str,
+    weighted: bool,
+) -> Result<String, relate_geo::Error> {
+    let name = ident(label)?;
+    let pattern = if relationships {
+        format!("()-[x:{name}]->()")
+    } else {
+        format!("(x:{name})")
+    };
+    let mut columns = vec!["id(x) AS id".to_owned()];
+    for (i, property) in fields.iter().enumerate() {
+        columns.push(format!("x.{} AS f{i}", ident(property)?));
+    }
+    if !inferred.is_empty() {
+        columns.push(format!("x.{} AS inferred", ident(inferred)?));
+    }
+    if weighted {
+        columns.push("x.key AS key, x.sourceKey AS sourceKey, x.lengthM AS lengthM".into());
+    }
+    if relationships {
+        columns.push("x.roadIntervals AS roadIntervals".into());
+    }
+    Ok(format!(
+        "MATCH {pattern} WHERE id(x) > $after RETURN {} ORDER BY id(x) LIMIT $limit",
+        columns.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

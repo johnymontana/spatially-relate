@@ -22,6 +22,9 @@
 
 #![deny(unused_must_use)]
 
+mod matching;
+mod reconcile;
+
 use geo::{BoundingRect, Coord, Geometry, Rect};
 use relate_geo::grid;
 use relate_geo::index::{PointIndex, SpatialIndex};
@@ -82,6 +85,14 @@ pub struct Envelope {
     pub dry_run: bool,
     #[serde(default)]
     pub json: bool,
+    #[serde(default)]
+    pub min_score: String,
+    #[serde(default)]
+    pub match_margin: String,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub facts: String,
 }
 
 fn default_k() -> i64 {
@@ -428,7 +439,41 @@ pub fn enrich(session: &mut impl Session, envelope: Envelope) -> Result<(), Stri
     // Said before the flags are checked: a dry run that is refused, or
     // that fails, must leave the store as it found it.
     session.run().dry_run = envelope.dry_run;
+    let proposal = envelope.predicate == "match";
+    let supplied = envelope.predicate == "facts";
+    session.run().read_only = proposal;
+    let mut envelope = envelope;
+    if !proposal && (!envelope.min_score.is_empty() || !envelope.match_margin.is_empty()) {
+        return Err("match thresholds require --predicate match".into());
+    }
+    if supplied != !envelope.facts.is_empty() || supplied && envelope.scope.is_empty() {
+        return Err("--predicate facts requires --scope and --facts".into());
+    }
+    if proposal || supplied {
+        if envelope.to.is_empty() {
+            return Err("supply --to for matching or derived facts".into());
+        }
+        envelope.predicate = "dwithin".into();
+        if envelope.distance_m == 0 {
+            envelope.distance_m = 5;
+        }
+        envelope.geometry = true;
+    }
     let mut opts = envelope.opts()?;
+    let scope = if !envelope.scope.is_empty() {
+        if proposal
+            || opts.from_limit.is_some()
+            || opts.from_cursor != 0
+            || !matches!(opts.mode, Mode::De9im(_) | Mode::DWithin(_) | Mode::Knn(_))
+        {
+            return Err(
+                "a scope requires a complete, unwindowed pair join or supplied facts".into(),
+            );
+        }
+        Some(reconcile::parse(&envelope.scope)?)
+    } else {
+        None
+    };
     session.run().source = format!("{} → {}", opts.from, opts.to);
     // Refuse a join across two spaces before anything is read or written.
     opts.frame = spaces(session, &opts)?;
@@ -440,10 +485,18 @@ pub fn enrich(session: &mut impl Session, envelope: Envelope) -> Result<(), Stri
     session.run().dry_run = opts.dry_run;
     session.run().detail("predicate", opts.mode.name());
     session.run().detail("type", opts.rel_type.clone());
-    let (message, starters) = match opts.mode {
-        Mode::De9im(_) | Mode::DWithin(_) | Mode::Knn(_) => run_pairs(session, &opts),
-        Mode::H3(_) => run_h3(session, &opts),
-        Mode::Delaunay | Mode::Voronoi => run_mesh(session, &opts),
+    let (message, starters) = if proposal {
+        session.run().detail("predicate", "match");
+        matching::propose(session, &opts, &envelope)
+    } else if supplied {
+        session.run().detail("predicate", "facts");
+        reconcile::supplied(session, &opts, &envelope)
+    } else {
+        match opts.mode {
+            Mode::De9im(_) | Mode::DWithin(_) | Mode::Knn(_) => run_pairs(session, &opts, scope),
+            Mode::H3(_) => run_h3(session, &opts),
+            Mode::Delaunay | Mode::Voronoi => run_mesh(session, &opts),
+        }
     }?;
     session.finish(&message, &starters).map_err(String::from)
 }
@@ -641,7 +694,11 @@ fn measure_props(
 /// memory with its index; the from-side streams a page at a time so
 /// reads and writes interleave through the one session. Endpoints are
 /// written by node id.
-fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String>), String> {
+fn run_pairs(
+    session: &mut impl Session,
+    opts: &Opts,
+    scope: Option<reconcile::Scope>,
+) -> Result<(String, Vec<String>), String> {
     let need = match opts.mode {
         Mode::De9im(_) => Need::Geometries,
         Mode::DWithin(_) if opts.geometry => Need::Geometries,
@@ -655,6 +712,7 @@ fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Str
     let from_stmt = statements::paged_read(&opts.from, columns(need), filter_from.as_deref())
         .map_err(|e| e.to_string())?;
 
+    let mut staged = Vec::new();
     let mut pairs: u64 = 0;
     let mut from_nodes: u64 = 0;
     // A dry run writes nothing, so it shows instead: the first pairs it
@@ -695,7 +753,20 @@ fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Str
                 if opts.dry_run && sample.len() < SAMPLE_PAIRS {
                     sample.push(json!([a.key, to.keys[j]]));
                 }
-                rows.push(json!({"a": a.id, "b": to.ids[j], "props": props}));
+                if scope.is_some() {
+                    if staged.len() >= 8192 {
+                        return Err("too many assertions in one complete partition".into());
+                    }
+                    staged.push(reconcile::Fact {
+                        from: a.key.clone(),
+                        to: to.keys[j].clone(),
+                        predicate: opts.rel_type.clone(),
+                        occurrence: String::new(),
+                        evidence: Value::Object(props),
+                    });
+                } else {
+                    rows.push(json!({"a": a.id, "b": to.ids[j], "props": props}));
+                }
             }
         }
         pairs += rows.len() as u64;
@@ -720,6 +791,16 @@ fn run_pairs(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Str
     }
     if let Some(cursor) = resume {
         session.continue_from("from-cursor", cursor);
+    }
+    if let Some(scope) = scope {
+        return reconcile::publish(
+            session,
+            opts,
+            scope,
+            staged,
+            (from_nodes as usize, to.ids.len()),
+            false,
+        );
     }
     session.run().detail("pairs", pairs);
     session.run().detail("fromNodes", from_nodes);

@@ -1,0 +1,70 @@
+import { lineOperation } from "./generated/relate_geo_web.js";
+
+function evaluate(line, options) {
+  return JSON.parse(lineOperation(JSON.stringify(line), JSON.stringify(options)));
+}
+
+export const linear = {
+  corridor(line, radiusM) {
+    return evaluate(line, { op: "corridor", radius: radiusM });
+  },
+  substring(line, start, end, unit = "m") {
+    return evaluate(line, { op: "substring", start, end, unit });
+  },
+  project(line, points, radiusM) {
+    return evaluate(line, { op: "project", points, radius: radiusM });
+  },
+};
+
+function progress(phase, signal, onProgress) {
+  return async (done, total) => {
+    signal?.throwIfAborted();
+    onProgress?.({ phase, done, total });
+    // Let a worker receive cancellation messages between bounded searches.
+    if (signal) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+    }
+  };
+}
+
+async function trackParts(track) {
+  if (track instanceof Blob) track = await track.text();
+  if (typeof track === "string") {
+    if (track.trimStart().startsWith("<")) return { frame: "WGS84", text: track.trimStart() };
+    try { track = JSON.parse(track); }
+    catch { throw Error("Invalid GeoJSON track"); }
+  }
+  const frame = track.frame ?? "WGS84";
+  const lines = [];
+  for (const feature of track.type === "FeatureCollection" ? track.features : [track]) {
+    if (feature.frame != null && feature.frame !== frame) throw Error("Track contains mixed frames");
+    const geom = feature.geometry ?? feature;
+    if (geom.type === "LineString") lines.push(geom.coordinates);
+    else if (geom.type === "MultiLineString") lines.push(...geom.coordinates);
+    else throw Error("Expected a track of LineString or MultiLineString geometries");
+  }
+  // No properties, timestamps, elevation or extra positions enter the
+  // search. GPX takes a separate parser that retains each trkseg.
+  return { frame, text: JSON.stringify(lines.map(line => line.map(([x, y]) => [x, y]))) };
+}
+
+export function routing(router) {
+  return Object.assign(router, {
+    waypoints(stops) {
+      return JSON.parse(router.waypointsJson(JSON.stringify(stops)));
+    },
+    async alternatives(stops, { count = 3, maxOverlap = 0.8, budget = 32, signal, onProgress } = {}) {
+      signal?.throwIfAborted();
+      const request = JSON.stringify({ stops, count, maxOverlap, budget });
+      return JSON.parse(await router.alternativesJson(request, progress("alternatives", signal, onProgress)));
+    },
+    async matchTrack(input, { candidates = 4, maxJumpM = 1000, ambiguityM = 3, radiusM, headings, signal, onProgress } = {}) {
+      signal?.throwIfAborted();
+      const { frame, text } = await trackParts(input);
+      signal?.throwIfAborted();
+      const request = JSON.stringify({ frame, candidates, maxJumpM, ambiguityM, radiusM, headings });
+      return JSON.parse(await router.matchTrackJson(text, request, progress("matching", signal, onProgress)));
+    },
+  });
+}

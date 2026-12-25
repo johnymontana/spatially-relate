@@ -51,6 +51,25 @@ fn put(props: &mut Map<String, Value>, opts: &ReadOptions, name: &str, value: Op
     }
 }
 
+/// Track matcher input. Preserve even one-sample parts so every index
+/// still refers to the source. Never hand document metadata or parser
+/// errors containing private input to the caller.
+pub fn track_parts(bytes: &[u8]) -> io::Result<Vec<LineString>> {
+    let doc = gpx::read(bytes).map_err(|_| fatal("invalid GPX track"))?;
+    let mut parts = vec![];
+    for track in doc.tracks {
+        for segment in track.segments {
+            parts.push(LineString(
+                segment.points.iter().map(|p| p.point().0).collect(),
+            ));
+        }
+    }
+    for route in doc.routes {
+        parts.push(route.linestring());
+    }
+    Ok(parts)
+}
+
 /// A track's segments as a geometry: segments of fewer than two points
 /// are not lines and are dropped; `None` when nothing is left.
 fn track_geometry(segments: Vec<gpx::TrackSegment>) -> Option<Geometry<f64>> {

@@ -99,7 +99,7 @@ const csv = exportStore(db, JSON.stringify({ label: "Feature", format: "csv" }))
   recorded: this is what lets an isochrone follow a dragged origin (a
   band query over 21,000 junctions answers in tens of milliseconds). To
   store a result, call `route` with the same options. Call
-  `router.free()` when done. A path's `properties.explored` is the search
+  `router.free()` when done. A junction path's `properties.explored` is the search
   behind it: every junction it expanded, in order, as flat `[lon, lat, …]`
   (`exploredCount` of `networkJunctions`). The router also answers what
   if: `router.close(lon, lat)` takes the street nearest a point out of the
@@ -108,6 +108,11 @@ const csv = exportStore(db, JSON.stringify({ label: "Feature", format: "csv" }))
   way to the main network (`cutOff`, `cutOffAt`). A network in a local
   frame takes and returns positions in the frame's metres, and names the
   frame in `describe()`.
+  Supply `"snap-mode":"edge"` to include partial arcs in paths. Use
+  `"prorate-custom":true` only with proportional custom weights.
+  Isochrones still begin at junctions. The [typed browser API](../../docs/linear-routing.md)
+  wraps `lineOperation`, `waypointsJson`, `alternativesJson` and
+  `matchTrackJson` with coordinate, progress and cancellation handling.
 - `describe(db, optsJson) → string` — `geo-describe`: labels, geometry
   types and extents, relationship types with their endpoint labels, and
   the recorded runs, in the summary's `details`. Read-only.

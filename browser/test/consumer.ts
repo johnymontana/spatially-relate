@@ -1,5 +1,6 @@
 // Compiled against the npm tarball and executed in a real dedicated worker.
 import { commands, commandSpec, openSpatial } from "@johnymontana/spatially-relate";
+import { geoPackageLayers } from "@johnymontana/spatially-relate/bridge";
 import { spatialOntology } from "@johnymontana/spatially-relate/ontology";
 
 async function sample(path: string) {
@@ -11,6 +12,8 @@ async function sample(path: string) {
 // These compile-time assertions must reject typos and flags from a
 // different command even when consuming the published declarations.
 function typeChecks(store: Awaited<ReturnType<typeof openSpatial>>) {
+  // @ts-expect-error Typo in a selected Overture path
+  store.run("overture-to-graph", { theme: "places", field: ["names.prmary"] });
   // @ts-expect-error No native command with this name
   store.run("geo-exports");
   // @ts-expect-error Mode belongs to routing
@@ -20,10 +23,28 @@ function typeChecks(store: Awaited<ReturnType<typeof openSpatial>>) {
 }
 
 async function smoke() {
+  if (typeof geoPackageLayers !== "function") throw Error("Missing bridge entry point");
   const uri = "opfs://package-smoke";
   const [store, other] = await Promise.all([openSpatial({ uri }), openSpatial()]);
+  // Exercise actual packaged declarations and WASM inside the worker.
+  const road = { frame: "Lab", geometry: { type: "LineString", coordinates: [[0,0],[1000,0]] } } as const;
+  const cut = other.substring(road, 0.75, 0.25, "fraction");
+  const points = other.project(road, [{ at: [250,4] }, { at: [750,-2] }], 10);
+  const gap = other.substring({ frame: "Lab", geometry: { type: "MultiLineString",
+    coordinates: [[[0,0],[10,0]], [[70,0],[80,0]]] } }, 8, 12);
+  if (other.corridor(road, 100).frame !== "Lab" || cut.lengthM !== 500 || cut.direction !== -1 ||
+      gap.parts.length !== 2 || points[0].candidates[0].offsetM !== 4 || points[1].candidates[0].offsetM !== -2) {
+    throw Error("Worker line measures differ from the native fixture");
+  }
+  let invalid = false;
+  try { other.substring(road, 0, 1001); } catch { invalid = true; }
+  if (!invalid) throw Error("Accepted an invalid range");
   const buildings = await sample("downtown-buildings.geojson");
   const zoning = await sample("downtown-zoning.geojson");
+  const abort = new AbortController();
+  abort.abort();
+  await store.run("geo-import", {label:"Building"}, buildings, {signal:abort.signal}).then(
+    () => { throw Error("Cancelled import succeeded"); }, e => { if (e.name !== "AbortError") throw e; });
   const inspection = await store.run("geo-inspect", {}, buildings);
   if (!("headline" in inspection)) throw new Error("Expected a feature report");
   await store.run("geo-import", { label: "Building" }, buildings);
@@ -42,6 +63,26 @@ async function smoke() {
   const summary = await reopened.run("geo-describe", { runs: 10 });
   await reopened.close();
 
+  // A cancelled replacement must leave the last complete revision in OPFS.
+  const managedUri = "opfs://package-partition";
+  const owner = await openSpatial({uri:managedUri, ontology:false});
+  const scope = {owner:"smoke", operation:"survey", partition:"east", version:"1",
+    datasets:{buildings:"1"}, parameters:"reviewed", complete:true,
+    fromCount:1, toCount:1, factCount:1, expectedRevision:0} as const;
+  const labels = {from:"Source",to:"Target"};
+  await owner.query("CREATE (:Source {key:'one'}),(:Target {key:'two'})");
+  await owner.reconcile(labels, scope, [{from:"one",to:"two",predicate:"SURVEY"}]);
+  const stop = new AbortController();
+  await owner.reconcile(labels, {...scope,expectedRevision:1,fromCount:0,toCount:0,factCount:0}, [], {
+    signal:stop.signal, onProgress:event => { if (event.phase === "decode") stop.abort(); }
+  }).then(() => { throw Error("Cancelled replacement succeeded"); },
+    e => { if (e.name !== "AbortError") throw e; });
+  await owner.close();
+  const saved = await openSpatial({uri:managedUri, readOnly:true});
+  const current = await saved.query("MATCH ()-[r:GEO_ASSERTION]->() RETURN count(r) AS n");
+  if (current.rows[0].n !== 1) throw Error("Cancelled replacement lost the prior revision");
+  await saved.close();
+
   const isolated = await other.query("MATCH (n) RETURN count(n) AS n");
   // Vite serves these public files from the same origin as the worker.
   // Exercise browser fetch for both whole documents and ranged Parquet.
@@ -56,6 +97,18 @@ async function smoke() {
   const places = await other.run("overture-to-graph", { theme: "places" },
     await sample("overture/places/part-00000.parquet"));
   await other.run("osm-to-graph", {}, await sample("osm/contract.osm.pbf"));
+  const editor = await other.router({ profile: "drive", "snap-mode": "edge" });
+  try {
+    const trip = editor.waypoints([[-122.6795,45.521],[-122.679,45.521],[-122.6785,45.521]]);
+    if (!trip.ok || trip.legs.length !== 2 || Math.abs(trip.lengthM - 78) > 1) {
+      throw Error("OSM partial street did not traverse the mandatory stop");
+    }
+    const forks = await editor.alternatives(["n1", "n3"], { count: 2, budget: 6 });
+    if (!forks.ok || !forks.routes.length) throw Error("Expected an OSM path");
+    const trace = await editor.matchTrack({ type: "LineString",
+      coordinates: [[-122.6795,45.521],[-122.679,45.521],[-122.6785,45.521]] }, { radiusM: 10 });
+    if (Math.abs(trace.lengthM - trip.lengthM) > 0.02) throw Error("Track and pins disagree");
+  } finally { editor.free(); }
   const ranged = await other.run("overture-to-graph", { theme: "buildings", bbox },
     new URL("/fixtures/overture/buildings.parquet", self.location.origin));
   const route = await other.run("geo-route", {
@@ -71,6 +124,39 @@ async function smoke() {
   await other.run("gtfs-to-graph", { date: "20260112", "time-expanded": true },
     Object.entries(tables).map(([name, text]) => new File([text + "\n"], name + ".txt")));
   const stops = await other.query("MATCH (:StopTime)-[:AT]->(s:Stop) RETURN count(s) AS n");
+  const regional = await openSpatial();
+  const layersFor = (theme: string, types: string[]) => Promise.all(types.map(type =>
+    sample(`overture/regional/${theme}/type=${type}/data.parquet`)));
+  await regional.run("overture-to-graph", {theme:"base", type:["water","infrastructure"]},
+    await layersFor("base", ["land_use","water","infrastructure"]));
+  const streams = await regional.query("MATCH (w:Water {class:'stream'}) RETURN count(w) AS n");
+  const walls = await regional.query("MATCH (w:Infrastructure {class:'retaining_wall'}) RETURN count(w) AS n");
+  const excluded = await regional.query("MATCH (w:LandUse) RETURN count(w) AS n");
+  if (streams.rows[0].n !== 1 || walls.rows[0].n !== 1 || excluded.rows[0].n !== 0) throw Error("Base selection failed");
+  await regional.run("overture-to-graph", {theme:"buildings",type:["building","building_part"]},
+    await layersFor("buildings",["building","building_part"]));
+  const parts = await regional.query("MATCH (p:BuildingPart)-[:PART_OF]->(b:Building) RETURN p.geom AS part,b.geom AS parent");
+  if (parts.rows.length !== 2 || parts.rows[0].part === parts.rows[0].parent) throw Error("Part join failed");
+  await regional.run("overture-to-graph", {theme:"places",field:["names.primary","taxonomy.primary"],provenance:true},
+    await sample("overture/regional/places/data.parquet"));
+  const poi = (await regional.query("MATCH (p:Place) RETURN p.category AS kind, p.email AS email")).rows[0];
+  if (poi.kind !== "cafe" || poi.email != null) throw Error("Field selection failed");
+  await regional.run("overture-to-graph", {theme:"transportation",intervals:true},
+    await layersFor("transportation",["segment","connector"]));
+  const reverse = (await regional.query(
+    "MATCH ()-[r:SEGMENT {key:'seg-oak/0/r'}]->() RETURN r.geom AS geom, r.roadIntervals AS evidence"
+  )).rows[0];
+  const evidence = JSON.parse(String(reverse.evidence));
+  if (reverse.geom !== "LINESTRING(-122.679 45.521,-122.68 45.521)" ||
+      evidence.units.width !== "m" || evidence.fields.speed[0].applies !== false ||
+      evidence.fields.width[0].local[1] !== 0.25 || evidence.fields.roadFlags[0].local[0] !== 0.86) {
+    throw Error("Directed intervals differ from CLI output");
+  }
+  await regional.run("osm-to-graph", {"way-tag":["surface","width"]},await sample("osm/contract.osm.pbf"));
+  const audit = await regional.run("geo-describe", {"rel-type":"SEGMENT",field:["width","osm_surface"],"length-weighted":true});
+  const fields = audit.details.coverage?.fields;
+  if (fields?.width.known !== 4 || fields.osm_surface.known !== 6) throw Error("Road coverage failed");
+  await regional.close();
   const discovered = await other.refreshOntology({ exact: true });
   await other.close();
   return {

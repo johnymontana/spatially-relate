@@ -3,10 +3,12 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pkg } from "./bridge.mjs";
+import { buildRaster } from "./raster.mjs";
 
 const dir = fileURLToPath(new URL("../generated/", import.meta.url));
 const extensions = fileURLToPath(new URL("../../extensions/", import.meta.url));
 mkdirSync(dir, { recursive: true });
+buildRaster(dir);
 for (const name of readdirSync(pkg)) {
   if (name.startsWith("relate_geo_web") || name === "snippets") {
     cpSync(join(pkg, name), join(dir, name), { recursive: true });
@@ -17,7 +19,13 @@ for (const name of readdirSync(pkg)) {
 // Command dispatch coverage is checked against these names in the tests.
 const commands = {};
 const types = { string: "string", boolean: "boolean", integer: "number", repeatable: "readonly string[]" };
-const lines = ["export interface CommandFlags {"];
+const fields = JSON.parse(readFileSync(join(extensions, "overture-to-graph/fields.json"), "utf8"));
+const union = values => [...new Set(values)].sort().map(value => JSON.stringify(value)).join(" | ");
+const lines = [
+  "export type OvertureField = " + union(Object.values(fields).flat()) + ";",
+  'export type OvertureType = "building" | "building_part" | "infrastructure" | "water" | "land" | "land_cover" | "land_use";',
+  "export interface CommandFlags {",
+];
 for (const entry of readdirSync(extensions, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
   if (!entry.isDirectory()) continue;
   const json = readFileSync(join(extensions, entry.name, "package/extension.json"), "utf8");
@@ -26,7 +34,11 @@ for (const entry of readdirSync(extensions, {withFileTypes: true}).sort((a, b) =
   lines.push(`  "${name}": {`);
   for (const flag of flags) {
     if (!Object.hasOwn(types, flag.kind)) throw Error(`Unsupported flag kind ${flag.kind}`);
-    lines.push(`    "${flag.name}"?: ${types[flag.kind]};`);
+    const selection = name === "overture-to-graph";
+    const type = name === "geo-route" && flag.name === "snap-mode" ? '"junction" | "edge"'
+      : selection && flag.name === "field" ? "readonly OvertureField[]"
+      : selection && flag.name === "type" ? "readonly OvertureType[]" : types[flag.kind];
+    lines.push(`    "${flag.name}"?: ${type};`);
   }
   lines.push("  };");
 }

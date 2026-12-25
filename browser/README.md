@@ -10,7 +10,7 @@ spatial WebAssembly module. Its only runtime dependency is
 [Read the JavaScript developer guide and try the live queries](https://johnymontana.github.io/spatially-relate/javascript.html).
 
 **Try it before publication.** Install the local tarball in your application
-with `npm install ./johnymontana-spatially-relate-0.3.0.tgz`. To build it from source or
+with `npm install ./johnymontana-spatially-relate-0.4.0.tgz`. To build it from source or
 run the [two-store demo](https://github.com/johnymontana/spatially-relate/tree/main/browser/example),
 see [Development](#development).
 
@@ -56,13 +56,13 @@ command. Query the shipped manifest definitions at runtime with
 | --- | --- | --- |
 | [geo-inspect](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-inspect) | File, files or URL | Feature schema, extent, sample and warnings. PBF and GTFS uploads return headline counts. |
 | [geo-import](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-import) | GeoJSON, CSV, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX | Features with stable keys, points, WKT, bounds and measures. Supports WGS 84 and named local frames. |
-| [overture-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/overture-to-graph) | Local extract, URL or public release | Places, buildings, transportation or divisions with native keys and directed links. |
-| [osm-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) | One `.osm.pbf` file | Junctions and directed arcs, optional POIs, tags and turn restrictions. Routing does not enforce stored restrictions. |
+| [overture-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/overture-to-graph) | Local extract, URL or public release | Places, buildings and parts, Base layers, transportation and divisions. Select fields, provenance and directed intervals. |
+| [osm-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) | One `.osm.pbf` file | Junctions and directed arcs, optional POIs, selected way tags and turn restrictions. Routing does not enforce stored restrictions. |
 | [gtfs-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/gtfs-to-graph) | Zip or array of unzipped feed tables | Service-day network, optional time-expanded timetable and walking links. |
-| [geo-enrich](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich) | Stored layers | Spatial joins, proximity, nearest neighbors, H3, Delaunay or Voronoi. Use `"dry-run": true` to preview a join. |
+| [geo-enrich](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich) | Stored layers | Spatial joins, proximity, nearest neighbors, H3, Delaunay or Voronoi. Review cross-source matches or replace a complete derived partition. |
 | [geo-route](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route) | Stored network, plus CSV file or text for `pairs` | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility` or `transit`. Geometry returns in `out` when requested. |
 | [geo-export](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-export) | Stored features or relationships | GeoJSON, GeoJSON Lines or CSV with WKT as a string in `out`. |
-| [geo-describe](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-describe) | Current database | Layer counts, extents, relationships and run history in `details`. |
+| [geo-describe](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-describe) | Current database | Layer counts, extents, relationships, field coverage and run history in `details`. |
 
 The [graph convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md)
 and Rust pipelines are shared with the native extensions. Results are already
@@ -143,6 +143,43 @@ loads a snapshot of the current network. Its `path`, `isochrone`, `close`
 strings. Call `router.free()` when finished. Reload after network changes.
 The [low-level bridge](https://github.com/johnymontana/spatially-relate/tree/main/crates/relate-geo-web)
 is available as `@johnymontana/spatially-relate/bridge`.
+
+## Regional workflows
+
+The [roadside example](https://github.com/johnymontana/spatially-relate/tree/main/examples/roadside)
+runs a production Vite worker with local fixtures. Use planning to budget
+a read and `featurePage` to transfer geometry and attributes once per key.
+
+```js
+import { RangeCache, transferList } from "@johnymontana/spatially-relate";
+
+// In a worker with an open graph and a local GeoParquet File
+const limits = {maxTransferBytes: 8000000, maxFeatures: 10000};
+const flags = {theme: "buildings"};
+const plan = await graph.plan("overture-to-graph", flags, file, {limits});
+const job = new AbortController();
+const result = await graph.run("overture-to-graph", flags, file, {
+  plan, limits, signal: job.signal, onProgress: event => postMessage({event})
+});
+if (result.status !== "complete") throw Error(result.message);
+let after;
+do {
+  const page = await graph.featurePage({label: "Building", properties: ["height"], after});
+  after = page.next;
+  postMessage({page}, transferList(page));
+} while (after);
+```
+
+For remote Parquet pass the same `cache: new RangeCache()` instance on each
+retry. Use `job.abort()` to interrupt the operation. A committed batch survives
+cancellation. Read [budget definitions and continuation rules](https://github.com/johnymontana/spatially-relate/blob/main/docs/browser-imports.md)
+before resuming. File and range byte counts cannot predict peak memory.
+
+- [Choose fields, inspect coverage and join parts](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/regional-imports.md).
+- [Cut lines, build corridors and use exact segment positions, waypoints, alternatives and track matching](https://github.com/johnymontana/spatially-relate/blob/main/docs/linear-routing.md).
+- [Review matches and refresh derived facts with graph.reconcile](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/derived-evidence.md).
+- [Trace crossings, sample elevations and assess visibility](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md).
+  Import the optional `/raster` entry point and `/raster.wasm` only for raster operations.
 
 ## Independent databases and persistence
 
@@ -228,3 +265,38 @@ The browser test compiles a TypeScript consumer against the tarball, bundles
 a worker and runs all nine commands in Chrome. Set `CHROME_BIN` to use a
 specific Chromium executable. `npm pack` rebuilds the package and writes
 the tarball in `browser/`. It does not publish it.
+
+## Versioned releases
+
+To run the release check locally after the two locked installs above, use
+`npm run release:check --prefix browser`. The check builds and tests the
+package and then installs the exact archive into a fresh TypeScript/Vite
+project. The output under `dist/browser-v0.4.0/` includes the tarball,
+SHA256SUMS, runtime requirements and sizes.json. To compare with a previous
+report, run `node scripts/artifact.mjs 0.4.0 /path/to/previous/sizes.json`
+inside `browser/` after building. The report counts bytes for packaged
+JavaScript, Relate, the spatial bridge and the optional raster module
+separately, using gzip and Brotli quality 6. It measures distribution size.
+Measure peak memory on your own data and devices.
+
+The [Browser package workflow](https://github.com/johnymontana/spatially-relate/actions/workflows/browser-release.yml)
+defaults to a dry run. Enter the exact package version. A maintainer can
+select publication on main to create a new `browser-v0.4.0` GitHub release.
+The workflow leaves npm and native extension releases alone. A published
+version cannot be replaced by rerunning the workflow.
+
+When available, download the archive and SHA256SUMS from the same release.
+Read compatibility.md and verify the archive before installation.
+
+```sh
+sha256sum -c SHA256SUMS
+npm install --save-exact ./johnymontana-spatially-relate-0.4.0.tgz @relate/relate-wasm@1.7.0
+```
+
+Keep the archive available at that relative path and commit the lockfile.
+Serve each WASM asset as `application/wasm` from the application origin.
+For offline use cache the app, its workers, both runtime assets and any
+optional raster module together. For an upgrade, test the new archive and
+runtime pair against a copy of the store. To roll back, restore the previous
+archive, lockfile and compatible store snapshot, run `npm ci`, rebuild and
+invalidate the app's old service-worker caches.

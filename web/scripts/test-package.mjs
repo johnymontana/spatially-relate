@@ -4,10 +4,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { roadside } from "./test-roadside.mjs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { build, preview } from "vite";
+import { readdirSync as listAssets } from "node:fs";
+import { testRaster } from "./test-raster.mjs";
 
 const pkg = fileURLToPath(new URL("../../browser/", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "spatial-consumer-"));
@@ -15,13 +18,19 @@ let browser, server;
 try {
   // A consumer outside the repository cannot accidentally use undeclared
   // dependencies or files excluded from the tarball.
-  const archive = execFileSync("npm", ["pack", "--ignore-scripts", "--silent", "--pack-destination", root],
-    { cwd: pkg, encoding: "utf8" }).trim();
+  const archive = process.argv[2] ? resolve(process.argv[2]) : join(root, execFileSync("npm", ["pack", "--ignore-scripts", "--silent", "--pack-destination", root],
+    { cwd: pkg, encoding: "utf8" }).trim());
   writeFileSync(join(root, "package.json"), '{"name":"consumer","private":true,"type":"module"}');
   execFileSync("npm", ["install", "--prefer-offline", "--ignore-scripts", "--no-fund", "--no-audit",
-    join(root, archive)], { cwd: root, stdio: "inherit" });
+    archive], { cwd: root, stdio: "inherit" });
+  cpSync(join(pkg, "../examples/route-worker.ts"), join(root, "route-worker.ts"));
   cpSync(join(pkg, "test/consumer.ts"), join(root, "consumer.ts"));
   cpSync(join(pkg, "../fixtures"), join(root, "public/fixtures"), { recursive: true });
+  if (process.env.SPATIAL_PARITY === "1") {
+    cpSync(join(pkg, "../examples/roadside/public"), join(root,"public"), {recursive:true});
+    cpSync(join(pkg, "../tests/parity"), join(root,"parity"), {recursive:true});
+    execFileSync(process.execPath, ["parity/replay.mjs", resolve(pkg,"..")], {cwd:root,stdio:"inherit"});
+  }
   writeFileSync(join(root, "index.html"), '<script type="module" src="/main.js"></script>');
   writeFileSync(join(root, "main.js"), `
     const worker = new Worker(new URL("./consumer.ts", import.meta.url), { type: "module" });
@@ -30,10 +39,12 @@ try {
   `);
   execFileSync(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
     "--noEmit", "--strict", "--module", "esnext", "--target", "esnext",
-    "--moduleResolution", "bundler", "--lib", "esnext,webworker", "consumer.ts"],
+    "--moduleResolution", "bundler", "--lib", "esnext,webworker", "consumer.ts", "route-worker.ts"],
     { cwd: root, stdio: "inherit" });
   const config = { root, configFile: false, logLevel: "warn", worker: { format: "es" } };
   await build(config);
+  assert.ok(!listAssets(join(root, "dist/assets")).some(f => f.includes("relate_geo_raster")),
+    "Vector-only applications must not include raster WASM");
   server = await preview({ ...config, preview: { host: "127.0.0.1", port: 0 } });
   browser = await chromium.launch(process.env.CHROME_BIN
     ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
@@ -52,7 +63,9 @@ try {
     isolated: 0, layers: 2, sites: 5, places: 5, bands: 2, stops: 2,
     fetched: 4, ranged: 6, hasSite: true, hasZone: false,
   });
+  await roadside(browser,root,pkg);
   console.log("Packed ESM and TypeScript consumer passed in Chromium (nine commands, OPFS, memory and ontologies).");
+  await testRaster(config, page, server.resolvedUrls.local[0]);
 } finally {
   await browser?.close();
   await server?.close();

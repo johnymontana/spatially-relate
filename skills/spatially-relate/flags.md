@@ -52,7 +52,13 @@ Overture Maps themes, from a local extract or straight from the public bucket.
 
 | Flag | Meaning |
 | --- | --- |
-| `--theme` | `places`, `buildings`, `divisions` or `transportation` (required) |
+| `--type` | Repeat one or more Base types (infrastructure, water, land, land_cover, land_use) or building types (building, building_part) |
+| `--parts` | Separate parts extract alongside a parent building extract |
+| `--polygon` | WGS84 GeoJSON polygon or multipolygon for Base, places or buildings |
+| `--field` | Repeat selected source paths for Base, places or buildings. Incompatible with raw properties |
+| `--provenance` | Keep source identity, release and ordered source records when available |
+| `--intervals` | Preserve road evidence per directed connector piece |
+| `--theme` | `base`, `places`, `buildings`, `divisions` or `transportation` (required) |
 | `--release` | Read from the public bucket: a release id (`2026-11-18.0`) or `latest`. Needs `--bbox`. Instead of a path |
 | `--bbox` | `minLon,minLat,maxLon,maxLat` |
 | `--max-rows`, `--offset` | A window of features (segments for transportation); not for divisions |
@@ -73,6 +79,7 @@ An OpenStreetMap extract as a street network.
 | `--no-simplify` | Make every way node a junction instead of only real intersections |
 | `--pois` | Also write tagged nodes as `(:Place)` |
 | `--tags` | Repeatable tag key (`amenity`, `shop`): which nodes become places (implies `--pois`) |
+| `--way-tag` | Repeat a way tag to retain on directed SEGMENT relationships |
 | `--turn-restrictions` | Also store turn restrictions (experimental; routing ignores them) |
 | `--max-ways`, `--offset` | Import a window of ways |
 
@@ -96,9 +103,12 @@ Relate two labels spatially. Needs `--from` and `--predicate`.
 | Flag | Meaning |
 | --- | --- |
 | `--from`, `--to` | The two labels (`--to` defaults to `--from`: a self-join) |
-| `--predicate` | `within`, `contains`, `covers`, `intersects`, `touches`, `overlaps`, `crosses`, `equals` (on full geometries); `dwithin` (radius); `knn` (nearest); `h3` (hexagon grid); `delaunay`, `voronoi` (mesh adjacency) |
+| `--predicate` | `within`, `contains`, `covers`, `intersects`, `touches`, `overlaps`, `crosses`, `equals` (on full geometries); `dwithin` (radius); `knn` (nearest); `h3` (hexagon grid); `delaunay`, `voronoi` (mesh adjacency), `match` (read-only proposals), `facts` (scoped replacement) |
 | `--type` | The relationship type to write (default from the predicate: `WITHIN`, `TOUCHES`, `NEAR`, `IN_CELL`, `ADJACENT`, …). Use it to keep two results apart |
-| `--distance-m` | Radius for `dwithin` |
+| `--distance-m` | Radius for `dwithin` or candidate search for `match` |
+| `--min-score`, `--match-margin` | For predicate `match`, minimum score (0.5) and ambiguity margin (0.05) |
+| `--scope` | Opt in to revision-checked replacement with a complete JSON partition and trusted counts |
+| `--facts` | Complete JSON array of derived assertions for predicate `facts`. Requires a scope |
 | `--k` | Neighbours for `knn` (default 5) |
 | `--res` | H3 resolution (default 9, about 0.1 km² per cell) |
 | `--props` | Repeatable measures to store on each relationship: `distanceM`, `sharedBoundaryM`, `overlapAreaM2`, `overlapFraction` |
@@ -119,6 +129,8 @@ Routing over a street network already in the store. Needs `--mode`.
 
 | Flag | Meaning |
 | --- | --- |
+| `--snap-mode` | Pairs use junctions by default. Set `edge` for exact positions on directed segments |
+| `--prorate-custom` | Allow proportional custom weights on partial segments only when meaningful |
 | `--mode` | `isochrone`, `pairs`, `snap`, `matrix`, `nearest-facility`, `transit` |
 | `--profile` | `walk` (default), `bike`, `drive`: which streets may be used and how fast. `drive` respects one-way streets |
 | `--weight` | `distance` (metres, default), `time` (seconds), or a numeric relationship property |
@@ -165,4 +177,8 @@ refused if not.
 | Flag | Meaning |
 | --- | --- |
 | `--label` | Describe one label, with its property names |
+| `--rel-type` | Select a relationship type for a coverage report |
+| `--field` | Repeat property names to measure coverage on the selected label or relationship type |
+| `--inferred-field` | Boolean property marking estimates |
+| `--length-weighted` | Also count measured physical road metres, deduplicating reverse directions |
 | `--runs` | How many recent runs to list (default 10) |

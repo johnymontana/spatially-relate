@@ -58,6 +58,7 @@ impl Crs {
 /// per import; building the projection per feature is what made
 /// reprojection slow.
 pub struct Transformer {
+    #[cfg(feature = "proj")]
     label: String,
     #[cfg(feature = "proj")]
     inner: Option<ProjPair>,
@@ -112,7 +113,7 @@ impl Transformer {
     #[cfg(not(feature = "proj"))]
     pub fn new(crs: &Crs) -> Result<Self> {
         match crs {
-            Crs::Wgs84 => Ok(Self { label: crs.label() }),
+            Crs::Wgs84 => Ok(Self {}),
             other => Err(Error::Crs(format!(
                 "{}: this build has no reprojection support (feature 'proj')",
                 other.label()

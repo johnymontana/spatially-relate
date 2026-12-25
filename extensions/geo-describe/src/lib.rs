@@ -9,6 +9,8 @@
 
 #![deny(unused_must_use)]
 
+mod coverage;
+
 use relate_geo_child::{statements::admin, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -20,6 +22,14 @@ pub struct Envelope {
     /// Describe only this label (properties included); empty = all.
     #[serde(default)]
     pub label: String,
+    #[serde(default)]
+    pub rel_type: String,
+    #[serde(default)]
+    pub field: Vec<String>,
+    #[serde(default)]
+    pub inferred_field: String,
+    #[serde(default)]
+    pub length_weighted: bool,
     /// How many recent run records to list.
     #[serde(default = "default_runs")]
     pub runs: i64,
@@ -52,6 +62,28 @@ pub fn describe(session: &mut impl Session, envelope: Envelope) -> Result<(), St
     let only = (!envelope.label.is_empty()).then(|| envelope.label.clone());
 
     let mut lines: Vec<String> = Vec::new();
+    if !envelope.field.is_empty()
+        || !envelope.rel_type.is_empty()
+        || envelope.length_weighted
+        || !envelope.inferred_field.is_empty()
+    {
+        let report = coverage::scan(session, &envelope)?;
+        for field in &envelope.field {
+            let item = &report["fields"][field];
+            let mut line = format!(
+                "{field}: {} of {} reported, {} inferred, {} absent",
+                item["known"], item["total"], item["inferred"], item["absent"]
+            );
+            if envelope.length_weighted {
+                line.push_str(&format!(
+                    ", {} of {} physical metres reported",
+                    item["knownM"], item["totalM"]
+                ));
+            }
+            lines.push(line);
+        }
+        session.run().detail("coverage", report);
+    }
     let mut labels_out: Vec<Value> = Vec::new();
     let labels = session
         .read_rows(admin::label_summary(), json!({}))
@@ -161,7 +193,7 @@ pub fn describe(session: &mut impl Session, envelope: Envelope) -> Result<(), St
         labels_out.push(Value::Object(entry));
     }
     if let Some(o) = &only {
-        if labels_out.is_empty() {
+        if labels_out.is_empty() && envelope.field.is_empty() {
             return Err(format!("no nodes with label '{o}' in this store"));
         }
     }

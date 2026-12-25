@@ -73,3 +73,10 @@ are written to a temporary directory by the tests and not committed:
 ```sh
 cargo run -p osm-to-graph --example osm-fixture -- grid 60 /tmp/grid-60.osm.pbf
 ```
+
+The selected road tag checks use `w110` with cobblestones, an 18 ft width,
+directional lane counts, bridge and layer tags, and raw keys named `key` and
+`geom`. Way `w101` has a nonnumeric width and an unfamiliar surface.
+Way `w102` has a metric width and tunnel tag. The additional in-memory test
+in [pipeline.rs](../../extensions/osm-to-graph/src/pipeline.rs) crosses two
+roads at identical coordinates with separate node IDs.

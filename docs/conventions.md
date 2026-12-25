@@ -2,8 +2,9 @@
 
 *This is the contract users write their own Cypher against. Every package in this repository
 writes it, reads it, and refuses to guess about it (plan §3.1). Changing it is a major
-version of every package. This is the 0.3 convention. It adds local frames (below) to 0.2
-and changes nothing else: a store written by the 0.2 packages is a valid 0.3 store. Stores
+version of every package. The 0.4 convention adds optional Overture layers, directed
+source evidence and managed assertions. Existing 0.2 and 0.3 stores remain
+readable. Local frames were introduced in 0.3. Stores
 written by 0.1 packages should be re-imported (ring orientation, areas, network keys and run
 records all changed).*
 
@@ -54,7 +55,7 @@ Rules:
 | `NEAR` | `geo-enrich --predicate dwithin/knn` | `distanceM`, `rank` (kNN) |
 | `IN_CELL` | `geo-enrich --predicate h3` | `res` |
 | `ADJACENT` | H3 lattice; Delaunay/Voronoi (`geo-enrich`) | `distanceM` (mesh modes) |
-| `PART_OF` | Overture divisions; GTFS parent stations | — |
+| `PART_OF` | Overture divisions and building parts, GTFS parent stations | Building part links carry `source: "overture"` |
 | `SEGMENT` | `osm-to-graph`, `overture-to-graph` | see [Network](#network) |
 | `NO_TURN`, `ONLY_TURN` | `osm-to-graph --turn-restrictions` | `via`, `fromWay`, `toWay`, `kind` |
 | `NEXT_STOP`, `TRANSFER`, `WALK`, `AT`, `RIDE`, `WAIT` | `gtfs-to-graph` | see [Transit](#transit) |
@@ -227,6 +228,13 @@ walk against the traffic, with `car: false`.
 | `geom`, `bbox` | The line in the direction of travel, and its bbox |
 | `highway` | `osm-to-graph` only: the raw `highway` tag, beside the normalised `class` |
 
+Optional evidence ([ADR 0037](adr/ADR/0037.md)) extends the same directed keys.
+`osm-to-graph --way-tag` adds [namespaced OSM tags](../extensions/osm-to-graph/README.md#selected-way-tags)
+and unambiguous measurements. `overture-to-graph --intervals` adds
+`sourceStart`, `sourceEnd`, `sourceDirection` and [versioned `roadIntervals` JSON](../extensions/overture-to-graph/README.md#directed-road-intervals).
+Both directions share the ascending source span. Local fractions increase
+in travel order.
+
 Keys by source: OpenStreetMap junctions and places are `n<node id>`, ways `w<way id>`, so
 an arc is `w<way id>/<piece>/f`; Overture uses GERS ids throughout. `osm-to-graph` also
 writes tagged nodes as `(:Place)` with their tags as properties.
@@ -255,10 +263,18 @@ and for driving the posted limit or a default by class. The table lives in
 | --- | --- |
 | `Place` | `name`, `category`, `categoriesAlternate`, `basic_category`, `address`, `locality`, `region`, `postcode`, `country`, `brand`, `website`, `phone`, `email`, `confidence`, `source`, `operatingStatus` |
 | `Building` | `name`, `source`, and the source's scalar columns in camelCase (`height`, `numFloors`, `class`, `subtype`, `roofShape`, …) |
+| `BuildingPart` | `buildingId` references the parent GERS ID. Optional `height` and `minHeight` in metres, floor, roof and facade fields. `(part)-[:PART_OF]->(building)` only when the parent is present |
+| `Infrastructure`, `Water`, `Land`, `LandCover`, `LandUse` | Selected Base types with available `class`, `subtype`, `name`, `source` and other scalar columns in camelCase |
 | `Division` | `name`, `subtype`, `class`, `country`, `region`, `adminLevel`, `parentDivisionId`; from its area `areaClass`, `isLand`, `isTerritorial`. `(child)-[:PART_OF]->(parent)`. A parent outside the imported data is a stub: `stub: true`, a name, no geometry |
 | `Connector`, `Junction` | The street network's nodes (both labels) |
 
 `--raw-props` also keeps each nested source column whole as `raw_<column>`.
+
+For places, buildings and Base, `--field` selects specific mapped properties.
+`--provenance` retains `sourceId`, `sourceVersion`, `sourceRelease` when known
+and ordered `sourcesJson`. The [regional recipe](recipes/regional-imports.md)
+covers windows, field selection, matching parts and missing values
+([ADR 0036](adr/ADR/0036.md)).
 
 ## Routing results
 
@@ -284,6 +300,18 @@ junction: the snap offsets at either end are on `NEAREST_NODE` (`distanceM` to t
 `alongM` along the arc to the junction, `segmentKey`), not added to `cost`. A transit answer
 is a `RoutePath` keyed `route/<from stop>/<to stop>/transit/<departS>` with
 `profile: 'transit'`, `departS`, `arriveS`, `transfers` and a `legs` JSON string.
+
+For pairs, [ADR 0040](adr/ADR/0040.md) adds opt-in `--snap-mode edge`.
+These paths use `route-edge/<positions>/<profile>/<weight>`. The positions
+are a compact JSON array in travel order. A junction contributes `[key]`
+and an interior pin contributes `[segmentKey,fraction]`, measured in the
+source arc's direction. The path stores `snapMode` equal to `edge`,
+`networkLengthM` from prorated arc lengths and, for interior ends,
+`originSegmentKey` and `originFraction` or `destSegmentKey` and `destFraction`.
+`originSnapM` and `destSnapM` measure the off-road approach alone in this
+mode. Costs include partial road traversal. Only real junctions receive
+`ROUTE_STEP`. An entirely interior route can have no steps. A coincident
+pair is a Point with zero cost.
 
 ## Transit
 
@@ -355,3 +383,26 @@ MATCH (b:Building)-[:WITHIN]->(z:Zoning {zone: 'CX'})
 MATCH (b)-[:TOUCHES]-(other)-[:WITHIN]->(z)
 RETURN b.key, count(other)
 ```
+
+## Managed geographic assertions
+
+[ADR 0044](adr/ADR/0044.md) reserves `GeoDerivation` and `GEO_ASSERTION`
+for complete, explicitly owned partitions. A `GeoDerivation.key` is the JSON
+array string of owner, operation and partition in that order. Its integer
+`revision` starts at one. It stores a JSON `descriptor`, canonical JSON
+`facts` snapshot, an array of dependency keys and a boolean `stale`.
+A `GEO_ASSERTION` connects two original features. Its key includes the
+scope, endpoint labels and keys, predicate and occurrence. It carries the
+scope key, predicate, occurrence and JSON evidence. Multiple owners may
+assert the same association independently. Use a different relationship
+type for manual edits. Ordinary spatial joins keep their existing semantics.
+
+```cypher
+MATCH (a)-[r:GEO_ASSERTION]->(b), (d:GeoDerivation)
+WHERE r.scope = d.key AND d.stale = false AND r.predicate = 'NEAR'
+RETURN a.key, b.key, r.evidence, d.revision, d.descriptor
+```
+
+One conditional statement retracts removed assertions, upserts the changed
+ones, invalidates direct dependent partitions and advances the revision.
+See the [scope and retry examples](recipes/derived-evidence.md).

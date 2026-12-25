@@ -1,0 +1,96 @@
+import type { InitInput } from "./generated/relate_geo_raster.js";
+
+export interface Band {
+  source: string;
+  layer: string;
+  kind: "ground" | "surface" | "height" | "continuous" | "class";
+  frame: string;
+  datum: string;
+  units: string;
+  width: number;
+  height: number;
+  affine: readonly [number, number, number, number, number, number];
+  pixel: "center" | "corner";
+  scale?: number;
+  offset?: number;
+  noData?: number | null;
+}
+export interface Pixels {
+  data: Float32Array | Float64Array | Uint8Array | Uint8ClampedArray | Uint16Array | Uint32Array | Int8Array | Int16Array | Int32Array;
+  valid?: Uint8Array;
+}
+export interface TileReader {
+  readWindow(window: { x: number; y: number; width: number; height: number; signal?: AbortSignal }): Promise<Pixels> | Pixels;
+}
+export interface Limits {
+  tileSize?: number; cacheTiles?: number; maxBytes?: number; maxCells?: number;
+}
+export type Options = Limits & { signal?: AbortSignal };
+export type XY = readonly [number, number];
+export type XYZ = readonly [number, number, number];
+export type Method = "nearest" | "bilinear";
+export interface Points {
+  frame: string; points: readonly XY[]; method?: Method;
+}
+export type Profile = {
+  frame: string; line: readonly XY[]; offsetsM?: readonly number[];
+  tangents?: readonly (XY | null)[]; method?: Method;
+} & ({ stepM: number; stationsM?: never } | { stationsM: readonly number[]; stepM?: never });
+export interface Metadata {
+  band: Readonly<Required<Band>>;
+  limits: Required<Limits>;
+  usage: { reads: number; decodedBytes: number; peakCacheBytes: number; cells: number };
+  resolution: XY;
+}
+export interface Samples extends Metadata {
+  stationM: Float64Array; offsetM: Float64Array;
+  x: Float64Array; y: Float64Array; values: Float64Array;
+  valid: Uint8Array; quality: Uint8Array; coverage: number;
+  lengthM: number | null; validMetres: number[]; stepM: number | null; method: Method;
+}
+export interface Zones {
+  frame: string; minCoverage?: number; percentiles?: readonly number[];
+  zones: readonly { id: string; geometries: readonly string[]; exclude?: readonly string[] }[];
+}
+export interface Summary {
+  id: string; included: number; valid: number; outside: number; coverage: number;
+  validAreaM2: number; method: "pixelCenter"; bufferBytes: number;
+  values: null | { histogram: Record<string, number> } |
+    { min: number; max: number; mean: number; median: number; percentiles: [number, number][] };
+}
+export interface Observer {
+  stationM: number; deck: XYZ; eyeHeightM: number;
+  headingDeg: number; fovDeg: number; rangeM: number; breakBefore?: boolean;
+}
+export interface SightLines {
+  frame: string; datum: string; observers: readonly Observer[];
+  targets: readonly { id: string; points: readonly XYZ[] }[];
+  obstacles?: readonly { id: string; owner?: string; geom: string;
+    baseM: number; topM: number; certain: boolean }[];
+  completeObstacles?: boolean; toleranceM: number; maxGapM: number;
+  maxRays: number; offset?: number;
+}
+export interface View {
+  state: "visible" | "blocked" | "outOfView" | "unknown";
+  reason: "range" | "heading" | "coincident" | "terrain" | "terrainGap" |
+    "obstacle" | "uncertainObstacle" | "modelClear" | "partialModel";
+  blocker: string | null; target: string;
+}
+export interface Visibility extends Metadata {
+  offset: number; complete: boolean; nextStation: number | null; incompleteM: XY | null;
+  completeObstacles: boolean; resolutionM: XY; rays: number;
+  rows: (View & { stationM: number })[];
+  windows: (View & { startM: number; endM: number; occurrence: number })[];
+}
+export interface Raster {
+  readonly band: Readonly<Required<Band>>;
+  points(input: Points, options?: Options): Promise<Samples>;
+  profile(input: Profile, options?: Options): Promise<Samples>;
+  zones(input: Zones, options?: Options): Promise<Metadata & { zones: Summary[] }>;
+  visibility(input: SightLines, options?: Options): Promise<Visibility>;
+}
+export function openRaster(spec: Band, pixels: Pixels | TileReader,
+  options?: { rasterWasm?: InitInput }): Promise<Raster>;
+export function surfaceFromHeight(ground: Samples, height: Samples): {
+  values: Float64Array; valid: Uint8Array; units: string; datum: string; sources: Band[];
+};

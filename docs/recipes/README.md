@@ -1,8 +1,34 @@
 # Recipes
 
-Each recipe is a complete, copyable sequence with the output it produced. The numbers were
-recorded on 2026-11-21 with relate 1.2.0, the 0.2 packages (release builds) and Overture
-release `2026-11-18.0`; a later release will give slightly different counts.
+## Regional map workflows
+
+These guides use the 0.4.0 packages with Relate 1.7.0. Start with the
+[regional workflow](../regional-workflows.md) for an overview or choose
+the operation you need.
+
+| Goal | Recipe | Input |
+| --- | --- | --- |
+| Choose layers and audit missing attributes | [Regional imports](regional-imports.md) | [Synthetic Base, building, place and street extracts](../../fixtures/overture/README.md#regional-extracts) and [OSM ways](../../fixtures/osm/README.md) |
+| Preview a read, cancel or resume an import and transfer geometry | [Browser imports](../browser-imports.md) | [Roadside example](../../examples/roadside/README.md) or public release |
+| Follow a corridor, visit mandatory stops and match a recording | [Line operations and routing](../linear-routing.md) | [Route worker](../../examples/route-worker.ts), PBF and optional GPX |
+| Assess crossing evidence, cross slopes and sight lines | [Route encounters and terrain](../terrain.md) | [Local grids and example worker](../../examples/terrain/README.md) |
+| Score matches and refresh reviewed facts | [Derived evidence](derived-evidence.md) | Independent labels with stable keys, plus reviewed matches or a complete spatial join |
+
+### Compare two Overture releases
+
+Pin two releases and repeat the [provenance import](regional-imports.md#project-just-the-fields-the-app-needs)
+with the same selection and extent in separate stores. Compare by GERS key,
+then inspect `sourceRelease`, `sourceVersion` and geometry for changed features.
+A missing key means the feature left the selection. Confirm both reads
+completed and check for movement across the boundary before treating the
+feature as removed. Reimporting into one label merges newer values and can
+leave older properties behind.
+
+## Recorded runs
+
+Unless a row specifies another version, the following numbers were recorded
+on 2026-11-21 with Relate 1.2.0, the 0.2 packages and Overture release
+`2026-11-18.0`. Later releases can give different counts.
 
 | Recipe | Shows | Data | Status |
 | --- | --- | --- | --- |
@@ -19,9 +45,3 @@ release `2026-11-18.0`; a later release will give slightly different counts.
 | [conflation.md](conflation.md) | Conflating two POI sources: candidates from one spatial join, matching as a query, the doubtful pairs as a relationship type | OpenStreetMap (Geofabrik Oregon, 2026-01-01) + Overture places | Run on 2026-11-23 (0.3.0 packages). No ground truth: the matches are checked against addresses and by reading |
 | [single-egress.md](single-egress.md) | Single-egress neighbourhoods: a street network and hazard polygons as relationships of the same junctions; the parts of the network one closed street cuts off, and which of them are inside the hazard zone, as a query | OpenStreetMap (Geofabrik Northern California, 2026-01-01) through `osm-to-graph` + CAL FIRE Fire Hazard Severity Zones; Paradise, California | Run on 2026-11-23 (0.3.0 packages). The bridge search is a script in the build, not a package; checked by closing every street in turn and by the app's router |
 | [gps-trace.md](gps-trace.md) | A GPS trace against the street network: every fix snapped to its street with how far it is, the drive rebuilt as routed legs, and where that goes wrong. Snapping and anchored routing, not map matching | An OpenStreetMap public GPS trace (north Berkeley, California) + OpenStreetMap streets (the same extract) | Run on 2026-11-23 (0.3.0 packages). One trace, a clean one |
-
-Patterns the packages support that have not been recorded here on real data yet:
-
-| Pattern | How | What it needs |
-| --- | --- | --- |
-| Overture release diff | Import two releases into one store; `nodesCreated` on the second run is what was added | A release property on nodes to find what was removed (not written yet) |

@@ -60,6 +60,10 @@ pub struct Envelope {
     /// place of the profile's speeds (a robot, a cart).
     #[serde(default)]
     pub speed_mps: String,
+    #[serde(default = "d_snap_mode")]
+    pub snap_mode: String,
+    #[serde(default)]
+    pub prorate_custom: bool,
     #[serde(default)]
     pub pairs: String,
     #[serde(default)]
@@ -116,6 +120,9 @@ fn d_profile() -> String {
 }
 fn d_weight() -> String {
     "distance".into()
+}
+fn d_snap_mode() -> String {
+    "junction".into()
 }
 fn d_max_snap() -> i64 {
     250
@@ -333,6 +340,7 @@ pub struct Opts {
     pub node_label: String,
     pub costing: Costing,
     pub max_snap_m: f64,
+    pub edge_snap: bool,
     pub any_component: bool,
     /// Write results to the store (`--no-write` turns it off).
     pub write: bool,
@@ -445,7 +453,9 @@ impl Envelope {
         let set = |s: &String| !s.is_empty();
         // Each mode's own flags; a flag given to a mode that does not
         // read it is an error rather than a silent no-op.
-        let given: [(&str, bool, &[&str]); 16] = [
+        let given: [(&str, bool, &[&str]); 18] = [
+            ("snap-mode", self.snap_mode != d_snap_mode(), &["pairs"]),
+            ("prorate-custom", self.prorate_custom, &["pairs"]),
             ("pairs", set(&self.pairs), &["pairs"]),
             ("steps", self.steps, &["pairs"]),
             ("origin", set(&self.origin), &["isochrone"]),
@@ -602,12 +612,29 @@ impl Envelope {
                 "--no-write needs --out <file>: with neither, the run would produce nothing".into(),
             );
         }
+        let edge_snap = match self.snap_mode.as_str() {
+            "junction" => false,
+            "edge" => true,
+            _ => return Err("--snap-mode must be junction or edge".into()),
+        };
         Ok(Opts {
             mode,
+            edge_snap,
             edge_type: self.edge_type.clone(),
             node_label: self.node_label.clone(),
             costing: {
                 let mut costing = Costing::parse(&self.profile, &self.weight)?;
+                if self.prorate_custom
+                    && (!edge_snap || !matches!(costing.weight, Weight::Custom(_)))
+                {
+                    return Err(
+                        "--prorate-custom needs --snap-mode edge and a custom weight".into(),
+                    );
+                }
+                if edge_snap && matches!(costing.weight, Weight::Custom(_)) && !self.prorate_custom
+                {
+                    return Err("--snap-mode edge requires --prorate-custom for custom weights, only use it for uniform costs".into());
+                }
                 if !self.speed_mps.trim().is_empty() {
                     if costing.weight != Weight::Time {
                         return Err("--speed-mps sets a travel time: it needs --weight time".into());
@@ -796,11 +823,11 @@ impl Street {
     /// The snapper the run's flags ask for: the largest component only,
     /// unless `--any-component`.
     pub fn snapper(&self, opts: &Opts) -> Snapper<'_> {
-        if opts.any_component {
-            Snapper::new(&self.net, None, opts.max_snap_m)
+        let allowed = |n: usize| opts.any_component || self.comps.in_largest(n);
+        if opts.edge_snap {
+            Snapper::for_positions(&self.net, Some(&allowed), opts.max_snap_m)
         } else {
-            let main = |n: usize| self.comps.in_largest(n);
-            Snapper::new(&self.net, Some(&main), opts.max_snap_m)
+            Snapper::new(&self.net, Some(&allowed), opts.max_snap_m)
         }
     }
 }
@@ -1039,6 +1066,26 @@ mod tests {
             .opts()
             .unwrap_err();
         assert!(e.contains("--out"), "{e}");
+    }
+
+    #[test]
+    fn exact_snap_is_pairs_only_and_custom_weights_require_explicit_proration() {
+        let mut request = json!({"mode":"pairs","pairs":"jobs.csv","weight":"toll"});
+        assert!(!env(request.clone()).opts().unwrap().edge_snap);
+        request["snap-mode"] = json!("edge");
+        assert!(env(request.clone())
+            .opts()
+            .unwrap_err()
+            .contains("--prorate-custom"));
+        request["prorate-custom"] = json!(true);
+        assert!(env(request.clone()).opts().unwrap().edge_snap);
+        request["weight"] = json!("time");
+        assert!(env(request).opts().is_err());
+        assert!(
+            env(json!({"mode":"snap","snap-label":"Shop","snap-mode":"edge"}))
+                .opts()
+                .is_err()
+        );
     }
 
     #[test]

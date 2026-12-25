@@ -1,13 +1,14 @@
 {
   "kind": "command",
   "name": "osm-to-graph",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "network", "default": "all"},
     {"kind": "string", "name": "bbox", "default": ""},
     {"kind": "boolean", "name": "no-simplify", "default": false},
     {"kind": "boolean", "name": "pois", "default": false},
+    {"kind": "repeatable", "name": "way-tag", "default": []},
     {"kind": "repeatable", "name": "tags", "default": []},
     {"kind": "boolean", "name": "turn-restrictions", "default": false},
     {"kind": "integer", "name": "max-ways", "default": 0},

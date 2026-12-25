@@ -5,6 +5,8 @@
 //! holds one package's own.
 
 pub mod admin;
+pub mod columns;
+pub mod derived;
 pub mod export;
 pub mod network;
 pub mod osm;
