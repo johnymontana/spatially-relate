@@ -47,6 +47,7 @@ pub struct Plan {
     pub simplify: bool,
     /// The tag keys that make a node a place; `None` writes no places.
     pub place_keys: Option<Vec<String>>,
+    pub way_tags: HashSet<String>,
     pub turn_restrictions: bool,
     /// The first way of the window (an ordinal among selected ways).
     pub offset: u64,
@@ -104,6 +105,7 @@ pub trait Sink {
 /// here: those are the host's, and the session keeps them.
 #[derive(Debug, Default)]
 pub struct Outcome {
+    pub invalid_measurements: u64,
     /// Selected ways in the whole file.
     pub ways_selected: u64,
     /// Ways of this run's window that were written in full.
@@ -451,7 +453,8 @@ pub fn run(plan: &Plan, sink: &mut dyn Sink) -> Result<Outcome, String> {
         pbf.scan(WAYS, |block| {
             for group in block.groups() {
                 for way in group.ways() {
-                    let Some(attrs) = WayAttrs::select(&WayTags::read(way.tags()), plan.network)
+                    let Some(mut attrs) =
+                        WayAttrs::select(&WayTags::read(way.tags()), plan.network)
                     else {
                         continue;
                     };
@@ -471,6 +474,17 @@ pub fn run(plan: &Plan, sink: &mut dyn Sink) -> Result<Outcome, String> {
                     if this >= plan.end() {
                         // Past the window: nothing more to read here.
                         return Ok(Flow::Stop);
+                    }
+                    if !plan.way_tags.is_empty() {
+                        for field in attrs.retain_tags(way.tags(), &plan.way_tags) {
+                            out.invalid_measurements += 1;
+                            if out.invalid_measurements <= 20 {
+                                out.warnings.push(format!(
+                                    "way w{}: unsupported or invalid {field}, kept raw tag only",
+                                    way.id()
+                                ));
+                            }
+                        }
                     }
                     batch.push(Pending {
                         ordinal: this,
@@ -626,6 +640,7 @@ mod tests {
             bbox: None,
             simplify: true,
             place_keys: None,
+            way_tags: HashSet::new(),
             turn_restrictions: false,
             offset: 0,
             max_ways: None,
@@ -636,6 +651,89 @@ mod tests {
         let mut rec = Recorder::default();
         let out = run(plan, &mut rec).unwrap();
         (rec, out)
+    }
+
+    #[test]
+    fn selected_tags_follow_all_pieces_and_windows_independently_of_pois() {
+        let (_dir, path) = write(&fixture::contract(), Layout::default());
+        let mut request = plan(&path);
+        request.way_tags = ["surface", "width", "lanes:forward", "key", "geom"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let (rec, out) = import(&request);
+        assert_eq!(out.invalid_measurements, 1);
+        assert_eq!(rec.count(Phase::Places), 0);
+        for piece in [0, 1] {
+            for dir in ["f", "r"] {
+                let key = format!("w110/{piece}/{dir}");
+                let row = rec.row(Phase::Segments, &key);
+                assert_eq!(row["key"], key);
+                let props = &row["props"];
+                assert_eq!(props["osm_key"], "way-key");
+                assert_eq!(props["osm_geom"], "way-geom");
+                assert_eq!(props["osm_surface"], "cobblestone");
+                assert_eq!(props["osm_lanes_3Aforward"], "2");
+                assert_eq!(props["osmForwardLanes"], 2);
+                assert_eq!(props["osmWidthM"], 18.0 * 0.3048);
+                assert!(props.get("osm_bridge").is_none());
+                assert!(props["geom"].as_str().unwrap().starts_with("LINESTRING"));
+            }
+        }
+        let invalid = &rec.row(Phase::Segments, "w101/0/f")["props"];
+        assert_eq!(invalid["osm_width"], "narrow");
+        assert_eq!(invalid["osm_surface"], "unknown_shale");
+        assert!(invalid.get("osmWidthM").is_none());
+        assert_eq!(
+            rec.row(Phase::Segments, "w102/0/f")["props"]["osmWidthM"],
+            4.25
+        );
+        assert!(rec.row(Phase::Segments, "w100/0/f")["props"]
+            .get("osmWidthM")
+            .is_none());
+        assert_eq!(windowed(&request, 2).0.graph(), rec.graph());
+        assert_ne!(
+            crate::build::way_property("lanes:forward"),
+            crate::build::way_property("lanes_3Aforward")
+        );
+    }
+
+    #[test]
+    fn grade_separation_does_not_force_a_junction_at_equal_coordinates() {
+        let mut data = Osm::default();
+        for (id, x, y) in [
+            (1, 0., 1.),
+            (2, 1., 1.),
+            (3, 2., 1.),
+            (4, 3., 1.),
+            (5, 1., 0.),
+            (6, 2., 0.),
+            (7, 1., 1.),
+            (8, 1., 2.),
+        ] {
+            data.node(id, x, y, &[]);
+        }
+        data.way(
+            1,
+            &[1, 2, 3, 4],
+            &[("highway", "primary"), ("bridge", "yes")],
+        );
+        data.way(2, &[2, 5], &[("highway", "primary")]);
+        data.way(3, &[3, 6], &[("highway", "primary")]);
+        data.way(4, &[7, 8], &[("highway", "primary"), ("tunnel", "yes")]);
+        let (_dir, path) = write(&data, Layout::default());
+        let mut request = plan(&path);
+        request.way_tags = HashSet::from(["bridge".into(), "tunnel".into()]);
+        let (rec, _) = import(&request);
+        for piece in 0..3 {
+            for dir in ["f", "r"] {
+                let row = rec.row(Phase::Segments, &format!("w1/{piece}/{dir}"));
+                assert_eq!(row["props"]["osm_bridge"], "yes");
+                assert_ne!(row["from"], "n7");
+                assert_ne!(row["to"], "n7");
+            }
+        }
+        assert_eq!(rec.row(Phase::Segments, "w4/0/f")["from"], "n7");
     }
 
     #[test]

@@ -92,6 +92,17 @@ pub trait Session {
     /// The run record, read-only.
     fn run_ref(&self) -> &Run;
 
+    /// A bounded piece of CPU work is complete. Only the native host uses
+    /// file-based cancellation. Browser tasks yield to their own callbacks.
+    fn checkpoint(
+        &mut self,
+        _phase: &str,
+        _done: usize,
+        _total: usize,
+    ) -> Result<(), SessionError> {
+        Ok(())
+    }
+
     /// Issue schema DDL (indexes, constraints) before the first write.
     fn ensure_schema(&mut self, ddl: &[String]) -> Result<(), SessionError>;
 
@@ -193,6 +204,7 @@ pub struct McpSession<I: BufRead, O: std::io::Write> {
     continuation: Option<String>,
     json: bool,
     finished: bool,
+    control: crate::control::Control,
 }
 
 impl McpSession<std::io::BufReader<std::io::Stdin>, std::io::Stdout> {
@@ -215,10 +227,14 @@ impl McpSession<std::io::BufReader<std::io::Stdin>, std::io::Stdout> {
             .map_err(|e| SessionError::Msg(format!("the request envelope does not decode: {e}")))?;
         let manifest: Value = serde_json::from_str(manifest)
             .map_err(|e| SessionError::Msg(format!("the embedded manifest is not JSON: {e}")))?;
-        Ok((
-            Self::wrap(child, facts, name, version, manifest, args)?,
-            envelope,
-        ))
+        let mut session = Self::wrap(child, facts, name, version, manifest, args)?;
+        session.control = crate::control::Control::open(&session.run)?;
+        session.control.event(&session.run, "start", true);
+        if let Err(error) = session.control.check() {
+            session.control.event(&session.run, "cancelled", true);
+            return Err(error);
+        }
+        Ok((session, envelope))
     }
 }
 
@@ -251,6 +267,7 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
             continuation: None,
             json,
             finished: false,
+            control: crate::control::Control::default(),
         })
     }
 
@@ -301,7 +318,7 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
             }
             let comma = u64::from(!buf.is_empty());
             if buf.len() == CHUNK || buf_bytes + comma + rb > row_cap {
-                if !self.flush(statement, &mut buf, report)? {
+                if !self.flush(statement, &mut buf, buf_bytes, report)? {
                     return Ok(());
                 }
                 buf_bytes = FRAMING;
@@ -310,7 +327,7 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
             buf.push(row);
         }
         if !buf.is_empty() {
-            self.flush(statement, &mut buf, report)?;
+            self.flush(statement, &mut buf, buf_bytes, report)?;
         }
         Ok(())
     }
@@ -321,8 +338,10 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
         &mut self,
         statement: &str,
         buf: &mut Vec<Value>,
+        bytes: u64,
         report: &mut WriteReport,
     ) -> Result<bool, SessionError> {
+        self.control.before_batch(buf.len() as u64, bytes)?;
         if self.remaining < self.headroom() {
             return Ok(self.stop(report));
         }
@@ -333,6 +352,7 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
             json!({"statement": statement, "parameters": {"rows": rows}}),
         ) {
             Ok(result) => {
+                self.control.written(&self.run, n, bytes);
                 report.rows_sent += n;
                 report.counts.absorb(result.get("counts"));
                 if let Some(r) = result.get("storeRemainingBytes").and_then(Value::as_u64) {
@@ -363,6 +383,7 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
         if self.capacity_stop {
             return Ok(counts);
         }
+        self.control.check()?;
         let result = self.child.call(
             WRITE_CYPHER,
             json!({"statement": statement, "parameters": parameters}),
@@ -371,6 +392,7 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
         if let Some(r) = result.get("storeRemainingBytes").and_then(Value::as_u64) {
             self.remaining = r;
         }
+        self.control.accepted(&self.run, phase);
         self.run.record(phase, 0, &counts);
         Ok(counts)
     }
@@ -391,6 +413,12 @@ impl<I: BufRead, O: std::io::Write> McpSession<I, O> {
     /// The caller still exits non-zero with the error on stderr.
     pub fn fail(&mut self, error: &str) {
         if !self.finished {
+            let cancelled = self.control.check().is_err();
+            self.control.event(
+                &self.run,
+                if cancelled { "cancelled" } else { "failed" },
+                true,
+            );
             let _ = self.record(Status::Failed, error);
             self.finished = true;
         }
@@ -457,9 +485,18 @@ impl<I: BufRead, O: std::io::Write> Session for McpSession<I, O> {
         &self.run
     }
 
+    fn checkpoint(&mut self, phase: &str, done: usize, total: usize) -> Result<(), SessionError> {
+        self.control.check()?;
+        self.control
+            .progress(&self.run, phase, false, Some((done, total)));
+        Ok(())
+    }
+
     fn ensure_schema(&mut self, ddl: &[String]) -> Result<(), SessionError> {
         for statement in ddl {
+            self.control.check()?;
             self.child.update_schema(statement)?;
+            self.control.accepted(&self.run, "schema");
         }
         Ok(())
     }
@@ -497,10 +534,13 @@ impl<I: BufRead, O: std::io::Write> Session for McpSession<I, O> {
 
     /// One `read_cypher` call.
     fn read(&mut self, statement: &str, parameters: Value) -> Result<Value, SessionError> {
-        Ok(self.child.call(
+        self.control.check()?;
+        let result = self.child.call(
             READ_CYPHER,
             json!({"statement": statement, "parameters": parameters}),
-        )?)
+        )?;
+        self.control.accepted(&self.run, "read");
+        Ok(result)
     }
 
     fn read_page(
@@ -560,8 +600,11 @@ impl<I: BufRead, O: std::io::Write> Session for McpSession<I, O> {
     /// record, and `--json` replaces the prose with the same record as
     /// one JSON object. A dry run and a read-only run store nothing.
     fn finish(&mut self, message: &str, starters: &[String]) -> Result<(), SessionError> {
+        self.control.check()?;
         let status = self.status();
-        self.conclude(status, message, starters)
+        self.conclude(status, message, starters)?;
+        self.control.event(&self.run, status.as_str(), true);
+        Ok(())
     }
 }
 

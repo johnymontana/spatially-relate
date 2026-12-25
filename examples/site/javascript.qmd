@@ -5,12 +5,13 @@ description: "Import spatial data, query a local graph with Cypher and visualize
 toc-depth: 2
 ---
 
-**Getting started** · [Import and enrich](javascript-data.qmd) · [Route and export](javascript-routing.qmd)
+**Getting started** · [Import and enrich](javascript-data.qmd) · [Route and export](javascript-routing.qmd) · [Fieldwork](javascript-fieldwork.qmd)
 
 Use `@johnymontana/spatially-relate` to build a zoning lookup, test a street
 closure or match warehouse shelves to charging stations. The package runs
-the same nine spatial commands as the Relate extensions. A file selected
-by your user can stay on their device for the whole workflow.
+nine shared commands. The [fieldwork guide](javascript-fieldwork.qmd)
+shows how typed methods and the raster module cover native `geo-analyze`
+operations. Files that users select can stay on their devices throughout the workflow.
 
 ## Try a query {#playground}
 
@@ -104,10 +105,22 @@ The page requests no remote tiles.
 
 ## Install the package {#install}
 
-Until the scoped package is published, build a tarball from the repository.
-Use Node.js 22 (the CI version), Rust 1.99+, Clang/LLVM and `wasm-pack`. The resulting tarball
-includes the spatial WASM module and TypeScript declarations. Applications
-using the tarball need no Rust toolchain.
+The browser package is distributed as a versioned npm archive. Check
+[GitHub Releases](https://github.com/johnymontana/spatially-relate/releases)
+for `browser-v0.4.0`. If available, download the archive, `SHA256SUMS` and
+`compatibility.md` from that release. From your application directory,
+verify the archive before installing it.
+
+```sh
+sha256sum -c SHA256SUMS
+npm install ./johnymontana-spatially-relate-0.4.0.tgz
+```
+
+The [release workflow](https://github.com/johnymontana/spatially-relate/blob/main/.github/workflows/browser-release.yml)
+checks a clean installation and records compressed sizes in `sizes.json`.
+Publishing the GitHub release requires a separate maintainer action.
+If the archive is unavailable, build it from a 0.4.0 checkout using
+Node.js 22, Rust 1.99+, Clang/LLVM and `wasm-pack`.
 
 ```sh
 # In the spatially-relate checkout
@@ -117,12 +130,14 @@ npm ci
 npm pack
 
 # In your application
-npm install /path/to/browser/johnymontana-spatially-relate-0.3.0.tgz
+npm install /path/to/browser/johnymontana-spatially-relate-0.4.0.tgz
 ```
 
-Once the package is on npm, the equivalent command is
-`npm install @johnymontana/spatially-relate`. npm installs
-`@relate/relate-wasm` 1.7.0 alongside it.
+The archive includes TypeScript declarations, the spatial bridge and
+the optional raster module. npm installs the pinned
+`@relate/relate-wasm` 1.7.0 engine alongside it. Applications using the
+archive need no Rust toolchain. Keep the package lockfile and the archive
+available to every environment that runs `npm ci`.
 
 ## Your first graph {#first-graph}
 
@@ -170,12 +185,12 @@ works on the current graph. Each guide below includes runnable examples.
 | --- | --- |
 | Preview a file before committing memory | [geo-inspect](javascript-data.qmd#inspect) |
 | Load a file, directory or remote feature collection | [geo-import](javascript-data.qmd#import) |
-| Turn streets and one-way rules into a routing graph | [osm-to-graph](javascript-data.qmd#streets) |
-| Load places, buildings, divisions and transportation | [overture-to-graph](javascript-data.qmd#overture) |
+| Build directed streets with selected way tags | [osm-to-graph](javascript-data.qmd#streets) |
+| Load Base layers, places, buildings and parts, divisions or streets | [overture-to-graph](javascript-data.qmd#overture) |
 | Model a service day or a timetable | [gtfs-to-graph](javascript-data.qmd#gtfs) |
 | Connect layers by containment, distance or shared boundaries | [geo-enrich](javascript-data.qmd#joins) |
 | Build routes, travel bands or a matrix | [geo-route](javascript-routing.qmd#pairs) |
-| Discover layers, bounds and recent runs | [geo-describe](javascript-routing.qmd#describe) |
+| Inspect layers, recent runs and field coverage | [geo-describe](javascript-routing.qmd#describe) |
 | Download features or relationships | [geo-export](javascript-routing.qmd#export) |
 
 ### Generate controls from the manifests
@@ -309,6 +324,18 @@ persistent database one owner across tabs and workers. Browser storage
 quotas and eviction apply. Provide an [export](javascript-routing.qmd#export)
 when a user needs a portable copy. In-memory graphs can run in a worker too,
 which keeps CPU-intensive imports off the main thread.
+
+### Choose a worker example
+
+The [roadside app](https://github.com/johnymontana/spatially-relate/tree/main/examples/roadside)
+uses a dedicated worker to plan local file reads, join sections to building
+footprints and transfer one page of geometry to the renderer. See
+[import limits and cancellation](https://github.com/johnymontana/spatially-relate/blob/main/docs/browser-imports.md)
+for the fourth argument to `graph.run`. The
+[route worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/route-worker.ts)
+accepts ordered stops, compares alternatives and matches optional private
+tracks. A [terrain worker](https://github.com/johnymontana/spatially-relate/tree/main/examples/terrain)
+can sample an elevation grid without opening a graph.
 
 ### Borrow an existing database {#borrow}
 
@@ -460,10 +487,12 @@ a relationship. For the shape of a street or route, use its `geom` WKT or
 
 ## Bundle and deploy {#bundle}
 
-The package is ESM. Serve both WASM files with `Content-Type: application/wasm`
-and test your production build at its real subpath. With Vite, keep the
-engine and bridge next to their assets and emit ES module workers. The
-examples use top-level `await`, so target a modern browser with support for it.
+The package is ESM. A graph needs two WebAssembly files, the Relate engine
+and the spatial bridge. Raster analysis has a separate module. Serve each
+asset with `Content-Type: application/wasm` and test your production build
+at its real subpath. With Vite, keep the modules next to their assets and
+emit ES module workers. The examples use top-level `await`, so target a
+modern browser with support for it.
 
 ```js
 // vite.config.js
@@ -488,6 +517,14 @@ import relateWasm from "@relate/relate-wasm/relate_bg.wasm?url";
 const graph = await openSpatial({ spatialWasm, relateWasm });
 await graph.close();
 ```
+
+For terrain work, import `openRaster` from
+`@johnymontana/spatially-relate/raster`. If the raster asset is relocated,
+pass the URL from `@johnymontana/spatially-relate/raster.wasm?url` as
+`openRaster(band, pixels, { rasterWasm })`. The
+[terrain guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md)
+describes the band metadata and tile reader. Graph-only workers can omit
+these imports.
 
 The low-level `/bridge` export exposes the generated WASM bindings. For
 example, a custom integration can read the raw JSON report from an idle

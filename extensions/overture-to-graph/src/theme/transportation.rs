@@ -35,8 +35,8 @@ use std::path::PathBuf;
 
 use super::{feature_row, input_err, present_columns, Input, PathInput};
 use crate::network::{
-    connector_refs, directions, max_speed_kph, road_flags, road_surface, split, ConnectorTable,
-    Directions, IdSet, RuleTally,
+    connector_refs, directions, max_speed_kph, road_flags, road_surface, split_using,
+    ConnectorTable, Directions, IdSet, RuleTally,
 };
 use crate::window::in_bbox;
 use crate::{flatten, has_typed_dir, typed_path, Opts, Theme};
@@ -53,6 +53,25 @@ pub const SEGMENT_COLUMNS: &[&str] = &[
     "road_surface",
     "road_flags",
 ];
+
+pub fn segment_columns(opts: &Opts) -> &'static [&'static str] {
+    if opts.intervals {
+        &[
+            "subtype",
+            "class",
+            "connectors",
+            "access_restrictions",
+            "speed_limits",
+            "names",
+            "road_surface",
+            "road_flags",
+            "width_rules",
+            "level_rules",
+        ]
+    } else {
+        SEGMENT_COLUMNS
+    }
+}
 
 /// The connector columns the table is built from: none beyond the id
 /// and the point every read carries.
@@ -138,6 +157,17 @@ pub fn build(
     segment_nodes: bool,
     chunk: &mut Chunk,
 ) {
+    build_with_intervals(f, table, written, segment_nodes, false, chunk);
+}
+
+fn build_with_intervals(
+    f: &Feature,
+    table: &ConnectorTable,
+    written: &mut IdSet,
+    segment_nodes: bool,
+    intervals: bool,
+    chunk: &mut Chunk,
+) {
     chunk.tally.segments += 1;
     let key = f.key.as_str();
     if key.is_empty() {
@@ -166,7 +196,7 @@ pub fn build(
         .unwrap_or("unknown");
     let name = flatten::primary_name(&f.props);
 
-    let cut = split(line, &refs, |id| table.get(id));
+    let cut = split_using(line, &refs, |id| table.get(id), intervals);
     let t = &mut chunk.tally;
     t.lost_pieces += cut.lost as u64;
     t.cut_segments += u64::from(cut.lost > 0);
@@ -240,6 +270,17 @@ pub fn build(
         if rows.is_empty() {
             chunk.tally.closed_pieces += 1;
             continue;
+        }
+        if intervals {
+            for row in &mut rows {
+                let reverse = row["key"].as_str().is_some_and(|key| key.ends_with("/r"));
+                let evidence = crate::network::intervals(&f.props, a, b, reverse);
+                row["props"]["sourceStart"] = json!(a);
+                row["props"]["sourceEnd"] = json!(b);
+                row["props"]["sourceDirection"] = evidence["direction"].clone();
+                row["props"]["roadIntervals"] =
+                    Value::String(relate_geo::model::sorted_json(evidence));
+            }
         }
         if !road {
             for row in &mut rows {
@@ -569,7 +610,7 @@ pub fn write<S: Session>(
     let segments_label = segments.label();
 
     let (mut source, schema) = segments.open(opts.bbox, None)?;
-    source.set_columns(Some(present_columns(&schema, SEGMENT_COLUMNS)));
+    source.set_columns(Some(present_columns(&schema, segment_columns(opts))));
     let mut written = IdSet::default();
     let mut total = Tally::default();
     let mut chunk = Chunk {
@@ -610,7 +651,14 @@ pub fn write<S: Session>(
                 more = true;
                 break;
             }
-            build(&f, &table, &mut written, opts.segment_nodes, &mut chunk);
+            build_with_intervals(
+                &f,
+                &table,
+                &mut written,
+                opts.segment_nodes,
+                opts.intervals,
+                &mut chunk,
+            );
             if chunk.tally.segments >= CHUNK_SEGMENTS || chunk.arcs.len() >= CHUNK_ARCS {
                 let start = chunk.start;
                 if !flush(session, statements, &mut chunk, &mut total)? {
@@ -1017,6 +1065,8 @@ mod tests {
             limit: None,
             raw_props: false,
             subtypes: vec!["road".into()],
+            selection: Default::default(),
+            intervals: false,
             segment_nodes: false,
             simplify_m: 0.0,
             max_vertices: 0,

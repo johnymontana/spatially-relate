@@ -673,3 +673,51 @@ fn filters_are_validated_and_applied() {
     assert_eq!(s["details"]["fromNodes"], 8);
     assert_eq!(s["relationshipsCreated"], 8);
 }
+
+#[test]
+fn proposals_and_complete_replacement_preserve_manual_assertions() {
+    let Some((env, store)) = setup("scope") else {
+        return;
+    };
+    env.query(&store, "CREATE (a:A {key:'left',frame:'Lab',geom:'POLYGON((0 0,10 0,10 10,0 10,0 0))'}), (b:B {key:'right',frame:'Lab',geom:'POLYGON((2 0,12 0,12 10,2 10,2 0))'}), (a)-[:NEAR]->(b)");
+    let result = env.run_checked(
+        "geo-enrich",
+        &store,
+        &["--from", "A", "--to", "B", "--predicate", "match"],
+    );
+    assert_eq!(result["recorded"], false);
+    let proposal = &result["details"]["matches"][0];
+    assert_eq!(proposal["outcome"], "unique");
+    assert!((proposal["candidates"][0]["score"].as_f64().unwrap() - 2. / 3.).abs() < 1e-8);
+    let run = |revision, count, facts: &str| {
+        let scope =
+            serde_json::json!({"owner":"roads","operation":"test","version":"1","partition":"tile",
+            "expectedRevision":revision,"complete":true,"fromCount":count,"toCount":count,
+            "factCount":count,"datasets":{"roads":"v1"},"parameters":"near"})
+            .to_string();
+        env.run_checked(
+            "geo-enrich",
+            &store,
+            &[
+                "--from",
+                "A",
+                "--to",
+                "B",
+                "--predicate",
+                "facts",
+                "--scope",
+                &scope,
+                "--facts",
+                facts,
+            ],
+        )
+    };
+    let f = r#"[{"from":"left","to":"right","predicate":"NEAR"}]"#;
+    assert_eq!(run(0, 1, f)["relationshipsCreated"], 1);
+    assert_eq!(run(1, 1, f)["rowsSent"], 0);
+    assert_eq!(run(1, 0, "[]")["relationshipsDeleted"], 1);
+    assert_eq!(
+        env.count(&store, "MATCH (:A)-[:NEAR]->(:B) RETURN count(*) AS n"),
+        1
+    );
+}

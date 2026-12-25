@@ -9,9 +9,11 @@
 //! without that street, and the junctions that lost their way to the rest
 //! of the network are named. The store is never touched.
 
+mod requests;
+
 use crate::session::WebSession;
 use geo::Coord;
-use geo_route::isochrone;
+use geo_route::{isochrone, requests::Closure};
 use relate_geo::network::{Components, Network};
 use relate_geo::wkt_io;
 use relate_geo_child::Session;
@@ -29,13 +31,6 @@ pub struct Router {
     base_comps: Components,
     closed: Vec<Closure>,
     opts: geo_route::Opts,
-}
-
-/// One closed street: its two junctions and its line.
-struct Closure {
-    a: usize,
-    b: usize,
-    line: Vec<Coord<f64>>,
 }
 
 /// The most positions a what-if or a search hands back for drawing.
@@ -63,11 +58,9 @@ impl Router {
     #[wasm_bindgen(js_name = load)]
     pub fn load(db: JsValue, opts_json: &str) -> Result<Router, JsError> {
         let mut v = crate::opts_object(opts_json)?;
-        // The loader only reads the network flags; a complete envelope
-        // needs a mode, so this is an isochrone that is never run.
-        v["mode"] = json!("isochrone");
-        v["origin"] = json!("0,0");
-        v["bands"] = json!(["1"]);
+        // Validate pair options once, including custom weight semantics.
+        v["mode"] = json!("pairs");
+        v["pairs"] = json!("memory");
         v["no-write"] = json!(true);
         v["out"] = json!("memory");
         let envelope: geo_route::Envelope =
@@ -89,12 +82,9 @@ impl Router {
 
     /// Recompute the working network from the store's and the closures.
     fn apply_closures(&mut self) {
-        let closed = &self.closed;
-        let net = self.base.without_arcs(|arc| {
-            closed
-                .iter()
-                .any(|c| (arc.from == c.a && arc.to == c.b) || (arc.from == c.b && arc.to == c.a))
-        });
+        let net = self
+            .base
+            .without_arcs(|arc| self.closed.iter().any(|c| c.matches(arc)));
         self.street.comps = net.components();
         self.street.net = net;
     }
@@ -136,14 +126,8 @@ impl Router {
     /// what-if state (see [`Self::closures`]).
     #[wasm_bindgen(js_name = close)]
     pub fn close(&mut self, lon: f64, lat: f64) -> Result<String, JsError> {
-        let snap = self.snap(lon, lat)?;
-        let net = &self.street.net;
-        let arc = net.arc(snap.arc);
-        let closure = Closure {
-            a: arc.from,
-            b: arc.to,
-            line: net.arc_line(snap.arc),
-        };
+        let closure =
+            Closure::at(&self.street, &self.opts, Coord { x: lon, y: lat }).map_err(js_err)?;
         self.closed.push(closure);
         self.apply_closures();
         Ok(self.what_if())
@@ -176,6 +160,7 @@ impl Router {
             // The local frame the network is in (null: WGS 84). Positions
             // go in and come out in the network's own coordinates.
             "frame": self.street.frame,
+            "snapMode": if self.opts.edge_snap {"edge"} else {"junction"},
         })
         .to_string()
     }
@@ -257,6 +242,9 @@ impl Router {
         to_lon: f64,
         to_lat: f64,
     ) -> Result<String, JsError> {
+        if self.opts.edge_snap {
+            return self.edge_path(from_lon, from_lat, to_lon, to_lat);
+        }
         let a = self.snap(from_lon, from_lat)?;
         let b = self.snap(to_lon, to_lat)?;
         let net = &self.street.net;

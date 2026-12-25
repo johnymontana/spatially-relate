@@ -465,4 +465,4 @@ no labels. It is also one river in one city, with one line drawn down it.
   Some of the misses may be disagreements with a doubtful label and not errors. This page
   has not looked.
 
-Back to the [gallery](../gallery.qmd).
+Continue with [21 — Roadside buildings](21-roadside-buildings.qmd) or return to the [gallery](../site/gallery.qmd).

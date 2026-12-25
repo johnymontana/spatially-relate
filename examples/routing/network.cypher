@@ -1,0 +1,12 @@
+CREATE (:Frame {key:'Lab', unit:'m'}),
+  (a:Junction {key:'a', frame:'Lab', loc:point({x:0.0, y:0.0})}),
+  (b:Junction {key:'b', frame:'Lab', loc:point({x:1000.0, y:0.0})}),
+  (c:Junction {key:'c', frame:'Lab', loc:point({x:500.0, y:500.0})}),
+  (d:Junction {key:'d', frame:'Lab', loc:point({x:1500.0, y:0.0})}),
+  (e:Junction {key:'e', frame:'Lab', loc:point({x:1600.0, y:0.0})}),
+  (a)-[:SEGMENT {key:'road/0/f', lengthM:1000.0, toll:12.0, car:true}]->(b),
+  (b)-[:SEGMENT {key:'road/0/r', lengthM:1000.0, toll:12.0, car:true}]->(a),
+  (a)-[:SEGMENT {key:'up', lengthM:800.0, toll:12.0, car:true}]->(c),
+  (c)-[:SEGMENT {key:'down', lengthM:800.0, toll:12.0, car:true}]->(b),
+  (d)-[:SEGMENT {key:'island', lengthM:100.0, toll:12.0, car:true}]->(e),
+  (c)-[:SEGMENT {key:'footpath', lengthM:1118.0, car:false, foot:true}]->(d)

@@ -1,0 +1,15 @@
+{
+  "kind": "command",
+  "name": "geo-analyze",
+  "version": "0.4.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "operation", "default": ""},
+    {"kind": "string", "name": "request", "default": ""},
+    {"kind": "boolean", "name": "json", "default": false}
+  ],
+  "requires-fresh-store": false,
+  "commit": "per-batch",
+  "executable": "geo-analyze",
+  "hidden": false
+}

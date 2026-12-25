@@ -247,17 +247,41 @@ impl Release {
 fn run<S: Session>(session: &mut S, release: &Release, opts: &Opts) -> Result<(), String> {
     session.run().detail("theme", opts.theme.name());
     let (headline, starters) = match opts.theme {
-        Theme::Places | Theme::Buildings => {
-            let kind = if opts.theme == Theme::Places {
-                &features::PLACES
-            } else {
-                &features::BUILDINGS
-            };
-            let mut input = release
-                .select(kind.type_name, None)
-                .ok_or_else(|| format!("no type={} files in this upload", kind.type_name))?;
-            let (source, schema) = input.open(opts.bbox, None)?;
-            features::run_source(session, opts, kind, source, schema, &input.label)?
+        Theme::Places | Theme::Buildings | Theme::Base => {
+            let mut layers = Vec::new();
+            let mut selected = std::collections::BTreeSet::new();
+            for kind in features::kinds(opts) {
+                let parts = opts.selection.parts.as_deref();
+                let selector = (kind.type_name == "building_part")
+                    .then_some(parts)
+                    .flatten();
+                let mut input = release
+                    .select(kind.type_name, selector)
+                    .ok_or_else(|| format!("no type={} files in this upload", kind.type_name))?;
+                if kind.type_name == "building" {
+                    if let Some(pattern) = parts {
+                        input
+                            .files
+                            .retain(|(name, _)| !matches_path(Path::new(name), pattern));
+                    }
+                }
+                if input.files.is_empty()
+                    || input
+                        .files
+                        .iter()
+                        .any(|(name, _)| !selected.insert(name.clone()))
+                {
+                    return Err("select separate files for each layer using type=... directories or --parts".into());
+                }
+                let (source, schema) = input.open(opts.bbox, None)?;
+                layers.push(features::Layer {
+                    kind,
+                    label: input.label,
+                    source,
+                    schema,
+                });
+            }
+            features::run_sources(session, opts, layers)?
         }
         Theme::Transportation => {
             let mut segments = release

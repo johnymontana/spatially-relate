@@ -20,8 +20,11 @@ measured in the adversarial review.
 
 ## Remote GeoParquet (Overture release 2026-11-18.0, box `-122.70,45.50,-122.64,45.54`)
 
-Reader only (75 ms round trip to the bucket); DuckDB 1.5.6 on the same machine for
-comparison.
+The table records the original reader with a 75 ms round trip to the bucket
+and DuckDB 1.5.6 on the same machine. It predates [release index pruning](native-imports.md).
+With the index, the [live places check](../crates/relate-geo-io/tests/remote.rs)
+selected one of the 16 parts for this box. The observed transfer fell to
+12.5 MB across 11 requests, with the same exact count of 19,690 places.
 
 | Type | Theme size | Time | DuckDB | Requests | Bytes fetched |
 | --- | --- | --- | --- | --- | --- |

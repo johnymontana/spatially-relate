@@ -121,10 +121,14 @@ impl WebSession {
         report: &mut WriteReport,
     ) -> Result<(), SessionError> {
         let n = buf.len() as u64;
+        let ctl = crate::remote::Traffic::for_db(&self.db);
+        ctl.tell("batch",json!({"rows":n, "bytes":serde_json::to_vec(&buf).map_err(|e|SessionError::Msg(e.to_string()))?.len()})).map_err(SessionError::Msg)?;
         let rows = std::mem::take(buf);
         let envelope = self.execute_one(statement, Some(json!({"rows": rows})))?;
         report.rows_sent += n;
         report.counts.absorb(envelope.get("stats"));
+        ctl.tell("commit", json!({"rows":n, "stats":envelope.get("stats")}))
+            .map_err(SessionError::Msg)?;
         Ok(())
     }
 }
@@ -187,6 +191,9 @@ impl Session for WebSession {
     }
 
     fn read(&mut self, statement: &str, parameters: Value) -> Result<Value, SessionError> {
+        crate::remote::Traffic::for_db(&self.db)
+            .tell("query", Value::Null)
+            .map_err(SessionError::Msg)?;
         self.execute_one(statement, Some(parameters))
     }
 

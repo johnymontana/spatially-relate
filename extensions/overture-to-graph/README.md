@@ -1,7 +1,11 @@
 # overture-to-graph
 
+Use [`--plan --json`](../../docs/native-planning.md) for a read-only preflight.
+Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
+
 Imports [Overture Maps](https://overturemaps.org) GeoParquet into the shapes of
-[`docs/conventions.md`](../../docs/conventions.md): places, buildings and divisions as
+[`docs/conventions.md`](../../docs/conventions.md): selected Base layers, places, buildings, parts and divisions as
 nodes with flat, queryable properties, and the transportation theme as the street network
 `geo-route` routes on — the same network `osm-to-graph` writes.
 
@@ -15,6 +19,16 @@ relate run geo-route --mode isochrone --origin -122.6794,45.5189 --bands 400 --b
 
 Every count in a run's summary is the host's own (what was merged, and how many of those
 were created); re-running anything creates nothing.
+
+The [regional imports recipe](../../docs/recipes/regional-imports.md) includes
+both CLI and JavaScript examples for choosing Base layers, resolving building
+parts, selecting fields, preserving sources and auditing roads.
+
+Use [native preflight](../../docs/native-planning.md) to inspect selected
+files, projected column bytes and row bounds with `--plan --json`.
+Limit execution with `--max-transfer-bytes`, `--max-decoded-bytes` and
+`--max-features`. The [offline example](../../examples/plan_overture.py)
+plans a transportation window and imports it into a temporary database.
 
 ## Getting the data
 
@@ -60,17 +74,23 @@ a theme directory, the missing `theme=<theme>/type=<type>/` levels are appended 
 | Flag | Kind | Default | Themes | Meaning |
 | --- | --- | --- | --- | --- |
 | `PATH_OR_URL` | positional | required unless `--release` | all | Where the theme's data is. See [Paths](#paths). Optional for `transportation` when both `--segments` and `--connectors` are given |
-| `--theme` | string | required | | `places`, `buildings`, `divisions` or `transportation`. Anything else is an error that lists these |
+| `--theme` | string | required | | `base`, `places`, `buildings`, `divisions` or `transportation`. Anything else is an error that lists these |
+| `--type` | repeatable | required for Base, otherwise `building` | base, buildings | Select `infrastructure`, `water`, `land`, `land_cover`, `land_use`, or for buildings select `building` and/or `building_part` |
+| `--parts` | string | none | buildings | Path to a separate parts extract alongside a parent extract |
+| `--polygon` | string | none | base, places, buildings | Exact intersection with a WGS84 GeoJSON Polygon or MultiPolygon |
+| `--field` | repeatable | defaults below | base, places, buildings | Keep only [selected paths](fields.json) in addition to required geometry, identity and parent references. Incompatible with `--raw-props` |
+| `--provenance` | boolean | off | base, places, buildings | Include ordered source records, feature version and resolved release if known |
+| `--intervals` | boolean | off | transportation | Preserve directed evidence for each piece |
 | `--bbox` | string | none | all | `minLon,minLat,maxLon,maxLat` in WGS 84. A feature is imported when its bounding box touches the box. See [Windows](#bbox-and-windows) |
-| `--max-rows` | integer | `0` (all) | places, buildings, transportation | Import at most this many features (segments, for transportation) in this run |
-| `--offset` | integer | `0` | places, buildings, transportation | The first feature of this run: its ordinal among the features that pass `--bbox`, in source order across all part files |
-| `--raw-props` | boolean | off | places, buildings, divisions | Also keep the source columns the flattening leaves behind, whole. See [Raw properties](#raw-properties) |
+| `--max-rows` | integer | `0` (all) | base, places, buildings, transportation | Import at most this many features (segments, for transportation) in this run |
+| `--offset` | integer | `0` | base, places, buildings, transportation | The first feature of this run: its ordinal among the features that pass `--bbox`, in source order across all part files |
+| `--raw-props` | boolean | off | base, places, buildings, divisions | Also keep the source columns the flattening leaves behind, whole. See [Raw properties](#raw-properties) |
 | `--subtypes` | string | `road` | transportation | Comma-separated segment subtypes to import: `road`, `rail`, `water` (`--subtypes road,rail`) |
 | `--segments` | string | none | transportation | Where the segments are, when not in `type=segment/` under the positional |
 | `--connectors` | string | none | transportation | Where the connectors are, when not in `type=connector/` under the positional |
 | `--segment-nodes` | boolean | off | transportation | Also write each segment as a `(:Segment)` feature node with `ENDPOINT` relationships from its connectors |
-| `--simplify-m` | integer | `0` (off) | buildings, divisions | Simplify polygons with this tolerance in metres |
-| `--max-vertices` | integer | `0` (no cap) | buildings, divisions | Per-feature vertex cap: simplify until under it, or skip the feature by name. See [Limits](#limits) |
+| `--simplify-m` | integer | `0` (off) | base, buildings, divisions | Simplify polygons with this tolerance in metres |
+| `--max-vertices` | integer | `0` (no cap) | base, buildings, divisions | Per-feature vertex cap: simplify until under it, or skip the feature by name. See [Limits](#limits) |
 | `--release` | string | none | all | Read the theme from the public Overture bucket instead of a path: a release id or `latest`. Needs `--bbox`; cannot be combined with a path, `--segments` or `--connectors` |
 | `--json` | boolean | off | all | Print the run summary as one JSON object |
 
@@ -89,7 +109,7 @@ below).
 | Theme | What the positional may be |
 | --- | --- |
 | `places` | A file, a directory of part files, or a glob. A directory that has a `type=place/` inside it (a theme directory), or `theme=places/type=place/` (a release root), is read from there |
-| `buildings` | The same, with `type=building/` (building *parts* in `type=building_part/` are not read) |
+| `buildings` | The same, with `type=building/` by default. Include `--type building --type building_part` to read both directories |
 | `divisions` | A directory with `type=division_area/` and/or `type=division/` inside it; or a single file, directory or glob of one of the two, told apart by its columns (areas have `division_id`, divisions have `parent_division_id`) |
 | `transportation` | A directory with `type=segment/` **and** `type=connector/` inside it. Otherwise name the two with `--segments` and `--connectors` (each a file, a directory or a glob); a flag wins over the directory for its own type |
 
@@ -372,3 +392,53 @@ fixtures) and `cargo test -p e2e --test overture` (the real host over
 divisions and stubs, the network contract, `geo-route` on it, windows, a full store). The
 fixtures are synthetic and are written by
 `cargo run -p overture-to-graph --example overture-fixture -- fixtures/overture`.
+
+## Directed road intervals
+
+```sh
+relate run overture-to-graph fixtures/overture/regional/transportation \
+  --theme transportation --intervals -d roads.db
+```
+
+Each directed arc retains the existing scalar summaries and key. The optional
+`sourceStart` and `sourceEnd` are ascending fractions along the original WGS84
+line. The split uses the source connector references and ellipsoidal distances
+to locate cuts. `sourceDirection` is `forward` or `backward`.
+Parse `roadIntervals` as [RoadIntervals](../../browser/coverage.d.ts) JSON.
+
+```json
+{
+  "version": 1,
+  "source": [0, 0.5],
+  "direction": "backward",
+  "units": {"local":"fraction","source":"fraction","width":"m","level":"ordinal","speed":"source"},
+  "fields": {
+    "roadFlags": [
+      {"local":[0.86,0.88],"applies":true,"rule":{"between":[0.06,0.07],"values":["is_bridge"]}}
+    ]
+  }
+}
+```
+
+Each `fields` list contains the original source rules in source order, clipped
+to positive overlap with the piece. Their `local` ranges increase from zero at
+the start of travel to one at its end. Reversal maps `[a,b]` to `[1-b,1-a]`.
+For example, 6–7% of a 1 km segment covers 10 m, or 2% of its first 500 m piece.
+Use half-open ranges during accumulation, including the final endpoint only
+once. A missing field has no source list. An empty list has no overlapping
+rules. An invalid source range gets `local: null`.
+
+| Field | Source column | Meaning |
+| --- | --- | --- |
+| `width` | `width_rules` | Edge-to-edge metres, possibly including sidewalks |
+| `level` | `level_rules` | Ordinal stacking order, independent of elevation |
+| `roadSurface` | `road_surface` | Reported material |
+| `roadFlags` | `road_flags` | Bridge, tunnel and other physical flags |
+| `access` | `access_restrictions` | Original conditions and modes |
+| `speed` | `speed_limits` | Original value, unit and conditions |
+
+`applies` checks heading only. An unrecognized heading produces null. Evaluate
+remaining conditions in the consuming application. All observations survive
+overlaps, in original list order. For a single display value prefer the first
+matching unconditional observation and treat conflicting values as ambiguous.
+The existing scalar selection and access rules still govern routing.

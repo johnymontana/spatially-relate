@@ -1,7 +1,7 @@
 {
   "kind": "command",
   "name": "gtfs-to-graph",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "date", "default": ""},
@@ -11,6 +11,10 @@
     {"kind": "boolean", "name": "time-expanded", "default": false},
     {"kind": "integer", "name": "max-trips", "default": 0},
     {"kind": "integer", "name": "offset", "default": 0},
+    {"kind": "boolean", "name": "plan", "default": false},
+    {"kind": "integer", "name": "max-transfer-bytes", "default": 0},
+    {"kind": "integer", "name": "max-decoded-bytes", "default": 0},
+    {"kind": "integer", "name": "max-features", "default": 0},
     {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "FEED"},

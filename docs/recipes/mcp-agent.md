@@ -1,5 +1,9 @@
 # Recipe: an agent asks the store over MCP
 
+For direct geometry, routing, raster and import tools use the
+[spatial MCP adapter](../../mcp/README.md). This recipe uses the Relate
+server's schema and Cypher tools on an existing graph.
+
 *The question: what does an agent get when a built store is served over the Model Context
 Protocol, and how much of a spatial question is left for it to work out? It shows the claim
 this toolchain makes about agents: once geometry has been turned into relationships, a

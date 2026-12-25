@@ -14,7 +14,7 @@ relate run geo-enrich --from <Label> --predicate <name> [flags] -d <store>
 | --- | --- | --- | --- |
 | `--from` | string | required | The driving label |
 | `--to` | string | `--from` | The other label. Omitted, the join is a self-join |
-| `--predicate` | string | required | `intersects`, `touches`, `within`, `contains`, `overlaps`, `crosses`, `covers`, `equals`, `dwithin`, `knn`, `h3`, `delaunay`, `voronoi` |
+| `--predicate` | string | required | `intersects`, `touches`, `within`, `contains`, `overlaps`, `crosses`, `covers`, `equals`, `dwithin`, `knn`, `h3`, `delaunay`, `voronoi`, `match`, `facts` |
 | `--type` | string | by predicate | Override the relationship type (`TOUCHES`, `NEAR`, `IN_CELL`, `ADJACENT`, …) |
 | `--distance-m` | integer | — | Radius in metres for `dwithin` |
 | `--k` | integer | `5` | Neighbours for `knn` |
@@ -28,10 +28,29 @@ relate run geo-enrich --from <Label> --predicate <name> [flags] -d <store>
 | `--from-cursor` | integer | `0` | Start at this from-node (a previous run's `nextOffset`) |
 | `--from-limit` | integer | `0` (all) | Process at most this many from-nodes, then print how to continue |
 | `--dry-run` | boolean | off | Count what would be written; write and record nothing. `--json` adds `details.samplePairs`: the first 300 pairs found, as `[fromKey, toKey]` (not for `h3`) |
+| `--min-score` | string | 0.5 | Minimum eligible match score between 0 and 1 |
+| `--match-margin` | string | 0.05 | Maximum score gap for ambiguity |
+| `--scope` | string | — | Complete JSON partition descriptor and expected revision |
+| `--facts` | string | — | Complete JSON assertion array for `--predicate facts` |
 | `--json` | boolean | off | Print the run summary as one JSON object |
 
 Booleans are bare flags. Write `--flag value`, never `--flag=value`; a value that starts
 with `-` (a western-hemisphere bbox) is fine after the space.
+
+## Source matches and derived facts
+
+`--predicate match` returns ranked footprint or road proposals in
+`details.matches`. It is read-only and leaves both sources independent.
+Use `--distance-m` for the search radius (default 5 m). Review the
+candidate evidence, including ties and incompatible grades, before
+transferring an attribute.
+
+For opt-in replacement, use a supported pair join with `--scope` or
+submit reviewed assertions with `--predicate facts --scope … --facts …`.
+Use `--dry-run` first and inspect `details.diff`. The publication affects
+only the specified owner's complete partition. Ordinary joins stay additive.
+See the [CLI and browser examples](../../docs/recipes/derived-evidence.md)
+for completeness checks, storage, invalidation and cleanup.
 
 ## Direction
 

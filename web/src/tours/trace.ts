@@ -126,9 +126,9 @@ export const traceTour: Tour = {
         "Their anchor is a junction the car could only reach by going " +
         "round, and the router obliges: leg 21 is 50 m of road between " +
         "junctions 26 m apart, and leg 22 goes round the block, 122 m " +
-        "through 7 junctions for 33 m. A map matcher weighs each fix with " +
-        "the ones before and after and would keep the car on its " +
-        "carriageway. Nothing in this store, and no package here, does that.",
+        "through 7 junctions for 33 m. This tour snaps each fix independently. " +
+        "Notebook 22 uses geo-route --mode match-track to weigh neighbouring " +
+        "fixes together and identify gaps in a recording.",
       query:
         "MATCH (t:Track)-[l:LEG]->(p:RoutePath) " +
         "MATCH (a:Junction), (b:Junction) WHERE a.key = p.originKey AND b.key = p.destKey " +

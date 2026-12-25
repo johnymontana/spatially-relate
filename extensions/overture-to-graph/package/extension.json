@@ -1,10 +1,16 @@
 {
   "kind": "command",
   "name": "overture-to-graph",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "theme", "default": ""},
+    {"kind": "repeatable", "name": "type", "default": []},
+    {"kind": "string", "name": "parts", "default": ""},
+    {"kind": "repeatable", "name": "field", "default": []},
+    {"kind": "boolean", "name": "provenance", "default": false},
+    {"kind": "boolean", "name": "intervals", "default": false},
+    {"kind": "string", "name": "polygon", "default": ""},
     {"kind": "string", "name": "bbox", "default": ""},
     {"kind": "integer", "name": "max-rows", "default": 0},
     {"kind": "integer", "name": "offset", "default": 0},
@@ -16,6 +22,10 @@
     {"kind": "integer", "name": "simplify-m", "default": 0},
     {"kind": "integer", "name": "max-vertices", "default": 0},
     {"kind": "string", "name": "release", "default": ""},
+    {"kind": "boolean", "name": "plan", "default": false},
+    {"kind": "integer", "name": "max-transfer-bytes", "default": 0},
+    {"kind": "integer", "name": "max-decoded-bytes", "default": 0},
+    {"kind": "integer", "name": "max-features", "default": 0},
     {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "PATH_OR_URL"},

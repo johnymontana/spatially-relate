@@ -197,6 +197,15 @@ pub fn split(
     refs: &[ConnectorRef],
     locate: impl Fn(&str) -> Option<Coord<f64>>,
 ) -> Split {
+    split_using(line, refs, locate, false)
+}
+
+pub fn split_using(
+    line: &LineString<f64>,
+    refs: &[ConnectorRef],
+    locate: impl Fn(&str) -> Option<Coord<f64>>,
+    geodetic: bool,
+) -> Split {
     let mut out = Split::default();
     let coords = &line.0;
     if coords.len() < 2 || refs.len() < 2 {
@@ -207,7 +216,11 @@ pub fn split(
     let mut total = 0.0;
     along.push(0.0);
     for w in coords.windows(2) {
-        total += measure::haversine_m(w[0], w[1]);
+        total += if geodetic {
+            measure::geodesic_distance_m(w[0], w[1])
+        } else {
+            measure::haversine_m(w[0], w[1])
+        };
         along.push(total);
     }
     if total <= 0.0 {
@@ -649,8 +662,112 @@ pub fn road_flags(flags: Option<&Value>, a: f64, b: f64) -> Vec<String> {
     out
 }
 
+/// Opt-in interval evidence. Preserve every rule overlapping the piece and
+/// the order in which the source supplied it. Conditions remain in source
+/// orientation. A null local range explicitly marks an invalid source range.
+pub fn intervals(props: &serde_json::Map<String, Value>, a: f64, b: f64, reverse: bool) -> Value {
+    use serde_json::json;
+    let mut fields = serde_json::Map::new();
+    for (key, output) in [
+        ("width_rules", "width"),
+        ("level_rules", "level"),
+        ("road_surface", "roadSurface"),
+        ("road_flags", "roadFlags"),
+        ("access_restrictions", "access"),
+        ("speed_limits", "speed"),
+    ] {
+        let Some(raw) = props.get(key).filter(|r| !r.is_null()) else {
+            continue;
+        };
+        let mut entries = Vec::new();
+        let Some(rules) = raw.as_array() else {
+            fields.insert(
+                output.into(),
+                json!([{"local":null,"rule":raw,"applies":null}]),
+            );
+            continue;
+        };
+        for rule in rules {
+            let bounds = match rule.get("between") {
+                None | Some(Value::Null) => Some((0.0, 1.0)),
+                Some(Value::Array(pair)) if pair.len() == 2 => {
+                    pair[0].as_f64().zip(pair[1].as_f64())
+                }
+                _ => None,
+            };
+            let local = match bounds {
+                Some((lo, hi)) if lo >= 0.0 && hi <= 1.0 && lo < hi => {
+                    let (lo, hi) = (lo.max(a), hi.min(b));
+                    if lo >= hi {
+                        continue;
+                    }
+                    let lo = (lo - a) / (b - a);
+                    let hi = (hi - a) / (b - a);
+                    Some(if reverse {
+                        [1.0 - hi, 1.0 - lo]
+                    } else {
+                        [lo, hi]
+                    })
+                }
+                _ => None,
+            };
+            let applies = match rule.pointer("/when/heading") {
+                None | Some(Value::Null) => Some(true),
+                Some(v) if v == "forward" => Some(!reverse),
+                Some(v) if v == "backward" => Some(reverse),
+                _ => None,
+            };
+            entries.push(json!({"local":local,"applies":applies,"rule":rule}));
+        }
+        fields.insert(output.into(), Value::Array(entries));
+    }
+    json!({"version":1,"source":[a,b],"direction":if reverse {"backward"} else {"forward"},
+           "units":{"local":"fraction","source":"fraction","width":"m","level":"ordinal","speed":"source"},
+           "fields":fields})
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn interval_evidence_has_source_and_travel_orientations() {
+        let rules = serde_json::json!({
+            "road_flags":[{"between":[0.06,0.07],"values":["is_bridge"]}],
+            "road_surface":[{"between":[0.4,0.6],"value":"paved"}],
+            "level_rules":[{"between":[0.6,0.2],"value":-1}],
+            "speed_limits":[{"when":{"heading":"forward","during":"snow"},"max_speed":{"value":30,"unit":"mph"}}]
+        });
+        let get = |a, b, reverse| {
+            super::intervals(rules.as_object().unwrap(), a, b, reverse)["fields"].clone()
+        };
+        let forward = get(0.0, 0.5, false);
+        let back = get(0.0, 0.5, true);
+        let other = get(0.5, 1.0, false);
+        let length = |pair: &serde_json::Value| {
+            (pair[1].as_f64().unwrap() - pair[0].as_f64().unwrap()) * 500.0
+        };
+        for v in [&forward, &back] {
+            assert!((length(&v["roadFlags"][0]["local"]) - 10.0).abs() < 1e-9);
+            assert!(v["level"][0]["local"].is_null());
+            assert!(v.get("width").is_none());
+            assert_eq!(v["speed"][0]["rule"]["when"]["during"], "snow");
+        }
+        for i in 0..2 {
+            let undo = 1.0 - back["roadFlags"][0]["local"][1 - i].as_f64().unwrap();
+            assert!((undo - forward["roadFlags"][0]["local"][i].as_f64().unwrap()).abs() < 1e-9);
+        }
+        assert_eq!(back["speed"][0]["applies"], false);
+        assert_eq!(forward["speed"][0]["applies"], true);
+        assert_eq!(other["roadSurface"][0]["local"][0], 0.0);
+        assert_eq!(forward["roadSurface"][0]["local"][1], 1.0);
+        assert!(
+            (length(&forward["roadSurface"][0]["local"])
+                + length(&other["roadSurface"][0]["local"])
+                - 200.0)
+                .abs()
+                < 1e-9
+        );
+    }
+
     use super::*;
     use serde_json::json;
 

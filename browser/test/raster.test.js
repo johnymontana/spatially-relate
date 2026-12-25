@@ -1,0 +1,140 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { openRaster, surfaceFromHeight } from "../raster.js";
+import { rampReader } from "../../examples/terrain/ramp-reader.mjs";
+
+const assets = { rasterWasm: readFileSync(new URL("../generated/relate_geo_raster_bg.wasm", import.meta.url)) };
+const { band, profile, zones, data, sight } = JSON.parse(readFileSync(new URL("../../fixtures/terrain/raster.json", import.meta.url)));
+const grid = (spec = {}, values = data, valid) => openRaster({ ...band, ...spec },
+  { data: Float64Array.from(values), valid }, assets);
+
+test("windowed COG, north-up affine, zero and missing samples", async () => {
+  const { spec, pixels } = rampReader(readFileSync(new URL("../../fixtures/terrain/ramp.tif", import.meta.url)));
+  const dem = await openRaster(spec, pixels, assets);
+  const points = [[7.40005,43.90005],[7.40005,43.90025],[7.40025,43.90015],[8,43.9]];
+  const result = await dem.points({ frame: "WGS84", points }, { tileSize: 2, maxBytes: 96 });
+  assert.deepEqual([...result.values], [0,20,NaN,NaN]);
+  assert.deepEqual([...result.quality], [0,0,2,1]);
+  assert.equal(result.coverage, 0.5);
+  assert.deepEqual(result.resolution, [0.0001,0.0001]);
+  assert.ok(result.usage.decodedBytes <= 96);
+  const line = await dem.profile({ frame: "WGS84", line: points.slice(0,2), stepM: 10 });
+  assert.ok(Math.abs(line.lengthM - 22.23) < 0.1);
+  assert.equal(line.values.at(-1), 20);
+});
+
+test("sampling, masks, arithmetic, frame, datum and class compatibility", async () => {
+  const dem = await grid({ scale: 2, offset: 3 });
+  const sample = { frame: "yard", points: [[0,0],[1.5,0.5],[4,4]], method: "bilinear" };
+  const result = await dem.points(sample);
+  assert.deepEqual([...result.values], [3,8,27]);
+  await assert.rejects(dem.points({ ...sample, frame: "WGS84" }), /frame/);
+  const mask = new Uint8Array(25).fill(1);
+  mask[1] = 0;
+  const tops = await grid({ kind: "height" }, data, mask);
+  const height = await tops.points(sample);
+  const surface = surfaceFromHeight(result, height);
+  assert.deepEqual([...surface.values], [3,NaN,39]);
+  assert.deepEqual([...surface.valid], [1,0,1]);
+  const mismatch = await grid({ datum: "unknown", kind: "height" });
+  const bad = await mismatch.points(sample);
+  assert.throws(() => surfaceFromHeight(result, bad), /datum/);
+  const cover = await grid({ kind: "class" });
+  await assert.rejects(cover.points(sample), /nearest/);
+  assert.deepEqual([...(await cover.points({ ...sample, method: "nearest" })).values], [0,4,12]);
+});
+
+test("signed profiles, reversal, cusps, seams and a bounded cache", async () => {
+  const dem = await grid();
+  const result = await dem.profile(profile, { tileSize: 2, cacheTiles: 2 });
+  assert.deepEqual([...result.values.slice(0,3)], [2,4,6]);
+  assert.deepEqual(result.validMetres, [4,4,4]);
+  assert.ok(result.usage.peakCacheBytes <= 64);
+  const reversed = await dem.profile({ ...profile, line: [...profile.line].reverse() });
+  for (const k of ["x","y","values"]) assert.deepEqual(reversed[k].reverse(), result[k]);
+  const turn = { ...profile, line: [...profile.line, profile.line[0]] };
+  const cusp = await dem.profile(turn);
+  assert.deepEqual([...cusp.quality.slice(12,15)], [3,0,3]);
+  const explicit = await dem.profile({ ...turn, tangents: Array.from({ length: 9 }, () => [1,0]) });
+  assert.equal(explicit.coverage, 1);
+  const diagonal = await dem.profile({ ...profile, line: [[1,1],[3,3]], offsetsM: [-0.5,0,0.5] });
+  diagonal.values.forEach((v,i) => assert.ok(Math.abs(v - diagonal.x[i] - 2*diagonal.y[i]) < 1e-9));
+});
+
+test("overlapping zones, no-data, percentiles, exclusions and class counts", async () => {
+  const mask = new Uint8Array(25).fill(1);
+  mask[0] = 0;
+  const dem = await grid({},data,mask);
+  const report = await dem.zones(zones, { tileSize: 1 });
+  assert.deepEqual(report.zones, (await dem.zones(zones, { tileSize: 5 })).zones);
+  const [roof,tiny,edge] = report.zones;
+  assert.deepEqual([roof.included,roof.valid,roof.validAreaM2,roof.coverage], [8,7,7,0.875]);
+  assert.equal(roof.values.median, 4);
+  assert.ok(Math.abs(roof.values.percentiles[1][1]-5.4) < 1e-9);
+  assert.equal(tiny.included, 0);
+  assert.equal(edge.outside, 1);
+  assert.equal(edge.values, null);
+  const cover = await grid({ kind: "class" });
+  const classes = await cover.zones({ ...zones, percentiles: [] });
+  assert.deepEqual(classes.zones[0].values.histogram, { 0:1, 1:1, 2:2, 4:2, 5:1, 6:1 });
+  const high = await grid({}, data.with(12,1000));
+  const excluded = structuredClone(zones);
+  excluded.zones[0].exclude = ["POLYGON((1.5 1.5,2.5 1.5,2.5 2.5,1.5 2.5,1.5 1.5))"];
+  assert.equal((await high.zones(zones)).zones[0].values.max, 1000);
+  assert.equal((await high.zones(excluded)).zones[0].values.max, 5);
+});
+
+test("approach windows, self exclusion, gaps, terrain and incomplete ray budgets", async () => {
+  const plane = new Float64Array(25);
+  const flat = await grid({},plane);
+  const result = await flat.visibility(sight);
+  assert.deepEqual(result.rows.map(r => r.state), ["blocked","blocked","outOfView","visible"]);
+  assert.equal(result.rows[0].blocker, "shed");
+  assert.equal(result.windows.length, 3);
+  const hint = await flat.visibility({ ...sight, obstacles: [{ ...sight.obstacles[0], certain: false }] });
+  assert.equal(hint.rows[0].state, "unknown");
+  const self = await flat.visibility({ ...sight, obstacles: [{ ...sight.obstacles[0], owner: "hut" }], maxRays: 2 });
+  assert.equal(self.rows[0].state, "visible");
+  assert.equal(self.nextStation, 2);
+  assert.deepEqual(self.incompleteM, [2,9]);
+  assert.equal(self.complete, false);
+  const rest = await flat.visibility({ ...sight, offset: 2 });
+  assert.deepEqual(rest.rows, result.rows.slice(2));
+  const high = await grid({},plane.with(12,5));
+  const ridge = await high.visibility({ ...sight, obstacles: [] });
+  assert.equal(ridge.rows[0].reason, "terrain");
+  const missing = await grid({},plane.with(12,NaN));
+  const gap = await missing.visibility({ ...sight, obstacles: [] });
+  assert.equal(gap.rows[0].state, "unknown");
+});
+
+test("budget preflight and cooperative abort do not return partial authority", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const dem = await openRaster(band, { async readWindow({ width, height, signal }) {
+    assert.equal(signal, controller.signal);
+    calls++;
+    controller.abort();
+    return { data: new Uint8Array(width * height) };
+  } }, assets);
+  await assert.rejects(dem.profile(profile, { maxBytes: 1 }), /budget/);
+  assert.equal(calls, 0);
+  await assert.rejects(dem.visibility(sight, { signal: controller.signal }), { name: "AbortError" });
+  assert.equal(calls, 1);
+  await assert.rejects(dem.profile(profile, { signal: controller.signal }), { name: "AbortError" });
+  assert.equal(calls, 1);
+});
+
+test("only complete sight-line models yield accepted-window facts", async () => {
+  const { sightFacts } = await import("../../examples/terrain/review.mjs");
+  const flat = await grid({}, new Float64Array(25));
+  const q = { ...sight, obstacles: [], completeObstacles: true };
+  const report = await flat.visibility(q);
+  const visits = sightFacts("s", report);
+  assert.deepEqual(visits.map(v => v.occurrence), ["0","3"]);
+  const partial = await flat.visibility({ ...q, maxRays: 1 });
+  assert.throws(() => sightFacts("s", partial), /Incomplete/);
+  const uncertain = await flat.visibility(sight);
+  assert.throws(() => sightFacts("s", uncertain), /Incomplete/);
+});

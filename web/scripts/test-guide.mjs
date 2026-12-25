@@ -104,14 +104,80 @@ try {
   await results("4 rows · 7 nodes · 6 edges");
   await expect(lab.locator(".lab-labels")).toContainText("Farpoint");
 
+  // Run the same experiments as notebooks 21–23 from the real Pages subpath.
+  binaries.clear();
+  await page.goto(base + "index.html");
+  const field = page.locator("#fieldwork");
+  const outcome = text => expect(field.locator(".fw-result")).toHaveText(text, { timeout: 30000 });
+  const choose = async name => {
+    const button = field.getByRole("button", { name, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+  };
+  await outcome("First visible at 36 m");
+  assert.equal(binaries.size, 1, "Only the raster binary loads on the initial overview");
+  await choose("Roadside buildings");
+  await outcome("2 buildings · 4 links");
+  await expect(field.locator("svg")).toContainText("78 m");
+  await choose("Points");
+  await outcome("1 building · 2 links");
+  await expect(field.locator("svg")).toContainText("189 m");
+  await choose("Route rehearsal");
+  await outcome("2 routes to b");
+  await choose("Close a–b");
+  await outcome("+600 m outbound");
+  await expect(field.locator(".fw-insight")).toContainText("no driving route back");
+  await choose("GPS track");
+  await outcome("150 m matched");
+  await choose("Line of sight");
+  await outcome("First visible at 36 m");
+  await choose("Screen removed");
+  await outcome("First visible at 0 m");
+  await expect(field.locator(".fw-insight")).toContainText("5 positions uncertain");
+  await field.getByRole("link", { name: "Notebook 23" }).click();
+  await expect(page.locator("h1")).toContainText("Reading a crossing");
+  await page.getByRole("link", { name: "Try the interactive example" }).click();
+  await outcome("First visible at 36 m");
+
+  // A missing fixture should leave a retry path, without reloading the site.
+  await page.route("**/samples/roadside/sections.geojson", route => route.fulfill({ status: 404 }), { times: 1 });
+  await choose("Roadside buildings");
+  await expect(field.locator(".fw-insight")).toContainText("HTTP 404", { timeout: 30000 });
+  await field.getByRole("button", { name: "Try again" }).click();
+  await outcome("2 buildings · 4 links");
+  await page.goto(base + "javascript-fieldwork.html");
+  const samples = await page.locator("main a[download]").evaluateAll(links =>
+    Promise.all(links.map(async a => {
+      const response = await fetch(a.href);
+      return response.ok && !response.headers.get("Content-Type")?.includes("text/html")
+        && (await response.arrayBuffer()).byteLength > 0;
+    })));
+  assert.deepEqual(samples, [true, true, true, true, true]);
+
   await page.setViewportSize({ width: 360, height: 780 });
-  for (const name of ["javascript-data", "javascript-routing", "javascript"]) {
+  await page.goto(base + "gallery.html");
+  const latest = page.locator(".nb-card").nth(20);
+  await expect(page.locator(".nb-card")).toHaveCount(23);
+  const thumbnails = page.locator(".nb-card img").last();
+  await thumbnails.scrollIntoViewIfNeeded();
+  await expect.poll(() => thumbnails.evaluate(img => img.naturalWidth)).toBe(480);
+  await latest.getByRole("link", { name: "Roadside buildings" }).click();
+  await expect(page.locator("h1")).toContainText("Roadside buildings");
+  for (const name of ["index", "gallery", "notebooks/21-roadside-buildings", "notebooks/22-route-rehearsal",
+    "notebooks/23-reading-a-crossing", "javascript-fieldwork", "javascript-data", "javascript-routing", "javascript"]) {
     await page.goto(base + name + ".html");
     if (name === "javascript") await results("4 rows · 6 nodes");
+    if (name === "index") {
+      await outcome("First visible at 36 m");
+      await choose("Roadside buildings");
+      await outcome("2 buildings · 4 links");
+      await choose("Route rehearsal");
+      await outcome("2 routes to b");
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
   }
   assert.deepEqual(errors, []);
-  console.log("Rendered JavaScript guide passed in Chrome with five databases, edited queries and NVL overlays.");
+  console.log("Rendered JavaScript guide passed in Chrome with five databases, NVL overlays and three fieldwork experiments.");
 } finally {
   await browser?.close();
   site.httpServer.close();

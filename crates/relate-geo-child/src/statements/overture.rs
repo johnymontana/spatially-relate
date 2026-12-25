@@ -48,6 +48,27 @@ pub fn merge_endpoint() -> &'static str {
      MERGE (c)-[r:`ENDPOINT` {at: row.at}]->(s)"
 }
 
+/// Keyset pagination keeps the parent refresh bounded even when parts
+/// arrived in previous windows.
+pub fn building_parts() -> &'static str {
+    "MATCH (p:BuildingPart) WHERE id(p) > $after \
+     WITH p ORDER BY id(p) LIMIT $limit \
+     OPTIONAL MATCH (b:Building {key: p.buildingId}) \
+     OPTIONAL MATCH (p)-[:PART_OF {source: 'overture'}]->(old:Building) \
+     RETURN id(p) AS id, p.key AS key, b.key AS parent, old.key AS old ORDER BY id(p)"
+}
+
+pub fn link_part() -> &'static str {
+    "UNWIND $rows AS row \
+     MATCH (p:BuildingPart {key: row.key}) MATCH (b:Building {key: row.parent}) \
+     MERGE (p)-[:PART_OF {source: 'overture'}]->(b)"
+}
+
+pub fn unlink_part() -> &'static str {
+    "UNWIND $rows AS row \
+     MATCH (:BuildingPart {key: row.key})-[r:PART_OF {source: 'overture'}]->(:Building {key: row.old}) DELETE r"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

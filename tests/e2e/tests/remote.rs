@@ -204,12 +204,169 @@ fn overture_places_for_downtown_portland() {
         "every place carries its names"
     );
     let reader = &s["details"]["reader"];
-    assert_eq!(reader["files"], 16, "{s}");
+    let index = &reader["indexes"][0];
+    if index["fallback"].is_string() {
+        assert_eq!(reader["files"], 16, "{s}");
+        assert_eq!(reader["rowGroups"], 6912, "{s}");
+    } else {
+        assert_eq!(index["candidates"], 1, "{s}");
+        assert_eq!(index["skippedFooters"], 15, "{s}");
+        assert_eq!(reader["files"], 1, "{s}");
+        assert_eq!(reader["rowGroups"], 512, "{s}");
+    }
     assert_eq!(reader["filesRead"], 1, "{s}");
-    assert_eq!(reader["rowGroups"], 6912, "{s}");
     assert!(reader["requests"].as_u64().unwrap() <= 48, "{s}");
     assert!(
         reader["bytesFetched"].as_u64().unwrap() < 120_000_000,
         "{s}"
     );
+}
+
+/// Insert padding before the Parquet metadata. Its column offsets stay
+/// valid and the suffix read no longer contains the whole small fixture.
+fn cache_server() -> (Server, String) {
+    let mut data = std::fs::read(fixture("adversarial/places.parquet")).unwrap();
+    let end = data.len() - 8;
+    let metadata = u32::from_le_bytes(data[end..end + 4].try_into().unwrap()) as usize;
+    let footer = data.split_off(end - metadata);
+    data.resize(data.len() + 512 * 1024, 0);
+    data.extend_from_slice(&footer);
+    let server = Server::start();
+    server.put("/places.parquet", data);
+    server.headers("ETag: \"stable\"\r\n");
+    let url = server.url("/places.parquet");
+    (server, url)
+}
+
+#[test]
+fn completed_ranges_survive_an_interrupted_import_and_resume_only_after_revalidation() {
+    let Some(env) = Env::new() else {
+        return;
+    };
+    env.install(PKG);
+    let (server, url) = cache_server();
+    let db = env.store("resume");
+    let dir = env.path("cache");
+    let vars = [("RELATE_GEO_RANGE_CACHE", dir.to_str().unwrap())];
+    let args = [url.as_str(), "--label", "Place", "--bbox", BOX];
+    server.break_after(2);
+    let out = env.run_raw(PKG, &db, &args, &vars);
+    assert!(!out.status.success(), "{:?}", server.log());
+    assert_eq!(env.count(&db, "MATCH (p:Place) RETURN count(p)"), 0);
+    let log = server.log();
+    assert!(log.len() > 2, "{log:?}");
+    server.break_after(0);
+    server.reset();
+    let run = env.run_json_env(PKG, &db, &args, &vars);
+    let reader = &run["details"]["reader"];
+    assert!(
+        reader["reusedBytes"].as_u64().unwrap() > 0,
+        "{run} {:?}",
+        server.log()
+    );
+    assert!(!server.log().contains(&log[1]));
+    assert_eq!(server.log()[0], log[0], "always revalidate via suffix");
+    assert_eq!(reader["bytesFetched"], server.body_bytes());
+    assert!(server.if_range().iter().any(|s| s == "\"stable\""));
+    assert_eq!(run["nodesCreated"], 50);
+    let cold = env.store("cold");
+    env.run_checked(PKG, &cold, &args);
+    let query = "MATCH (p:Place) RETURN p.key AS k,p.geom AS g ORDER BY k";
+    assert_eq!(env.query(&db, query), env.query(&cold, query));
+    server.reset();
+    // The suffix fits this allowance exactly. The rest must come from disk.
+    let mut bounded = args.to_vec();
+    bounded.extend(["--max-transfer-bytes", "262144"]);
+    let warm = env.run_json_env(PKG, &db, &bounded, &vars);
+    assert_eq!(warm["nodesCreated"], 0);
+    assert_eq!(server.requests(), 1, "{:?}", server.log());
+    server.headers("ETag: \"changed\"\r\n");
+    server.reset();
+    let changed = env.run_raw(PKG, &db, &bounded, &vars);
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("--max-transfer-bytes"));
+    assert_eq!(
+        server.requests(),
+        1,
+        "stop before spending beyond the allowance"
+    );
+    assert_eq!(env.count(&db, "MATCH (p:Place) RETURN count(p)"), 50);
+}
+
+#[test]
+fn range_cache_refuses_stale_prohibited_or_damaged_contents() {
+    let Some(env) = Env::new() else {
+        return;
+    };
+    env.install(PKG);
+    let (server, url) = cache_server();
+    let db = env.store("cache-check");
+    let dir = env.path("cache");
+    let vars = [("RELATE_GEO_RANGE_CACHE", dir.to_str().unwrap())];
+    let args = [url.as_str(), "--label", "Place", "--bbox", BOX];
+    let reused = || {
+        env.run_json_env(PKG, &db, &args, &vars)["details"]["reader"]["reusedBytes"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(reused(), 0);
+    assert!(reused() > 0);
+    let cache = dir.join("relate-geo-ranges-v1");
+    for item in std::fs::read_dir(&cache).unwrap() {
+        let path = item.unwrap().path();
+        if path.extension().is_some_and(|e| e == "range") {
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[0] ^= 1;
+            std::fs::write(path, bytes).unwrap();
+        }
+    }
+    assert_eq!(reused(), 0);
+    server.headers("ETag: \"new\"\r\n");
+    assert_eq!(reused(), 0);
+    assert!(reused() > 0);
+    server.headers("ETag: \"new\"\r\nCache-Control: no-store\r\n");
+    assert_eq!(reused(), 0);
+    assert_eq!(reused(), 0);
+    server.headers("ETag: W/\"new\"\r\n");
+    assert_eq!(reused(), 0);
+    server.headers("ETag: \"new\"\r\n");
+    server.wrong_range(true);
+    let out = env.run_raw(PKG, &db, &args, &vars);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Content-Range"));
+    server.wrong_range(false);
+    let tiny = [vars[0], ("RELATE_GEO_RANGE_CACHE_BYTES", "1")];
+    for _ in 0..2 {
+        let run = env.run_json_env(PKG, &db, &args, &tiny);
+        assert_eq!(run["details"]["reader"]["reusedBytes"], 0);
+    }
+}
+
+#[test]
+fn cancellation_during_retry_after_prevents_another_request() {
+    let Some(env) = Env::new() else { return };
+    env.install(PKG);
+    let (server, url) = cache_server();
+    server.headers("Retry-After: 10\r\n");
+    server.fail_requests(1);
+    let cancel = env.path("stop");
+    let stop = cancel.clone();
+    let monitor = server.clone();
+    let worker = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        while monitor.requests() == 0 && start.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::write(stop, "").unwrap();
+    });
+    let out = env.run_raw(
+        PKG,
+        &env.store("interrupted"),
+        &[&url, "--label", "Place", "--bbox", BOX],
+        &[("RELATE_GEO_CANCEL_FILE", cancel.to_str().unwrap())],
+    );
+    worker.join().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cancelled"));
+    assert_eq!(server.requests(), 1);
 }

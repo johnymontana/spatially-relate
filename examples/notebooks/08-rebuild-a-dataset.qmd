@@ -178,4 +178,8 @@ TriMet GTFS, RLIS taxlots; downloads are cached in `examples/data/downloads/`) a
 `sh examples/tools/build_data.sh h3-fusion`. `examples/tools/README.md` lists the pinned
 sources, their licences, and every command each build runs.
 
+[21 — Roadside buildings](21-roadside-buildings.qmd) adds a planning step to this
+workflow. Check the input sizes, set a budget for each import and measure how many
+buildings have a reported height before using the field in an analysis.
+
 Next: [09 — The graph on the map](09-the-graph-on-the-map.qmd).

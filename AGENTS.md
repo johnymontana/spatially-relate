@@ -4,7 +4,7 @@ Spatial extensions for Relate on the shipped T3 command-extension mechanism.
 
 Three documents bind the work, in this order when they disagree:
 
-1. `docs/conventions.md` — the contract users write Cypher against (the 0.3 convention).
+1. `docs/conventions.md` — the contract users write Cypher against (the 0.4 convention).
 2. `relate-spatial-remediation-plan.md` — the plan that followed the adversarial review
    (`relate-spatial-adversarial-review.md`); its §3 decisions are settled and recorded as
    ADRs 0002 to 0009.
@@ -47,7 +47,7 @@ index and run `python3 tests/check_adr.py`.
 - `cargo test -p e2e` — end-to-end against a real `relate` binary: `RELATE_BIN` when set,
   else `relate` on `PATH`. It must be relate >= 1.2.0; otherwise the e2e tests skip with a
   note. CI sets `SPATIALLY_RELATE_REQUIRE_HOST=1` to make an absent or incompatible
-  host a failure. The harness runs the built executables, so build the packages first.
+  host a failure. MCP tests also need Python 3.10 or newer. The harness runs the built executables, so build the packages first.
 - `relate extension check ./dist/<name>` must pass before any release.
 - `cargo build --target wasm32-unknown-unknown -p relate-geo-web` — the browser bridge;
   `wasm-pack test --node` in `crates/relate-geo-web` (after `npm install` there) runs its
@@ -81,8 +81,12 @@ index and run `python3 tests/check_adr.py`.
   properties of the whole set); `gtfs-to-graph` windows only its time-expanded timetable
   (`--max-trips`/`--offset`, in trips), because the rest is aggregated over the service
   day; `osm-to-graph` windows ways (`--max-ways`/`--offset`) against junctions computed
-  over the whole file; `geo-route`, `geo-export`, `geo-inspect` and `geo-describe` read the
-  store or a file and have no source window.
+  over the whole file; `geo-route`, `geo-analyze`, `geo-export`, `geo-inspect` and `geo-describe` read the
+  store or a file and have no source window. The `feature-page` operation
+  uses the last target key. Import planning and row or byte budgets are
+  execution controls. A budget refusal never advances a source cursor.
+  Read-only commands set `read_only` before validation, including failed
+  requests. See [ADR 0046](docs/adr/ADR/0046.md).
 - **Cypher lives only in `crates/relate-geo-child/src/statements.rs` and its submodules**
   (`statements/network.rs` shared by the network importers; one submodule per package for
   the rest). User identifiers go through `ident()` (backtick-quoted); values always travel
@@ -164,5 +168,5 @@ Release automation exists but is untested until the first tag.
 and robotics work, and says what of it is not built. Two things to know before relying on
 it: local coordinate frames (ADR 0019, the 0.3 convention) are implemented in the kernel
 and in every package that reads or writes features (`geo-import`, `geo-inspect`,
-`geo-enrich`, `geo-route`, `geo-export`, `geo-describe`); the dataset importers only write
+`geo-enrich`, `geo-route`, `geo-analyze`, `geo-export`, `geo-describe`); the dataset importers only write
 WGS 84, and the browser app draws a framed store as a floor plan.

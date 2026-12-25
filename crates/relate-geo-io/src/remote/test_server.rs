@@ -27,6 +27,10 @@ struct State {
     fail_next: AtomicU64,
     ignore_suffix: AtomicBool,
     ignore_ranges: AtomicBool,
+    headers: Mutex<String>,
+    if_range: Mutex<Vec<String>>,
+    break_after: AtomicU64,
+    wrong_range: AtomicBool,
 }
 
 /// The server; it lives as long as the test process.
@@ -93,6 +97,21 @@ impl Server {
     /// Ignore every `Range` header.
     pub fn ignore_ranges(&self, on: bool) {
         self.state.ignore_ranges.store(on, Ordering::SeqCst);
+    }
+
+    /// Extra headers for local validation and retry tests.
+    pub fn headers(&self, headers: &str) {
+        *self.state.headers.lock().unwrap() = headers.into();
+    }
+    pub fn if_range(&self) -> Vec<String> {
+        self.state.if_range.lock().unwrap().clone()
+    }
+    /// Truncate responses after this many completed requests (zero disables).
+    pub fn break_after(&self, n: u64) {
+        self.state.break_after.store(n, Ordering::SeqCst);
+    }
+    pub fn wrong_range(&self, enabled: bool) {
+        self.state.wrong_range.store(enabled, Ordering::SeqCst);
     }
 
     /// Requests answered so far (dropped connections are not requests).
@@ -169,6 +188,9 @@ fn serve(stream: TcpStream, state: &State) {
             break;
         }
         if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("if-range") {
+                state.if_range.lock().unwrap().push(value.trim().to_owned());
+            }
             if name.eq_ignore_ascii_case("range") {
                 range = Some(value.trim().to_string());
             }
@@ -181,11 +203,18 @@ fn serve(stream: TcpStream, state: &State) {
     });
 
     let mut respond = |status: &str, extra: &str, body: &[u8], total: usize| {
+        let headers = state.headers.lock().unwrap().clone();
         let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\n{extra}Connection: close\r\n\r\n"
+            "HTTP/1.1 {status}\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\n{extra}{headers}Connection: close\r\n\r\n"
         );
         let _ = stream.write_all(head.as_bytes());
         if method != "HEAD" {
+            let count = state.break_after.load(Ordering::SeqCst);
+            let body = if count != 0 && state.requests.load(Ordering::SeqCst) > count {
+                &body[..body.len() / 2]
+            } else {
+                body
+            };
             state
                 .body_bytes
                 .fetch_add(body.len() as u64, Ordering::SeqCst);
@@ -221,6 +250,10 @@ fn serve(stream: TcpStream, state: &State) {
         Some(spec) => match resolve_range(spec, len) {
             Some((first, last)) => {
                 let slice = &object[first as usize..=last as usize];
+                let first = first
+                    + u64::from(
+                        state.wrong_range.load(Ordering::SeqCst) && !spec.starts_with("bytes=-"),
+                    );
                 respond(
                     "206 Partial Content",
                     &format!("Content-Range: bytes {first}-{last}/{len}\r\n"),

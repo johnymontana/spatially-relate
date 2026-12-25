@@ -19,7 +19,7 @@
 //! Transportation needs that twice: which connectors to fetch is known
 //! only once the segments have been scanned.
 
-use crate::remote::{self, Budget, Directory, PolygonClip, Traffic, MAX_READ_BYTES};
+use crate::remote::{Budget, Directory, PolygonClip, Traffic, MAX_READ_BYTES};
 use crate::session::WebSession;
 use crate::{js_err, run_import};
 use geo::Rect;
@@ -102,10 +102,15 @@ async fn fetched(
     traffic: Arc<Traffic>,
 ) -> Result<Remote, String> {
     let label = path.display().to_string();
-    let urls = remote::parquet_urls(&label, &traffic).await?;
-    let dir = Directory::open(urls, clip, project, budget, what, traffic).await?;
+    let urls = crate::stac::urls(&label, clip, &traffic).await?;
+    let dir = Directory::open(urls, clip, project, budget, what, traffic.clone()).await?;
     theme::check_wgs84(dir.schema(), &label)?;
-    dir.fetch().await?;
+    if !matches!(what, "segments" | "division areas") {
+        traffic.checkpoint()?;
+    }
+    if what != "division areas" || !traffic.tell("planning", Value::Null)?.is_truthy() {
+        dir.fetch().await?;
+    }
     Ok(Remote::new(label, dir, polygon))
 }
 
@@ -148,7 +153,12 @@ pub(crate) async fn transportation(
     let mut segments = fetched(
         &segments_path,
         opts.bbox,
-        |schema| Some(present_columns(schema, transportation::SEGMENT_COLUMNS)),
+        |schema| {
+            Some(present_columns(
+                schema,
+                transportation::segment_columns(opts),
+            ))
+        },
         &mut budget,
         "segments",
         polygon,
@@ -174,12 +184,13 @@ pub(crate) async fn transportation(
             &mut budget,
             "connectors",
             None,
-            Arc::new(Traffic::default()),
+            Arc::new(Traffic::for_db(&db)),
         )
         .await
         .map_err(js_err)?,
     };
 
+    Traffic::for_db(&db).checkpoint().map_err(js_err)?;
     let mut session = start(db, args, opts, window, release)?;
     let planned = budget.planned();
     run_import(&mut session, |s| {
@@ -289,7 +300,7 @@ pub(crate) async fn divisions(
                     &mut budget,
                     "divisions",
                     polygon.clone(),
-                    Arc::new(Traffic::default()),
+                    Arc::new(Traffic::for_db(&db)),
                 )
                 .await
                 .map_err(js_err)?,
@@ -298,6 +309,7 @@ pub(crate) async fn divisions(
 
         (areas, rows)
     };
+    Traffic::for_db(&db).checkpoint().map_err(js_err)?;
     let mut session = start(db, args, opts, window, release)?;
     let planned = budget.planned();
     let source = base.display().to_string();
@@ -376,6 +388,7 @@ mod tests {
         fn details(&self) -> Value {
             let mut details = self.run.summary(Status::Complete, None, "").details;
             details.remove("reader");
+            details.remove("readersByType");
             details.remove("plannedReadBytes");
             Value::Object(details)
         }
@@ -496,6 +509,8 @@ mod tests {
             limit: None,
             raw_props: false,
             subtypes: vec!["road".into()],
+            selection: Default::default(),
+            intervals: false,
             segment_nodes: false,
             simplify_m: 0.0,
             max_vertices: 0,
@@ -512,7 +527,7 @@ mod tests {
         let mut segments = fetched_from_disk(
             &segments_path,
             opts.bbox,
-            Some(transportation::SEGMENT_COLUMNS),
+            Some(transportation::segment_columns(opts)),
             &mut budget,
             polygon,
         );
@@ -557,6 +572,31 @@ mod tests {
     #[test]
     fn local_uploads_match_native_writes_across_all_overture_themes() {
         for (theme, relative, flags) in [
+            (
+                "base",
+                "regional/base",
+                json!({"type":["water","infrastructure"],"offset":1,"max-rows":1}),
+            ),
+            (
+                "base",
+                "regional/base",
+                json!({"type":["infrastructure","land_cover","land","land_use","water"]}),
+            ),
+            (
+                "buildings",
+                "regional/buildings",
+                json!({"type":["building_part","building"],"provenance":true}),
+            ),
+            (
+                "places",
+                "regional/places",
+                json!({"field":["names.primary","taxonomy.primary","operating_status"],"provenance":true}),
+            ),
+            (
+                "transportation",
+                "regional/transportation",
+                json!({"intervals":true}),
+            ),
             (
                 "places",
                 "places",

@@ -18,7 +18,7 @@ SITE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(os.path.dirname(os.path.dirname(SITE)), "web")
 dist = os.path.join(APP, "dist")
 
-if not os.path.isfile(os.path.join(dist, "guide.js")):
+if not all(os.path.isfile(os.path.join(dist, name)) for name in ("guide.js", "fieldwork.js")):
     subprocess.run(["npm", "run", "build"], cwd=APP, check=True)
 
 out = os.path.join(SITE, "_site", "app")
@@ -29,6 +29,17 @@ try:
     fixtures = os.path.join(SITE, "_site", "fixtures")
     shutil.rmtree(fixtures, ignore_errors=True)
     shutil.copytree(os.path.join(APP, "..", "fixtures"), fixtures)
+    # Publish only the small training inputs linked by the fieldwork guide.
+    for origin, target in (
+        ("roadside/public/sections.geojson", "roadside/sections.geojson"),
+        ("roadside/public/buildings.parquet", "roadside/buildings.parquet"),
+        ("routing/network.cypher", "routing/network.cypher"),
+        ("routing/match-track.json", "routing/match-track.json"),
+        ("terrain/native/visibility.json", "terrain/visibility.json"),
+    ):
+        path = os.path.join(SITE, "_site", "samples", target)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.copy2(os.path.join(os.path.dirname(SITE), origin), path)
 except Exception as exc:
     print(f"copying the app bundle failed: {exc}", file=sys.stderr)
     sys.exit(1)

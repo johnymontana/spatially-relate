@@ -176,3 +176,92 @@
   .lab-bar [role="status"] { margin-left: 0; }
   .lab-stage { height: 310px; }
 }
+
+/* Keep the last notebooks reachable in a short window. */
+#quarto-header .navbar .dropdown-menu.show {
+  max-height: 76vh;
+  overflow-y: auto;
+}
+.showcase main {
+  --ink: #153449;
+  --teal: #096862;
+  --line: #cddedc;
+  color: var(--ink);
+}
+.showcase-intro { font-size: 1.15em; line-height: 1.5; }
+.showcase main a { color: var(--teal); text-underline-offset: 3px; }
+.showcase main table { overflow-wrap: anywhere; }
+.showcase main th:first-child { width: 31%; }
+#fieldwork {
+  container-type: inline-size;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin: 1.5rem 0 1rem;
+  box-shadow: 0 6px 26px #173e420a;
+}
+.fw-tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
+#fieldwork button {
+  cursor: pointer;
+  background: white;
+  color: var(--ink);
+  border: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  font: 600 15px/1.3 system-ui, sans-serif;
+  scroll-margin-top: 6rem;
+}
+#fieldwork .fw-tabs button { border-bottom: 1px solid var(--line); min-height: 52px; }
+#fieldwork .fw-tabs button + button { border-left: 1px solid var(--line); }
+#fieldwork button:hover { color: var(--teal); background: #e9f5f2; }
+#fieldwork button[aria-pressed="true"] { color: white; background: var(--teal); }
+#fieldwork button:focus-visible { outline: 3px solid #ee9922; outline-offset: -4px; }
+.fw-scene { display: grid; grid-template-columns: 55% 45%; }
+.fw-visual {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  background: radial-gradient(#bfd4d2 0.7px, transparent 1px) 0 0/18px 18px, #f2f8f7;
+}
+.fw-visual svg { width: 100%; align-self: center; }
+.fw-visual text { font: 600 19px system-ui, sans-serif; }
+.fw-caption {
+  color: #355566;
+  background: #e5f0ee;
+  padding: 11px 14px;
+  text-align: center;
+  font: 500 13px/1.45 system-ui, sans-serif;
+}
+.fw-details {
+  padding: clamp(18px, 3cqw, 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+#fieldwork .fw-question {
+  font-size: clamp(1.22rem, 2.9cqw, 1.55rem);
+  font-weight: 650;
+  line-height: 1.22;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.fw-options, .fw-links { display: flex; flex-wrap: wrap; gap: 6px; }
+#fieldwork .fw-options button {
+  border: 1px solid #b1c6c6;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.fw-result { color: var(--teal); font-size: 1.12rem; font-variant-numeric: tabular-nums; }
+.fw-insight { font-size: .95rem; line-height: 1.45; margin: 4px 0 0; color: #355566; }
+.fw-links { margin-top: auto; gap: 20px; font-size: .9rem; font-weight: 600; }
+@container (max-width: 710px) {
+  .fw-scene { grid-template-columns: 100%; }
+  .fw-visual svg { max-width: 490px; justify-self: center; }
+  .fw-details { gap: 12px; }
+}
+@container (max-width: 425px) {
+  #fieldwork .fw-tabs button { font-size: 13px; padding: 7px 4px; }
+  #fieldwork .fw-options button { padding: 7px 9px; font-size: 13px; }
+  .fw-caption { font-size: 12px; padding: 8px; }
+  .fw-visual text { font-size: 21px; }
+}

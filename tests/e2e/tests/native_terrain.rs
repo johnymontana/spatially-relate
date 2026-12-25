@@ -1,0 +1,89 @@
+//! Exercise the same requests as the browser comparison in
+//! examples/terrain/native/compare.mjs through an installed Relate package.
+use e2e::{workspace_root, Env};
+use serde_json::json;
+
+#[test]
+fn raster_examples_are_read_only_and_return_the_browser_columns() {
+    let Some(env) = Env::new() else { return };
+    env.install("geo-analyze");
+    let store = env.store("terrain");
+    let before = env.totals(&store);
+    let run = |operation: &str| {
+        let path = workspace_root().join(format!("examples/terrain/native/{operation}.json"));
+        let summary = env.run_json(
+            "geo-analyze",
+            &store,
+            &[
+                "--operation",
+                operation,
+                "--request",
+                &format!("@{}", path.display()),
+            ],
+        );
+        assert_eq!(summary["recorded"], false);
+        assert_eq!(summary["details"]["operation"], operation);
+        summary["details"]["result"].clone()
+    };
+
+    let points = run("points");
+    assert_eq!(points["values"], json!([3.0, 8.0, 27.0]));
+    assert_eq!(points["resolution"], json!([1.0, 1.0]));
+    assert_eq!(points["band"]["datum"], "D");
+    assert_eq!(points["usage"]["decodedBytes"], 200);
+
+    let profile = run("profile");
+    assert_eq!(profile["validMetres"], json!([4.0, 4.0, 4.0]));
+    assert_eq!(
+        &profile["values"].as_array().unwrap()[..3],
+        &[2.0, 4.0, 6.0]
+    );
+    assert_eq!(
+        &profile["offsetM"].as_array().unwrap()[..3],
+        &[-1.0, 0.0, 1.0]
+    );
+    assert_eq!(profile["limits"]["cacheTiles"], 2);
+    assert!(profile["usage"]["peakCacheBytes"].as_u64().unwrap() <= 64);
+
+    let zones = run("zones");
+    assert_eq!(zones["zones"][0]["valid"], 7);
+    assert_eq!(zones["zones"][0]["coverage"], 0.875);
+    assert_eq!(zones["zones"][0]["values"]["median"], 4.0);
+    assert!(zones["zones"][2]["values"].is_null());
+
+    let sight = run("visibility");
+    assert_eq!(sight["rows"][0]["blocker"], "shed");
+    assert_eq!(sight["rows"][2]["state"], "outOfView");
+    assert_eq!(sight["rows"][3]["state"], "visible");
+    assert_eq!(sight["windows"].as_array().unwrap().len(), 3);
+    assert_eq!(sight["completeObstacles"], false);
+
+    let surface = run("surface-from-height");
+    assert_eq!(surface["values"], json!([3.0, null, 39.0]));
+    assert_eq!(surface["valid"], json!([1, 0, 1]));
+    assert_eq!(surface["sources"][1]["kind"], "height");
+
+    let mut bad: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../examples/terrain/native/profile.json"
+    ))
+    .unwrap();
+    bad["limits"]["maxCells"] = json!(2);
+    let denied = env.run_raw(
+        "geo-analyze",
+        &store,
+        &[
+            "--operation",
+            "profile",
+            "--request",
+            &bad.to_string(),
+            "--json",
+        ],
+        &[],
+    );
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("budget"),
+        "{denied:?}"
+    );
+    assert_eq!(env.totals(&store), before);
+}

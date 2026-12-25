@@ -58,6 +58,7 @@ impl Crs {
 /// per import; building the projection per feature is what made
 /// reprojection slow.
 pub struct Transformer {
+    #[cfg(feature = "proj")]
     label: String,
     #[cfg(feature = "proj")]
     inner: Option<ProjPair>,
@@ -69,6 +70,27 @@ struct ProjPair {
     to: proj4rs::Proj,
     /// The source is geographic (degrees on file, radians inside proj4rs).
     geographic: bool,
+}
+
+#[cfg(feature = "proj")]
+fn projection_definition(code: u16) -> Option<&'static str> {
+    static DEFINITIONS: &[(u16, &str)] = include!(concat!(env!("OUT_DIR"), "/epsg.rs"));
+    let i = DEFINITIONS
+        .binary_search_by_key(&code, |entry| entry.0)
+        .ok()?;
+    Some(DEFINITIONS[i].1)
+}
+
+#[cfg(all(test, feature = "proj"))]
+#[test]
+fn embedded_table_matches_the_full_epsg_domain() {
+    for code in u16::MIN..=u16::MAX {
+        assert_eq!(
+            projection_definition(code),
+            crs_definitions::from_code(code).map(|d| d.proj4),
+            "EPSG:{code}"
+        );
+    }
 }
 
 impl Transformer {
@@ -84,11 +106,10 @@ impl Transformer {
                 let code = u16::try_from(*epsg).map_err(|_| {
                     Error::Crs(format!("EPSG:{epsg} is out of the CRS table's range"))
                 })?;
-                crs_definitions::from_code(code)
+                projection_definition(code)
                     .ok_or_else(|| {
                         Error::Crs(format!("EPSG:{epsg} is not in the embedded CRS table"))
                     })?
-                    .proj4
                     .to_string()
             }
             Crs::Proj(p) => p.clone(),
@@ -112,7 +133,7 @@ impl Transformer {
     #[cfg(not(feature = "proj"))]
     pub fn new(crs: &Crs) -> Result<Self> {
         match crs {
-            Crs::Wgs84 => Ok(Self { label: crs.label() }),
+            Crs::Wgs84 => Ok(Self {}),
             other => Err(Error::Crs(format!(
                 "{}: this build has no reprojection support (feature 'proj')",
                 other.label()

@@ -11,9 +11,8 @@ license.workspace = true
 
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }
-# Only the GeoJSON writer (`--out`): no format readers, so the crate also
-# builds for wasm32 inside the browser bridge.
-relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false }
+# GeoJSON output and the in-memory GPX track reader on both targets.
+relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false, features = ["gpx"] }
 relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
 serde_json = { workspace = true }

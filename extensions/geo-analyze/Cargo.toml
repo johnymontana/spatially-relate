@@ -1,0 +1,14 @@
+[package]
+name = "geo-analyze"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Read-only line, crossing, terrain and feature page queries for Relate"
+
+[dependencies]
+relate-geo = { path = "../../crates/relate-geo" }
+relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false }
+relate-geo-child = { path = "../../crates/relate-geo-child" }
+relate-geo-raster = { path = "../../crates/relate-geo-raster" }
+serde.workspace = true
+serde_json.workspace = true

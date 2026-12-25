@@ -1525,3 +1525,54 @@ fn transit_answers_earliest_arrival() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no :Stop with key 'Q'"));
 }
+
+#[test]
+fn edge_pairs_prorate_time_and_opt_in_custom_weights_without_new_junctions() {
+    let Some((env, store)) = setup("edge-pairs") else {
+        return;
+    };
+    let input = write_pairs(
+        &env,
+        "edge-pairs.csv",
+        &format!(
+            "fromLon,fromLat,toLon,toLat\n{},{},{},{}\n",
+            lon(1.25),
+            lat(0.),
+            lon(1.75),
+            lat(0.)
+        ),
+    );
+    env.query(&store, "MATCH ()-[r:SEGMENT]->() SET r.toll=6.0");
+    let args = [
+        "--mode",
+        "pairs",
+        "--pairs",
+        &input,
+        "--profile",
+        "drive",
+        "--snap-mode",
+        "edge",
+        "--steps",
+    ];
+    for suffix in [
+        vec!["--weight", "time", "--speed-mps", "10"],
+        vec!["--weight", "toll", "--prorate-custom"],
+    ] {
+        let mut flags = args.to_vec();
+        flags.extend(suffix);
+        for _ in 0..2 {
+            let summary = env.run_checked("geo-route", &store, &flags);
+            assert_eq!(summary["details"]["paths"], 1);
+        }
+    }
+    let got=env.query(&store,"MATCH (p:RoutePath) RETURN p.cost AS cost, p.originFraction AS lo, p.destFraction AS hi, p.originSegmentKey AS arc, p.nodes AS n ORDER BY cost");
+    assert_eq!(rows(&got).len(), 2);
+    for (p, cost) in rows(&got).iter().zip([3., 5.]) {
+        assert!(close(f(&p["cost"]), cost));
+        assert!(close(f(&p["lo"]), 0.25) && close(f(&p["hi"]), 0.75));
+        assert_eq!(p["arc"], "j10-j20");
+        assert_eq!(p["n"], 0);
+    }
+    let count = env.query(&store, "MATCH (j:Junction) RETURN count(j) AS n");
+    assert_eq!(rows(&count)[0]["n"], 18);
+}

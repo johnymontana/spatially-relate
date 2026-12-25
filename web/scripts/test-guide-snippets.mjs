@@ -22,6 +22,14 @@ function guide(name, section) {
 
 const data = guide("-data");
 const routing = guide("-routing");
+const fieldwork = guide("-fieldwork");
+const samples = new Map([
+  ["/samples/roadside/sections.geojson", "roadside/public/sections.geojson"],
+  ["/samples/roadside/buildings.parquet", "roadside/public/buildings.parquet"],
+  ["/samples/routing/network.cypher", "routing/network.cypher"],
+  ["/samples/routing/match-track.json", "routing/match-track.json"],
+  ["/samples/terrain/visibility.json", "terrain/native/visibility.json"],
+]);
 const opfs = guide("", "opfs");
 const html = [`<script type="importmap">${JSON.stringify({ imports })}</script>`,
   ...opfs.html, ...data.html, ...routing.html];
@@ -37,6 +45,7 @@ const modules = new Map([
   ...["first-graph", "stores", "borrow", "ontology"].map(id => [`/${id}.js`, [capture, ...guide("", id).js]]),
   ["/bridge.js", [capture, guide("", "bundle").js.find(code => code.includes("/bridge"))]],
   ["/survey.js", [capture, opfs.js[1]]],
+  ["/fieldwork.js", [capture, ...fieldwork.js]],
   ["/project.worker.js", [resolve(opfs.js[0])]],
   [imports[pkg.name], [resolve(read("browser/index.js").toString())]],
   ["/data.js", [...data.js, "export { feed, graph, layers, preview };"]],
@@ -75,6 +84,7 @@ try {
     const path = url.pathname;
     if (path === "/") return route.fulfill({ body: html.join("\n"), contentType: "text/html" });
     if (modules.has(path)) return route.fulfill({ body: modules.get(path).join("\n"), contentType: "text/javascript" });
+    if (samples.has(path)) return route.fulfill({ body: read("examples/" + samples.get(path)) });
     if (!/^\/(browser|fixtures)\//.test(path)) return route.abort();
     return route.fulfill({ path: ".." + path });
   });
@@ -129,7 +139,30 @@ try {
     junctions: 13, steps: ["n1", "n3", "n4", "n5"], metres: 313, unsnapped: 1, transit: true,
     areas: 3, streets: 18, assignments: 3, header: "key,geom,kind",
   });
-  console.log(`Chromium verified setup and OPFS, ${data.js.length} import and ${routing.js.length} routing guide snippets.`);
+  const [sections, buildings, points, walls, lengths, stop, matched, gaps, failure, views,
+    uncertain, pair, vertical, structures, topology] = await output("fieldwork");
+  for (const upload of [sections, buildings]) {
+    const source = samples.get("/samples/roadside/" + upload.name);
+    assert.equal(upload.bytes, read("examples/" + source).length);
+    assert.equal(upload.rows, null);
+  }
+  assert.deepEqual(points.map(p => p.building), ["shared", "shared"]);
+  assert.deepEqual(walls.map(p => [p.section, p.building, p.metres]), [
+    ["east", "long", 79], ["west", "long", 78], ["east", "shared", 11], ["west", "shared", 11],
+  ]);
+  assert.deepEqual(lengths, [1000, 1600]);
+  assert.equal(stop, "search-exhausted");
+  assert.equal(matched, 150);
+  assert.deepEqual(gaps, [{ index: 2, reason: "no-plausible-transition" }]);
+  assert.deepEqual(failure, { leg: 2, problem: "unreachable" });
+  assert.deepEqual(views.map(v => v.state), ["blocked", "blocked", "outOfView", "visible"]);
+  assert.equal(views.at(-1).reason, "partialModel");
+  assert.equal(uncertain, "unknown");
+  assert.deepEqual(pair, ["creek", "road"]);
+  assert.equal(vertical, "secondAbove");
+  assert.deepEqual(structures, ["unknown", { known: "bridge" }]);
+  assert.equal(topology, "unknown");
+  console.log(`Chromium verified setup and OPFS, ${data.js.length} import, ${routing.js.length} routing and ${fieldwork.js.length} fieldwork guide snippets.`);
 } finally {
   await browser.close();
 }

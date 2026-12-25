@@ -19,7 +19,7 @@ execute:
 
 website:
   title: "spatially-relate showcase"
-  description: "Prebuilt spatial knowledge-graph stores, explored in the browser and in Python notebooks."
+  description: "Explore spatial graphs, routing and terrain in interactive browser examples and 23 Python notebooks."
   page-navigation: true
   navbar:
     left:
@@ -33,6 +33,8 @@ website:
             text: "Import and enrich"
           - href: javascript-routing.qmd
             text: "Route and export"
+          - href: javascript-fieldwork.qmd
+            text: "Roads, routes and visibility"
       - text: Notebooks
         menu:
           - href: notebooks/01-first-queries.qmd
@@ -75,6 +77,12 @@ website:
             text: "19 — A spatial question benchmark"
           - href: notebooks/20-a-graph-neural-network-on-a-city.qmd
             text: "20 — A graph neural network on a city"
+          - href: notebooks/21-roadside-buildings.qmd
+            text: "21 — Roadside buildings"
+          - href: notebooks/22-route-rehearsal.qmd
+            text: "22 — Route rehearsal"
+          - href: notebooks/23-reading-a-crossing.qmd
+            text: "23 — Reading a crossing"
       - href: gallery.qmd
         text: Gallery
       - href: live.qmd

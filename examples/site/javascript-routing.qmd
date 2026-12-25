@@ -4,7 +4,7 @@ title: "Route and export"
 description: "Build a route planner with @johnymontana/spatially-relate. Compare street closures, find the next bus and export results from a browser tab."
 ---
 
-[Getting started](javascript.qmd) · [Import and enrich](javascript-data.qmd) · **Route and export**
+[Getting started](javascript.qmd) · [Import and enrich](javascript-data.qmd) · **Route and export** · [Fieldwork](javascript-fieldwork.qmd)
 
 Closing one block of Main Street increases a 313 m walk to 535 m. Where does
 the detour go? Build a small street graph, save the original route and

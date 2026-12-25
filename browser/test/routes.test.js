@@ -1,0 +1,221 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { openSpatial } from "../index.js";
+
+const assets = {
+  relateWasm: readFileSync(new URL(import.meta.resolve("@relate/relate-wasm/relate_bg.wasm"))),
+  spatialWasm: readFileSync(new URL("../generated/relate_geo_web_bg.wasm", import.meta.url)),
+};
+
+async function open(t) {
+  const store = await openSpatial(assets);
+  t.after(() => store.close());
+  return store;
+}
+
+const geometryExample = operation => JSON.parse(
+  readFileSync(new URL("../../examples/geometry/" + operation + ".json", import.meta.url)),
+);
+const local = coordinates => ({ frame: "Lab", geometry: { type: "LineString", coordinates } });
+async function routeRequest(store, flags, mode, request) {
+  const run = await store.run("geo-route", { ...flags, mode, request: JSON.stringify(request) });
+  assert.equal(run.recorded, false);
+  assert.equal(run.rowsSent, 0);
+  return run.details.result;
+}
+
+const network = async store => {
+  const nodes = new File(["id,x,y\na,0,0\nb,1000,0\nc,500,500\nd,1500,0\ne,1600,0\n"], "points.csv");
+  await store.run("geo-import", { label: "Junction", key: "id", frame: "Lab", "lon-column": "x", "lat-column": "y" }, nodes);
+  await store.query(`UNWIND $roads AS road MATCH (a:Junction {key:road.a}), (b:Junction {key:road.b})
+    CREATE (a)-[:SEGMENT {key:road.key, lengthM:road.m, toll:12.0, car:true}]->(b)`,
+    { roads: [
+      { a: "a", b: "b", key: "road/0/f", m: 1000 }, { a: "b", b: "a", key: "road/0/r", m: 1000 },
+      { a: "a", b: "c", key: "up", m: 800 }, { a: "c", b: "b", key: "down", m: 800 },
+      { a: "d", b: "e", key: "island", m: 100 },
+    ] });
+  await store.query(`MATCH (a:Junction {key:'c'}), (b:Junction {key:'d'})
+    CREATE (a)-[:SEGMENT {key:'footpath', lengthM:1118.0, car:false, foot:true}]->(b)`);
+};
+
+test("metric corridor, gaps, repeated visits, reversed cuts and level hints", async t => {
+  const store = await open(t);
+  const { line: road, start, end, unit } = geometryExample("substring");
+  const corridor = store.corridor(road, 100);
+  assert.equal(corridor.frame, "Lab");
+  assert.equal(corridor.type, "MultiPolygon");
+  await assert.rejects(store.run("overture-to-graph", { theme: "buildings", release: "2026-12-16.0" },
+    { polygon: corridor }), /WGS84|georeferenced/);
+  const cut = store.substring(road, 250, 750);
+  assert.deepEqual(store.substring(road, start, end, unit), cut);
+  assert.equal(cut.lengthM, 500);
+  assert.deepEqual(cut.parts[0].geometry.coordinates, [[250,0],[500,0],[500,0],[750,0]]);
+  const gap = { frame: "Lab", geometry: { type: "MultiLineString", coordinates: [[[0,0],[10,0]], [[70,0],[80,0]]] } };
+  assert.deepEqual(store.substring(gap, 12, 8).parts.map(p => p.geometry.coordinates), [[[72,0],[70,0]],[[10,0],[8,0]]]);
+  assert.equal(store.corridor(gap, 5).coordinates.length, 2);
+  assert.throws(() => store.substring(road, -1, 200), /measures/);
+  const [sign, far] = store.project(road, [{ at: [250,4] },{ at: [0,11] }], 10);
+  assert.equal(sign.candidates[0].offsetM, 4);
+  assert.equal(far.status, "unmatched");
+  const { line: crossing, points, radiusM } = geometryExample("project");
+  const [both, top] = store.project(crossing, points, radiusM);
+  assert.equal(both.status, "ambiguous");
+  assert.equal(both.candidates.length, 2);
+  assert.equal(top.candidates[0].segmentId, "deck");
+  assert.equal(top.status, "unique");
+});
+
+test("edge router preserves the default, ordered stops and alternative search limits", async t => {
+  const store = await open(t);
+  await network(store);
+  const flags = { profile: "drive", "max-snap-m": 20 };
+  const old = await store.router(flags);
+  t.after(() => old.free());
+  assert.equal(JSON.parse(old.path(100,0,250,0)).properties.cost, 0);
+  const edge = { ...flags, "snap-mode": "edge" };
+  await assert.rejects(store.router({ ...edge, weight: "toll" }), /prorate-custom/);
+  const custom = await store.router({ ...edge, weight: "toll", "prorate-custom": true });
+  t.after(() => custom.free());
+  assert.equal(JSON.parse(custom.path(250,0,750,0)).properties.cost, 6);
+  const timed = { ...edge, weight: "time", "speed-mps": "10" };
+  const router = await store.router(timed);
+  t.after(() => router.free());
+  const path = JSON.parse(router.path(250,4,750,0));
+  assert.equal(path.properties.cost, 50);
+  assert.equal(path.properties.lengthM, 500);
+  assert.equal(path.properties.legs[0].from.approachM, 4);
+  assert.deepEqual(path.geometry.coordinates, [[250,0],[750,0]]);
+  const stops = ["a",[250,0],[250,0],"b"];
+  const via = router.waypoints(stops);
+  assert.deepEqual(await routeRequest(store, timed, "waypoints", { stops }), via);
+  assert.equal(via.cost, 100);
+  assert.equal(via.legs[1].cost, 0);
+  assert.equal(via.cost, via.legs.reduce((total, leg) => total + leg.cost, 0));
+  assert.equal(via.legs[1].geometry.type, "Point");
+  assert.deepEqual(via.legs[0].to, via.legs[1].from);
+  assert.deepEqual(via.geometry.coordinates, [[0,0],[250,0],[1000,0]]);
+  assert.equal(router.waypoints(["a","c","b"]).cost,160);
+  assert.deepEqual(router.waypoints(["a","b","d"]), { ok:false, leg:1, reason:"unreachable", stop:null });
+  assert.equal(router.waypoints(["a",[NaN,0],"b"]).reason, "invalid-stop");
+  assert.equal(router.waypoints(["a",[1500,0],"b"]).reason, "unsnapped");
+  const choices = await router.alternatives(["a","b"]);
+  assert.deepEqual(await routeRequest(store, timed, "alternatives", { stops: ["a","b"] }), choices);
+  assert.deepEqual(choices.routes.map(c => c.cost), [100,160]);
+  assert.deepEqual(await router.alternatives(["a","b"]), choices);
+  assert.equal((await router.alternatives(["a","b"], { budget: 1 })).reason, "budget");
+  const controller = new AbortController();
+  await assert.rejects(router.alternatives(["a","b"], {
+    signal: controller.signal, onProgress: () => controller.abort(),
+  }), { name: "AbortError" });
+  router.close(500,0);
+  assert.deepEqual(await routeRequest(store, timed, "waypoints", {
+    stops: ["a","b"], closed: [[500,0]],
+  }), router.waypoints(["a","b"]));
+  assert.equal(router.waypoints(["a","b"]).cost,160);
+  assert.equal(router.waypoints(["b","a"]).reason, "unreachable");
+  assert.equal((await store.query("MATCH (n:Junction) RETURN count(n) AS n")).rows[0].n,5);
+});
+
+test("track samples are private, cancellable and split at source gaps or impossible jumps", async t => {
+  const store = await open(t);
+  await network(store);
+  const router = await store.router({ profile:"drive" });
+  t.after(() => router.free());
+  const restricted = await router.matchTrack(local([[900,300],[1000,250]]), { radiusM: 5 });
+  assert.deepEqual(restricted.parts[0].gaps.map(g => g.reason), ["unsnapped","unsnapped"]);
+  const samples = local([[100,0],[200,1],[800,1],[850,0]]);
+  const match = await router.matchTrack(samples, { maxJumpM: 200 });
+  assert.deepEqual(await routeRequest(store, { profile: "drive" }, "match-track", {
+    track: samples, maxJumpM: 200,
+  }), match);
+  assert.ok(Math.abs(match.lengthM - 150) < 1e-6);
+  assert.deepEqual(match.parts[0].gaps, [{ index: 2, reason:"no-plausible-transition" }]);
+  assert.equal(match.parts[0].intervals[0].segments[0].key, "road/0/f");
+  const controller = new AbortController();
+  await assert.rejects(router.matchTrack(local([[100,0],[900,1]]), {
+    signal: controller.signal, onProgress: () => controller.abort(),
+  }), { name: "AbortError" });
+  const other = await open(t);
+  const osm = new File([readFileSync(new URL("../../fixtures/osm/contract.osm.pbf", import.meta.url))], "network.osm.pbf");
+  await other.run("osm-to-graph", {}, osm);
+  const geo = await other.router({ profile:"walk" });
+  t.after(() => geo.free());
+  const track = `<gpx version="1.1" creator="private" xmlns="http://www.topografix.com/GPX/1/1">
+    <trk><name>private</name><trkseg><trkpt lat="45.521" lon="-122.678"><time>2025-06-12T03:40:00Z</time></trkpt>
+    <trkpt lat="45.521" lon="-122.6778"/></trkseg><trkseg><trkpt lat="45.521" lon="-122.6776"/>
+    <trkpt lat="45.521" lon="-122.6774"/></trkseg></trk></gpx>`;
+  const result = await geo.matchTrack(new File([track],"track.gpx"), { radiusM: 150 });
+  assert.equal(result.parts.length, 2);
+  assert.deepEqual(result.parts.map(p => p.intervals.length), [1,1]);
+  assert.doesNotMatch(JSON.stringify(result), /private|2025-06-12/);
+});
+
+test("a corridor clips an uploaded Base layer beyond its rectangular read window", async t => {
+  const store = await open(t);
+  // Walk along the south and east sides of the window. The lift at (3,3)
+  // is inside the request bbox but more than 100 m from either stretch.
+  const { line, radiusM } = geometryExample("corridor");
+  const polygon = store.corridor(line, radiusM);
+  const name = "overture/regional/base/type=infrastructure/data.parquet";
+  const input = new File([readFileSync(new URL("../../fixtures/" + name, import.meta.url))], name);
+  await store.run("overture-to-graph", { theme:"base", type:["infrastructure"], polygon: JSON.stringify(polygon) }, input);
+  const rows = (await store.query("MATCH (i:Infrastructure) RETURN i.key AS k")).rows;
+  assert.deepEqual(rows,[{ k:"wall" }]);
+});
+
+test("Overture connectors respect the drivable direction of partial one-way streets", async t => {
+  const store = await open(t);
+  const files = ["connector", "segment"].map(type => {
+    const name = "overture/transportation/type=" + type + "/part-00000.parquet";
+    return new File([readFileSync(new URL("../../fixtures/" + name, import.meta.url))], name);
+  });
+  await store.run("overture-to-graph", {theme:"transportation"}, files);
+  const router = await store.router({profile:"drive", "snap-mode":"edge"});
+  t.after(() => router.free());
+  const first = [-122.67875,45.520], last = [-122.67825,45.520];
+  const forward = router.waypoints([first,last]);
+  assert.ok(forward.ok && Math.abs(forward.lengthM - 39) < 1);
+  assert.equal(forward.legs[0].segments[0].key,"seg-first/0/f");
+  const reverse = router.waypoints([last,first]);
+  assert.ok(reverse.ok && reverse.lengthM > 400);
+  const trace = await router.matchTrack({type:"LineString",coordinates:[last,first]}, {radiusM:5});
+  assert.equal(trace.parts[0].gaps[0].reason, "no-plausible-transition");
+});
+
+test("closing one of two parallel roads keeps the other and its original cost", async t => {
+  const store = await open(t);
+  await network(store);
+  await store.query(`MATCH (a:Junction {key:'a'})-[r:SEGMENT]->(b:Junction {key:'b'})
+    SET r.name='Main'
+    CREATE (a)-[:SEGMENT {key:'parallel/0/f', name:'Main', lengthM:1200.0,
+      geom:'LINESTRING(0 0,500 -150,1000 0)', car:true}]->(b)`);
+  const router = await store.router({ profile: "drive", "snap-mode":"edge" });
+  t.after(() => router.free());
+  const choices = await router.alternatives(["a","b"], { count:2, maxOverlap:0 });
+  assert.deepEqual(choices.routes.map(r => r.lengthM),[1000,1200]);
+  router.close(500,-150);
+  assert.equal(router.waypoints(["a","b"]).cost,1000);
+  const after = await router.alternatives(["a","b"], { count:4 });
+  assert.deepEqual(after.routes.map(r => r.lengthM),[1000,1600]);
+});
+
+test("an outlier on one folded segment stays on the approaching side of the bend", async t => {
+  const store = await open(t);
+  const nodes = new File(["id,x,y\na,0,0\nb,0,10\n"], "points.csv");
+  await store.run("geo-import", {
+    label:"Junction", key:"id", frame:"Lab", "lon-column":"x", "lat-column":"y"
+  }, nodes);
+  await store.query(`MATCH (a:Junction {key:'a'}),(b:Junction {key:'b'})
+    CREATE (a)-[:SEGMENT {key:'turn',lengthM:210.0,car:true,
+      geom:'LINESTRING(0 0,100 0,100 10,0 10)'}]->(b)`);
+  const router = await store.router({ profile:"drive" });
+  t.after(() => router.free());
+  const trace = local([[10,1],[40,8],[75,0],[100,4],[75,10]]);
+  const match = await router.matchTrack(trace, { radiusM:12, maxJumpM:55 });
+  const [part] = match.parts;
+  assert.deepEqual(part.gaps, []);
+  assert.equal(part.samples[1].at[1], 0);
+  assert.equal(part.samples[4].at[1], 10);
+  assert.ok(Math.abs(match.lengthM - 125) < 1e-6);
+});

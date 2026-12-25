@@ -1,0 +1,373 @@
+//! Optional, read-only raster kernel. All coordinates are in one named
+//! frame. Windows expose decoded row-major samples, never transport bytes.
+use geo::{Coord, LineString, Polygon};
+use relate_geo::{Error, Result, Space};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+pub mod sample;
+pub mod stats;
+pub mod visibility;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Ground,
+    Surface,
+    Height,
+    Continuous,
+    Class,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum Pixel {
+    Center,
+    Corner,
+}
+
+fn identity() -> f64 {
+    1.
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Band {
+    pub source: String,
+    pub layer: String,
+    pub kind: Kind,
+    pub frame: String,
+    pub datum: String,
+    pub units: String,
+    /// x=a*column+b*row+c, y=d*column+e*row+f.
+    pub affine: [f64; 6],
+    pub pixel: Pixel,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default = "identity")]
+    pub scale: f64,
+    #[serde(default)]
+    pub offset: f64,
+    pub no_data: Option<f64>,
+}
+
+impl Band {
+    fn det(&self) -> f64 {
+        let [a, b, _, d, e, _] = self.affine;
+        a * e - b * d
+    }
+    fn shift(&self) -> f64 {
+        if self.pixel == Pixel::Corner {
+            0.5
+        } else {
+            0.
+        }
+    }
+    /// Metres per native axis in a local frame, degrees in WGS 84.
+    pub fn resolution(&self) -> [f64; 2] {
+        let [a, b, _, d, e, _] = self.affine;
+        [a.hypot(d), b.hypot(e)]
+    }
+    pub fn space(&self) -> Space {
+        if self.frame == "WGS84" {
+            Space::Geographic
+        } else {
+            Space::Planar
+        }
+    }
+    fn check(&self, frame: &str) -> Result<()> {
+        if frame != self.frame {
+            return Err(Error::msg("raster and query coordinate frames differ"));
+        }
+        Ok(())
+    }
+    pub fn validate(&self) -> Result<()> {
+        if [
+            &self.frame,
+            &self.source,
+            &self.layer,
+            &self.datum,
+            &self.units,
+        ]
+        .iter()
+        .any(|s| s.trim().is_empty())
+        {
+            return Err(Error::msg(
+                "supply frame, source, layer, datum (or unknown) and units",
+            ));
+        }
+        if self.width == 0
+            || self.height == 0
+            || self.width > i32::MAX as u32
+            || self.height > i32::MAX as u32
+            || self.affine.iter().any(|x| !x.is_finite())
+            || !self.det().is_finite()
+            || self.det() == 0.
+            || !self.scale.is_finite()
+            || self.scale == 0.
+            || !self.offset.is_finite()
+        {
+            return Err(Error::msg(
+                "invalid grid dimensions, affine transform, scale or offset",
+            ));
+        }
+        if self.kind == Kind::Class && (self.scale != 1. || self.offset != 0.) {
+            return Err(Error::msg("class codes require scale 1 and offset 0"));
+        }
+        if self.space() == Space::Geographic {
+            for x in [-0.5, self.width as f64 - 0.5] {
+                for y in [-0.5, self.height as f64 - 0.5] {
+                    let c = self.world(x, y);
+                    if c.x.abs() > 180. || c.y.abs() > 90. {
+                        return Err(Error::msg("WGS84 grid crosses longitude wrap or pole"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Reject ambiguous height arithmetic before reading any pixels.
+    pub fn compatible(&self, other: &Band) -> Result<()> {
+        self.validate()?;
+        other.validate()?;
+        self.check(&other.frame)?;
+        if self.affine != other.affine
+            || self.pixel != other.pixel
+            || self.width != other.width
+            || self.height != other.height
+        {
+            return Err(Error::msg(
+                "align raster dimensions, transform and pixel convention first",
+            ));
+        }
+        if self.datum != other.datum
+            || self.datum.eq_ignore_ascii_case("unknown")
+            || self.units != other.units
+        {
+            return Err(Error::msg(
+                "incompatible or unknown vertical datum or units",
+            ));
+        }
+        Ok(())
+    }
+    /// Convert a world position to fractional zero-based centre indices.
+    pub fn pixel_at(&self, p: Coord) -> Coord {
+        let [a, b, c, d, e, f] = self.affine;
+        let (x, y) = (p.x - c, p.y - f);
+        Coord {
+            x: (e * x - b * y) / self.det() - self.shift(),
+            y: (a * y - d * x) / self.det() - self.shift(),
+        }
+    }
+    pub fn world(&self, col: f64, row: f64) -> Coord {
+        let [a, b, c, d, e, f] = self.affine;
+        let (i, j) = (col + self.shift(), row + self.shift());
+        Coord {
+            x: a * i + b * j + c,
+            y: d * i + e * j + f,
+        }
+    }
+    fn area_m2(&self, col: f64, row: f64) -> f64 {
+        if self.space() == Space::Planar {
+            return self.det().abs();
+        }
+        let coords = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+            .map(|(x, y)| self.world(col + x, row + y));
+        Space::Geographic.area_m2(&Polygon::new(LineString(coords.to_vec()), vec![]))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct Limits {
+    pub tile_size: u32,
+    pub cache_tiles: usize,
+    pub max_bytes: u64,
+    pub max_cells: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            tile_size: 128,
+            cache_tiles: 8,
+            max_bytes: 64 << 20,
+            max_cells: 1_000_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub reads: u64,
+    pub decoded_bytes: u64,
+    pub peak_cache_bytes: u64,
+    pub cells: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Window {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Reads one clipped tile, with invalid cells represented as NaN.
+/// Cancellation may be reported as an error at either await point.
+#[allow(async_fn_in_trait)]
+pub trait Reader {
+    async fn read(&mut self, window: Window) -> Result<Vec<f64>>;
+    async fn checkpoint(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+struct Tile {
+    window: Window,
+    values: Vec<f64>,
+}
+
+pub struct Raster<R> {
+    band: Band,
+    reader: R,
+    limits: Limits,
+    cache: VecDeque<Tile>,
+    usage: Usage,
+}
+
+impl<R: Reader> Raster<R> {
+    pub fn new(band: Band, reader: R, limits: Limits) -> Result<Self> {
+        band.validate()?;
+        if !(1..=2048).contains(&limits.tile_size) || !(1..=256).contains(&limits.cache_tiles) {
+            return Err(Error::msg("expected tileSize 1..2048, cacheTiles 1..256"));
+        }
+        Ok(Self {
+            band,
+            reader,
+            limits,
+            cache: VecDeque::new(),
+            usage: Usage::default(),
+        })
+    }
+    pub fn usage(&self) -> &Usage {
+        &self.usage
+    }
+    pub fn band(&self) -> &Band {
+        &self.band
+    }
+
+    async fn tick(&mut self) -> Result<()> {
+        if self.usage.cells >= self.limits.max_cells {
+            return Err(Error::msg("raster cell budget exceeded"));
+        }
+        if self.usage.cells.is_multiple_of(2048) {
+            self.reader.checkpoint().await?;
+        }
+        self.usage.cells += 1;
+        Ok(())
+    }
+
+    /// Fetch a decoded cell. The caller checks coordinates and charges
+    /// work separately so excluded pixels also count against CPU limits.
+    async fn cell(&mut self, col: u32, row: u32) -> Result<Option<f64>> {
+        let n = self.limits.tile_size;
+        let (x, y) = (col / n * n, row / n * n);
+        let width = n.min(self.band.width - x);
+        let height = n.min(self.band.height - y);
+        let window = Window {
+            x,
+            y,
+            width,
+            height,
+        };
+        let tile = if let Some(pos) = self.cache.iter().position(|t| t.window == window) {
+            self.cache.remove(pos).unwrap()
+        } else {
+            let bytes = width as u64 * height as u64 * 8;
+            if self.limits.max_bytes - self.usage.decoded_bytes < bytes {
+                return Err(Error::msg(
+                    "decoded raster byte budget exceeded before window read",
+                ));
+            }
+            if self.cache.len() == self.limits.cache_tiles {
+                self.cache.pop_back();
+            }
+            let values = self.reader.read(window).await?;
+            if values.len() != (width * height) as usize {
+                return Err(Error::msg("wrong raster window size"));
+            }
+            self.usage.decoded_bytes += bytes;
+            self.usage.reads += 1;
+            let resident = bytes
+                + self
+                    .cache
+                    .iter()
+                    .map(|t| t.values.len() as u64 * 8)
+                    .sum::<u64>();
+            self.usage.peak_cache_bytes = self.usage.peak_cache_bytes.max(resident);
+            Tile { window, values }
+        };
+        let v = tile.values[((row - y) * width + (col - x)) as usize];
+        self.cache.push_front(tile);
+        if !v.is_finite() || self.band.no_data == Some(v) {
+            return Ok(None);
+        }
+        let value = v * self.band.scale + self.band.offset;
+        if !value.is_finite() || self.band.kind == Kind::Class && value.fract() != 0. {
+            return Err(Error::msg("invalid decoded value or noninteger class"));
+        }
+        Ok(Some(value))
+    }
+}
+
+pub struct Array<'a> {
+    width: usize,
+    values: &'a [f64],
+    valid: Option<&'a [u8]>,
+}
+
+impl Reader for Array<'_> {
+    async fn read(&mut self, w: Window) -> Result<Vec<f64>> {
+        let mut out = Vec::with_capacity((w.width * w.height) as usize);
+        for y in w.y..w.y + w.height {
+            for x in w.x..w.x + w.width {
+                let i = y as usize * self.width + x as usize;
+                out.push(if self.valid.is_some_and(|v| v[i] == 0) {
+                    f64::NAN
+                } else {
+                    self.values[i]
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl<'a> Raster<Array<'a>> {
+    pub fn from_array(
+        band: Band,
+        values: &'a [f64],
+        valid: Option<&'a [u8]>,
+        limits: Limits,
+    ) -> Result<Self> {
+        let width = band.width as usize;
+        if width.checked_mul(band.height as usize) != Some(values.len())
+            || valid.is_some_and(|v| v.len() != values.len())
+        {
+            return Err(Error::msg("array dimensions do not match the band"));
+        }
+        Self::new(
+            band,
+            Array {
+                width,
+                values,
+                valid,
+            },
+            limits,
+        )
+    }
+}

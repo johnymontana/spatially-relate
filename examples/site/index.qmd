@@ -1,76 +1,106 @@
 ---
-title: "The spatially-relate showcase"
+title: "Spatial analysis with Relate"
+body-classes: showcase
+toc: false
 ---
 
-**Building a browser application?** The [JavaScript guide](javascript.qmd)
-lets you run Cypher against an in-memory Relate database. Compare a street map
-with the same graph laid out by connectivity, then follow the examples to
-[import and enrich data](javascript-data.qmd) or [route and export results](javascript-routing.qmd).
+::: {.showcase-intro}
+Look for a sign from a bridge, plan a roadside inspection or test a detour.
+Change one assumption and watch the result, then follow the analysis in
+[Python](gallery.qmd#fieldwork) or [JavaScript](javascript-fieldwork.qmd).
+:::
 
-The examples in this repository show what a spatial knowledge graph built with
-[Relate](https://relate.run) looks like when it leaves the command line. Every
-store here was written by this repository's spatial extension packages
-(`overture-to-graph`, `gtfs-to-graph`, `geo-import`, `geo-enrich`, `geo-route`)
-following the geometry-as-properties convention (`docs/conventions.md`), then
-reused two ways from the same directory store:
+```{=html}
+<section id="fieldwork" aria-label="Interactive fieldwork examples">
+  <div class="fw-tabs" role="group" aria-label="Choose a field example">
+    <button id="sightline" aria-pressed="true">Line of sight</button>
+    <button id="roadside" aria-pressed="false">Roadside buildings</button>
+    <button id="detour" aria-pressed="false">Route rehearsal</button>
+  </div>
+  <div class="fw-scene">
+    <div class="fw-visual">
+      <svg viewBox="0 0 560 340" role="img" aria-label="Fieldwork diagram"></svg>
+      <div class="fw-caption"></div>
+    </div>
+    <div class="fw-details">
+      <h2 class="fw-question">When can the driver see the sign?</h2>
+      <div class="fw-options" role="group" aria-label="Compare scenarios"></div>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <strong class="fw-result"></strong>
+        <p class="fw-insight">Loading the local experiment…</p>
+      </div>
+      <div class="fw-links">
+        <a href="notebooks/23-reading-a-crossing.html">Notebook 23</a>
+        <a href="javascript-fieldwork.html#sightline">JavaScript</a>
+      </div>
+    </div>
+  </div>
+  <noscript>Enable JavaScript to compare scenarios, or read the notebooks below.</noscript>
+</section>
+<script type="module" src="./app/fieldwork.js"></script>
+```
 
-- **The [explorer app](app/index.html)** — a Vite + MapLibre app that loads
-  prebuilt stores into the browser through `@relate/relate-wasm` (loaded
-  part by part from generated store packs), explores them on a map and in a free Cypher
-  console, and walks them through guided tours.
-- **The notebooks** — executed Python notebooks using `relate-db` against the
-  same stores, from first queries to integrations with the wider geospatial
-  ecosystem (GeoPandas, lonboard, folium, H3, DuckDB). The [gallery](gallery.qmd)
-  lists them all.
+The examples run in your browser on synthetic data. The first scene loads just the
+terrain module. The other two load the graph engine when you select them.
 
-## The stores
+## Follow the fieldwork
 
-Five stores, all built by `examples/tools/build_data.sh` into `examples/data/`
-(generated, never committed):
-
-| Store | What is in it |
+| Experiment | What to look for in the notebook |
 | --- | --- |
-| `fixtures` | the committed tiny data: synthetic Overture-shaped places, buildings, divisions and a street network on a downtown-Portland lattice; offline demos and tests |
-| `pdx` | downtown Portland in one graph: Overture places, buildings, streets and divisions, one TriMet GTFS service day, Metro RLIS parcels, ten- and fifteen-minute walk-sheds with enrichment, so cross-domain queries join without leaving the store |
-| `h3-fusion` | unrelated Overture themes compared cell by cell on one H3 res-9 lattice |
-| `warehouse` | a synthetic warehouse in a local frame of metres: rooms, shelves, a navigation graph and a three-robot plan; offline |
-| `borders` | Natural Earth's 177 countries and the 314 borders between them, each a relationship with the length shared; one small download |
+| [21 · Roadside buildings](notebooks/21-roadside-buildings.qmd) | Check a file budget, compare footprint and point distances, then verify the inspection list through MCP. |
+| [22 · Route rehearsal](notebooks/22-route-rehearsal.qmd) | Compare alternatives, snap a checkpoint to the middle of a road and find a gap in a GPS track. |
+| [23 · Reading a crossing](notebooks/23-reading-a-crossing.qmd) | Rebuild a bridge deck from two grids. Check how high the road sits above the creek and when a driver can see a sign. |
 
-## The notebooks
+The [native commands and MCP tools](https://github.com/johnymontana/spatially-relate/blob/main/docs/regional-workflows.md)
+use the same algorithms. For an agent, start the
+[local MCP adapter](https://github.com/johnymontana/spatially-relate/tree/main/mcp)
+against one database. It starts in read-only mode.
 
-The [gallery](gallery.qmd) lists every notebook with the store it runs on and what it
-shows. In brief:
+## Explore a larger graph
 
-- **01 to 08, the basics and the ecosystem.** First queries, the GeoPandas round trip,
-  lonboard and folium maps, H3 and networkx, DuckDB and GeoParquet, cross-domain queries,
-  and rebuilding a store by hand.
-- **09 to 12, the graph as a spatial object.** Relationships on the map, a day of
-  transit, network science on streets, and a building in a local frame.
-- **13 to 17, working with it.** A routing lab, Arrow without GeoPandas, text search
-  combined with a walk-shed, a trajectory on the street network, and elevation from a
-  raster as a routing weight.
-- **18 to 20, models.** A language model with tools over the store, a benchmark of spatial
-  questions, and a small graph neural network measured against a baseline that ignores
-  the graph.
+Use the [explorer app](app/index.html) to follow a guided tour, run Cypher
+on the map or import your own files. The app loads a store in parts, so wait
+for every part before counting a whole layer. For a shorter introduction,
+[edit a query](javascript.qmd#playground) and switch between street coordinates
+and a graph layout.
 
-Two of them (13 and 15) also ship as reactive [marimo](https://marimo.io) apps under
-`examples/notebooks/marimo/`.
+The [notebook gallery](gallery.qmd) covers all 23 examples. Start with
+[first queries](notebooks/01-first-queries.qmd), follow [a day of transit](notebooks/10-a-day-of-transit.qmd)
+or [route robots around shelves](notebooks/12-a-robots-building.qmd).
+[Live Cypher](live.qmd) also runs the small fixtures store directly in this site.
 
-## Cypher in the page
+## Example stores
 
-[Live Cypher](live.qmd) is a query box on the `fixtures` store that runs in your
-browser: the engine as WebAssembly, no kernel and no server. The page is Observable JS
-cells: the result table and a small map of the located rows follow the statement as you
-edit it.
+These five core stores share the [Relate](https://relate.run) spatial convention.
+The example scripts also build four [guided story stores](https://github.com/johnymontana/spatially-relate/tree/main/examples/tools).
+
+| Store | What it contains |
+| --- | --- |
+| [`fixtures`](app/index.html?store=fixtures) | Synthetic places, buildings, divisions and streets on a downtown Portland grid |
+| [`pdx`](app/index.html?store=pdx) | Downtown Portland streets, buildings, places, parcels, a TriMet service day and walking catchments |
+| [`h3-fusion`](app/index.html?store=h3-fusion) | Places and buildings compared on one H3 grid |
+| [`warehouse`](app/index.html?store=warehouse) | A floor plan in local metres, a navigation graph and a three-robot plan |
+| [`borders`](app/index.html?store=borders) | Natural Earth's 177 countries and their 314 shared borders |
 
 ## Run it yourself
 
+With the [build prerequisites](https://github.com/johnymontana/spatially-relate/tree/main/examples/tools#requirements)
+and a Python environment active, run these commands from the repository root.
+The fixtures build installs the native commands locally. You can run the
+three fieldwork notebooks without downloading any regional data.
+
 ```sh
-sh examples/tools/build_data.sh      # the five stores
-cd web && npm ci && npm run build   # the app (builds the wasm bridge first)
-quarto render examples/site         # this site, into examples/site/_site/
+python -m pip install -r examples/tools/requirements.txt -e 'examples/py[geo]' matplotlib
+sh examples/tools/build_data.sh fixtures
+python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
 ```
 
-The notebooks run against the built stores with the
-[`relate-db`](https://pypi.org/project/relate-db/) package (import name
-`relate`); see each notebook's header for its dependencies.
+To build the website with unexecuted notebook sources, install Quarto and
+run the following. The [full build](https://github.com/johnymontana/spatially-relate/tree/main/examples#the-site)
+executes all the notebooks after preparing the larger datasets.
+
+```sh
+npm ci --prefix browser
+(cd web && npm ci && npm run build)
+quarto render examples/site
+```

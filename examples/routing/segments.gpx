@@ -1,0 +1,13 @@
+<gpx version="1.1" creator="synthetic" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>private</name>
+    <trkseg>
+      <trkpt lat="45.521" lon="-122.678"><time>2025-06-12T03:40:00Z</time></trkpt>
+      <trkpt lat="45.521" lon="-122.6778"/>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="45.521" lon="-122.6776"/>
+      <trkpt lat="45.521" lon="-122.6774"/>
+    </trkseg>
+  </trk>
+</gpx>

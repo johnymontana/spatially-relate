@@ -51,6 +51,9 @@ const PICKS = {
   "16": { fit: "contain" }, // two panels
   "17": { fit: "contain" }, // the two walks and their profiles
   "20": { fit: "contain" }, // the two maps of misses
+  "21": { fit: "contain" },
+  "22": { nth: 0, fit: "contain" }, // the two routes through the fork
+  "23": { fit: "contain" },
 };
 
 const TYPES = {
@@ -111,7 +114,8 @@ for (const number of only) {
 const server = await serve(site);
 const base = `http://127.0.0.1:${server.address().port}`;
 mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch(process.env.CHROME_BIN
+  ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
 // Twice the page's pixels, so a figure scaled down to 480 stays sharp.
 const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: SHARPNESS });
 const darkroom = await context.newPage(); // a blank page whose canvas does the resizing

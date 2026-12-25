@@ -1,5 +1,9 @@
 # osm-to-graph
 
+Use [`--plan --json`](../../docs/native-imports.md) for a read-only preflight.
+Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
+
 Imports an OpenStreetMap PBF extract as the street network of
 [`docs/conventions.md`](../../docs/conventions.md#network): junction nodes joined by one
 `SEGMENT` relationship **per direction of travel**, each saying whether feet, bicycles and
@@ -19,6 +23,7 @@ relate run osm-to-graph city.osm.pbf --network drive --pois --bbox -122.70,45.50
 | `--bbox` | string | none | `minLon,minLat,maxLon,maxLat`. A way is imported if any of its nodes is inside (it is kept whole); a place if it is inside |
 | `--no-simplify` | boolean | off | Make every node of a way a junction. See [Simplification](#simplification) |
 | `--pois` | boolean | off | Write nodes tagged `amenity`, `shop` or `tourism` as `(:Place)` |
+| `--way-tag` | repeatable | none | Keep a [selected way tag](#selected-way-tags) on every directed piece |
 | `--tags` | repeatable | none | The tag keys that make a node a place, instead of the three above: `--tags historic --tags leisure`. Implies `--pois` |
 | `--turn-restrictions` | boolean | off | **Experimental.** Store turn restrictions as `NO_TURN` / `ONLY_TURN` relationships. They are stored, not yet honoured by `geo-route` |
 | `--max-ways` | integer | `0` (all) | Import at most this many ways in this run |
@@ -209,3 +214,34 @@ generated files, the fixture writer) and `cargo test -p e2e --test osm` (the rea
 The fixtures are synthetic; see [`fixtures/osm/README.md`](../../fixtures/osm/README.md).
 `tests/e2e/tests/osm_real.rs` runs the same checks over an extract you supply:
 `OSM_PBF=/path/to/extract.osm.pbf cargo test -p e2e --test osm_real -- --ignored`.
+
+## Selected way tags
+
+```sh
+relate run osm-to-graph fixtures/osm/contract.osm.pbf --way-tag width \
+  --way-tag lanes:forward --way-tag surface --way-tag bridge -d roads.db
+```
+
+Each repeated key selects one original way tag on every directed piece. The
+browser accepts `{ "way-tag": ["width", "lanes:forward", "surface", "bridge"] }`.
+This selection is independent of `--tags` and `--pois`. Missing source tags
+remain absent on a fresh import. As with other additive merges, use a new
+store to remove properties retained by earlier imports.
+
+Raw property names start with `osm_`. Every UTF-8 byte outside ASCII letters
+and digits becomes an underscore followed by its uppercase hexadecimal byte.
+For example `lanes:forward` becomes `osm_lanes_3Aforward`, `key` becomes
+`osm_key`, and `a_b` becomes `osm_a_5Fb`. See `details.wayTagProperties` for the
+mapping. Directions always refer to digitization order. The `/r` arc travels
+against it, so use `osmBackwardLanes` for that arc's travel-relative count.
+
+| Raw key | Supplementary measurement |
+| --- | --- |
+| `width` | `osmWidthM` in metres for a positive finite number with no unit, `m`, `cm` or `ft` |
+| `layer` | `osmLayer` signed integer stacking order |
+| `lanes`, `lanes:forward`, `lanes:backward` | `osmLanes`, `osmForwardLanes`, `osmBackwardLanes` for nonnegative integer counts |
+
+A malformed measurement keeps its raw string and contributes to
+`details.invalidWayMeasurements`. The report includes up to twenty diagnostics
+identifying the affected ways. The importer makes no material estimates and
+does not use these tags to alter access or infer a junction at a crossing.

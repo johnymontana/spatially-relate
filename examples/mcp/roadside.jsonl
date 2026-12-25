@@ -1,0 +1,9 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"roadside","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"geo-import","arguments":{"source":"sections","label":"Section","key":"section","max-transfer-bytes":8388608}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"overture-to-graph","arguments":{"source":"buildings","theme":"buildings","max-transfer-bytes":8388608}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"geo-import","arguments":{"plan":false,"source":"sections","label":"Section","key":"section","max-transfer-bytes":8388608,"max-features":10000}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"overture-to-graph","arguments":{"plan":false,"source":"buildings","theme":"buildings","max-transfer-bytes":8388608,"max-features":10000}}}
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"geo-enrich","arguments":{"from":"Section","to":"Building","predicate":"dwithin","geometry":true,"distance-m":100,"props":["distanceM"]}}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"geo-analyze","arguments":{"operation":"feature-page","request":{"label":"Building","join":{"from":"Section","type":"NEAR"},"properties":["height"]}}}}

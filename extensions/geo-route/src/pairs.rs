@@ -2,6 +2,7 @@
 //! `(:RoutePath)` nodes (and `ROUTE_STEP` relationships with `--steps`).
 
 use relate_geo::model::Feature;
+use relate_geo::network::positions::{Leg, Pin, Position};
 use relate_geo::network::{Network, Path as NetPath, Snapper};
 use relate_geo_child::{statements, Session};
 use serde_json::{json, Map, Value};
@@ -64,11 +65,17 @@ fn parse_pairs<R: std::io::Read>(
     Ok(out)
 }
 
-/// One end of a pair on the network: the junction and, when it was
-/// snapped from a coordinate, how far away that was.
-struct Resolved {
-    node: usize,
-    snap_m: Option<f64>,
+/// Junction keys remain unchanged. Interior keys identify one source
+/// direction and fraction, independently of the actual traversal.
+pub fn position_key(net: &Network, pin: &Pin) -> String {
+    match pin.position {
+        Position::Junction(n) => net.key(n).to_owned(),
+        Position::Interior(id, f) => format!(
+            "edge/{}/{}",
+            net.arc(id).key.as_deref().unwrap_or(""),
+            fmt_num(f)
+        ),
+    }
 }
 
 fn resolve(
@@ -76,27 +83,21 @@ fn resolve(
     snapper: &Snapper<'_>,
     end: &Endpoint,
     opts: &Opts,
-) -> Result<Resolved, String> {
+) -> Result<Pin, String> {
     match end {
         Endpoint::Key(k) => net
             .node(k)
-            .map(|node| Resolved { node, snap_m: None })
+            .map(|node| net.junction_pin(node))
             .ok_or_else(|| format!("no :{} node with key '{k}'", opts.node_label)),
-        Endpoint::At(c) => snapper
-            .snap(*c)
-            .map(|s| Resolved {
-                node: s.node,
-                snap_m: Some(s.offset_m + s.along_m),
-            })
-            .ok_or_else(|| {
-                format!(
-                    "{},{} is farther than {} m from the network{}",
-                    c.x,
-                    c.y,
-                    fmt_num(opts.max_snap_m),
-                    Street::frame_hint(opts)
-                )
-            }),
+        Endpoint::At(c) => snapper.pin(*c, opts.edge_snap).ok_or_else(|| {
+            format!(
+                "{},{} is farther than {} m from the network{}",
+                c.x,
+                c.y,
+                fmt_num(opts.max_snap_m),
+                Street::frame_hint(opts)
+            )
+        }),
     }
 }
 
@@ -235,15 +236,42 @@ pub fn run(
                 continue;
             }
         };
-        let (origin, dest) = (net.key(a.node), net.key(b.node));
-        let key = path_key(origin, dest, opts);
-        if !seen.insert(key.clone()) {
+        let missing_key = |pin: &Pin| match pin.position {
+            Position::Interior(id, _) => net.arc(id).key.as_deref().is_none_or(str::is_empty),
+            Position::Junction(_) => false,
+        };
+        if missing_key(&a) || missing_key(&b) {
             session.run().skip(format!(
-                "pair {n}: the same junctions as an earlier pair ({origin} to {dest})"
+                "pair {n}: edge snapping needs a stable segment key"
             ));
             continue;
         }
-        let Some(path) = net.shortest_path(a.node, b.node, heuristic.as_ref()) else {
+        let (origin, dest) = (position_key(net, &a), position_key(net, &b));
+        let key = if opts.edge_snap {
+            let identity = |p: Pin| match p.position {
+                Position::Junction(j) => json!([net.key(j)]),
+                Position::Interior(id, f) => json!([net.arc(id).key.as_deref(), f]),
+            };
+            format!(
+                "route-edge/{}/{}",
+                json!([identity(a), identity(b)]),
+                opts.costing.key_part()
+            )
+        } else {
+            path_key(&origin, &dest, opts)
+        };
+        if !seen.insert(key.clone()) {
+            let kind = if opts.edge_snap {
+                "positions"
+            } else {
+                "junctions"
+            };
+            session.run().skip(format!(
+                "pair {n}: the same {kind} as an earlier pair ({origin} to {dest})"
+            ));
+            continue;
+        }
+        let Some(path) = net.leg(a.position, b.position, heuristic.as_ref(), &[]) else {
             unreachable += 1;
             batch.gone.push(key);
             session.run().skip(format!(
@@ -335,24 +363,53 @@ pub fn run(
 
 fn compute(
     net: &Network,
-    path: &NetPath,
+    path: &Leg,
     key: &str,
-    a: &Resolved,
-    b: &Resolved,
+    a: &Pin,
+    b: &Pin,
     opts: &Opts,
 ) -> Result<Computed, String> {
-    let geometry = path_geometry(net, path);
+    let geometry = if !opts.edge_snap {
+        path_geometry(
+            net,
+            &NetPath {
+                nodes: path.nodes.clone(),
+                arcs: path.spans.iter().map(|s| s.arc).collect(),
+                cost: path.cost,
+            },
+        )
+    } else {
+        let line = net.leg_line(path, a, b).map_err(|e| e.to_string())?;
+        if line.0.len() > 1 {
+            geo::Geometry::LineString(line)
+        } else {
+            geo::Geometry::Point(geo::Point(a.at))
+        }
+    };
     let stored = opts.stored(&geometry)?;
-    let (origin, dest) = (net.key(a.node), net.key(b.node));
+    let (origin, dest) = (position_key(net, a), position_key(net, b));
     let mut props = opts.costing.props(path.cost);
     props.insert("originKey".into(), json!(origin));
     props.insert("destKey".into(), json!(dest));
     props.insert("nodes".into(), json!(path.nodes.len() as i64));
-    if let Some(m) = a.snap_m {
+    if let Some(m) = a.approach_m {
         props.insert("originSnapM".into(), json!(m));
     }
-    if let Some(m) = b.snap_m {
+    if let Some(m) = b.approach_m {
         props.insert("destSnapM".into(), json!(m));
+    }
+    if opts.edge_snap {
+        props.insert("snapMode".into(), json!("edge"));
+        props.insert("networkLengthM".into(), json!(path.length_m));
+        for (name, pin) in [("origin", a), ("dest", b)] {
+            if let Position::Interior(id, f) = pin.position {
+                props.insert(
+                    format!("{name}SegmentKey"),
+                    json!(net.arc(id).key.as_deref()),
+                );
+                props.insert(format!("{name}Fraction"), json!(f));
+            }
+        }
     }
     let steps = path
         .nodes

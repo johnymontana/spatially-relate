@@ -1,13 +1,42 @@
 # Examples
 
-The spatial extension packages build spatial knowledge graphs on the command
-line. The examples here show what one of those graphs looks like once it
-leaves the CLI: the same built stores, opened in the browser as an interactive
-explorer and from Python through `relate-db` — one store directory, many
-clients.
+Run a spatial workflow in a dedicated browser worker or build a store on
+the command line and query it from Python through `relate-db`. The browser
+app also opens packs exported from the example stores.
 
 A live version of the site and app is deployed at
 **<https://johnymontana.github.io/spatially-relate/>**.
+
+## Native commands and MCP
+
+After [installation](../README.md#quick-start), run these offline examples
+from the repository root.
+
+| Example | Command or guide |
+| --- | --- |
+| Project two observations onto a self-crossing road | `relate run geo-analyze -d demo --operation project --request @examples/geometry/project.json --json` |
+| Sample a grid and test visibility | [Native terrain examples](../docs/native-terrain.md) and [comparison with the browser](terrain/native/compare.mjs) |
+| Order stops, find alternatives and match local GPX | [Build and query the synthetic fork](../docs/native-routing.md#try-the-synthetic-fork) |
+| Plan an Overture import before writing | `python3 examples/plan_overture.py` |
+| Cut a line through a local MCP server | `python3 mcp/server.py --database demo < examples/mcp/analysis.jsonl` |
+| Reproduce the browser roadside join with MCP | [Run the configured transcript](../mcp/README.md#try-it-without-a-client-application) |
+
+## Browser workers and regional data
+
+These examples use the [browser package](../browser/README.md) and small
+synthetic inputs. They run independently of the generated stores below.
+The [regional guide](../docs/regional-workflows.md) connects the operations.
+
+| Example | How to try it | What to check |
+| --- | --- | --- |
+| [Roadside buildings](roadside/README.md) | Build the standalone Vite app and switch its distance policy | The full footprints give four section-to-building links. Each building crosses the worker boundary once. |
+| [Route editor](route-worker.ts) | Use the [worker client](../docs/linear-routing.md#match-a-private-recording-offline) and the [OSM contract fixture](../fixtures/osm/contract.osm.pbf) | Pass a missing stop key, correct the failed leg and compare alternate paths. A local GPX or GeoJSON track is optional. |
+| [Terrain profiles](terrain/README.md) | Try the TypeScript worker or the [native Rust example](../crates/relate-geo-raster/examples/terrain.rs) | The analytic surface has a cross slope of 2. The [terrain guide](../docs/terrain.md) also covers repeated crossings, missing pixels and visibility. |
+
+For a local Overture extract, start with [selected fields and layers](../docs/recipes/regional-imports.md).
+For remote data, [plan the read and set limits](../docs/browser-imports.md).
+The [transfer benchmark](../docs/column-benchmark.md) compares geometry pages
+with a text export on the same joined buildings.
 
 ## The stores
 
@@ -83,6 +112,9 @@ using `relate-db` against the built stores, in reading order:
 18. [`18-an-agent-with-a-map.qmd`](notebooks/18-an-agent-with-a-map.qmd) — tools over the store called by hand, then by a model when an API key is set
 19. [`19-a-spatial-question-benchmark.qmd`](notebooks/19-a-spatial-question-benchmark.qmd) — spatial questions with Cypher-computed answers, and three ways of asking a model
 20. [`20-a-graph-neural-network-on-a-city.qmd`](notebooks/20-a-graph-neural-network-on-a-city.qmd) — streets exported to PyTorch Geometric, a held-out road class predicted with and without the graph, and the misses mapped (needs `torch` and `torch_geometric`)
+21. [Roadside buildings](notebooks/21-roadside-buildings.qmd) — plan two imports, compare footprint and point joins, page the results and verify the same page through MCP.
+22. [Route rehearsal](notebooks/22-route-rehearsal.qmd) — compare alternatives, close a road, snap repeated stops to an edge and measure gaps in a private track.
+23. [Reading a crossing](notebooks/23-reading-a-crossing.qmd) — recover the bridge above a creek, compare crossing evidence and trace a sign's visibility.
 
 The notebooks use [`py/spatially_relate`](py/), a small helper package that
 turns a store's layers, relationships, street network and timetable into
@@ -101,6 +133,25 @@ Notebooks 13 and 15 also ship as reactive [marimo](https://marimo.io) apps in
 Build the stores first (above); each notebook's header names its Python
 dependencies (`relate-db`, `geopandas`, `lonboard`, …).
 
+### Offline fieldwork
+
+[Try the three scenes in the browser](https://johnymontana.github.io/spatially-relate/#roadside)
+or [read the JavaScript examples](site/javascript-fieldwork.qmd). The Python versions
+use the same synthetic samples in temporary stores. From the checkout root, with
+[the build prerequisites](tools/README.md#requirements) and a virtual environment active, run
+
+```sh
+python -m pip install -r examples/tools/requirements.txt -e 'examples/py[geo]' matplotlib
+sh examples/tools/build_data.sh fixtures
+python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
+```
+
+The fixtures build installs the native extensions under `examples/data/xdg`.
+After setup no network, API key or prebuilt regional database is required.
+For an interactive session use `examples/notebooks` as the working directory.
+Notebook 21 invokes the local [MCP adapter](../mcp/README.md) with writes
+enabled only for a second scratch database.
+
 ## The site
 
 [`site/`](site/) is the Quarto project behind the deployed site: it renders
@@ -109,8 +160,24 @@ bundle in as static assets. Render it locally with:
 
 ```console
 $ sh examples/tools/build_data.sh fixtures          # the app needs a store to load
-$ cd web && npm ci && npm run build
+$ npm ci --prefix browser
+$ (cd web && npm ci && npm run build)
 $ quarto render examples/site                       # into examples/site/_site/
+```
+
+The deployment workflow builds the complete datasets, installs the optional
+notebook dependencies and passes `--execute` to Quarto. To refresh just the
+fieldwork pages after the initial site build, install Jupyter in the same
+Python environment, then run
+
+```sh
+export QUARTO_PYTHON="$(command -v python)"
+for page in examples/site/notebooks/2[123]-*.qmd; do
+  quarto render "$page" --execute
+done
+node examples/tools/site_thumbs.mjs 21 22 23
+quarto render examples/site/gallery.qmd
+npm run test:guide --prefix web
 ```
 
 The deployed copy renders the notebooks at

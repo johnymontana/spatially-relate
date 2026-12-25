@@ -13,6 +13,7 @@ license.workspace = true
 # unquoted (§7.1).
 
 [dependencies]
+geo.workspace = true
 relate-wire = { workspace = true }
 relate-geo = { path = "../relate-geo" }
 serde = { workspace = true }

@@ -36,7 +36,7 @@
 use arrow_array::cast::AsArray;
 use arrow_array::types::*;
 use arrow_array::{Array, BooleanArray, RecordBatch, RecordBatchReader};
-use arrow_schema::{ArrowError, DataType, SchemaRef, TimeUnit};
+use arrow_schema::{ArrowError, DataType, TimeUnit};
 use geo::Rect;
 use parquet::arrow::arrow_reader::{
     ArrowPredicateFn, ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
@@ -156,6 +156,18 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
         layout_of(meta)
     }
 
+    /// Whether the GeoParquet layout identifies all four bounding-box
+    /// leaves. A native remote clip must retain the full-read guard.
+    pub fn has_covering(&mut self) -> io::Result<bool> {
+        let meta = self.metadata()?;
+        Ok(self
+            .layout(&meta)?
+            .covering
+            .as_ref()
+            .and_then(|c| covering_leaves(meta.metadata(), c))
+            .is_some())
+    }
+
     /// The byte ranges of the file that [`Self::features`] will ask the
     /// [`ChunkReader`] for, given the clip and projection currently set:
     /// the projected column chunks of the row groups the clip leaves
@@ -176,8 +188,7 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
         let layout = self.layout(&meta)?;
         let parquet_meta = meta.metadata();
         let descr = parquet_meta.file_metadata().schema_descr_ptr();
-        let roots = projection_roots(meta.schema(), &layout, &self.opts);
-        let mask = ProjectionMask::roots(&descr, roots);
+        let mask = projection_mask(&meta, &layout, &self.opts);
         let mut leaves: Vec<usize> = (0..descr.num_columns())
             .filter(|leaf| mask.leaf_included(*leaf))
             .collect();
@@ -216,6 +227,25 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
         ranges.sort_by_key(|r| (r.start, r.end));
         ranges.dedup();
         Ok(DataPlan {
+            rows: groups
+                .iter()
+                .map(|&i| parquet_meta.row_group(i).num_rows().max(0) as u64)
+                .sum(),
+            uncompressed_bytes: groups
+                .iter()
+                .map(|&i| {
+                    leaves
+                        .iter()
+                        .map(|&l| {
+                            parquet_meta
+                                .row_group(i)
+                                .column(l)
+                                .uncompressed_size()
+                                .max(0) as u64
+                        })
+                        .sum::<u64>()
+                })
+                .sum(),
             ranges,
             row_groups: parquet_meta.num_row_groups() as u64,
             row_groups_read: groups.len() as u64,
@@ -227,6 +257,10 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
 /// ([`GeoparquetSource::data_plan`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DataPlan {
+    /// Upper bound before exact clipping and source filters.
+    pub rows: u64,
+    /// Selected uncompressed page lengths, not an estimate of peak memory.
+    pub uncompressed_bytes: u64,
     /// The byte ranges the decode will ask for, sorted, without repeats.
     pub ranges: Vec<std::ops::Range<u64>>,
     /// Row groups in the file.
@@ -747,14 +781,17 @@ fn is_property(name: &str, ty: &DataType, layout: &Layout, opts: &ReadOptions) -
     true
 }
 
-/// The top-level columns to decode: the geometry, the id and the wanted
-/// property columns.
-pub(crate) fn projection_roots(
-    schema: &SchemaRef,
+/// Use exactly the same Parquet leaf mask to plan ranges and decode
+/// them. Literal top-level names take precedence over dotted paths.
+/// A path into a list of structs omits the physical list and item wrappers.
+pub(crate) fn projection_mask(
+    meta: &ArrowReaderMetadata,
     layout: &Layout,
     opts: &ReadOptions,
-) -> Vec<usize> {
-    schema
+) -> ProjectionMask {
+    let schema = meta.schema();
+    let descr = meta.metadata().file_metadata().schema_descr();
+    let roots = schema
         .fields()
         .iter()
         .enumerate()
@@ -764,8 +801,55 @@ pub(crate) fn projection_roots(
                 || layout.id_column.as_deref() == Some(name.as_str())
                 || (opts.wants(name) && is_property(name, f.data_type(), layout, opts))
         })
-        .map(|(i, _)| i)
-        .collect()
+        .map(|(i, _)| i);
+    let mut mask = ProjectionMask::roots(descr, roots);
+    let Some(wanted) = &opts.columns else {
+        return mask;
+    };
+    for name in wanted {
+        let Some((root, tail)) = name.split_once('.') else {
+            continue;
+        };
+        if schema.column_with_name(name).is_some() {
+            continue;
+        }
+        let Some((_, field)) = schema.column_with_name(root) else {
+            continue;
+        };
+        if !is_property(root, field.data_type(), layout, opts) {
+            continue;
+        }
+        let is_list = match field.data_type() {
+            DataType::Struct(_) => false,
+            DataType::List(inner)
+            | DataType::LargeList(inner)
+            | DataType::FixedSizeList(inner, _)
+                if matches!(inner.data_type(), DataType::Struct(_)) =>
+            {
+                true
+            }
+            _ => continue,
+        };
+        let leaves = descr.columns().iter().enumerate().filter_map(|(i, col)| {
+            let path = col.path().parts();
+            if path.first()?.as_str() != root {
+                return None;
+            }
+            let nested = if is_list && path.get(1)?.as_str() == "list" {
+                path.get(3..)?
+            } else {
+                path.get(1..)?
+            };
+            // Compare whole path components, including a list-valued
+            // leaf's descendants, without treating dots as a wildcard.
+            let mut parts = nested.iter();
+            tail.split('.')
+                .all(|key| parts.next().is_some_and(|p| p == key))
+                .then_some(i)
+        });
+        mask.union(&ProjectionMask::leaves(descr, leaves));
+    }
+    mask
 }
 
 /// What a footer says about the source, as the reader contract's schema.
@@ -839,7 +923,13 @@ impl Rows {
             .iter()
             .enumerate()
             .filter(|(_, f)| {
-                opts.wants(f.name()) && is_property(f.name(), f.data_type(), layout, opts)
+                (opts.wants(f.name())
+                    || opts.columns.as_ref().is_some_and(|names| {
+                        names
+                            .iter()
+                            .any(|n| n.split_once('.').is_some_and(|(root, _)| root == f.name()))
+                    }))
+                    && is_property(f.name(), f.data_type(), layout, opts)
             })
             .map(|(i, f)| (i, f.name().clone()))
             .collect();
@@ -957,14 +1047,13 @@ impl<R: ChunkReader + 'static> FeatureSource for GeoparquetSource<R> {
         let meta = self.metadata()?;
         let layout = self.layout(&meta)?;
         let parquet_meta = meta.metadata().clone();
-        let schema: SchemaRef = meta.schema().clone();
         let descr = parquet_meta.file_metadata().schema_descr_ptr();
 
         // Projection: geometry, id, and the wanted property columns.
-        let roots = projection_roots(&schema, &layout, &self.opts);
+        let mask = projection_mask(&meta, &layout, &self.opts);
         let mut builder =
             ParquetRecordBatchReaderBuilder::new_with_metadata((self.opener)()?, meta.clone())
-                .with_projection(ProjectionMask::roots(&descr, roots));
+                .with_projection(mask);
 
         // Pruning and the row filter, when there is a clip and a covering.
         self.counters = Arc::new(Counters::default());
@@ -1246,6 +1335,35 @@ mod tests {
         };
         let all = rows(&mut GeoparquetSource::new(&path, &opts));
         assert!(all[0].props["bbox"].is_object());
+    }
+
+    #[test]
+    fn dotted_paths_prune_struct_and_list_siblings_before_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(dir.path(), PlacesFile::default());
+        let mut source = GeoparquetSource::new(&path, &ReadOptions::default());
+        source.set_columns(Some(vec!["names".into(), "addresses".into()]));
+        let bytes = |src: &mut GeoparquetSource<std::fs::File>| {
+            src.data_ranges()
+                .unwrap()
+                .iter()
+                .map(|r| r.end - r.start)
+                .sum::<u64>()
+        };
+        let broad = bytes(&mut source);
+        source.set_columns(Some(vec![
+            "names.primary".into(),
+            "addresses.locality".into(),
+        ]));
+        assert!(bytes(&mut source) < broad);
+        let features = rows(&mut source);
+        assert_eq!(features[1].key, "place-0001");
+        assert_eq!(features[1].props["names"], json!({"primary":"Place 1"}));
+        assert_eq!(
+            features[1].props["addresses"],
+            json!([{"locality":"Portland"}])
+        );
+        assert!(!features[2].props.contains_key("names"));
     }
 
     #[test]

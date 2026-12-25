@@ -26,6 +26,7 @@ pub mod isochrone;
 pub mod load;
 pub mod pairs;
 pub mod places;
+pub mod requests;
 pub mod transit;
 
 use geo::Coord;
@@ -48,6 +49,8 @@ use std::rc::Rc;
 pub struct Envelope {
     #[serde(default)]
     pub mode: String,
+    #[serde(default)]
+    pub request: String,
     #[serde(default = "d_edge")]
     pub edge_type: String,
     #[serde(default = "d_node")]
@@ -60,6 +63,10 @@ pub struct Envelope {
     /// place of the profile's speeds (a robot, a cart).
     #[serde(default)]
     pub speed_mps: String,
+    #[serde(default = "d_snap_mode")]
+    pub snap_mode: String,
+    #[serde(default)]
+    pub prorate_custom: bool,
     #[serde(default)]
     pub pairs: String,
     #[serde(default)]
@@ -116,6 +123,9 @@ fn d_profile() -> String {
 }
 fn d_weight() -> String {
     "distance".into()
+}
+fn d_snap_mode() -> String {
+    "junction".into()
 }
 fn d_max_snap() -> i64 {
     250
@@ -284,6 +294,7 @@ pub enum Origins {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
+    Query(Box<requests::Query>),
     Pairs {
         csv: PathBuf,
         steps: bool,
@@ -316,6 +327,7 @@ pub enum Mode {
 impl Mode {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Query(q) => q.name(),
             Self::Pairs { .. } => "pairs",
             Self::Isochrone { .. } => "isochrone",
             Self::Snap { .. } => "snap",
@@ -333,6 +345,7 @@ pub struct Opts {
     pub node_label: String,
     pub costing: Costing,
     pub max_snap_m: f64,
+    pub edge_snap: bool,
     pub any_component: bool,
     /// Write results to the store (`--no-write` turns it off).
     pub write: bool,
@@ -403,7 +416,9 @@ pub struct MemoryFiles {
     pub out: Option<Vec<u8>>,
 }
 
-const MODES: &str = "pairs|isochrone|snap|matrix|nearest-facility|transit";
+const MODES: &str =
+    "pairs|isochrone|snap|matrix|nearest-facility|transit|waypoints|alternatives|match-track";
+const QUERIES: &[&str] = &["waypoints", "alternatives", "match-track"];
 
 /// `HH:MM[:SS]` to seconds since midnight. Hours may pass 24: a service
 /// day runs on after midnight.
@@ -445,7 +460,11 @@ impl Envelope {
         let set = |s: &String| !s.is_empty();
         // Each mode's own flags; a flag given to a mode that does not
         // read it is an error rather than a silent no-op.
-        let given: [(&str, bool, &[&str]); 16] = [
+        let pin_modes = &["pairs", "waypoints", "alternatives", "match-track"];
+        let given: &[(&str, bool, &[&str])] = &[
+            ("request", set(&self.request), QUERIES),
+            ("snap-mode", self.snap_mode != d_snap_mode(), pin_modes),
+            ("prorate-custom", self.prorate_custom, pin_modes),
             ("pairs", set(&self.pairs), &["pairs"]),
             ("steps", self.steps, &["pairs"]),
             ("origin", set(&self.origin), &["isochrone"]),
@@ -479,7 +498,7 @@ impl Envelope {
         if !MODES.split('|').any(|m| m == mode_name) {
             return Err(format!("--mode must be {MODES}, got '{mode_name}'"));
         }
-        for (flag, is_set, modes) in given {
+        for &(flag, is_set, modes) in given {
             if is_set && !modes.contains(&mode_name) {
                 let flag = if flag == "out" {
                     "out/--no-write"
@@ -502,7 +521,13 @@ impl Envelope {
                 self.k as usize
             }
         };
+        let query = QUERIES.contains(&mode_name);
         let mode = match mode_name {
+            _ if query => Mode::Query(Box::new(requests::Query::parse(
+                mode_name,
+                &self.request,
+                self.json,
+            )?)),
             "pairs" => {
                 if self.pairs.is_empty() {
                     return Err("--mode pairs needs --pairs <csv>".into());
@@ -602,12 +627,29 @@ impl Envelope {
                 "--no-write needs --out <file>: with neither, the run would produce nothing".into(),
             );
         }
+        let edge_snap = match self.snap_mode.as_str() {
+            "junction" => false,
+            "edge" => true,
+            _ => return Err("--snap-mode must be junction or edge".into()),
+        };
         Ok(Opts {
             mode,
+            edge_snap,
             edge_type: self.edge_type.clone(),
             node_label: self.node_label.clone(),
             costing: {
                 let mut costing = Costing::parse(&self.profile, &self.weight)?;
+                if self.prorate_custom
+                    && (!edge_snap || !matches!(costing.weight, Weight::Custom(_)))
+                {
+                    return Err(
+                        "--prorate-custom needs --snap-mode edge and a custom weight".into(),
+                    );
+                }
+                if edge_snap && matches!(costing.weight, Weight::Custom(_)) && !self.prorate_custom
+                {
+                    return Err("--snap-mode edge requires --prorate-custom for custom weights, only use it for uniform costs".into());
+                }
                 if !self.speed_mps.trim().is_empty() {
                     if costing.weight != Weight::Time {
                         return Err("--speed-mps sets a travel time: it needs --weight time".into());
@@ -630,7 +672,7 @@ impl Envelope {
             },
             max_snap_m: self.max_snap_m as f64,
             any_component: self.any_component,
-            write: !self.no_write,
+            write: !query && !self.no_write,
             out: (!self.out.is_empty()).then(|| PathBuf::from(&self.out)),
             files: Files::Disk,
             frame: None,
@@ -796,11 +838,11 @@ impl Street {
     /// The snapper the run's flags ask for: the largest component only,
     /// unless `--any-component`.
     pub fn snapper(&self, opts: &Opts) -> Snapper<'_> {
-        if opts.any_component {
-            Snapper::new(&self.net, None, opts.max_snap_m)
+        let allowed = |n: usize| opts.any_component || self.comps.in_largest(n);
+        if opts.edge_snap {
+            Snapper::for_positions(&self.net, Some(&allowed), opts.max_snap_m)
         } else {
-            let main = |n: usize| self.comps.in_largest(n);
-            Snapper::new(&self.net, Some(&main), opts.max_snap_m)
+            Snapper::new(&self.net, Some(&allowed), opts.max_snap_m)
         }
     }
 }
@@ -915,6 +957,9 @@ pub type Outcome = (String, Vec<String>);
 pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
     // Said before the flags are checked: a `--no-write` run that is
     // refused, or that fails, must leave the store as it found it.
+    // Never persist a trace, even if mode or flag validation fails.
+    session.run().read_only =
+        QUERIES.contains(&envelope.mode.as_str()) || !envelope.request.is_empty();
     session.run().dry_run = envelope.no_write;
     run_opts(session, envelope.opts()?)
 }
@@ -924,7 +969,9 @@ pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), Strin
 pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String> {
     // `--no-write` computes and writes `--out` only: nothing reaches the
     // store, not even a run record, which is what a dry run is.
-    session.run().dry_run = !opts.write;
+    let query = matches!(opts.mode, Mode::Query(_));
+    session.run().read_only = query;
+    session.run().dry_run = !opts.write && !query;
     session.run().detail("mode", opts.mode.name());
     if let Some(out) = &opts.out {
         session.run().detail("out", out.display().to_string());
@@ -959,7 +1006,7 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
         session.run().detail("weight", opts.costing.weight_name());
         session.run().detail("unit", opts.costing.unit());
         let started = now_ms();
-        let street = load::read_network(session, &opts)?;
+        let mut street = load::read_network(session, &opts)?;
         session
             .run()
             .detail("loadMs", now_ms().saturating_sub(started));
@@ -984,6 +1031,7 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
             load::same_space(session, label, &opts)?;
         }
         match &opts.mode {
+            Mode::Query(q) => q.run(session, &opts, &mut street),
             Mode::Pairs { csv, steps } => pairs::run(session, &opts, &street, csv, *steps),
             Mode::Isochrone {
                 origins,
@@ -1039,6 +1087,63 @@ mod tests {
             .opts()
             .unwrap_err();
         assert!(e.contains("--out"), "{e}");
+    }
+
+    #[test]
+    fn exact_snap_is_for_pins_and_custom_weights_require_explicit_proration() {
+        let mut request = json!({"mode":"pairs","pairs":"jobs.csv","weight":"toll"});
+        assert!(!env(request.clone()).opts().unwrap().edge_snap);
+        request["snap-mode"] = json!("edge");
+        assert!(env(request.clone())
+            .opts()
+            .unwrap_err()
+            .contains("--prorate-custom"));
+        request["prorate-custom"] = json!(true);
+        assert!(env(request.clone()).opts().unwrap().edge_snap);
+        request["weight"] = json!("time");
+        assert!(env(request).opts().is_err());
+        assert!(
+            env(json!({"mode":"snap","snap-label":"Shop","snap-mode":"edge"}))
+                .opts()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn query_modes_are_read_only_and_reject_file_outputs() {
+        for (mode, request) in [
+            (
+                "waypoints",
+                include_str!("../../../examples/routing/waypoints.json"),
+            ),
+            (
+                "alternatives",
+                include_str!("../../../examples/routing/alternatives.json"),
+            ),
+            (
+                "match-track",
+                include_str!("../../../examples/routing/match-track.json"),
+            ),
+        ] {
+            let mut input = json!({"mode":mode, "request":request});
+            let opts = env(input.clone()).opts().unwrap();
+            assert_eq!(opts.mode.name(), mode);
+            assert!(!opts.write);
+            assert!(opts.out.is_none());
+            input["out"] = json!("out.geojson");
+            assert!(env(input).opts().unwrap_err().contains("--out"));
+            assert!(env(json!({"mode":mode}))
+                .opts()
+                .unwrap_err()
+                .contains("--request"));
+        }
+        let query = |request: Value| {
+            env(json!({"mode":"match-track","request":request.to_string()})).opts()
+        };
+        assert!(query(json!({"track":"@recording.gpx"})).is_err());
+        assert!(query(json!({"track":{"type":"FeatureCollection","frame":"Lab","features":[
+            {"type":"Feature","frame":"WGS84","geometry":{"type":"LineString","coordinates":[[10,20]]}}
+        ]}})).unwrap_err().contains("mixed frames"));
     }
 
     #[test]

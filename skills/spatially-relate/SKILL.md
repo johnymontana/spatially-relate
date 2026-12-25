@@ -1,6 +1,6 @@
 ---
 name: spatially-relate
-description: Build and query spatial graphs in a Relate store with the spatially-relate extension packages (geo-inspect, geo-import, geo-enrich, geo-route, geo-export, geo-describe, overture-to-graph, osm-to-graph, gtfs-to-graph). Use when the user wants to load geospatial files or Overture Maps / OpenStreetMap / GTFS data into Relate, relate features spatially (within, touches, near, nearest), compute walk-sheds, routes or transit trips, or answer "what is near / inside / reachable from" questions with Cypher.
+description: Build and query spatial graphs in a Relate store with the spatially-relate extension packages (geo-inspect, geo-import, geo-enrich, geo-route, geo-analyze, geo-export, geo-describe, overture-to-graph, osm-to-graph, gtfs-to-graph). Use when the user wants to load geospatial files or Overture Maps / OpenStreetMap / GTFS data into Relate, relate features spatially (within, touches, near, nearest), compute walk-sheds, routes or transit trips, or answer "what is near / inside / reachable from" questions with Cypher.
 ---
 
 # spatially-relate
@@ -104,6 +104,9 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | What is in this store? | `geo-describe` (add `--label X` for one label's properties) |
 | Load a GeoJSON / CSV / Shapefile / GeoPackage / FlatGeobuf / GeoParquet / GPX file | `geo-import <file> --label X [--key col] [--srid N]` |
 | Load places, buildings, streets or admin areas for an area | `overture-to-graph --theme places\|buildings\|transportation\|divisions --release latest --bbox …` |
+| Inspect selected Base features | `overture-to-graph --theme base --type water --type infrastructure --release <id> --bbox …` |
+| How much road length has a known surface? | Import transportation with `--intervals`, then `geo-describe --rel-type SEGMENT --field roadSurface --length-weighted --json` |
+| Compare two footprint datasets | `geo-enrich --from Building --to Survey --predicate match --json`. Review ties and source versions before accepting any value |
 | Load a street network from an OSM extract | `osm-to-graph <file.osm.pbf>` |
 | Load a transit feed | `gtfs-to-graph <feed.zip> --date YYYYMMDD [--time-expanded]` |
 | Which A are inside which B? | `geo-enrich --from A --to B --predicate within` then `(a)-[:WITHIN]->(b)` |
@@ -113,6 +116,8 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | Put several datasets on one grid | `geo-enrich --from A --predicate h3 --res 9` for each label → `(a)-[:IN_CELL]->(:H3Cell)` |
 | What can be reached within N metres or seconds? | `geo-route --mode isochrone --origin lon,lat --bands N [--weight time] [--profile walk\|bike\|drive]`, then `geo-enrich --from A --to Isochrone --predicate within` |
 | Walk-sheds around many things at once | `geo-route --mode isochrone --origins-from Label [--origins-where "n.category = 'school'"] --bands N` |
+| Cut a line, review a crossing, sample terrain or return a feature page | `geo-analyze --operation OP --request @request.json --json` |
+| Route through stops, compare alternatives or match a track | `geo-route --mode waypoints\|alternatives\|match-track --request @request.json --json` |
 | Route between points | `geo-route --mode pairs --pairs pairs.csv [--steps]` |
 | Nearest hospital by road, for every place | `geo-route --mode nearest-facility --snap-label Place --facility-label Hospital` |
 | Earliest arrival by transit | `geo-route --mode transit --from-stop K --to-stop K --depart HH:MM` (needs `gtfs-to-graph --time-expanded`) |
@@ -171,12 +176,20 @@ walk to: isochrones `--origins-from Place --origins-where "n.category IN [...]"`
     import; for counts of real, current businesses consider `WHERE p.confidence >= 0.8`,
     and say so.
 - `Building`: `name`, `height` (metres), `numFloors`, `class`, `subtype`. Many buildings
-  have no `height`.
+  have no `height`. Request both `--type building --type building_part`
+  for `(part:BuildingPart)-[:PART_OF]->(parent:Building)`. Use the source
+  parent ID to resolve orphans on a later import.
 - `Division`: `name`, `subtype` (`country`, `region`, `county`, `locality`, `macrohood`,
   `neighborhood`, …), with `(child)-[:PART_OF]->(parent)`.
 - `Junction` (also labelled `Connector`) and `SEGMENT` relationships: the street network.
   The default import (`--subtypes road`) includes footways, steps, cycleways and paths as
   well as roads; rail and water are left out.
+
+Use the [regional workflow guide](../../docs/regional-workflows.md) for
+line measures, temporary edge positions, track matching, terrain, crossing
+evidence and managed updates. Ordinary joins are additive. A scoped
+replacement can retract previous assertions, so verify the owner, complete
+partition, dataset versions and expected revision before publishing.
 
 ## Limits to tell the user about
 

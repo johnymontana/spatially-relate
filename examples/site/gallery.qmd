@@ -3,10 +3,9 @@ title: "Gallery: every notebook"
 toc: false
 ---
 
-Every notebook in `examples/notebooks/`, in reading order, with the store it runs on and
-what it shows. Each is a Quarto page whose Python cells run against a built store
-(`sh examples/tools/build_data.sh`). Most read the store through the `spatially_relate`
-helper package (`pip install -e examples/py`).
+Explore 23 executable Python notebooks. Each card names the store or sample it uses.
+Start with [first queries](notebooks/01-first-queries.qmd) or jump to the three
+[offline fieldwork notebooks](#fieldwork). You can also [try the examples in your browser](index.qmd#roadside).
 
 :::: {.nb-gallery}
 
@@ -172,6 +171,40 @@ Streets exported to PyTorch Geometric, a held-out road class predicted by a smal
 
 ::::
 
+## Fieldwork with local data {#fieldwork}
+
+Build the commands once with `sh examples/tools/build_data.sh fixtures`.
+These three notebooks use temporary graphs, so you can change the inputs and
+run them again without modifying a shared store.
+
+:::: {.nb-gallery}
+
+::: {.nb-card}
+[![](thumbs/21.jpg){.nb-thumb alt="" loading="lazy"}](notebooks/21-roadside-buildings.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[21]{.nb-number} [Roadside buildings](notebooks/21-roadside-buildings.qmd) [GeoJSON + GeoParquet]{.nb-store}
+
+Find buildings within 100 m of a road, count each footprint once and replay the join through MCP.
+:::
+
+::: {.nb-card}
+[![](thumbs/22.jpg){.nb-thumb alt="" loading="lazy"}](notebooks/22-route-rehearsal.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[22]{.nb-number} [Route rehearsal](notebooks/22-route-rehearsal.qmd) [Directed streets + track]{.nb-store}
+
+Close a road, place a checkpoint between junctions and find the missing stretch of a recorded drive.
+:::
+
+::: {.nb-card}
+[![](thumbs/23.jpg){.nb-thumb alt="" loading="lazy"}](notebooks/23-reading-a-crossing.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
+
+[23]{.nb-number} [Reading a crossing](notebooks/23-reading-a-crossing.qmd) [Elevation + height grids]{.nb-store}
+
+Reconstruct a bridge deck, check which line is higher and find where a sign comes into view.
+:::
+
+::::
+
 Each picture is a piece of the notebook's own rendered page: a figure or a map where it has
 one, and its first result table where it does not.
 
@@ -211,6 +244,6 @@ quarto render examples/site --execute     # the pages to photograph
 node examples/tools/site_thumbs.mjs       # every notebook; or name some: site_thumbs.mjs 17 20
 ```
 
-The script needs Playwright from `web/node_modules` (`npm ci` in `web/`) and an installed
-Chrome. A notebook whose page is not in the rendered site is skipped and keeps the picture
+The script needs Playwright from `web/node_modules` (`npm ci` in `web/`) and Chrome.
+Set `CHROME_BIN` to use a specific Chromium executable. A notebook whose page is not in the rendered site is skipped and keeps the picture
 it had. A notebook with no picture yet still gets its card here: the image is left out.

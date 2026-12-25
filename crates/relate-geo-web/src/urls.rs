@@ -10,6 +10,7 @@ use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 async fn source(
+    traffic: Arc<remote::Traffic>,
     url: &str,
     read: &ReadOptions,
     bbox: Option<geo::Rect<f64>>,
@@ -17,7 +18,6 @@ async fn source(
     projection: impl Fn(&Schema) -> Option<Vec<String>>,
 ) -> Result<Box<dyn FeatureSource>, JsError> {
     let location = io_remote::parse_url(url)?;
-    let traffic = Arc::new(remote::Traffic::default());
     let shown = url.split(['?', '#']).next().unwrap_or_default();
     let format = Format::from_path(Path::new(shown));
     if let io_remote::Location::Http(_) = location {
@@ -27,6 +27,7 @@ async fn source(
                 "{shown}: remote reads take GeoParquet, GeoJSON, CSV, FlatGeobuf, GeoPackage or GPX; upload shapefile sidecars with the .shp"
             ))),
             Some(format) => {
+                traffic.tell("whole", serde_json::json!(shown)).map_err(js_err)?;
                 let bytes = remote::fetch_all(url, &traffic).await.map_err(js_err)?;
                 return Ok(relate_geo_io::open_bytes(format, bytes, Vec::new(), read)?);
             }
@@ -61,8 +62,9 @@ async fn source(
         },
         &mut remote::Budget::unbounded(),
         "features",
-        traffic
+        traffic.clone()
     ).await.map_err(js_err)?;
+    traffic.checkpoint().map_err(js_err)?;
     dir.fetch().await.map_err(js_err)?;
     Ok(relate_geo_io::with_types(
         Box::new(dir.planned_parts()),
@@ -73,13 +75,30 @@ async fn source(
 /// Inspect a remote dataset. Like geo-inspect, this never touches a store.
 #[wasm_bindgen(js_name = inspectUrl)]
 pub async fn inspect_url(url: &str, opts_json: Option<String>) -> Result<String, JsError> {
+    inspect_controlled(JsValue::UNDEFINED, url, opts_json).await
+}
+
+#[wasm_bindgen(js_name=inspectControlled)]
+pub async fn inspect_controlled(
+    db: JsValue,
+    url: &str,
+    opts_json: Option<String>,
+) -> Result<String, JsError> {
     let args = envelope(opts_json, "FILE", url)?;
     let request: geo_inspect::Envelope = serde_json::from_value(args)?;
     let opts = request.opts().map_err(js_err)?;
     if opts.bbox.is_none() {
         return Err(JsError::new("a remote inspection needs --bbox"));
     }
-    let data = source(url, &opts.read, opts.bbox, opts.frame.is_some(), |_| None).await?;
+    let data = source(
+        Arc::new(remote::Traffic::for_db(&db)),
+        url,
+        &opts.read,
+        opts.bbox,
+        opts.frame.is_some(),
+        |_| None,
+    )
+    .await?;
     let report = geo_inspect::analyse_source(&opts, data, Vec::new()).map_err(js_err)?;
     Ok(serde_json::to_string(&report)?)
 }
@@ -95,6 +114,7 @@ pub async fn import_url(
     let request: geo_import::Envelope = serde_json::from_value(args.clone())?;
     let opts = request.opts().map_err(js_err)?;
     let data = source(
+        Arc::new(remote::Traffic::for_db(&db)),
         url,
         &opts.read,
         opts.window.bbox,

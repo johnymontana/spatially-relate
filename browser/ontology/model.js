@@ -73,7 +73,31 @@ const gpx = {
 };
 const zone = { zone: text("Zoning code."), desc: text("Zoning designation in words.") };
 
+const lineage = {
+  sourceId: text("Original Overture GERS id."),
+  sourceVersion: integer("Version of this source feature."),
+  sourceRelease: text("Resolved Overture release when known."),
+  sourcesJson: text("JSON array of all source records, preserving source order."),
+};
+const baseLayer = description => feature(description, {
+  ...lineage, name, source, subtype, class: text("Classification supplied by Overture Base."),
+});
+
 export const nodes = {
+  Infrastructure: baseLayer("Overture infrastructure, including barriers and lift stations."),
+  Water: baseLayer("Water body or waterway with its original line or footprint."),
+  Land: baseLayer("Natural land feature from Overture Base."),
+  LandCover: baseLayer("Observed surface cover. Holes are excluded from polygon areas."),
+  LandUse: baseLayer("Human use of a land area, such as a parking lot."),
+  BuildingPart: feature("One component of a building. A missing parent can be loaded later.", {
+    ...lineage, buildingId: text("Source building ID referenced by the part."),
+    height: real("Top of the part above ground in metres."),
+    minHeight: real("Base of the part above ground in metres."),
+    numFloors: integer("Floor count reported for this part."),
+    roofShape: text("Reported roof shape."),
+    roofMaterial: text("Reported roof material."),
+    facadeMaterial: text("Reported facade material."),
+  }),
   Feature: feature("Default geo-import label. A caller can choose another label and retain source attributes. Reserved names gain a src_ prefix. Nested structures can be stored as JSON strings.",
     Object.fromEntries(Array.from({ length: 16 }, (_, res) => [
       "h3r" + res, text("H3 index of the WGS 84 representative point at resolution " + res + "."),
@@ -82,6 +106,13 @@ export const nodes = {
     name, unit: { ...text("Linear unit of this frame."), one_of: ["m"] },
     origin: point("Optional WGS 84 location of the local origin."),
     bearingDeg: real("Clockwise bearing in degrees from north of the local positive y axis."),
+  }),
+  GeoDerivation: object("Published generation of one complete derived partition.", "JSON tuple of owner, operation and partition.", {
+    revision: integer("Revision to check before replacement. Invalidations also advance this number."),
+    stale: flag("A direct dependency changed since the last publication."),
+    descriptor: text("Canonical JSON recording source versions, operation settings and coverage."),
+    dependencies: strings("Keys of directly upstream derivations."),
+    facts: text("Canonical assertion snapshot used for the next replacement diff."),
   }),
   GeoImportRun: object("Audit record for a writing command. Per-batch commits survive a later failure or capacity stop. Read-only commands and dry runs create no record.", "Unique invocation id.", {
     tool: text("Name of the spatial extension that performed the writes."),
@@ -114,7 +145,7 @@ export const nodes = {
     name, subtype, class: text("Road or transport class of the source line."),
   }),
   Place: feature("An Overture GERS place or tagged OpenStreetMap point. OSM tag keys vary by source.", {
-    ...osm, source, nameNorm,
+    ...osm, ...lineage, source, nameNorm,
     category: text("Primary Overture category."),
     categoriesAlternate: strings("Additional category identifiers."),
     categoryHierarchy: strings("Classifications along the Overture taxonomy path."),
@@ -132,7 +163,7 @@ export const nodes = {
     operatingStatus: text("Reported operating status of this establishment."),
   }),
   Building: feature("A building footprint, keyed by source id or GERS id. The fixtures combine local GeoJSON and Overture buildings.", {
-    name, source, subtype,
+    ...lineage, name, source, subtype,
     id: text("Source feature id where also retained as an attribute."),
     class: text("Building use or classification."),
     floors: integer("Storey count in the local zoning example."),
@@ -141,7 +172,7 @@ export const nodes = {
     height: real("Building height in metres."),
     minHeight: real("Height of the bottom of the building above the ground in metres."),
     roofShape: text("Shape of the roof."),
-    hasParts: flag("Whether the building has constituent parts."),
+    hasParts: flag("Source flag for constituent parts. Inspect incoming PART_OF links for loaded parts."),
     isUnderground: flag("Whether the building is below ground."),
   }),
   Division: feature("Administrative division. A polygon takes precedence over a label point. An ancestor outside the extract may have no geometry.", {
@@ -264,6 +295,17 @@ export const relationships = {
   SEGMENT: edge("One traversable direction of a street piece. Reverse travel needs its own arc. Filter on foot, bike or car for a particular mode.", {
     key: text("Source key, piece number and f or r relative to digitized direction, separated by slashes."),
     sourceKey: text("OpenStreetMap way key or Overture segment GERS id."),
+    sourceStart: real("Lower fraction along the original Overture segment."),
+    sourceEnd: real("Upper fraction along the original Overture segment."),
+    sourceDirection: text("Travel heading relative to the digitized segment."),
+    roadIntervals: text("Versioned JSON with source rules and travel-relative fractions."),
+    osm_surface: text("Original OSM road surface tag."),
+    osm_width: text("Original OSM width tag including units."),
+    osmWidthM: real("Width in metres for an unambiguous selected OSM tag."),
+    osmLayer: integer("Stacking order from the OSM layer tag."),
+    osmLanes: integer("Total lanes from an integer OSM lanes tag."),
+    osmForwardLanes: integer("Lanes in digitization order."),
+    osmBackwardLanes: integer("Lanes against digitization order."),
     lengthM, name, bbox,
     geom: text("LineString WKT oriented from the source junction to the destination."),
     class: text("Normalized road class used to estimate speed, e.g. residential or steps."),
@@ -282,7 +324,14 @@ export const relationships = {
   }),
   NO_TURN: edge("Prohibited turn via a junction. Stored for analysis and ignored by the current router.", turn),
   ONLY_TURN: edge("Only permitted turn via a junction. Stored for analysis and ignored by the current router.", turn),
-  PART_OF: edge("Administrative child to parent or GTFS platform to parent station."),
+  GEO_ASSERTION: edge("One owned occurrence of derived evidence. Check the corresponding GeoDerivation before use.", {
+    key: text("Identity of the assertion including its scope, endpoints, predicate and occurrence."),
+    scope: text("Key of the GeoDerivation managing the assertion."),
+    predicate: text("Spatial or application relation asserted by this evidence."),
+    occurrence: text("Stable disambiguator for repeated observations."),
+    evidence: text("JSON supporting this assertion."),
+  }),
+  PART_OF: edge("Building part to referenced building, administrative child to parent, or GTFS platform to parent station."),
   TOUCHES: edge("Boundaries touch. Polygon joins may use a boundary tolerance in metres.", overlap),
   WITHIN: edge("Source geometry lies within the target. Follow this direction from a building to its zone.", overlap),
   CONTAINS: edge("The source contains the target, the inverse of WITHIN.", overlap),

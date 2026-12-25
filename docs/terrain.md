@@ -1,0 +1,331 @@
+# Route encounters and terrain analysis
+
+Use these operations to answer three separate questions. Where does a
+route meet a feature? Which observations describe that encounter? What
+does a sampled field say about the terrain? Each operation is read-only.
+None creates a junction, routing edge or stored observation.
+
+[Native line and crossing requests](native-geometry.md) · [Native terrain requests](native-terrain.md) ·
+[Typed encounters](../browser/crossings.d.ts) · [Typed raster API](../browser/raster.d.ts) ·
+[Worker](../examples/terrain/worker.ts) · [Rust example](../crates/relate-geo-raster/examples/terrain.rs) ·
+[Fixtures](../fixtures/terrain) · [ADR 0041](adr/ADR/0041.md) · [ADR 0042](adr/ADR/0042.md)
+
+## Locate repeated encounters
+
+Pass keyed [convention](conventions.md) WKT to an open store. Each input
+uses one explicit frame, either `"WGS84"` for longitude and latitude in
+degrees, or the key of a local frame in metres. In an application, project
+`n.key AS id, n.geom AS geom, coalesce(n.frame, "WGS84") AS frame` from
+each side of a graph query. Skip non-line road features. To run these
+examples, copy the [fixtures](../fixtures) into your static directory.
+
+```js
+import { openSpatial, interiorMetres } from "@johnymontana/spatially-relate";
+
+const store = await openSpatial();
+const read = async name => (await fetch("/fixtures/terrain/" + name + ".json")).json();
+const request = await read("overlay");
+const rows = store.overlay(request);
+const forest = rows.filter(r => r.target === "forest");
+console.table(forest.filter(r => r.kind === "inside")); // [10,30), [40,80)
+console.log(interiorMetres(rows)); // 60, even with the second woodland
+
+for (const page of store.overlayWindows(request, 2)) {
+  console.log(page.segments, page.complete, page.rows);
+}
+```
+
+Input `routes` are lines or multilines. A target can also be a polygon or
+multipolygon, including holes. `toleranceM` is required and nonnegative.
+It applies to duplicate contacts at a shared vertex. It does not buffer
+the polygon or merge nearby revisits. A spatial index selects candidate
+targets per route segment. Each split interval is classified at its
+interior. `inside` intervals count toward coverage. `boundary` intervals
+are reported separately and suppress duplicate endpoint touches. A
+single point has zero length and one of four kinds.
+
+| Kind | Interpretation |
+| --- | --- |
+| `entry` / `exit` | Transition into or out of polygon interior |
+| `crossing` | Incident route and target line directions alternate around a contact |
+| `touch` | Tangency or an isolated contact at an endpoint |
+
+The result is ordered by input route, zero-based part and station. Station
+zero is the first vertex **of that part**. Fractions divide by `lengthM` of
+that same part. `segment` and `endSegment` index the original coordinates,
+including duplicates. A numbered `occurrence` identifies each row within
+a route, part and target. `clip: true` adds WKT at convention precision.
+For classification totals use `interiorMetres` with rows from one part.
+Keep individual rows when attaching provenance. A window advances at
+most the requested number of source segments and retains unfinished
+contacts until the end of a part. Iteration can return an empty page.
+Breaking out of the loop releases the cursor.
+
+For WGS 84, each segment length comes from the ellipsoid. Intersections
+use straight segments in source coordinates and map the chord fraction
+onto that length. Densify long geographic segments before comparing
+with geodesic interpolation. Split an antimeridian crossing first. The
+kernel rejects apparent longitude jumps of 180° or more. The native and
+WASM fixtures check the WGS 84 equatorial midpoint within 0.00001 m.
+
+## Assess crossing evidence
+
+Map each source interval into the same route part's metres first. For
+example, a road segment's 0.25–0.50 interval on a forward 20 m piece
+starting at station 30 becomes [35,40). A reversed piece becomes [40,45).
+Apply only the interval appropriate to this visit.
+[segmentAssertions](../examples/terrain/review.mjs) reads travel-oriented
+[Overture intervals](../extensions/overture-to-graph/README.md#directed-road-intervals)
+and [selected OSM tags](../extensions/osm-to-graph/README.md#selected-way-tags).
+It maps a whole directed arc to route stations once. Avoid reversing an
+already oriented `local` range again. The example skips rules with
+conditions beyond travel direction. Use the source's
+versioned dataset key as `vertex.authority` when supplying authoritative
+connector or shared-node IDs. Leave the field absent for geometric
+candidates, ambiguous matches and inferred identities.
+
+```js
+const encounter = rows.find(r => r.target === "river" && r.kind === "crossing");
+const { assertions } = await read("crossing");
+const evidence = store.assessCrossing({
+  pair: [encounter.route, encounter.target], occurrence: encounter.occurrence,
+  atM: encounter.startM, lengthM: encounter.lengthM, toleranceM: 0.1,
+  assertions,
+});
+console.log(evidence.topology, evidence.vertical, evidence.structures);
+// unknown, secondAbove, ["unknown", { known: "bridge" }]
+```
+
+The assessor sorts the pair by ID. `firstAbove` always refers to the
+lexically first ID in the returned pair. `structures` follows that order.
+A bridge tag alone proves neither connectivity nor measured clearance.
+A missing connector leaves topology unknown. Matching authoritative
+vertex IDs in the same namespace support `connected`. Distinct IDs in that
+namespace support `separate`. Relative levels compare only within one
+`level.system`. Surveyed surface elevations use matching known datums
+and `toleranceM` in metres. Unknown values, disagreements and unmapped
+structures remain visible through the three findings, `warnings`, raw
+`assertions` and `applied` assertion IDs.
+
+Intervals include the start and exclude the end, except at the final
+route endpoint. Equal bounds represent a point observation. `windowM`
+bounds the span around the event with these assertions. `reverse: true`
+assesses the original encounter and reflects its distances and source
+bounds about the part length. The occurrence and vertical interpretation
+stay fixed. Recompute at a different station from the original inputs.
+
+Here is one application-owned materialization after review. Assume the
+two endpoints already exist. Key each fact by revision and visit and keep
+the assertions for later review. Do not substitute a routing edge.
+
+```js
+const key = JSON.stringify(["r1", encounter.route, encounter.part,
+  encounter.target, encounter.occurrence]);
+await store.query(`
+  MATCH (a:Road {key: $road}), (b:Water {key: $water})
+  MERGE (a)-[r:CROSSES_WATER {key: $key}]->(b)
+  SET r.atM = $station, r.evidence = $evidence`, {
+  road: encounter.route, water: encounter.target, key,
+  station: encounter.startM, evidence: JSON.stringify(evidence),
+});
+```
+
+For batches, [review.mjs](../examples/terrain/review.mjs) shows how to
+send distinct reviewed water encounters or visibility windows to
+[managed assertion reconciliation](recipes/derived-evidence.md).
+Only publish a complete, reviewed partition. Keep graph revisions in the
+scope and the part and visit indices in each fact's occurrence key.
+
+## Sample a grid
+
+Importing the vector package alone needs no raster code. The
+`@johnymontana/spatially-relate/raster` entry point loads its own small
+WASM module. Supply `{ rasterWasm }` as a third argument for an explicit
+URL or bytes. The raster module needs neither a graph nor a Relate engine.
+
+```js
+const { openRaster, surfaceFromHeight } = await import("@johnymontana/spatially-relate/raster");
+const fixture = await read("raster");
+const ground = await openRaster(fixture.band, { data: Float32Array.from(fixture.data) });
+const points = { frame: "yard", points: [[0, 0], [1.5, 0.5]], method: "bilinear" };
+const samples = await ground.points(points);
+console.log(samples.values); // 0, 2.5 metres
+const heights = await openRaster({ ...fixture.band, layer: "objects", kind: "height" },
+  { data: new Uint8Array(25).fill(8) });
+console.log(surfaceFromHeight(samples, await heights.points(points)).values); // 8, 10.5
+```
+
+A band declares frame, source, layer, vertical datum (or `"unknown"`),
+units, kind, width, height and pixel convention. Its affine transform
+`[a,b,c,d,e,f]` maps column i and row j to `(a*i+b*j+c, d*i+e*j+f)`.
+For `pixel: "center"`, integer indices refer to sample centres. With
+`"corner"`, add half a pixel to each index to find the centre. Rows are
+stored consecutively starting at row zero. For a north-up grid, e is
+usually negative. Axis lengths appear as `resolution` in frame units
+(degrees for WGS 84). Requested station spacing is always in metres.
+
+Raw `noData`, nonfinite samples and zeroes in the optional `valid` byte
+mask are missing. Physical values equal `raw * scale + offset`, with
+defaults 1 and 0. No unit conversion is implicit. Categorical grids
+require integer codes, identity scaling and nearest sampling. Nearest
+is the default, with ties going to the higher index. The footprint
+includes the lower half-pixel edge and excludes the upper edge in index
+space. Bilinear interpolation clamps at edge centres within the footprint.
+Any missing neighbour with nonzero weight makes the result missing.
+
+Use `surfaceFromHeight` only with co-registered ground and height samples.
+It checks dimensions, affine transform, pixel convention, frame, units,
+known datum, positions and interpolation method. Align layers upstream
+when they differ. Keep bare earth, object height and surface elevations
+distinct. The kernel neither guesses a CRS nor applies a datum shift.
+
+### Work with tiles
+
+Instead of an in-memory array, supply a `readWindow` function returning
+`{ data, valid? }` synchronously or asynchronously for the requested
+`{ x, y, width, height, signal }` in integer grid indices. Each call
+requests one clipped tile. The [local COG reader](../examples/terrain/ramp-reader.mjs)
+demonstrates decoding the [included GeoTIFF](../fixtures/terrain/ramp.tif)
+without a dependency. It handles the fixture's precise layout only.
+A production reader can call an application-owned local or remote decoder.
+Pass the signal through and enforce transport byte limits in that reader.
+
+| Per-call option | Default | What it bounds |
+| --- | ---: | --- |
+| `tileSize` | 128 | Tile edge in pixels, 1 to 2048 |
+| `cacheTiles` | 8 | Decoded tiles retained by the LRU cache, 1 to 256 |
+| `maxBytes` | 67,108,864 | Cumulative decoded tile reads at eight bytes per sample, including rereads |
+| `maxCells` | 1,000,000 | Point or profile samples, zone candidate centres, or rays plus traversed terrain cells |
+
+The kernel checks the byte budget before requesting a tile. `usage`
+reports reads, decoded bytes, peak cache bytes and work units. The
+reported cache excludes transport, JS arrays, per-zone statistics,
+request and result buffers. JS calls use a fresh cache. Native limits
+and usage persist for one `Raster` instance. A failed read, exhausted
+cell or byte budget, or cancellation rejects the call. Use a worker
+and an `AbortSignal` to cancel reads and yield during long cached loops.
+
+### Profile and signed offsets
+
+```js
+const profile = await ground.profile({
+  frame: "yard", line: [[0, 2], [4, 2]], stepM: 1,
+  offsetsM: [-1, 0, 1], method: "bilinear",
+}, { tileSize: 2, cacheTiles: 4, maxBytes: 200 });
+console.log(profile.validMetres, profile.coverage); // [4, 4, 4], 1
+```
+
+Supply either `stepM` (including both endpoints) or strictly increasing
+`stationsM`. The default offset is zero. Positive offsets lie to the left
+of travel in a right-handed x/y frame, using local east/north for WGS 84.
+The horizontal tangent bisects incoming and outgoing unit directions.
+Repeated coordinates are skipped. A 180° reversal leaves nonzero offsets
+unresolved. Supply `tangents` per station to override the local direction.
+Reversal exchanges sides at the reflected station.
+
+Output columns are in station order, with offsets in caller order at
+each station. `stationM`, `offsetM`, `x`, `y` and `values` are transferable
+Float64 arrays. Invalid values are NaN. `valid` and `quality` are byte
+arrays. Quality 0 is valid, 1 outside, 2 no-data, 3 ambiguous tangent.
+`coverage` counts valid samples over all requested samples. `validMetres`
+sums adjacent supported intervals independently for each offset. The
+[worker](../examples/terrain/worker.ts) fits a transverse slope only where
+both shoulders and the centre have valid elevations.
+
+## Summarize actual footprints
+
+```js
+const { zones } = await heights.zones(fixture.zones);
+const roof = zones.find(z => z.id === "roof");
+if (roof.values) {
+  const [, p90] = roof.values.percentiles.find(([p]) => p === 90);
+  await store.query(`
+    MATCH (b:Building {key: $building})
+    MERGE (m:Measurement {key: $key})
+    SET m.p90M = $p90, m.coverage = $coverage, m.layer = $layer
+    MERGE (b)-[:HAS_MEASUREMENT {key: $key}]->(m)`, {
+    building: roof.id, key: JSON.stringify(["r1", roof.id, heights.band.layer]),
+    p90, coverage: roof.coverage, layer: heights.band.layer,
+  });
+}
+```
+
+A zone's `geometries` are polygon or multipolygon WKT strings. A pixel
+counts once if its centre is strictly inside any member and outside the
+interiors of all optional `exclude` polygons. This handles holes and
+dissolves overlap across group members. Use an outer survey buffer as
+a separate zone and exclude the building footprint to sample a ground
+ring. A centre exactly on a ring boundary is outside that polygon.
+Excluded centres leave the denominator. No-data and out-of-bounds
+centres remain in `included`. `validAreaM2` sums whole valid cell areas,
+using ellipsoidal areas for WGS 84. Statistics weight each centre equally.
+
+Empty and subpixel zones with no included centres have zero coverage.
+Missing data or coverage below `minCoverage` yields `values: null` with
+the counts retained. Exact percentiles sort valid values and interpolate
+linearly at index `p / 100 * (n - 1)`. Class grids return a histogram of
+original integer codes. Storage is bounded by one zone's valid sample
+buffer, the cache, inputs and summaries. The [measurement script](../examples/terrain/measure.mjs)
+on Node 24.22.3 with a debug WASM build measured 65,564 KiB peak process
+RSS for 1,000 zones covering 256,000 centres. Decoded peak cache was
+32,768 bytes and the largest zone's sample buffer used 2,048 bytes.
+Process RSS depends on the runtime and build.
+
+## Trace directional visibility
+
+```js
+const flat = await openRaster(fixture.band, { data: new Float32Array(25) });
+const sight = await flat.visibility(fixture.sight);
+console.table(sight.windows); // blocked, outOfView, visible
+await store.close();
+```
+
+Provide a ground grid in a local metre frame with a known vertical datum.
+Deck and target positions are `[x,y,absolute elevation]`. Eye height is
+relative to the deck. Heading is clockwise from +y in degrees. The full
+horizontal field of view and horizontal range filter candidates.
+`toleranceM` trims both ray endpoints and sets vertical clearance tolerance.
+Each intersected terrain cell is treated as a constant-height surface.
+Indexed obstacle footprints have absolute base and top heights. A target
+cannot block itself through its ID or a prism's `owner`.
+
+A clear in-cone ray gives `visible` in the supplied model. `partialModel`
+indicates incomplete obstacle coverage. A coarse grid may hide small
+obstacles or overstate a ridge. Report `resolutionM` and
+`completeObstacles` with any sighting. A definite blocker wins over
+missing data on the same ray. Otherwise a terrain gap or uncertain
+obstacle gives `unknown`. Across target sample points the order is
+visible, unknown, blocked, out of view.
+
+Consecutive identical observations form closed windows over **sampled**
+stations only. A caller break, a gap above `maxGapM`, a heading change
+of at least 90° or a page boundary starts a new window. `occurrence` is
+the first observer index. Each target sample costs one ray, including
+out-of-view points. When the next station exceeds `maxRays`, the result
+contains completed stations, `complete: false`, `nextStation` and
+`incompleteM`. Resume with `offset: nextStation` and enough rays for at
+least one station. Treat a page as provisional until the entire requested
+range succeeds. An accepted window can be keyed by route revision,
+target and occurrence and attached as a `VisibilityWindow` to both a
+route and its target, including the model version and tested resolution.
+
+## Run the same operations natively
+
+The Rust APIs are `relate_geo::overlay::{Overlay, coverage}`,
+`relate_geo::crossing::Crossing` and `relate_geo_raster::Raster`. Deserialize
+the same JSON requests or construct typed arguments. Call `Overlay::run`
+or `cursor()?.advance(limit)`, `Crossing::assess` and the async raster
+methods `points`, `profile`, `zones` and `visibility`. Use
+`Raster::from_array` for row-major data, or implement `Reader` for custom
+windows. Native missing samples use `Option`. Check `Band::compatible`
+before combining grids, or call `sample::surface_from_height` to validate and
+add a pair of observation sets. Native and browser plane tests use metre
+coordinates and a 1e-9 numeric tolerance for interpolated samples.
+
+```sh
+cargo run -p relate-geo-raster --example terrain
+cargo test -p relate-geo --test encounters
+cargo test -p relate-geo-raster
+cd browser
+npm test
+```

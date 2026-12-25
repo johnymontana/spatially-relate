@@ -1,5 +1,9 @@
 # gtfs-to-graph
 
+Use [`--plan --json`](../../docs/native-imports.md) for a read-only preflight.
+Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
+
 One service day of a GTFS feed (a zip or a directory of `.txt` tables) → the transit graph
 of [docs/conventions.md](../../docs/conventions.md#transit).
 

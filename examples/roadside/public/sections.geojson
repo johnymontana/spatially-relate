@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","features":[
+  {"type":"Feature","id":"west","properties":{"section":"west"},"geometry":{"type":"LineString","coordinates":[[-122.6805,45.52],[-122.68,45.52]]}},
+  {"type":"Feature","id":"east","properties":{"section":"east"},"geometry":{"type":"LineString","coordinates":[[-122.68,45.52],[-122.6795,45.52]]}}
+]}

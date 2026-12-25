@@ -79,5 +79,40 @@ columns from JSON rows and writes them with the `parquet` crate:
 cargo run -p overture-to-graph --example overture-fixture -- fixtures/overture
 ```
 
-A unit test in `overture-to-graph` reads every committed file back through the workspace's
-reader and fails if it differs, feature for feature, from what the generator writes.
+A unit test in `overture-to-graph` reads each committed feature extract back
+through the workspace reader and compares it with the generator output.
+
+## Regional extracts
+
+The same generator writes the independent `regional/` subtree. Its five Base
+layers contain a stream, wall, lift station, rock, forest with a clearing and
+a car park. The building layer contains two footprints, with two parts
+referencing one of them and one orphan overlapping the other. The `revised/`
+extract changes the tower footprint and feature version. The Places row has
+two synthetic sources, fake contact details and no reported operating status.
+The transportation variant puts a short bridge, surfaces, width, level and
+conditional speed on the two-piece Oak Street. See the [regional import
+examples](../../docs/recipes/regional-imports.md).
+
+## Release index
+
+[`collections.parquet`](collections.parquet) is a separate six-row metadata
+fixture for the [browser release planner](../../docs/browser-imports.md).
+It uses the STAC collection name, `assets.aws.href`, an unused Azure URL
+and a nullable bounding box. The asset names refer to a fictional release
+`2000-01-01.0`. The [execution tests](../../browser/test/execution.test.js)
+intercept those requests locally.
+
+For the box `-123,45,-122,46`, building file `a` overlaps, `c` touches a
+corner and `d` has unknown bounds. The planner retains all three and skips
+the footer of distant file `b`. The remaining rows belong to the segment
+and connector collections. An unreadable index triggers a bounded listing
+of the requested prefix.
+
+Regenerate the index from the repository root with
+[`make_index.py`](make_index.py) in a Python environment with PyArrow.
+
+```sh
+python3 -m pip install pyarrow==27.0.0
+python3 fixtures/overture/make_index.py
+```

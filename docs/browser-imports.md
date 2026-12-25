@@ -1,0 +1,130 @@
+# Plan, cancel and resume a browser import
+
+Use the fourth argument for execution controls. It never enters the stored
+manifest. The [working example](../examples/roadside/worker.js) uses local
+files, and these calls use a release.
+
+```js
+import {openSpatial, RangeCache} from "@johnymontana/spatially-relate";
+
+const store = await openSpatial();
+const cache = new RangeCache(16 * 1024 * 1024);
+const cancel = new AbortController();
+const limits = {maxTransferBytes: 32 * 1024 * 1024, maxDecodedBytes: 128 * 1024 * 1024, maxFeatures: 10000};
+const options = {limits, cache, signal:cancel.signal, onProgress: e => console.log(e.phase, e.completed, e.unit)};
+const flags = {theme:"buildings", release:"2026-12-16.0", bbox:"7.38,43.95,7.40,43.99"};
+try {
+  const plan = await store.plan("overture-to-graph", flags, undefined, options);
+  console.table(plan.files);
+  const result = await store.run("overture-to-graph", flags, undefined, {...options, plan});
+  console.log(result.status, plan.projectedBytes, result.details.execution.networkBytes);
+} catch (error) {
+  console.warn(error.name, error.message, error.execution?.committed, error.execution?.resume);
+} finally {
+  cache.clear();
+  await store.close();
+}
+```
+
+A release can expire. Pin an available one for the entire import. A
+`latest` plan resolves the release once and a reused plan supplies that
+version. Execution reopens metadata and checks the source, filters, selected
+files, exposed strong ETags and schema. A plan reserves no bytes and writes no nodes or run records.
+Planning and execution have separate budgets. Subtract the first call's
+`networkBytes` if both calls must share one allowance.
+
+| Field | What it measures |
+| --- | --- |
+| `uploadBytes` | Local file sizes including selected sidecars. Reusing a plan verifies SHA-256 digests. |
+| `metadataBytes` | Responses for listings, index and suffix/footer reads. A small object may fit entirely in its suffix. |
+| `projectedBytes` | Compressed selected Parquet column lengths, including ranges already in the suffix. |
+| `transferBytes` | Planned merged ranges outside the suffix, before optional cache hits. |
+| `uncompressedBytes` | Selected uncompressed Parquet page sizes reported by the footer. |
+| `rowUpperBound` | Rows in intersecting row groups before exact filtering. Null means unknown. |
+| `networkBytes`, `reusedBytes` | HTTP body bytes consumed and validated bytes reused by this operation. |
+| `indexes`, `indexBytes` | Candidate and skipped footer counts, fallback reasons, and bytes spent fetching the index. |
+
+A whole remote document has unknown transfer size until fetched. Metadata,
+decoded source data, host batches and peak heap usage are different measures.
+See `unknown`. No heap guarantee is implied. `maxTransferBytes` bounds local
+uploads or remote response bytes. Known chunk lengths are checked before
+fetch, and the streaming reader stops at the first chunk over the limit for
+unknown lengths. `maxDecodedBytes` checks file bytes, projected uncompressed
+pages when known, and accumulated encoded graph row bytes. `maxFeatures`
+bounds submitted rows conservatively, including generated arcs and links.
+A refused batch never starts. Earlier batches can have committed.
+
+Remote reads first try the public release's `collections.parquet`. The worker
+retains at most two parsed indexes. It only follows assets within the expected
+AWS release, theme and type prefix. Missing extents and boundary contacts
+survive pruning. Split a dateline-spanning query into two boxes and merge
+by key. The fallback lists the original prefix under the same limits, with
+a ceiling of 32 release listing pages per operation.
+Transportation needs actual segment bytes to derive the connector extent.
+The 192 MiB combined compressed-range safeguard still applies to transportation
+and divisions even with larger caller limits. Planning may download the first
+pass. Use `plan.files` to inspect exactly which columns the reader requested.
+
+## Cancellation and retries
+
+Call `cancel.abort()` from a worker message or progress handler. Operations
+are serialized per store. A queued abort prevents that job from starting.
+Progress uses a per-call ID and monotonically increasing counters within
+each phase. Unknown totals have no percentage. Fetch and retry delays
+observe the signal. Synchronous decode, graph calls and geometry operations
+finish the current call before processing messages. Progress callbacks can
+stop the next batch immediately.
+
+For CPU-heavy jobs use `{signal, windowSize: 256}` on geo-import,
+overture-to-graph, osm-to-graph or a windowable geo-enrich pair join.
+This uses the native cursor, yields the event loop between windows and
+can rescan input. Do not combine it with a preflight plan, explicit limit
+or managed partition. Each window has a run record. The returned summary
+describes the last window. `details.execution.windows` lists all completed
+windows and `committed` counts submitted rows and engine mutations across
+them. A cancelled call rejects with `AbortError`. Retry from
+`error.execution.resume` with the same inputs and pinned release. It points
+at the start of the interrupted window. MERGE safely replays that window.
+
+A range cache belongs to its caller. Reuse the same instance for retries.
+It always revalidates the suffix and needs a strong exposed ETag, total
+length and an exact Content-Range. Signed URLs, credentials, redirected,
+private, no-cache and no-store responses are ineligible. Servers need CORS
+for Range and, for validated reuse, If-Range and ETag. Ineligible responses
+still work without caching. Transient failures get up to three attempts.
+An excessive Retry-After fails instead of retrying early. Evict an object
+with `cache.evict(url)`, or clear everything with `cache.clear()`. No cache
+entry records a database cursor or grants permission to skip a write.
+
+## Transfer a page to a renderer
+
+```js
+import {transferList} from "@johnymontana/spatially-relate";
+let after;
+do {
+  const page = await store.featurePage({label:"Building", properties:["height"],
+    join:{from:"Section", type:"NEAR"}, limit:128, after});
+  after = page.next;
+  postMessage(page, transferList(page));
+} while (after);
+```
+
+Omit `join` to read all features or `properties` for geometry only. Fields
+are [typed here](../browser/operations.d.ts). Each page contains unique target
+keys in lexical order. Read a stable snapshot without editing the graph between
+pages. `targets[i]` indexes a building in this page for `sources[i]` and
+`distanceM[i]` (NaN if absent). IDs are strings. Each scalar property
+has a byte validity mask and values. Unsafe integer attributes become strings.
+Numeric columns use transferable Float64 arrays with zero placeholders.
+Null slots have a zero mask. Mixed types and strings use ordinary arrays.
+
+Follow half-open `featureOffsets` into parts, `partOffsets` into rings,
+then `ringOffsets` into XY pairs of the Float64 coordinate array. Each
+polygon starts with its exterior followed by holes. A line or point has
+one ring. Types 1–6 mean Point, LineString, Polygon, MultiPoint,
+MultiLineString and MultiPolygon. GeometryCollection is unsupported.
+WGS84 uses degrees, local frames use metres. One page holds at most
+2,048 features, 64 properties, one million coordinate pairs and 65,536
+associations. Reduce the limit for complex geometries. The buffers are
+copies independent of WASM and remain valid after close. Transferring
+detaches the sender's copies. See the [benchmark and results](column-benchmark.md).

@@ -1,5 +1,9 @@
 # geo-import
 
+Use [`--plan --json`](../../docs/native-imports.md) for a read-only preflight.
+Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
+
 Any supported file → labelled nodes in the geometry-as-properties convention
 ([docs/conventions.md](../../docs/conventions.md)).
 
@@ -27,8 +31,10 @@ source: one window, one summary.
 - **`--bbox` is required**, and is what makes this cheap. The reader fetches each object's
   footer, then the covering-bbox columns of the row groups whose statistics touch the box,
   then the data columns of the row groups that really hold a row in it — as HTTP range
-  requests, a few merged requests per row group. For a prefix every object's footer is read
-  (eight at a time), because a listing carries no bounding boxes. Without `--bbox` the run is
+  requests, a few merged requests per row group. For public Overture release
+  prefixes, [the STAC index](../../docs/native-imports.md#overture-release-index)
+  prunes known disjoint files before schema discovery. Other prefixes and
+  fallback listings require every footer. Without `--bbox` the run is
   refused before any request; `--allow-full-remote` reads everything instead (an Overture
   theme is 12 to 278 GB). A file with no covering `bbox` column cannot be pruned and needs
   the flag too. The rule has no size exception: it applies to a small object as well.
@@ -46,7 +52,7 @@ source: one window, one summary.
 - `--offset`/`--limit` windows work as for a file. Each window is a new run and reads the
   footers again, so prefer one run with `--bbox` over many small windows.
 
-Downtown Portland from Overture release `2026-11-18.0`, measured on a 75 ms link to
+Before index pruning, downtown Portland from Overture release `2026-11-18.0`, measured on a 75 ms link to
 `us-west-2` (reader only; add the store write):
 
 | Type | Part files | Theme size | Features | Requests | Fetched | Time |
@@ -56,7 +62,10 @@ Downtown Portland from Overture release `2026-11-18.0`, measured on a 75 ms link
 | transportation / segment | 128 | 72.8 GB | 13,268 | 137 | 295 MB | 7.6 s |
 | buildings / building | 512 | 277.6 GB | 13,150 | 665 | 453 MB | 16 s |
 
-Nearly all of that is footers (0.6 to 3.5 MB each); the data for the box is 5 to 18 MB.
+For the same places box the indexed [live reader test](../../crates/relate-geo-io/tests/remote.rs)
+selected one file, skipped 15 footers and fetched 12.5 MB in 11 requests.
+The exact result stayed at 19,690 places. Use `details.reader.indexes`
+to distinguish an indexed selection from a fallback listing.
 
 ## Formats
 

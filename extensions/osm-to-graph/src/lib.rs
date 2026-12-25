@@ -53,6 +53,9 @@ pub struct Envelope {
     /// The tag keys that make a node a place (implies `--pois`).
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Raw way tags to carry on all directed pieces.
+    #[serde(default)]
+    pub way_tag: Vec<String>,
     /// Store turn restrictions (experimental).
     #[serde(default)]
     pub turn_restrictions: bool,
@@ -65,6 +68,8 @@ pub struct Envelope {
     /// Print the run summary as one JSON object (handled by the session).
     #[serde(default)]
     pub json: bool,
+    #[serde(flatten)]
+    pub upload: relate_geo_child::upload::Upload,
 }
 
 fn default_network() -> String {
@@ -99,6 +104,13 @@ impl Envelope {
         if self.tags.iter().any(|t| t.trim().is_empty()) {
             return Err("--tags takes a tag key, such as amenity".into());
         }
+        if self
+            .way_tag
+            .iter()
+            .any(|t| t.trim().is_empty() || t.chars().any(char::is_control))
+        {
+            return Err("--way-tag takes a nonempty OSM tag key, such as surface".into());
+        }
         let place_keys = if !self.tags.is_empty() {
             Some(self.tags.iter().map(|t| t.trim().to_string()).collect())
         } else if self.pois {
@@ -112,6 +124,7 @@ impl Envelope {
             bbox,
             simplify: !self.no_simplify,
             place_keys,
+            way_tags: self.way_tag.iter().map(|t| t.trim().to_owned()).collect(),
             turn_restrictions: self.turn_restrictions,
             offset: self.offset as u64,
             max_ways: (self.max_ways > 0).then_some(self.max_ways as u64),
@@ -189,7 +202,18 @@ impl<S: Session> Sink for SessionSink<'_, S> {
 
 /// One import over the session: the file, then [`import_plan`].
 pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
+    session.run().read_only = envelope.upload.plan;
     let plan = envelope.plan()?;
+    if envelope.upload.requested()
+        && envelope.upload.preflight(
+            session,
+            Some(vec![PathBuf::from(
+                envelope.file.as_deref().ok_or("missing FILE")?,
+            )]),
+        )?
+    {
+        return Ok(());
+    }
     import_plan(session, &plan, &envelope.network, &envelope.window_label())
 }
 
@@ -238,6 +262,17 @@ pub fn import_plan<S: Session>(
     }
     let run = session.run();
     run.detail("network", network.to_string());
+    if !plan.way_tags.is_empty() {
+        run.detail(
+            "wayTagProperties",
+            json!(plan
+                .way_tags
+                .iter()
+                .map(|key| (key, build::way_property(key)))
+                .collect::<std::collections::BTreeMap<_, _>>()),
+        );
+        run.detail("invalidWayMeasurements", outcome.invalid_measurements);
+    }
     run.detail("waysSelected", outcome.ways_selected);
     run.detail("waysWritten", outcome.ways_written);
     run.detail("nodesIndexed", outcome.nodes_indexed);

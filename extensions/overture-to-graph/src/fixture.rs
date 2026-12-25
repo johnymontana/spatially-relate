@@ -983,9 +983,173 @@ pub fn segments() -> Table {
     }
 }
 
+/// Synthetic layers for the regional workflow, kept separate from legacy
+/// files so that the original transport and POI tests remain independent.
+fn regional() -> Vec<Table> {
+    let Geometry::Polygon(mut forest) = rect(0., 0., 6., 6.) else {
+        unreachable!()
+    };
+    let Geometry::Polygon(clearing) = rect(2., 2., 4., 4.) else {
+        unreachable!()
+    };
+    forest.interiors_push(clearing.exterior().clone());
+    let mut layers = vec![];
+    for (path, feature_type, rows) in [
+        (
+            "regional/base/type=infrastructure/data.parquet",
+            "infrastructure",
+            vec![
+                row(
+                    "wall",
+                    line(&[(1., 1.), (5., 1.)]),
+                    json!({"class":"retaining_wall","subtype":"barrier"}),
+                ),
+                row(
+                    "lift",
+                    point(3., 3.),
+                    json!({"class":"lift_station","subtype":"aerialway"}),
+                ),
+            ],
+        ),
+        (
+            "regional/base/type=water/data.parquet",
+            "water",
+            vec![row(
+                "stream",
+                line(&[(0., 4.), (6., 4.)]),
+                json!({"class":"stream","subtype":"river"}),
+            )],
+        ),
+        (
+            "regional/base/type=land_cover/data.parquet",
+            "land_cover",
+            vec![row(
+                "forest",
+                Geometry::Polygon(forest),
+                json!({"class":"forest","subtype":"trees"}),
+            )],
+        ),
+        (
+            "regional/base/type=land_use/data.parquet",
+            "land_use",
+            vec![row(
+                "parking",
+                rect(2., 2., 4., 4.),
+                json!({"class":"parking","subtype":"transportation"}),
+            )],
+        ),
+        (
+            "regional/base/type=land/data.parquet",
+            "land",
+            vec![row(
+                "stone",
+                rect(6., 6., 7., 7.),
+                json!({"class":"rock","subtype":"bare"}),
+            )],
+        ),
+    ] {
+        layers.push(Table {
+            path,
+            feature_type,
+            theme: "base",
+            columns: vec![("class", Ty::Text), ("subtype", Ty::Text)],
+            rows,
+            row_group: 1,
+        });
+    }
+    let mut parents = buildings();
+    parents.path = "regional/buildings/type=building/data.parquet";
+    parents.rows.truncate(2);
+    let mut revised = parents.clone();
+    revised.path = "regional/revised/type=building/data.parquet";
+    revised.rows[0].props["version"] = json!(5);
+    revised.rows[0].props["height"] = json!(62.5);
+    revised.rows[0].geometry = rect(0., 0.1, 0.21, 0.3);
+    let parts = Table {
+        path: "regional/buildings/type=building_part/data.parquet",
+        theme: "buildings",
+        feature_type: "building_part",
+        columns: vec![
+            ("building_id", Ty::Text),
+            ("height", Ty::Float),
+            ("min_height", Ty::Float),
+            ("num_floors", Ty::Int),
+            ("roof_shape", Ty::Text),
+            ("roof_material", Ty::Text),
+            ("facade_material", Ty::Text),
+        ],
+        rows: vec![
+            row(
+                "wing",
+                rect(0., 0.1, 0.1, 0.3),
+                json!({"building_id":"bldg-00","height":61.5,"min_height":0.0,"num_floors":15,"roof_shape":"flat","roof_material":"tile"}),
+            ),
+            row(
+                "porch",
+                rect(0.1, 0.1, 0.2, 0.3),
+                json!({"building_id":"bldg-00","height":5.0,"min_height":2.5,"facade_material":"wood"}),
+            ),
+            row(
+                "orphan",
+                rect(0.42, 0.1, 0.6, 0.3),
+                json!({"building_id":"unavailable"}),
+            ),
+        ],
+        row_group: 1,
+    };
+    let mut place = places().remove(0);
+    place.path = "regional/places/data.parquet";
+    place.rows.truncate(1);
+    place.rows[0].props["sources"] =
+        json!([{"dataset":"A","record_id":"x"},{"dataset":"B","record_id":"y"}]);
+    place.rows[0].props["operating_status"] = Value::Null;
+    let mut streets = segments();
+    streets.path = "regional/transportation/type=segment/data.parquet";
+    streets.columns.extend([
+        (
+            "width_rules",
+            list(Ty::Struct(vec![
+                ("value", Ty::Float),
+                ("between", list(Ty::Float)),
+            ])),
+        ),
+        (
+            "level_rules",
+            list(Ty::Struct(vec![
+                ("value", Ty::Int),
+                ("between", list(Ty::Float)),
+            ])),
+        ),
+    ]);
+    if let Some((_, Ty::List(ty))) = streets
+        .columns
+        .iter_mut()
+        .find(|(key, _)| *key == "speed_limits")
+    {
+        if let Ty::Struct(cols) = ty.as_mut() {
+            cols.push((
+                "when",
+                Ty::Struct(vec![("heading", Ty::Text), ("during", Ty::Text)]),
+            ));
+        }
+    }
+    let road = &mut streets.rows[2].props;
+    road["road_surface"] =
+        json!([{"value":"paved","between":[0.0,0.6]},{"value":"gravel","between":[0.6,1.0]}]);
+    road["road_flags"] = json!([{"values":["is_bridge"],"between":[0.06,0.07]}]);
+    road["width_rules"] = json!([{"value":5.5,"between":[0.375,0.625]}]);
+    road["level_rules"] = json!([{"value":1,"between":[0.06,0.07]}]);
+    road["speed_limits"] = json!([{"max_speed":{"value":30,"unit":"km/h"},"when":{"heading":"forward","during":"snow"}}]);
+    let mut nodes = connectors();
+    nodes.path = "regional/transportation/type=connector/data.parquet";
+    layers.extend([parents, parts, revised, place, streets, nodes]);
+    layers
+}
+
 /// Every fixture file.
 pub fn all() -> Vec<Table> {
     let mut tables = places();
+    tables.extend(regional());
     tables.extend([
         buildings(),
         divisions(),

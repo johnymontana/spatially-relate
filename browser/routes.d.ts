@@ -1,0 +1,96 @@
+import type { Router as Snapshot } from "./generated/relate_geo_web.js";
+
+export type RoutePoint = readonly [number, number];
+type Vertex = RoutePoint | readonly [number, number, number];
+type Polyline = { type: "LineString"; coordinates: readonly Vertex[] };
+type Lines = Polyline | { type: "MultiLineString"; coordinates: readonly (readonly Vertex[])[] };
+export interface OrderedLine {
+  frame: string;
+  geometry: Lines;
+  segmentIds?: readonly (string | null)[];
+  levels?: readonly (number | null)[];
+}
+export interface Cut {
+  frame: string;
+  sourceLengthM: number;
+  lengthM: number;
+  startFraction: number;
+  endFraction: number;
+  direction: 1 | -1;
+  parts: {
+    component: number; geometry: Polyline; startM: number; endM: number;
+    spans: { edge: number; segmentId: string | null; startM: number; endM: number;
+      startFraction: number; endFraction: number }[];
+  }[];
+}
+export interface ProjectedPoint {
+  component: number; edge: number; segmentId: string | null; level: number | null;
+  at: RoutePoint; distanceM: number; fraction: number; edgeFraction: number;
+  offsetM: number; residualM: number; headingDeg: number;
+}
+export interface LineOperations {
+  corridor(line: OrderedLine, radiusM: number): {
+    type: "MultiPolygon"; frame: string; coordinates: RoutePoint[][][];
+  };
+  substring(line: OrderedLine, start: number, end: number, unit?: "m" | "fraction"): Cut;
+  project(line: OrderedLine, points: readonly { at: RoutePoint; level?: number }[], radiusM: number):
+    { status: "unique" | "ambiguous" | "unmatched"; candidates: ProjectedPoint[] }[];
+}
+
+export type RouteStop = string | RoutePoint;
+export interface RoutePin {
+  key: string | null; segmentKey: string | null; fraction: number | null;
+  approachM: number | null; at: RoutePoint;
+}
+export interface RouteSegment {
+  key: string | null; startFraction: number; endFraction: number; lengthM: number; cost: number;
+}
+type Shape = Polyline | { type: "Point"; coordinates: RoutePoint };
+interface Travel {
+  cost: number; unit: "m" | "s" | "custom"; lengthM: number; geometry: Shape;
+}
+export interface RouteLeg extends Travel {
+  index: number; offsetM: number; endM: number;
+  from: RoutePin; to: RoutePin; segments: RouteSegment[]; junctions: string[];
+}
+export interface Journey extends Travel {
+  ok: true; profile: string; weight: string; frame: string; legs: RouteLeg[];
+}
+export interface FailedLeg {
+  ok: false; leg: number; stop: number | null;
+  reason: "too-few-stops" | "invalid-stop" | "unknown-junction" | "unsnapped" | "unreachable";
+}
+interface SearchControl {
+  signal?: AbortSignal;
+  onProgress?(event: { phase: "alternatives" | "matching"; done: number; total: number }): void;
+}
+export interface RouteAlternatives {
+  ok: true; routes: (Journey & { overlap: number })[];
+  attempted: number; rejectedOverlap: number; reason: "requested-count" | "budget" | "search-exhausted";
+}
+export interface TrackCandidate {
+  segmentKey: string | null; fraction: number; residualM: number; at: RoutePoint;
+}
+export interface TrackMatch {
+  frame: string; lengthM: number;
+  parts: {
+    component: number;
+    samples: (TrackCandidate & { index: number; ambiguous: boolean; alternatives: TrackCandidate[] })[];
+    intervals: { start: number; end: number; lengthM: number; geometry: Shape;
+      reason: "competing-candidates" | null; segments: RouteSegment[] }[];
+    gaps: { index: number; reason: "unsnapped" | "no-plausible-transition" }[];
+  }[];
+}
+type LineFeature = { type: "Feature"; geometry: Lines; properties?: unknown };
+export type TrackInput = Blob | string | OrderedLine | Lines | LineFeature |
+  { type: "FeatureCollection"; features: readonly LineFeature[] };
+export interface Router extends Snapshot {
+  waypoints(stops: readonly RouteStop[]): Journey | FailedLeg;
+  alternatives(stops: readonly RouteStop[], options?: SearchControl & {
+    count?: number; maxOverlap?: number; budget?: number;
+  }): Promise<RouteAlternatives | FailedLeg>;
+  matchTrack(input: TrackInput, options?: SearchControl & {
+    candidates?: number; maxJumpM?: number; ambiguityM?: number; radiusM?: number;
+    headings?: readonly (readonly (number | null)[])[];
+  }): Promise<TrackMatch>;
+}

@@ -18,6 +18,9 @@
 //! arcs' own geometries rather than draw straight lines between
 //! junctions.
 
+pub mod matching;
+pub mod positions;
+
 use geo::Coord;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -316,7 +319,7 @@ impl Network {
         to: usize,
         heuristic: Option<&Heuristic>,
     ) -> Option<Path> {
-        self.search(from, to, heuristic, None)
+        self.search(from, to, heuristic, None, &[])
     }
 
     /// [`Self::shortest_path`], and the search behind it: every node the
@@ -330,7 +333,7 @@ impl Network {
         heuristic: Option<&Heuristic>,
     ) -> (Option<Path>, Vec<usize>) {
         let mut explored = Vec::new();
-        let path = self.search(from, to, heuristic, Some(&mut explored));
+        let path = self.search(from, to, heuristic, Some(&mut explored), &[]);
         (path, explored)
     }
 
@@ -366,6 +369,7 @@ impl Network {
         to: usize,
         heuristic: Option<&Heuristic>,
         mut explored: Option<&mut Vec<usize>>,
+        blocked: &[usize],
     ) -> Option<Path> {
         let target = self.coords[to];
         let h = |n: u32| match heuristic {
@@ -413,6 +417,9 @@ impl Network {
                 break;
             }
             for &id in &self.out[n] {
+                if blocked.contains(&(id as usize)) {
+                    continue;
+                }
                 let a = &self.arcs[id as usize];
                 let g = e.g + a.cost;
                 if g < dist[a.to] {
@@ -451,15 +458,30 @@ impl Network {
     /// Every node reachable from `from` at a cost of at most `limit`, as
     /// `(node, cost)` in ascending cost (the origin first, at 0).
     pub fn reachable_within(&self, from: usize, limit: f64) -> Vec<(usize, f64)> {
+        let mut out = vec![];
+        self.walk_within(from, limit, |n, g, _| {
+            out.push((n, g));
+            true
+        });
+        out
+    }
+
+    // The sparse search backs both isochrones and short matching transitions.
+    // Visit a settled node with its cost and incoming arc, stopping on false.
+    fn walk_within(
+        &self,
+        from: usize,
+        limit: f64,
+        mut visit: impl FnMut(usize, f64, usize) -> bool,
+    ) {
         let mut dist: HashMap<u32, f64> = HashMap::new();
         let mut heap = BinaryHeap::new();
-        let mut out = Vec::new();
         dist.insert(from as u32, 0.0);
         heap.push(Entry {
             f: 0.0,
             g: 0.0,
             node: from as u32,
-            tag: 0,
+            tag: NO_ARC,
         });
         while let Some(e) = heap.pop() {
             if e.g > limit {
@@ -468,7 +490,9 @@ impl Network {
             if dist.get(&e.node).is_some_and(|d| e.g > *d) {
                 continue;
             }
-            out.push((e.node as usize, e.g));
+            if !visit(e.node as usize, e.g, e.tag as usize) {
+                break;
+            }
             for &id in &self.out[e.node as usize] {
                 let a = &self.arcs[id as usize];
                 let g = e.g + a.cost;
@@ -482,12 +506,11 @@ impl Network {
                         f: g,
                         g,
                         node: to,
-                        tag: 0,
+                        tag: id,
                     });
                 }
             }
         }
-        out
     }
 
     /// For every node, the `k` cheapest of `targets` to travel *to* from
@@ -649,20 +672,42 @@ impl<'a> Snapper<'a> {
     /// Points farther than `max_snap_m` from every indexed arc do not
     /// snap.
     pub fn new(net: &'a Network, allowed: Option<&dyn Fn(usize) -> bool>, max_snap_m: f64) -> Self {
+        Self::index(net, allowed, max_snap_m, false)
+    }
+
+    /// For directed positions, keep distinct parallel roads even when
+    /// they join the same junctions and have the same stored length.
+    pub fn for_positions(
+        net: &'a Network,
+        allowed: Option<&dyn Fn(usize) -> bool>,
+        max_snap_m: f64,
+    ) -> Self {
+        Self::index(net, allowed, max_snap_m, true)
+    }
+
+    fn index(
+        net: &'a Network,
+        allowed: Option<&dyn Fn(usize) -> bool>,
+        max_snap_m: f64,
+        exact: bool,
+    ) -> Self {
         let ok = |n: usize| allowed.is_none_or(|f| f(n));
         let mut arcs = Vec::new();
         let mut rects = Vec::new();
         let mut used = vec![false; net.node_count()];
         // The two directions of a street share one line; index it once.
-        let mut seen: HashSet<(usize, usize, u64)> = HashSet::new();
+        let mut seen = HashSet::new();
         for (id, a) in net.arcs.iter().enumerate() {
             if !ok(a.from) || !ok(a.to) {
                 continue;
             }
             used[a.from] = true;
             used[a.to] = true;
-            let pair = (a.from.min(a.to), a.from.max(a.to), a.length_m.to_bits());
-            if !seen.insert(pair) {
+            if exact {
+                if net.physical_arc(id) != id {
+                    continue;
+                }
+            } else if !seen.insert((a.from.min(a.to), a.from.max(a.to), a.length_m.to_bits())) {
                 continue;
             }
             let line = net.arc_line(id);

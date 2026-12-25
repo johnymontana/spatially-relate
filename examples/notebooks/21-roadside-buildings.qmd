@@ -1,0 +1,265 @@
+---
+title: "21 — Roadside buildings"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A crew will inspect every building within 100 m of either of two road sections.
+One building is over 200 m long. Its nearest wall is in range, but its
+representative point is too far away. Which distance should the crew use?
+And how many buildings will they visit if the same one appears on both lists?
+
+[Try the interactive example](../site/index.qmd#roadside) · [See the JavaScript](../site/javascript-fieldwork.qmd#roadside)
+
+We'll run both joins, draw the difference and check whether an MCP client gets
+the same inspection list. The two roads and three buildings are synthetic.
+The [browser worker](https://github.com/johnymontana/spatially-relate/tree/main/examples/roadside)
+uses these same files.
+
+With Relate 1.7.0 on `PATH`, install the helper and commands from the checkout
+root. Run the cells from `examples/site` or `examples/notebooks`. They work
+offline and leave the built stores untouched.
+
+```sh
+pip install -r examples/tools/requirements.txt -e 'examples/py[geo]' matplotlib
+sh examples/tools/build_data.sh fixtures
+```
+
+## Check both files before importing
+
+`sr.run` invokes the native command. Plan each import with the same limits
+you'll use to run it. Each gets an 8 MiB input budget and a ceiling of 10,000
+graph rows. A relationship counts as a row too.
+
+```{python}
+import json
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+import spatially_relate as sr
+
+scratch = tempfile.TemporaryDirectory(prefix="roadside-")
+store = Path(scratch.name) / "cli"
+packages = Path("../data/xdg").resolve()
+data = Path("../roadside/public")
+limits = dict(max_transfer_bytes=8 * 1024**2, max_features=10_000)
+
+def run(command, *args, **flags):
+    result = sr.run(command, store, *args, config_home=packages, **flags)
+    assert result["status"] == "complete" and not result["skipped"], result["message"]
+    return result
+
+inputs = [
+    ("geo-import", "sections.geojson", dict(label="Section", key="section")),
+    ("overture-to-graph", "buildings.parquet", dict(theme="buildings")),
+]
+plans = {}
+for command, name, flags in inputs:
+    preview = run(command, data / name, plan=True, **flags, **limits)
+    assert not preview["recorded"] and preview["rowsSent"] == 0
+    plans[name] = preview["details"]["plan"]
+
+pd.DataFrame(plans).T[["uploadBytes", "rowUpperBound", "networkBytes"]]
+```
+
+The Parquet footer gives an upper bound of three source rows. GeoJSON has
+no footer, so its count is unknown until the read. Both files are local,
+which explains the zero network cost. Plans reserve no resources. The CLI
+checks the limits again when we import.
+
+```{python}
+for command, name, flags in inputs:
+    result = run(command, data / name, **flags, **limits)
+    details = result["details"]
+    actual = details.get("execution", details)["uploadBytes"]
+    assert actual == plans[name]["uploadBytes"]
+    print(f"{name}  {actual:,} bytes  ·  {result['rowsSent']} rows confirmed")
+```
+
+Can we ask the crew to check the number of floors? `geo-describe` counts
+each field independently. A missing value and a reported zero have different
+meanings.
+
+```{python}
+report = run("geo-describe", label="Building", field=["height", "numFloors"])
+fields = report["details"]["coverage"]["fields"]
+assert fields["height"]["known"] == fields["numFloors"]["absent"] == 3
+pd.DataFrame(fields).T[["total", "known", "inferred", "absent", "zero"]]
+```
+
+All three footprints have a height in metres. None has a floor count.
+We'll return height with each building and leave floor counts for the crew.
+
+## Two ways to measure 100 metres
+
+`dwithin` compares the stored representative points (`loc`) by default.
+With `geometry=True`, the command measures the shortest distance between
+the section line and the building footprint. Give each rule its own
+relationship type so that both results remain available for comparison.
+
+```{python}
+radius = 100
+for kind, geometry in [("NEAR_POINT", False), ("NEAR", True)]:
+    result = run("geo-enrich", **{"from": "Section", "to": "Building"},
+                 predicate="dwithin", distance_m=radius, geometry=geometry,
+                 type=kind, props=["distanceM"])
+    print(f"{kind}  {result['rowsSent']} links confirmed")
+```
+
+Ask for the buildings at the far end of each join. A feature page carries
+one copy of the geometry per building. Each link has a section key in
+`sources` and an index into the page's `keys` in `targets`.
+
+```{python}
+def page(kind, **window):
+    request = {"label": "Building", "properties": ["height"],
+               "join": {"from": "Section", "type": kind}, **window}
+    answer = run("geo-analyze", operation="feature-page", request=json.dumps(request))
+    assert not answer["recorded"]
+    return answer["details"]["result"]
+
+points = page("NEAR_POINT")
+walls = page("NEAR")
+assert points["keys"] == ["shared"] and len(points["targets"]) == 2
+assert walls["keys"] == ["long", "shared"] and len(walls["targets"]) == 4
+assert points["next"] is None and walls["next"] is None
+
+def distances(result):
+    rows = [(key, result["keys"][i], metres)
+            for key, i, metres in zip(result["sources"], result["targets"],
+                                       result["distanceM"], strict=True)]
+    return pd.DataFrame(rows, columns=["section", "building", "m"])
+
+pd.concat({"points": distances(points), "walls": distances(walls)}).round(1)
+```
+
+## The wall that the points miss
+
+The blue shading shows the search area around the two road points on
+the left and around the whole road on the right. We use UTM zone 10N
+for drawing the buffers and estimating the distance to the excluded
+point. The table and the footprint distance come from the native join.
+A third building, `distant`, is over a kilometre east of the road
+and outside both views.
+
+```{python}
+#| code-fold: true
+#| fig-alt: "Two road maps. The long building's point falls outside the shaded 100 metre zone. Its southern wall falls inside, adding one link from each road section."
+import matplotlib.pyplot as plt
+import relate
+
+conn = relate.connect(str(store), read_only=True)
+try:
+    roads = sr.layer(conn, "Section").to_crs(32610)
+    buildings = sr.layer(conn, "Building").set_index("key").to_crs(32610)
+    locations = sr.features(conn, "MATCH (n) WHERE n.loc IS NOT NULL "
+                            "RETURN n.key AS key, n.loc AS loc").set_index("key").to_crs(32610)
+finally:
+    conn.close()
+
+ink, teal, orange = "#153449", "#096862", "#bd4c1c"
+road_points = locations.loc[roads.key]
+point_m = road_points.distance(locations.at["long", "geometry"]).min()
+wall_m = distances(walls).query("building == 'long'").m.min()
+assert wall_m < radius < point_m
+x, y = road_points.geometry.x.mean(), road_points.geometry.y.mean()
+fig, axes = plt.subplots(1, 2, figsize=(8, 5), layout="constrained")
+for ax, result, search, heading, metres in [
+    (axes[0], points, road_points, "Points", point_m),
+    (axes[1], walls, roads, "Footprints", wall_m),
+]:
+    search.buffer(radius).plot(ax=ax, color="#acd6ee", edgecolor="#3183b3", alpha=.55)
+    roads.plot(ax=ax, color=ink, linewidth=3)
+    if result is points:
+        road_points.plot(ax=ax, color=ink, edgecolor="white", markersize=55, zorder=5)
+    for name, p in road_points.geometry.items():
+        ax.annotate(name, (p.x, p.y), xytext=(-12 if name == "west" else 12, 8),
+                    textcoords="offset points", ha="center", color=ink)
+    ax.text(x, y - 64, f"{radius} m search area", color=ink, ha="center")
+    for name, colour in [("long", orange), ("shared", teal)]:
+        hit = name in result["keys"]
+        colour = colour if hit else "#556674"
+        buildings.loc[[name]].plot(ax=ax, color=colour if hit else "#e8edef",
+                                   edgecolor=colour, linewidth=1.5)
+        if result is points:
+            locations.loc[[name]].plot(ax=ax, color=colour, edgecolor="white",
+                                       markersize=55, zorder=5)
+        anchor = locations.loc[name].geometry
+        label = f"{name}\n{metres:.0f} m" if name == "long" else name
+        ax.annotate(label, (anchor.x, anchor.y), xytext=(30, 0), va="center",
+                    textcoords="offset points", color=colour, weight="bold")
+    ax.set(xlim=(x - 155, x + 155), ylim=(y - 115, y + 315), aspect="equal")
+    ax.set_title(f"{heading}  ·  {len(result['targets'])} links", color=ink, weight="bold")
+    ax.axis("off")
+plt.show()
+```
+
+The southern wall of `long` comes within about 78 m of the west section
+and 79 m of the east. For an inspection of **any part** of a building,
+use the footprint rule. The crew visits two buildings and can trace each
+one back to both road sections.
+
+## One building per page
+
+The page limit counts buildings. Even with a limit of one, both links to
+`long` arrive together. Pass the returned cursor as `after` on the next
+request. Keep the graph unchanged during the scan.
+
+```{python}
+first = page("NEAR", limit=1)
+assert first["next"] is not None
+second = page("NEAR", limit=1, after=first["next"])
+assert second["next"] is None
+assert first["keys"] + second["keys"] == walls["keys"]
+assert first["targets"] == second["targets"] == [0, 0]
+for part in [first, second]:
+    height = part["attributes"]["height"]
+    assert height["valid"] == [1]
+    print(part["keys"][0], height["values"][0], "m", part["sources"])
+```
+
+## Replay the join over MCP {#replay-the-join-over-mcp}
+
+The local adapter starts read-only. To reproduce the footprint join, give
+it a fresh database, allow writes and name the two files a client can use.
+The supplied transcript initializes the session, lists the tools, plans
+each import and explicitly sets `plan` to `false` to execute both imports. Its last
+two calls build `NEAR` relationships and request the same feature page.
+
+```{python}
+import os
+import subprocess
+import sys
+
+transcript = Path("../mcp/roadside.jsonl").read_text(encoding="utf-8")
+replay = subprocess.run(
+    [sys.executable, "../../mcp/server.py", "--database", Path(scratch.name) / "mcp",
+     "--allow-writes", "--source", f"sections={data / 'sections.geojson'}",
+     "--source", f"buildings={data / 'buildings.parquet'}"],
+    env={**os.environ, "XDG_CONFIG_HOME": str(packages)},
+    input=transcript, capture_output=True, text=True, check=True, timeout=60,
+)
+replies = [json.loads(line) for line in replay.stdout.splitlines()]
+assert all("error" not in reply for reply in replies)
+calls = {reply["id"]: reply["result"] for reply in replies}
+for i in range(3, 9):
+    assert not calls[i]["isError"], calls[i]["content"]
+    summary = calls[i]["structuredContent"]
+    assert summary["status"] == "complete" and not summary["skipped"]
+    print(i, summary["tool"], summary["rowsSent"], "rows confirmed")
+assert calls[8]["structuredContent"]["details"]["result"] == walls
+scratch.cleanup()
+```
+
+The last assertion compares the complete page, including the shape of the
+courtyard, both height values and all four distances. This fixed replay uses
+only the supplied fixtures. In a live session, inspect each plan and wait for
+each command to succeed before starting a dependent call.
+
+Continue to [22 — Route rehearsal](22-route-rehearsal.qmd) to plan a trip
+with required stops.

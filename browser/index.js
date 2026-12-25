@@ -1,7 +1,12 @@
+import { crossings } from "./crossings.js";
+export { interiorMetres } from "./crossings.js";
+import { linear, routing } from "./routes.js";
 import initRelate, { RelateDb } from "@relate/relate-wasm";
-import initBridge, { Router, geoPackageLayers } from "./generated/relate_geo_web.js";
+import initBridge, { Router, geoPackageLayers, featurePage as readPage } from "./generated/relate_geo_web.js";
 import { commands as manifests } from "./generated/commands.js";
-import { bytes, runCommand } from "./commands.js";
+import { executeOperation } from "./execution.js";
+export { RangeCache } from "./execution.js";
+import { bytes } from "./commands.js";
 import { execute, readOntology, syncOntology } from "./metadata.js";
 
 export { spatialOntology, storeOntology, isSpatialOntology, ontologyProfiles } from "./ontology/index.js";
@@ -53,18 +58,38 @@ export async function openSpatial(options = {}) {
   // not poison the queue, and close waits for accepted jobs before free().
   let pending = Promise.resolve();
   let closing;
-  function enqueue(operation) {
+  function enqueue(operation, signal) {
     if (closing) return Promise.reject(new Error("The spatial store is closed"));
-    const job = pending.then(operation);
+    // Only reject early while waiting. Once the job starts, its controller
+    // must reconcile confirmed commits before the abort reaches the caller.
+    let start = operation;
+    let early;
+    if (signal) {
+      early = new Promise((_, reject) => {
+        const stop = () => reject(new DOMException("Queued spatial operation cancelled", "AbortError"));
+        if (signal.aborted) stop();
+        else signal.addEventListener("abort", stop, {once: true});
+        start = () => {
+          signal.removeEventListener("abort", stop);
+          if (!signal.aborted) return operation();
+        };
+      });
+    }
+    const job = pending.then(start);
     pending = job.catch(() => {});
-    return job;
+    return early ? Promise.race([early, job]) : job;
   }
 
   return {
     db,
-    run(command, flags = {}, input) {
+    ...linear,
+    ...crossings,
+    plan(command, flags = {}, input, options) {
+      return enqueue(() => executeOperation(db, command, flags, input, options, true), options?.signal);
+    },
+    run(command, flags = {}, input, options) {
       return enqueue(async () => {
-        const result = await runCommand(db, command, flags, input);
+        const result = await executeOperation(db, command, flags, input, options);
         if (ontology && !readOnly && result.recorded) {
           try {
             syncOntology(db, profile, true);
@@ -75,7 +100,22 @@ export async function openSpatial(options = {}) {
           }
         }
         return result;
+      }, options?.signal);
+    },
+    featurePage(options) {
+      return enqueue(() => {
+        const page = readPage(db, JSON.stringify(options));
+        for (const column of Object.values(page.attributes)) {
+          if (column.values.every(v => v === null || Number.isFinite(v))) {
+            column.values = Float64Array.from(column.values, v => v ?? 0);
+          }
+        }
+        return page;
       });
+    },
+    reconcile(flags, scope, facts, options) {
+      const supplied = facts === undefined ? {} : {predicate: "facts", facts: JSON.stringify(facts)};
+      return this.run("geo-enrich", {...flags, scope: JSON.stringify(scope), ...supplied}, undefined, options);
     },
     query(statement, params) {
       return enqueue(() => execute(db, statement, params));
@@ -90,11 +130,17 @@ export async function openSpatial(options = {}) {
       return enqueue(async () => JSON.parse(geoPackageLayers(await bytes(input))));
     },
     router(flags = {}) {
-      return enqueue(() => Router.load(db, JSON.stringify(flags)));
+      return enqueue(() => routing(Router.load(db, JSON.stringify(flags))));
     },
     close() {
       closing ??= pending.then(() => { if (!supplied) db.free(); });
       return closing;
     },
   };
+}
+
+/** Pass these owned buffers as postMessage's transfer list once per page. */
+export function transferList(page) {
+  return [...Object.values(page), ...Object.values(page.attributes).flatMap(a => [a.valid, a.values])]
+    .filter(ArrayBuffer.isView).map(v => v.buffer);
 }

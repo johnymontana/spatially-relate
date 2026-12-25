@@ -234,9 +234,10 @@ stays within a street's width of the walk. Fewer anchors is not free: between tw
 the path is the shortest one, whether or not the walker took it. Here the walker did,
 since the "true" walk was itself routed as a shortest path, which flatters the result.
 
-This is anchored routing, not map matching. A map matcher (a hidden Markov model over
-candidate arcs is the usual one) weighs each fix against its neighbours and against the
-network distance between candidates. None of the packages does that.
+For a different reconstruction, [22 — Route rehearsal](22-route-rehearsal.qmd)
+uses `geo-route --mode match-track`. The matcher weighs neighbouring observations
+and the directed distance between candidate positions on the road. It reports
+gaps where the recording gives too little evidence to connect them.
 
 ## Where was the walker?
 
@@ -284,4 +285,4 @@ conn.close()
 shutil.rmtree(work)
 ```
 
-The [gallery](../index.qmd) lists every notebook.
+The [gallery](../site/gallery.qmd) lists every notebook.

@@ -1,10 +1,17 @@
+import type { Execution, ExecutionOptions, ImportPlan, FeaturePage, ColumnRequest, EnrichReport, DerivationScope, DerivedFact } from "./operations.js";
+export * from "./operations.js";
+export * from "./coverage.js";
+import type { Crossings } from "./crossings.js";
+export * from "./crossings.js";
 import type { InitInput, RelateDb } from "@relate/relate-wasm";
-import type { Router } from "./generated/relate_geo_web.js";
+import type { LineOperations, Router } from "./routes.js";
+export * from "./routes.js";
 import type { CommandFlags } from "./generated/flags.js";
 import type { OntologyProfile } from "./ontology/index.js";
 
 export * from "./ontology/index.js";
-export type { CommandFlags, Router };
+export type { CommandFlags };
+export type { OvertureType, OvertureField } from "./generated/flags.js";
 export type Command = keyof CommandFlags;
 export const commands: readonly Command[];
 export function commandSpec(command: Command): {
@@ -42,7 +49,7 @@ export interface RunSummary extends Counts {
   nextOffset: number | null;
   continuation: string | null;
   elapsedMs: number;
-  details: Record<string, unknown>;
+  details: Record<string, unknown> & { execution?: Execution };
   message: string;
   starters: string[];
   ontologyWarning?: string;
@@ -65,17 +72,22 @@ type Input<C> = C extends "geo-inspect" | "geo-import" ? Source
   : C extends "osm-to-graph" ? Upload
   : C extends "gtfs-to-graph" ? Upload | Files : never;
 type Output<C> = C extends "geo-inspect" ? Inspection
+  : C extends "geo-describe" ? RunSummary & { details: import("./coverage.js").DescribeDetails }
+  : C extends "geo-enrich" ? EnrichReport
   : C extends "geo-export" ? RunSummary & { out: string }
   : C extends "geo-route" ? RunSummary & { out?: { type: "FeatureCollection"; features: unknown[] } }
   : RunSummary;
-export interface SpatialStore {
+export interface SpatialStore extends LineOperations, Crossings {
   readonly db: RelateDb;
-  run<C extends Command>(command: C, flags?: CommandFlags[C], input?: Input<C>): Promise<Output<C>>;
+  run<C extends Command>(command: C, flags?: CommandFlags[C], input?: Input<C>, options?: ExecutionOptions): Promise<Output<C>>;
+  plan<C extends "overture-to-graph" | "geo-import" | "gtfs-to-graph" | "osm-to-graph">(command: C, flags: CommandFlags[C], input?: Input<C>, options?: Omit<ExecutionOptions,"plan">): Promise<ImportPlan>;
+  featurePage(options: ColumnRequest): Promise<FeaturePage>;
+  reconcile(flags: Omit<CommandFlags["geo-enrich"],"scope"|"facts">, scope: DerivationScope, facts?: readonly DerivedFact[], options?: ExecutionOptions): Promise<EnrichReport>;
   query(statement: string, params?: Record<string, unknown>): Promise<QueryResult>;
   getOntology(): Promise<Record<string, unknown> | null>;
   refreshOntology(options?: { exact?: boolean }): Promise<Record<string, unknown>>;
   layers(input: Bytes): Promise<{ name: string; label: string }[]>;
-  router(flags?: Pick<CommandFlags["geo-route"], "node-label" | "edge-type" | "weight" | "profile" | "max-snap-m" | "any-component" | "speed-mps">): Promise<Router>;
+  router(flags?: Pick<CommandFlags["geo-route"], "node-label" | "edge-type" | "weight" | "profile" | "max-snap-m" | "any-component" | "speed-mps" | "prorate-custom"> & { "snap-mode"?: "junction" | "edge" }): Promise<Router>;
   close(): Promise<void>;
 }
 

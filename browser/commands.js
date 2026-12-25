@@ -10,7 +10,7 @@ const check = {
   repeatable: (x) => Array.isArray(x) && Array.from(x).every(check.string),
 };
 
-function flagsFor(command, flags) {
+export function flagsFor(command, flags) {
   if (!Object.hasOwn(commands, command)) throw new Error("Unknown spatial command: " + command);
   if (!flags || typeof flags !== "object" || Array.isArray(flags)) {
     throw new TypeError("Flags must be an object");
@@ -66,6 +66,19 @@ function formatOf(name, format) {
   return suffix === "zip" ? "gtfs" : suffix;
 }
 
+// Skip excluded Hive partitions before planning reads File bytes. The Rust
+// catalog validates the requested types and determines their canonical order.
+export function overtureFiles(args, files) {
+  if (!Array.isArray(files) || args.parts || !["base", "buildings"].includes(args.theme)) return files;
+  const types = args.type?.length ? args.type : args.theme === "buildings" ? ["building"] : [];
+  if (!types.length) throw new Error("--theme base needs at least one --type");
+  const typeOf = file => /(?:^|\/)type=([^/]+)(?:\/|$)/.exec(nameOf(file))?.[1];
+  if (!files.some(typeOf)) return files;
+  const selected = files.filter(file => types.includes(typeOf(file)));
+  if (!selected.length) throw new Error("No files matched --type " + types.join(", ") + " for --theme " + args.theme);
+  return selected;
+}
+
 async function overture(db, args, input) {
   if (args.release) {
     if (input != null && !input.polygon) {
@@ -73,6 +86,7 @@ async function overture(db, args, input) {
     }
     const {theme, release, bbox, ...rest} = args;
     const polygon = input?.polygon;
+    if (polygon?.frame && polygon.frame !== "WGS84") throw Error("Overture requires a WGS84 polygon");
     return bridge.importOverture(db, theme ?? "", release, bbox,
       typeof polygon === "string" ? polygon : JSON.stringify(polygon), JSON.stringify(rest));
   }
@@ -81,6 +95,7 @@ async function overture(db, args, input) {
     if (url) args.PATH_OR_URL = url;
     // The two network parts are URLs only in this branch. Local uploads
     // also support these flags as directory selectors.
+    if (args.parts) args.parts = urlOf(args.parts);
     if (args.segments) args.segments = urlOf(args.segments);
     if (args.connectors) args.connectors = urlOf(args.connectors);
     return bridge.importOvertureUrl(db, JSON.stringify(args));
@@ -88,7 +103,7 @@ async function overture(db, args, input) {
   if (!input) throw new Error("overture-to-graph needs a release, files or a URL");
   const files = input.files ?? (Array.isArray(input) ? input : [input]);
   if (input.files && input.name) args.PATH_OR_URL = input.name;
-  return bridge.importOvertureFiles(db, await listOf(files), JSON.stringify(args));
+  return bridge.importOvertureFiles(db, await listOf(overtureFiles(args, files)), JSON.stringify(args));
 }
 
 async function load(db, command, opts, input) {
@@ -96,7 +111,7 @@ async function load(db, command, opts, input) {
   const inspect = command === "geo-inspect";
   const url = urlOf(input);
   if (url) {
-    if (inspect) return bridge.inspectUrl(url, opts);
+    if (inspect) return bridge.inspectControlled(db, url, opts);
     if (command === "geo-import") return bridge.importUrl(db, url, opts);
     throw new Error(command + " expects a local upload. Fetch the file first.");
   }
