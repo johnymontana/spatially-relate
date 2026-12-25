@@ -27,8 +27,8 @@ their downloads in `examples/data/downloads/`.
 - `cargo` (release channel), `curl`, `unzip`, Node.js 22 or newer for ontology installation.
 - `python3` with `relate-db` 1.7.0 for dumping the browser packs. Install it
   from the repository root with `python3 -m pip install -r examples/tools/requirements.txt`.
-- The five extension packages the builds use — `geo-import`, `geo-enrich`,
-  `geo-route`, `overture-to-graph`, `gtfs-to-graph` — are built from this repo
+- The packages for the stores and notebooks — `geo-import`, `geo-enrich`,
+  `geo-describe`, `geo-analyze`, `geo-route`, `overture-to-graph`, `gtfs-to-graph` — are built from this repo
   on first run (`cargo build --release`) and installed into a data-local
   relate config at `examples/data/xdg/`; nothing outside `examples/data/` is
   written. The script always uses that config, so a pre-existing global

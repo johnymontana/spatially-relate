@@ -1,0 +1,297 @@
+---
+title: "23 — Reading a crossing"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A driver heads east across a creek. A sign on the far bank marks the next
+turn. **Where can the driver first see it?** A terrain model puts the car at
+the bottom of the creek, much like the viaduct in
+[notebook 17](17-rasters-meet-the-graph.qmd). Here we know the height of
+the bridge too. We can put the driver back on the road and test what
+happens when a roadside screen comes down.
+
+[Try the interactive example](../site/index.qmd#sightline) · [See the JavaScript](../site/javascript-fieldwork.qmd#sightline)
+
+This synthetic example runs offline. From the repository root, install
+the Python helper with `pip install -e examples/py numpy pandas matplotlib`
+and run `sh examples/tools/build_data.sh fixtures` to install `geo-analyze`
+in `examples/data/xdg`. Run the cells from `examples/site` or
+`examples/notebooks` with Relate 1.7.0 on your path.
+
+```{python}
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import spatially_relate as sr
+
+
+def analyze(operation, **request):
+    """Give each read-only command a temporary store and a JSON request."""
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "input.json"
+        path.write_text(json.dumps(request, allow_nan=False), encoding="utf-8")
+        run = sr.run("geo-analyze", str(Path(tmp) / "graph"), config_home="../data/xdg",
+                     operation=operation, request=f"@{path}")
+        assert run["status"] == "complete" and not run["recorded"]
+        return run["details"]["result"]
+```
+
+## Where do the lines cross?
+
+Our frame measures metres east and north from the start of the road.
+Station is distance travelled along the road. Here it equals the east
+coordinate. Keep the part and occurrence with each encounter so that a
+second visit to the same creek would get its own evidence.
+
+```{python}
+frame = "valley"
+datum = "local-benchmark"
+road = [[0, 0], [60, 0]]
+visit, = analyze(
+    "overlay",
+    routes=[dict(id="road", frame=frame, geom="LINESTRING(0 0,60 0)")],
+    targets=[dict(id="creek", frame=frame, geom="LINESTRING(30 -10,30 10)")],
+    toleranceM=0.01, clip=True,
+)
+at = visit["startM"]
+assert visit["kind"] == "crossing" and at == 30
+pd.DataFrame([visit])[["route", "part", "target", "occurrence", "startM", "kind", "geom"]]
+```
+
+## What is under the wheels?
+
+Make two aligned grids with one-metre pixels. Row zero lies ten metres
+north of the road. The negative fifth term in the affine transform makes
+each new row a metre farther south. The creek bed slopes gently across
+the road. We deliberately lose one ground reading on the north shoulder.
+
+```{python}
+x, y = np.meshgrid(np.arange(61), np.arange(10, -11, -1))
+depth = np.clip((12 - abs(x - at)) / 9, 0, 1)
+bed = 10 - (6 - 0.1 * y) * depth
+band = dict(source="synthetic", frame=frame, datum=datum, units="m",
+            width=61, height=21, pixel="center", affine=[1, 0, 0, 0, -1, 10])
+ground = dict(band=dict(band, kind="ground", layer="terrain"),
+              data=bed.ravel().tolist(),
+              valid=((x != 29) | (y != 2)).astype(int).ravel().tolist())
+height = dict(band=dict(band, kind="height", layer="road"),
+              data=(10 - bed).ravel().tolist(),
+              valid=(abs(y) <= 2).astype(int).ravel().tolist())
+
+samples = analyze("points", **ground, input=dict(frame=frame, points=[[at, 0], [29, 2], [-1, 0]]))
+assert samples["values"] == [4, None, None] and samples["quality"] == [0, 2, 1]
+pd.DataFrame({k: samples[k] for k in ("x", "y", "values", "quality")})
+```
+
+The first point is four metres above our datum. The two missing values
+have different causes. Quality 2 marks the hole in the survey and 1 marks
+a point outside its extent.
+
+Sample at one-metre stations, looking two metres right, straight down and
+two metres left. Positive offsets point left in the direction of travel.
+`surface-from-height` adds the road's height above ground to ground
+elevation after checking that both grids line up. In this experiment the
+deck is level by construction, so we can check the reconstruction.
+
+```{python}
+line = dict(frame=frame, line=road, stepM=1, offsetsM=[-2, 0, 2])
+profile = analyze("profile", **ground, input=line)
+surface = analyze("surface-from-height", ground=ground, height=height, input=line)
+
+# Each station contributes three consecutive values in the requested order.
+station = np.array(profile["stationM"])[::3]
+terrain = np.array(profile["values"], dtype=float).reshape(-1, 3)
+deck = np.array(surface["values"], dtype=float).reshape(-1, 3)
+assert profile["validMetres"] == [60, 60, 58]
+assert np.isnan(deck[29, 2]) and np.allclose(deck[:, 1], 10)
+pd.DataFrame({"station (m)": station, "south": terrain[:, 0], "centre": terrain[:, 1],
+              "north": terrain[:, 2], "deck centre": deck[:, 1]}).iloc[27:34]
+```
+
+The gap costs two metres of supported profile on the north side. Both
+intervals touching the lost sample lack one endpoint. Area coverage
+answers a different question. How much of the seven-by-five-metre patch
+under the bridge has a measured bed elevation?
+
+```{python}
+patch = dict(id="channel", geometries=[
+    "POLYGON((26.5 -2.5,33.5 -2.5,33.5 2.5,26.5 2.5,26.5 -2.5))"
+])
+zone, = analyze("zones", **ground, input=dict(
+    frame=frame, zones=[patch], minCoverage=0.9, percentiles=[90]
+))["zones"]
+assert (zone["included"], zone["valid"], zone["validAreaM2"]) == (35, 34, 34)
+assert zone["values"]["median"] == 4
+print(f'{zone["coverage"]:.1%} coverage, median {zone["values"]["median"]} m, '
+      f'90th percentile {zone["values"]["percentiles"][0][1]} m')
+```
+
+The footprint contains 35 pixel centres and one falls on the gap. Try
+setting `minCoverage` to 1 and inspecting `zone` before the assertions.
+The counts survive and `values` becomes `None`.
+
+## Which feature is higher?
+
+A water gauge reads 5.2 m above the same benchmark as the road. The bridge
+inventory supplies the structure type. Attach both observations to this
+visit only. The creek bed at 4 m would be the wrong reference for water
+level.
+
+```{python}
+point = dict(startM=at, endM=at)
+road_z = deck[station == at, 1].item()
+water_z = 5.2
+observations = [
+    dict(**point, id="deck", subject="road", source="inventory", method="surface-from-height",
+         structure="bridge", elevation=dict(datum=datum, metres=road_z)),
+    dict(**point, id="water", subject="creek", source="gauge", method="survey",
+         context="water", elevation=dict(datum=datum, metres=water_z)),
+]
+review = analyze("assess-crossing", pair=[visit["route"], visit["target"]],
+                 atM=at, lengthM=visit["lengthM"], occurrence=visit["occurrence"],
+                 toleranceM=0.1, assertions=observations)
+assert review["pair"] == ["creek", "road"] and review["vertical"] == "secondAbove"
+assert review["structures"][1] == {"known": "bridge"} and review["topology"] == "unknown"
+{k: review[k] for k in ("pair", "vertical", "structures", "topology")}
+```
+
+The result sorts the pair by ID. The road comes second, so `secondAbove`
+puts the driver above the water. The 4.8 m difference measures from the
+water to the driving surface. Boat clearance would require the underside
+of the bridge. Connectivity remains unknown because neither observation
+supplies an authoritative network vertex.
+
+## When does the sign come into view?
+
+Set the driver's eyes 1.5 m above the centre of the road every two metres.
+The driver looks east with a 90° field of view. A three-metre screen stands
+on the far bank. Run the same scene again with the screen removed.
+We know the entire obstacle inventory because we made this world.
+
+```{python}
+sign = [54, 6, 11.5]
+screen = dict(id="screen", geom="POLYGON((43 3,45 3,45 7,43 7,43 3))",
+              baseM=10, topM=13, certain=True)
+
+
+def sight(obstacles, spacing=2):
+    observers = [
+        dict(stationM=s, deck=[s, 0, z], eyeHeightM=1.5, headingDeg=90, fovDeg=90, rangeM=60)
+        for s, z in zip(station[::spacing], deck[::spacing, 1])
+    ]
+    scene = dict(frame=frame, datum=datum, observers=observers, obstacles=obstacles,
+                 targets=[dict(id="sign", points=[sign])], completeObstacles=True,
+                 maxGapM=spacing, toleranceM=0.01, maxRays=len(observers))
+    result = analyze("visibility", **ground, input=scene)
+    assert result["complete"] and result["completeObstacles"]
+    return result
+
+
+before, after = sight([screen]), sight([])
+visible, = [w for w in before["windows"] if w["state"] == "visible"]
+assert (visible["startM"], visible["endM"]) == (36, 48)
+gap, = [w for w in after["windows"] if w["reason"] == "terrainGap"]
+assert gap["state"] == "unknown" and (gap["startM"], gap["endM"]) == (12, 20)
+pd.concat([pd.DataFrame(v["windows"]) for v in (before, after)],
+          keys=["Screen", "Removed"])[["startM", "endM", "state", "reason"]]
+```
+
+A known blocker settles a ray even when part of the ground survey is
+missing. Once the screen comes down, some rays pass through that missing
+cell with no other obstacle to settle the question.
+
+## Read the road in three views
+
+```{python}
+#| code-fold: true
+#| code-summary: Draw the plan, elevation and sight lines
+#| fig-alt: "An eastbound road crosses a creek on a level bridge. A screen hides the sign through station 34. Removing it exposes a gap in the terrain survey."
+
+ink, green, rust, violet = "#21384b", "#007a68", "#c34c1a", "#7053a1"
+fig, (plan, side, views) = plt.subplots(
+    3, 1, sharex=True, figsize=(9, 6.6), height_ratios=[2.2, 1.8, 1], layout="constrained"
+)
+for ax in (plan, side, views):
+    ax.set_xlim(-1, 61)
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0, colors=ink, pad=6)
+    ax.set_axisbelow(True)
+    ax.grid(axis="x", color="#dae4e8", lw=0.8)
+
+plan.set_title("01   Eastbound approach", loc="left", weight="bold", color=ink)
+plan.set_facecolor("#f5f3e8")
+plan.set_ylim(-6, 11)
+plan.set_yticks([-5, 0, 5, 10])
+plan.set_ylabel("North (m)")
+plan.axvspan(26.5, 33.5, color="#a4dbe5")
+plan.text(30, 8, "Creek", ha="center", color=ink)
+plan.axhspan(-2, 2, color=ink)
+plan.axhline(0, color="white", ls=(0, (7, 6)), lw=1.1)
+plan.annotate("Travel", (15, -4), (3, -4), va="center", color=ink,
+              arrowprops=dict(arrowstyle="->", color=ink, lw=1.6))
+plan.fill_between([43, 45], 3, 7, color=rust, zorder=4)
+plan.text(44, 8, "Screen", ha="center", color=rust, weight="bold")
+plan.plot(*sign[:2], "*", color=ink, ms=15)
+plan.text(54, 8, "Sign", ha="center", color=ink)
+for start, color in [(6, rust), (36, green)]:
+    plan.plot([start, sign[0]], [0, sign[1]], "o-", markevery=[0], lw=2, color=color)
+plan.scatter(29, 2, marker="X", s=90, color=violet, edgecolors="white", zorder=5)
+plan.text(29, -4.3, "Survey gap", ha="center", color=violet, weight="bold")
+
+side.set_title("02   Height above the benchmark", loc="left", weight="bold", color=ink)
+side.set_ylim(3.2, 11.7)
+side.set_ylabel("Elevation (m)")
+side.fill_between(station, 3, terrain[:, 1], color="#e8d8b9")
+side.fill_between(station, terrain[:, 1], water_z, where=terrain[:, 1] < water_z,
+                  interpolate=True, color="#a4dbe5")
+side.plot(station, terrain[:, 1], color="#8c612c", lw=2)
+side.plot(station, deck[:, 1], color=ink, lw=3)
+side.text(30, 10.6, "Road deck", ha="center", color=ink)
+side.text(16, 5, "Ground", ha="center", color="#674522")
+side.annotate("", (at, water_z), (at, road_z), arrowprops=dict(arrowstyle="<->", color=ink))
+side.text(at, (water_z + road_z) / 2, f"{road_z - water_z:.1f} m", color=ink,
+          ha="center", va="center", bbox=dict(facecolor="white", edgecolor="none", pad=2))
+
+views.set_title("03   View of the sign", loc="left", weight="bold", color=ink)
+views.set_yticks([1, 0], ["Screen", "Removed"])
+views.set_ylim(-0.5, 1.5)
+views.set_xlabel("Distance along the road (m)", labelpad=8)
+for state, label, marker, color in [
+    ("blocked", "Blocked", "o", rust), ("visible", "Visible", "s", green),
+    ("unknown", "Unknown", "D", violet), ("outOfView", "Out of view", "x", ink)
+]:
+    for row, result in [(1, before), (0, after)]:
+        xs = [r["stationM"] for r in result["rows"] if r["state"] == state]
+        views.scatter(xs, [row] * len(xs), marker=marker, color=color, s=44,
+                      label=label if row else None)
+views.legend(loc="upper center", bbox_to_anchor=(0.5, -0.75), frameon=False, ncols=4)
+plt.show()
+```
+
+With the screen in place the first clear sample is **36 m from the
+start**, six metres past the crossing. The last is at 48 m. By station
+50 the sign is outside the driver's cone of vision. With the screen gone
+the sign is already visible at the start, but the samples from 12 to 20 m
+remain uncertain. Those windows describe only the sampled stations.
+What changes if we check the view at every metre?
+
+```{python}
+fine = sight([], spacing=1)
+blind, = [w for w in fine["windows"] if w["state"] == "unknown"]
+assert (blind["startM"], blind["endM"]) == (11, 21)
+assert [sum(r["state"] == "unknown" for r in v["rows"]) for v in (after, fine)] == [5, 11]
+pd.DataFrame(fine["windows"])[["startM", "endM", "state", "reason"]]
+```
+
+At one-metre spacing the uncertain interval extends one metre farther
+in each direction. Eleven positions now have an uncertain view, up from
+five. To resolve them we would need to survey the missing cell.

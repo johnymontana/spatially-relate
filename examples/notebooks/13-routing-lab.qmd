@@ -22,6 +22,10 @@ the parameters are ordinary variables and a function redraws for each setting.
 `examples/notebooks/marimo/13_routing_lab.py` is the same lab with sliders
 (`marimo run examples/notebooks/marimo/13_routing_lab.py`).
 
+For stops partway along a road, try [22 — Route rehearsal](22-route-rehearsal.qmd).
+It compares two ways to the finish and tests whether a closure strands the driver
+on the return trip.
+
 Dependencies: `relate-db`, `geopandas`, `matplotlib`, the `relate` binary on `PATH` with
 the packages the build installed, and the `spatially_relate` helper
 (`pip install -e examples/py`).

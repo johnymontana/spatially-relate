@@ -12,9 +12,9 @@ export default defineConfig({
   resolve: { dedupe: ["@relate/relate-wasm"] },
   build: {
     rollupOptions: {
-      input: { app: "index.html", guide: "src/guide/index.ts" },
+      input: { app: "index.html", guide: "src/guide/index.ts", fieldwork: "src/guide/fieldwork.ts" },
       output: {
-        entryFileNames: (chunk) => chunk.name === "guide" ? "guide.js" : "assets/[name]-[hash].js",
+        entryFileNames: (chunk) => ["guide", "fieldwork"].includes(chunk.name) ? "[name].js" : "assets/[name]-[hash].js",
       },
     },
   },

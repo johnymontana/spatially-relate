@@ -205,10 +205,11 @@ RETURN s.name AS street, round(sum(s.lengthM)) AS metres ORDER BY metres DESC
 | (unnamed) | 53 |
 | Henry Street | 49 |
 
-A map matcher (a hidden Markov model over the candidate streets of every fix, as in
-Newson and Krumm's method) weighs each fix with the ones before and after it, and would
-keep the car on its own carriageway through those 16 seconds. Nothing in this recipe does
-that, and no package here does.
+This recipe snaps each fix independently. To use the order of observations,
+try [`geo-route --mode match-track`](../native-routing.md#local-recordings).
+It scores candidate positions and travel between them along directed roads.
+[Notebook 22](../../examples/notebooks/22-route-rehearsal.qmd) shows how the
+jump limit affects a reconstruction and where to look for gaps.
 
 ## Notes
 

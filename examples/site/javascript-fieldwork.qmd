@@ -1,0 +1,207 @@
+---
+body-classes: js-guide
+title: "Fieldwork in the browser"
+description: "Use JavaScript to plan a roadside inspection, test a detour and check what a driver can see."
+---
+
+[Getting started](javascript.qmd) · [Import and enrich](javascript-data.qmd) · [Route and export](javascript-routing.qmd) · **Fieldwork**
+
+A crew needs a list of buildings to inspect, a way back if a road closes
+and a reason to trust a sighting. Try three small experiments with the
+browser package. Each uses synthetic data and a fresh in-memory graph.
+
+## Set up the samples {#setup}
+
+[Install the package](javascript.qmd#install) and use a browser ES module.
+From your Vite app's root, copy the five files into its static directory.
+Replace the first path with the location of your checkout.
+
+```sh
+src=/path/to/spatially-relate/examples
+mkdir -p public/samples/roadside public/samples/routing public/samples/terrain
+cp "$src/roadside/public/sections.geojson" "$src/roadside/public/buildings.parquet" public/samples/roadside/
+cp "$src/routing/network.cypher" "$src/routing/match-track.json" public/samples/routing/
+cp "$src/terrain/native/visibility.json" public/samples/terrain/
+```
+
+The showcase also serves the same five files. Download the
+<a href="./samples/roadside/sections.geojson" download>sections</a> and
+<a href="./samples/roadside/buildings.parquet" download>buildings</a>,
+the <a href="./samples/routing/network.cypher" download>network</a> and
+<a href="./samples/routing/match-track.json" download>recording</a>, or
+the <a href="./samples/terrain/visibility.json" download>visibility scene</a>
+into the corresponding folders above.
+
+Start with this block and append any experiment below. Look in the
+browser console for the results.
+
+```js
+import { openSpatial } from "@johnymontana/spatially-relate";
+
+async function sample(path) {
+  const response = await fetch(new URL("./samples/" + path, document.baseURI));
+  if (!response.ok) throw new Error(path + " returned HTTP " + response.status);
+  return response;
+}
+
+async function withGraph(task) {
+  const graph = await openSpatial();
+  try {
+    await task(graph);
+  } finally {
+    await graph.close();
+  }
+}
+```
+
+## Which walls are within 100 metres? {#roadside}
+
+[Compare distance rules](index.qmd#roadside) or follow the
+[Python and MCP walkthrough](notebooks/21-roadside-buildings.qmd).
+
+Plan each import before writing. Here we fetch two tiny files to simulate
+a user selecting them. The budget applies to each upload **after** the
+sample download. For a file picker, pass the selected `File` directly.
+
+```js
+await withGraph(async graph => {
+  const limits = { maxTransferBytes: 8 * 1024 ** 2, maxFeatures: 10000 };
+  function check(report) {
+    if (report.status !== "complete" || report.skipped) throw new Error(report.message);
+  }
+  for (const [name, command, flags] of [
+    ["sections.geojson", "geo-import", { label: "Section", key: "section" }],
+    ["buildings.parquet", "overture-to-graph", { theme: "buildings" }]
+  ]) {
+    const response = await sample("roadside/" + name);
+    const file = new File([await response.blob()], name);
+    const plan = await graph.plan(command, flags, file, { limits });
+    console.log({ name, bytes: plan.uploadBytes, rows: plan.rowUpperBound });
+    check(await graph.run(command, flags, file, { limits, plan }));
+  }
+
+  for (const [type, geometry] of [["NEAR_POINT", false], ["NEAR", true]]) {
+    check(await graph.run("geo-enrich", {
+      from: "Section", to: "Building", predicate: "dwithin", "distance-m": 100,
+      geometry, type, props: ["distanceM"]
+    }));
+    const page = await graph.featurePage({
+      label: "Building", join: { from: "Section", type }
+    });
+    if (page.next) throw new Error("Expected the whole sample on one page");
+    console.table(page.sources.map((section, i) => ({
+      type, section, building: page.keys[page.targets[i]],
+      metres: Math.round(page.distanceM[i])
+    })));
+  }
+});
+```
+
+Both upload plans report the file size and leave the row count unknown
+(`null`). Execution checks the files against their plans and enforces
+the row limit as it writes. The joins use different
+relationship types so both answers stay available. Representative points
+find only `shared`. Full geometry adds `long` because its nearest wall
+lies about 78 m from the road.
+
+The footprint join returns **two buildings and four links**. Each target index
+points into `page.keys`, so both sections can refer to the same building.
+For larger lists, pass `after: page.next` on the next request until
+`next` is null. Keep the graph unchanged while paging.
+
+## Can the crew drive home? {#detour}
+
+[Try the closure](index.qmd#detour) or run
+[Route rehearsal](notebooks/22-route-rehearsal.qmd).
+
+Use the trusted sample Cypher to build a directed network. Its coordinates
+are local metres in the `Lab` frame. A router keeps a snapshot open for
+several questions. Match the recording before applying the closure so the
+hypothetical roadworks cannot affect the earlier trip.
+
+```js
+await withGraph(async graph => {
+  await graph.query(await (await sample("routing/network.cypher")).text());
+  const recording = await (await sample("routing/match-track.json")).json();
+  const router = await graph.router({ profile: "drive", "snap-mode": "edge" });
+  try {
+    const choices = await router.alternatives(["a", "b"], {
+      count: 3, maxOverlap: 0.8, budget: 32
+    });
+    if (!choices.ok) throw new Error(choices.reason);
+    console.log(choices.routes.map(route => route.lengthM), choices.reason);
+
+    const { track, maxJumpM } = recording;
+    const match = await router.matchTrack(track, { maxJumpM });
+    console.log(Math.round(match.lengthM), match.parts[0].gaps);
+
+    router.close(500, 0);
+    const trip = router.waypoints(["a", "b", "a"]);
+    if (!trip.ok) console.log({ leg: trip.leg + 1, problem: trip.reason });
+  } finally {
+    router.free();
+  }
+});
+```
+
+The search finds **1,000 m and 1,600 m** routes before exhausting its
+branches. A request for three choices can return fewer. Closing the direct
+road leaves the longer one-way route open outbound. The second leg fails
+because the crew cannot drive that route in reverse.
+
+The matcher recovers 150 m. A 600 m jump exceeds `maxJumpM` and breaks the
+trace at sample index 2. Draw the returned intervals separately to preserve
+that gap. For a private recording, keep the projected results local too.
+
+## What can the driver see? {#sightline}
+
+[Inspect the sightline](index.qmd#sightline) or combine terrain and a
+bridge deck in [Reading a crossing](notebooks/23-reading-a-crossing.qmd).
+
+Load the optional raster module for a five-by-five grid. The ground,
+observers and obstacles share a local metre frame and vertical datum.
+Compare a measured shed with a report whose reliability is uncertain.
+
+```js
+const { openRaster } = await import("@johnymontana/spatially-relate/raster");
+const { band, data, input } = await (await sample("terrain/visibility.json")).json();
+const ground = await openRaster(band, { data: Float64Array.from(data) });
+const views = await ground.visibility(input);
+console.table(views.rows.map(({ stationM, state, reason }) => ({ stationM, state, reason })));
+
+const uncertain = await ground.visibility({
+  ...input, obstacles: input.obstacles.map(o => ({ ...o, certain: false }))
+});
+console.log(uncertain.rows[0].state);
+```
+
+The shed blocks the first two views. At 2 m the driver looks away.
+At 9 m a higher observer can see the hut **in the model**. The sample
+leaves obstacle coverage incomplete, so retain `views.completeObstacles`
+alongside any sighting. An uncertain blocker changes the first result
+to `unknown`.
+
+Use separate evidence to decide which feature is higher at a crossing.
+Here a survey puts the road deck 4.8 m above the creek. Both measurements
+refer to the same benchmark and visit.
+
+```js
+await withGraph(async graph => {
+  const point = { startM: 30, endM: 30, source: "local", method: "survey" };
+  const review = graph.assessCrossing({
+    pair: ["road", "creek"], occurrence: 0, atM: 30, lengthM: 60, toleranceM: 0.1,
+    assertions: [
+      { ...point, id: "deck", subject: "road", structure: "bridge",
+        elevation: { datum: "benchmark", metres: 10 } },
+      { ...point, id: "water", subject: "creek", context: "water",
+        elevation: { datum: "benchmark", metres: 5.2 } }
+    ]
+  });
+  console.log(review.pair, review.vertical, review.structures, review.topology);
+});
+```
+
+Read `secondAbove` against the returned pair, sorted as `["creek", "road"]`.
+The bridge carries the road above the water. Connectivity remains
+`unknown` without evidence from the network, so a route planner has no
+basis for adding a turn here.

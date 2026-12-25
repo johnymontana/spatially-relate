@@ -1,0 +1,213 @@
+---
+title: "22 — Route rehearsal"
+jupyter: python3
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+---
+
+A crew needs to drive from **a** to **b** and back. If the direct road closes,
+can they still get home? Rehearse the trip on a small directed network,
+place a checkpoint between junctions, then see how much of the drive a
+four-point recording can establish.
+
+[Try the interactive example](../site/index.qmd#detour) · [See the JavaScript](../site/javascript-fieldwork.qmd#detour)
+
+Everything runs locally. From the repository root, install the Python helper
+with `pip install -e examples/py matplotlib` and run
+`sh examples/tools/build_data.sh fixtures` to install the native commands.
+The only input data here are the files in `examples/routing/`. Run the cells
+from `examples/site` or `examples/notebooks` with Relate 1.7.0 on your path.
+
+## Two roads to the finish
+
+Create a temporary graph from the same Cypher used in the native example.
+The graph's `Lab` coordinates are metres. For the driving profile the road
+through **c** runs one way, while the direct road runs both ways.
+
+```{python}
+import json
+from math import isclose
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import matplotlib.pyplot as plt
+import relate
+import spatially_relate as sr
+
+inputs = Path("../routing")
+work = TemporaryDirectory()
+store = str(Path(work.name) / "course")
+db = relate.connect(store)
+try:
+    db.execute((inputs / "network.cypher").read_text())
+finally:
+    db.close()
+
+def route(mode, request, **flags):
+    # Keep the request out of the process arguments.
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "request.json"
+        path.write_text(json.dumps(request), encoding="utf-8")
+        report = sr.run(
+            "geo-route", store, config_home="../data/xdg",
+            mode=mode, request=f"@{path}", profile="drive", snap_mode="edge", **flags
+        )
+    assert report["recorded"] is False
+    return report["details"]["result"]
+```
+
+Ask for three alternatives with at most 80% of the shorter route in
+common. The search starts with the cheapest trip, then tries disabling
+roads from earlier choices. A budget bounds the number of searches.
+
+```{python}
+request = json.loads((inputs / "alternatives.json").read_text())
+print(request)
+choices = route("alternatives", request)
+assert choices["ok"]
+direct, detour = choices["routes"]
+assert [direct["lengthM"], detour["lengthM"]] == [1000, 1600]
+for trip in choices["routes"]:
+    path = " → ".join(trip["legs"][0]["junctions"])
+    print(f'{path}   {trip["lengthM"]:,.0f} m   overlap {trip["overlap"]:.0%}')
+print(choices["attempted"], "attempts,", choices["reason"])
+```
+
+The search ran out of branches after finding two trips. Treat the requested
+count as an upper bound. On a larger graph the search can also hit its
+budget before finding all the useful alternatives.
+
+```{python}
+#| code-fold: true
+#| fig-alt: "A two-way road links a and b directly for 1,000 m. A one-way detour leads from a through c to b for 1,600 m."
+ink, teal, orange = "#153449", "#096862", "#ba5019"
+fig, ax = plt.subplots(figsize=(7, 4))
+a, c, b = detour["geometry"]["coordinates"]
+for trip, color in [(direct, teal), (detour, orange)]:
+    ax.plot(*zip(*trip["geometry"]["coordinates"]), lw=5, color=color)
+for start, end, angle in [(a, b, -90), (b, a, 90), (a, c, -45), (c, b, -135)]:
+    tip = [x + 0.56 * (y - x) for x, y in zip(start, end)]
+    ax.scatter(*tip, marker=(3, 0, angle), color=ink, s=440, edgecolor="white", zorder=3)
+for name, point in zip("acb", [a, c, b]):
+    ax.text(*point, name, ha="center", va="center", color="white", weight="bold",
+            fontsize=14, bbox=dict(boxstyle="circle,pad=0.5", fc=ink, ec="white"))
+ax.text(500, 195, f'One way · {detour["lengthM"]:,.0f} m', ha="center", color=orange, size=13)
+ax.text(500, -80, f'Two ways · {direct["lengthM"]:,.0f} m', ha="center", color=teal, size=13)
+ax.set(xlim=(-90, 1090), ylim=(-120, 590), aspect="equal")
+ax.set_axis_off()
+plt.show()
+```
+
+The arrows show permitted travel. The drawing connects the junctions with
+straight lines. The router uses the stored road lengths, including 800 m
+for each side of the fork.
+
+## Close the direct road
+
+A closure at the midpoint disables that road in both directions for one
+request. Test the outbound journey, then require a return to the start.
+
+```{python}
+closure = [[500, 0]]
+outbound = route("waypoints", {"stops": ["a", "b"], "closed": closure})
+assert outbound["ok"] and outbound["lengthM"] == detour["lengthM"]
+print(f'The closure adds {outbound["lengthM"] - direct["lengthM"]:.0f} m outbound.')
+
+round_trip = {"stops": ["a", "b", "a"]}
+blocked = route("waypoints", {**round_trip, "closed": closure})
+assert not blocked["ok"] and blocked["reason"] == "unreachable" and blocked["leg"] == 1
+print(f'Leg {blocked["leg"] + 1} is {blocked["reason"]}.')
+
+reopened = route("waypoints", round_trip)
+assert reopened["ok"] and reopened["lengthM"] == 2000
+print([leg["segments"][0]["key"] for leg in reopened["legs"]])
+```
+
+The crew can reach the finish but cannot drive home through **c**. The
+command completed successfully, so check `ok` before using the result.
+The zero-based `leg` identifies the failed return. Omit `closed` on the next
+call and the direct road is available again, with separate forward and
+reverse segment keys.
+
+## Put a stop between junctions
+
+A checkpoint lies 4 m to the side of the road, a quarter of the way from
+**a**. With `snap_mode="edge"` the trip starts on the road at that fraction.
+Give the same checkpoint twice to keep a stationary leg, then drive to
+the three-quarter mark at 10 m/s.
+
+```{python}
+pin = [250, 4]
+trip = route("waypoints", {"stops": [pin, pin, [750, 0]]}, weight="time", speed_mps=10)
+pause, drive = trip["legs"]
+assert pause["geometry"]["type"] == "Point" and pause["cost"] == 0
+assert drive["from"]["approachM"] == 4 and drive["lengthM"] == 500
+assert drive["unit"] == "s" and drive["cost"] == 50
+span = drive["segments"][0]
+print(f'{span["key"]}   {span["startFraction"]:.0%} → {span["endFraction"]:.0%}')
+print(f'{drive["from"]["approachM"]} m approach, {drive["lengthM"]} m on the road in {drive["cost"]} s')
+```
+
+Only the travelled portion contributes to the time. Budget separately for
+the approach and any time spent waiting at the checkpoint.
+
+## Where does the recording go quiet?
+
+Four synthetic observations sit within a metre of the direct road. Between
+the middle two, the position jumps 600 m. The offline matcher scores
+candidate road positions using both the distance to each observation and
+the directed travel between them. Compare two limits on a single jump.
+
+```{python}
+recording = json.loads((inputs / "match-track.json").read_text())
+strict = route("match-track", recording)  # maxJumpM = 200
+relaxed = route("match-track", {**recording, "maxJumpM": 650})
+
+assert isclose(strict["lengthM"], 150) and isclose(relaxed["lengthM"], 750)
+assert strict["parts"][0]["gaps"][0]["index"] == 2
+assert not relaxed["parts"][0]["gaps"]
+print(strict["parts"][0]["gaps"])
+```
+
+```{python}
+#| code-fold: true
+#| fig-alt: "Both rows show the same four projected observations. The 200 m limit leaves a 600 m gap. The 650 m limit joins all four."
+fig, ax = plt.subplots(figsize=(7, 2.1))
+for y, result, color in [(1, strict, teal), (0, relaxed, orange)]:
+    part = result["parts"][0]
+    for interval in part["intervals"]:
+        xs = [point[0] for point in interval["geometry"]["coordinates"]]
+        ax.plot(xs, [y] * len(xs), lw=6, color=color)
+    xs = [sample["at"][0] for sample in part["samples"]]
+    ax.scatter(xs, [y] * len(xs), s=65, c=ink, edgecolor="white", zorder=3)
+    ax.text(1000, y, f'{result["lengthM"]:.0f} m', ha="right", va="center", color=color)
+ax.text(500, 1, "600 m gap", ha="center", va="center", color=ink)
+ax.set(xlim=(0, 1000), ylim=(-0.5, 1.5), xlabel="Position along the direct road (m)")
+ax.set_yticks([1, 0], ["200 m limit", "650 m limit"])
+ax.tick_params(length=0, colors=ink)
+ax.spines[:].set_visible(False)
+plt.show()
+```
+
+The stricter setting covers 150 m in two intervals. The jump limit alone
+accounts for the extra 600 m in the second reconstruction. The device
+recorded no extra evidence. Keep the gap visible if the question is which
+road sections the crew can verify.
+
+For real recordings, keep the projected results private too. They can
+still reveal the journey. These three routing modes leave no run record.
+
+```{python}
+db = relate.connect(store, read_only=True)
+try:
+    assert db.execute("MATCH (r:GeoImportRun) RETURN count(r) AS n").single()["n"] == 0
+finally:
+    db.close()
+work.cleanup()
+```
+
+For a larger network, compare [routing by profile in Portland](13-routing-lab.qmd)
+or [individual position fixes joined to transit stops](16-moving-things.qmd).

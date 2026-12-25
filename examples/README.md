@@ -112,6 +112,9 @@ using `relate-db` against the built stores, in reading order:
 18. [`18-an-agent-with-a-map.qmd`](notebooks/18-an-agent-with-a-map.qmd) — tools over the store called by hand, then by a model when an API key is set
 19. [`19-a-spatial-question-benchmark.qmd`](notebooks/19-a-spatial-question-benchmark.qmd) — spatial questions with Cypher-computed answers, and three ways of asking a model
 20. [`20-a-graph-neural-network-on-a-city.qmd`](notebooks/20-a-graph-neural-network-on-a-city.qmd) — streets exported to PyTorch Geometric, a held-out road class predicted with and without the graph, and the misses mapped (needs `torch` and `torch_geometric`)
+21. [Roadside buildings](notebooks/21-roadside-buildings.qmd) — plan two imports, compare footprint and point joins, page the results and verify the same page through MCP.
+22. [Route rehearsal](notebooks/22-route-rehearsal.qmd) — compare alternatives, close a road, snap repeated stops to an edge and measure gaps in a private track.
+23. [Reading a crossing](notebooks/23-reading-a-crossing.qmd) — recover the bridge above a creek, compare crossing evidence and trace a sign's visibility.
 
 The notebooks use [`py/spatially_relate`](py/), a small helper package that
 turns a store's layers, relationships, street network and timetable into
@@ -130,6 +133,25 @@ Notebooks 13 and 15 also ship as reactive [marimo](https://marimo.io) apps in
 Build the stores first (above); each notebook's header names its Python
 dependencies (`relate-db`, `geopandas`, `lonboard`, …).
 
+### Offline fieldwork
+
+[Try the three scenes in the browser](https://johnymontana.github.io/spatially-relate/#roadside)
+or [read the JavaScript examples](site/javascript-fieldwork.qmd). The Python versions
+use the same synthetic samples in temporary stores. From the checkout root, with
+[the build prerequisites](tools/README.md#requirements) and a virtual environment active, run
+
+```sh
+python -m pip install -r examples/tools/requirements.txt -e 'examples/py[geo]' matplotlib
+sh examples/tools/build_data.sh fixtures
+python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
+```
+
+The fixtures build installs the native extensions under `examples/data/xdg`.
+After setup no network, API key or prebuilt regional database is required.
+For an interactive session use `examples/notebooks` as the working directory.
+Notebook 21 invokes the local [MCP adapter](../mcp/README.md) with writes
+enabled only for a second scratch database.
+
 ## The site
 
 [`site/`](site/) is the Quarto project behind the deployed site: it renders
@@ -138,8 +160,24 @@ bundle in as static assets. Render it locally with:
 
 ```console
 $ sh examples/tools/build_data.sh fixtures          # the app needs a store to load
-$ cd web && npm ci && npm run build
+$ npm ci --prefix browser
+$ (cd web && npm ci && npm run build)
 $ quarto render examples/site                       # into examples/site/_site/
+```
+
+The deployment workflow builds the complete datasets, installs the optional
+notebook dependencies and passes `--execute` to Quarto. To refresh just the
+fieldwork pages after the initial site build, install Jupyter in the same
+Python environment, then run
+
+```sh
+export QUARTO_PYTHON="$(command -v python)"
+for page in examples/site/notebooks/2[123]-*.qmd; do
+  quarto render "$page" --execute
+done
+node examples/tools/site_thumbs.mjs 21 22 23
+quarto render examples/site/gallery.qmd
+npm run test:guide --prefix web
 ```
 
 The deployed copy renders the notebooks at

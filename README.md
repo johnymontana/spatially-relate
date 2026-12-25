@@ -86,7 +86,13 @@ The [browser app](https://johnymontana.github.io/spatially-relate/app/) links a 
 | :---: | :---: | :---: |
 | [![Blue building footprints extruded above a street map](examples/site/thumbs/03.jpg)](examples/notebooks/03-lonboard-deckgl-maps.qmd) | [![Selected places linked to a Portland walk-shed](examples/site/thumbs/09.jpg)](examples/notebooks/09-the-graph-on-the-map.qmd) | [![Color-coded transit lines crossing downtown Portland](examples/site/thumbs/10.jpg)](examples/notebooks/10-a-day-of-transit.qmd) |
 
-[Browse 20 notebooks](https://johnymontana.github.io/spatially-relate/gallery.html) · [Route robots in a warehouse](https://johnymontana.github.io/spatially-relate/app/?store=warehouse) · [Build the example stores](examples/tools/README.md) · [Use the Python helpers](examples/py/spatially_relate/)
+[Browse 23 notebooks](https://johnymontana.github.io/spatially-relate/gallery.html) · [Route robots in a warehouse](https://johnymontana.github.io/spatially-relate/app/?store=warehouse) · [Build the example stores](examples/tools/README.md) · [Use the Python helpers](examples/py/spatially_relate/)
+
+Try [three interactive fieldwork examples](https://johnymontana.github.io/spatially-relate/#roadside)
+or run their Python notebooks locally. [Compare walls with points](examples/notebooks/21-roadside-buildings.qmd),
+[rehearse a detour](examples/notebooks/22-route-rehearsal.qmd) and
+[check a driver's view from a bridge](examples/notebooks/23-reading-a-crossing.qmd).
+The [offline setup](examples/README.md#offline-fieldwork) uses only small, included samples.
 
 ## Native analysis and MCP
 

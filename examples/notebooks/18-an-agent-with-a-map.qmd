@@ -25,6 +25,11 @@ Store: `pdx`. Dependencies: `relate-db`, `geopandas`, `shapely`, `matplotlib`, t
 example packages installed (`examples/tools/build_data.sh` does that), and `anthropic`
 for the second half.
 
+To give an MCP client access to installed spatial commands, see
+[21 — Roadside buildings](21-roadside-buildings.qmd#replay-the-join-over-mcp).
+It runs the local stdio adapter against a disposable store and checks the result
+against the CLI. You can replay the tool calls offline without a model or API key.
+
 ```{python}
 import json
 import os

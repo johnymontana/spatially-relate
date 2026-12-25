@@ -5,12 +5,13 @@ description: "Import spatial data, query a local graph with Cypher and visualize
 toc-depth: 2
 ---
 
-**Getting started** · [Import and enrich](javascript-data.qmd) · [Route and export](javascript-routing.qmd)
+**Getting started** · [Import and enrich](javascript-data.qmd) · [Route and export](javascript-routing.qmd) · [Fieldwork](javascript-fieldwork.qmd)
 
 Use `@johnymontana/spatially-relate` to build a zoning lookup, test a street
 closure or match warehouse shelves to charging stations. The package runs
-the same nine spatial commands as the Relate extensions. A file selected
-by your user can stay on their device for the whole workflow.
+nine shared commands. The [fieldwork guide](javascript-fieldwork.qmd)
+shows how typed methods and the raster module cover native `geo-analyze`
+operations. Files that users select can stay on their devices throughout the workflow.
 
 ## Try a query {#playground}
 

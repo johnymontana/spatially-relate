@@ -294,6 +294,10 @@ on_bridge = bridge[SAMPLES[0]]
 The count of arcs, and the lowest height each model gives along them. A walker crossing
 climbs to the deck; the rasters have them walking down to the water.
 
+[23 — Reading a crossing](23-reading-a-crossing.qmd) repeats the experiment on
+a synthetic bridge with a measured deck. It uses `geo-analyze` to check the
+crossing and find where an approaching driver can see a sign.
+
 ### Smoothing to the scale it can speak at
 
 Averaging each cell with its neighbours trades the detail the raster does not have for

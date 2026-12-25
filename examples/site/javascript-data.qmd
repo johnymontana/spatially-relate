@@ -4,7 +4,7 @@ title: "Import and enrich spatial data"
 description: "Turn files, public datasets and transit feeds into a browser graph. Check a projection, resume a window and turn spatial tests into Cypher traversals."
 ---
 
-[Getting started](javascript.qmd) · **Import and enrich** · [Route and export](javascript-routing.qmd)
+[Getting started](javascript.qmd) · **Import and enrich** · [Route and export](javascript-routing.qmd) · [Fieldwork](javascript-fieldwork.qmd)
 
 Suppose a planner selects a building on a map. Your app needs its zoning
 district, the buildings that share a wall and the nearest public space.

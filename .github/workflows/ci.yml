@@ -86,6 +86,10 @@ jobs:
           .venv/bin/pip install -r examples/tools/requirements.txt
           PYTHON="$PWD/.venv/bin/python" sh examples/tools/build_data.sh fixtures
           test -s web/public/stores/fixtures/manifest.json
+      - name: Execute the offline fieldwork notebooks with the installed extensions
+        run: |
+          .venv/bin/pip install -e "examples/py[geo]" matplotlib
+          .venv/bin/python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
       - uses: actions/upload-artifact@v4
         with:
           name: native-fixtures
