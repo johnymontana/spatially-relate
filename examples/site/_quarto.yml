@@ -18,8 +18,8 @@ execute:
   enabled: false
 
 website:
-  title: "spatially-relate showcase"
-  description: "Explore spatial graphs, routing and terrain in interactive browser examples and 23 Python notebooks."
+  title: "spatially-relate"
+  description: "Developer tooling for building spatial knowledge graphs entirely in the browser or on device, based on Neo4j’s Relate embedded graph database."
   page-navigation: true
   navbar:
     left:

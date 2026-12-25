@@ -265,3 +265,85 @@
   .fw-caption { font-size: 12px; padding: 8px; }
   .fw-visual text { font-size: 21px; }
 }
+
+/* Project overview */
+.spatial-home {
+  max-width: 980px;
+  margin: 0 auto 3rem;
+  color: #102d46;
+}
+.spatial-home .spatial-banner {
+  margin: 0 0 1.4rem;
+  line-height: 1;
+}
+h1.spatial-banner img,
+.spatial-flow {
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+.spatial-lead p:first-child {
+  font-size: clamp(1.18rem, 2.2vw, 1.55rem);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.spatial-home a:not(.nav-link, .anchorjs-link) {
+  color: #086b68;
+  text-underline-offset: 0.16em;
+}
+.spatial-actions p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.spatial-home .spatial-actions a {
+  border: 1px solid #08746c;
+  border-radius: 6px;
+  padding: 0.55rem 1rem;
+  text-decoration: none;
+  font-weight: 600;
+}
+.spatial-home .spatial-actions a:first-child,
+.spatial-home .spatial-actions a:hover {
+  background: #086b68;
+  color: white;
+}
+.spatial-home h2 {
+  margin-top: 2.4rem;
+  border-bottom: 0;
+}
+.spatial-home .tab-content {
+  padding: clamp(0.7rem, 3vw, 1.5rem);
+}
+.spatial-home .nav-link {
+  font-weight: 600;
+  color: #086b68;
+}
+.spatial-home .nav-link.active {
+  color: #102d46;
+  border-top: 3px solid #08746c;
+}
+.spatial-result {
+  background: #e6f8f2;
+  border-left: 4px solid #08746c;
+  padding: 1rem 1.2rem;
+}
+.spatial-result p {
+  margin: 0;
+}
+.spatial-home .nb-card .nb-picture {
+  margin-bottom: 1rem;
+}
+.spatial-home .nb-card a {
+  font-weight: 600;
+}
+@media (max-width: 540px) {
+  .spatial-home .nav-link {
+    padding-inline: 0.5rem;
+    font-size: 0.87rem;
+  }
+  .spatial-home pre.sourceCode > code > span {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

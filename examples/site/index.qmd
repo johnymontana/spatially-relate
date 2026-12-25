@@ -1,8 +1,138 @@
 ---
-title: "Spatial analysis with Relate"
-body-classes: showcase
+pagetitle: "Build spatial knowledge graphs"
 toc: false
+page-layout: full
+body-classes: showcase
 ---
+
+::::: {.spatial-home}
+
+# ![spatially-relate](images/banner.svg) {.spatial-banner .unnumbered .unlisted}
+
+::: {.spatial-lead}
+Developer tooling for building spatial knowledge graphs entirely in the browser or on device, based on Neo4j’s [Relate](https://relate.run) embedded graph database.
+
+Import places from CSV, building footprints from GeoJSON or streets from OpenStreetMap.
+Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
+with `WITHIN`. Each time you query the graph, Cypher follows the stored relationships
+without repeating the spatial calculations.
+
+:::
+
+::: {.spatial-actions}
+[Get started](#quick-start) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
+:::
+
+## Quick start {#quick-start}
+
+**Which places are within 100 metres of Pioneer Square in Portland?**
+Start with four points. Import them as `Place` nodes, then use `dwithin` to find
+pairs within 100 metres of each other in a straight line.
+
+[![](images/proximity.nifdi.svg){.spatial-flow alt="Four CSV rows become four Place nodes. One NEAR edge leads to one result."}](images/proximity.nifdi.svg)
+
+:::: {.panel-tabset}
+
+### Browser with npm
+
+Install the [browser package](https://www.npmjs.com/package/@johnymontana/spatially-relate)
+in your JavaScript project. It includes the spatial WebAssembly module and pulls in
+`@relate/relate-wasm` for the embedded database.
+
+```sh
+npm install @johnymontana/spatially-relate
+```
+
+Run this ES module in your browser app with a bundler that serves WebAssembly assets.
+It creates an in-memory graph in the tab and prints the result in the browser console.
+
+```js
+import { openSpatial } from "@johnymontana/spatially-relate";
+
+const graph = await openSpatial();
+try {
+  const places = new File([`name,lon,lat
+Pioneer Square,-122.6775,45.5189
+Pioneer Courthouse,-122.6779,45.5184
+Director Park,-122.6818,45.5186
+Powell's City of Books,-122.6815,45.5231
+`], "places.csv");
+
+  await graph.run("geo-import", { label: "Place", key: "name" }, places);
+  await graph.run("geo-enrich", {
+    from: "Place", predicate: "dwithin", "distance-m": 100
+  });
+
+  const { rows } = await graph.query(`
+    MATCH (:Place {name: 'Pioneer Square'})-[:NEAR]-(p:Place)
+    RETURN p.name AS nearby
+  `);
+  console.table(rows);
+} finally {
+  await graph.close();
+}
+```
+
+[Explore the JavaScript guide and live queries](javascript.qmd).
+
+If Vite moves the WebAssembly files during development, add both packages to
+[`optimizeDeps.exclude`](https://vite.dev/config/dep-optimization-options.html#optimizedeps-exclude).
+
+### Relate extensions
+
+With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0),
+[Rust 1.99 or newer](https://rustup.rs/) and a C compiler on your PATH, build and install the two
+command extensions for this example. Run these commands in a POSIX shell.
+If you already have a checkout, start at `cargo build` in the repository root.
+
+```sh
+git clone https://github.com/johnymontana/spatially-relate.git
+cd spatially-relate
+cargo build --release --locked -p geo-import -p geo-enrich
+for name in geo-import geo-enrich; do
+  mkdir -p "dist/$name"
+  cp "extensions/$name/package/extension.json" "target/release/$name" "dist/$name/"
+  relate extension check "./dist/$name" &&
+    relate extension install "$name" --from "./dist/$name"
+done
+```
+
+From the repository root, load the sample CSV into a new local store and query it.
+
+```sh
+relate run geo-import fixtures/downtown-pois.csv --label Place --key name -d ./pdx
+relate run geo-enrich --from Place --predicate dwithin --distance-m 100 -d ./pdx
+relate query -d ./pdx "
+  MATCH (:Place {name: 'Pioneer Square'})-[:NEAR]-(p:Place)
+  RETURN p.name AS nearby"
+```
+
+::::
+
+::: {.spatial-result}
+**You should see one row** with `Pioneer Courthouse` in the `nearby` column.
+The graph stores one `NEAR` relationship per pair, so the query matches it in either
+direction. To measure walking distance along streets, use `geo-route` with a street network.
+:::
+
+## How it works
+
+Both paths run the same Rust spatial algorithms. In a browser, WebAssembly works
+with a Relate database in memory or in the browser’s origin private file system (OPFS).
+On device, the Relate CLI launches each extension as a subprocess and handles
+all reads and writes to the local store. Neither path needs a database server.
+
+[![](images/architecture.nifdi.svg){.spatial-flow alt="JavaScript calls spatial WebAssembly and RelateDb. The CLI runs native extensions against a Relate store."}](images/architecture.nifdi.svg)
+
+The [graph convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md) describes
+the properties you can query, from a point (`loc`) to a full polygon (`geom`).
+You can also store the result of one calculation and use it in another.
+For example, `geo-route` can draw the area reachable on foot as an `Isochrone`
+node. Then `geo-enrich` links places inside it to that node.
+
+[Browse the command reference](https://github.com/johnymontana/spatially-relate#packages) · [See worked recipes](https://github.com/johnymontana/spatially-relate/tree/main/docs/recipes)
+
+## Try an interactive example
 
 ::: {.showcase-intro}
 Look for a sign from a bridge, plan a roadside inspection or test a detour.
@@ -56,18 +186,43 @@ use the same algorithms. For an agent, start the
 [local MCP adapter](https://github.com/johnymontana/spatially-relate/tree/main/mcp)
 against one database. It starts in read-only mode.
 
-## Explore a larger graph
+## Explore the example graphs
+
+:::: {.nb-gallery}
+
+::: {.nb-card}
+[![](thumbs/03.jpg){.nb-thumb alt=""}](notebooks/03-lonboard-deckgl-maps.qmd){.nb-picture}
+
+[Map downtown Portland](notebooks/03-lonboard-deckgl-maps.qmd)
+
+See buildings, streets and the places within a short walk of the city centre.
+:::
+
+::: {.nb-card}
+[![](thumbs/10.jpg){.nb-thumb alt=""}](notebooks/10-a-day-of-transit.qmd){.nb-picture}
+
+[Follow a day of transit](notebooks/10-a-day-of-transit.qmd)
+
+Trace how TriMet service connects stops across the timetable.
+:::
+
+::: {.nb-card}
+[![](thumbs/12.jpg){.nb-thumb alt=""}](notebooks/12-a-robots-building.qmd){.nb-picture}
+
+[Route robots indoors](notebooks/12-a-robots-building.qmd)
+
+Navigate a warehouse using shelves, rooms and paths measured in local metres.
+:::
+
+::::
+
+[All 23 Python notebooks](gallery.qmd) · [Guide to the example stores](https://github.com/johnymontana/spatially-relate/tree/main/examples)
 
 Use the [explorer app](app/index.html) to follow a guided tour, run Cypher
 on the map or import your own files. The app loads a store in parts, so wait
 for every part before counting a whole layer. For a shorter introduction,
 [edit a query](javascript.qmd#playground) and switch between street coordinates
 and a graph layout.
-
-The [notebook gallery](gallery.qmd) covers all 23 examples. Start with
-[first queries](notebooks/01-first-queries.qmd), follow [a day of transit](notebooks/10-a-day-of-transit.qmd)
-or [route robots around shelves](notebooks/12-a-robots-building.qmd).
-[Live Cypher](live.qmd) also runs the small fixtures store directly in this site.
 
 ## Example stores
 
@@ -104,3 +259,5 @@ npm ci --prefix browser
 (cd web && npm ci && npm run build)
 quarto render examples/site
 ```
+
+:::::
