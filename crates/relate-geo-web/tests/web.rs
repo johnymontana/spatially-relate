@@ -333,14 +333,17 @@ async fn an_overture_places_import_reads_ranges_not_files() {
     assert_eq!(summary["status"], "complete", "{summary}");
     assert_eq!(summary["tool"], "overture-to-graph");
 
-    // The reader stats are the fetch's: a footer per part file, then the
-    // ranges the clip's row groups need — never a whole file (places is
-    // tens of gigabytes; the box fetches megabytes).
+    // STAC can reduce the entire collection to one candidate. A large
+    // footer may need a second range before the selected column reads.
+    // The deterministic index tests also check requests to excluded files.
     let reader = &summary["details"]["reader"];
     let requests = reader["requests"].as_u64().unwrap_or(0);
     let footers = reader["footerRequests"].as_u64().unwrap_or(0);
     let fetched = reader["bytesFetched"].as_u64().unwrap_or(0);
-    assert!(footers >= 16, "one footer per part file: {reader}");
+    let files = reader["files"].as_u64().unwrap();
+    let files_read = reader["filesRead"].as_u64().unwrap();
+    assert!((1..=files).contains(&files_read), "{reader}");
+    assert!(footers >= files, "missing candidate footer: {reader}");
     assert!(
         requests > footers,
         "data ranges beyond the footers: {reader}"
@@ -421,16 +424,14 @@ async fn an_overture_transportation_import_writes_the_street_network() {
         "the source is named as the CLI names it: {summary}"
     );
 
-    // Both directories were read over ranges: a footer per part file,
-    // then the row groups of the few part files the box touches — the
-    // connectors in the box of the segments, which is wider than the
-    // box drawn.
+    // Each directory can use all its STAC candidates while still pruning
+    // row groups. Connectors use the wider extent of the selected segments.
     for kind in ["segments", "connectors"] {
         let reader = &details["reader"][kind];
         let files = reader["files"].as_u64().unwrap_or(0);
         let files_read = reader["filesRead"].as_u64().unwrap_or(0);
         assert!(
-            files_read >= 1 && files_read < files,
+            (1..=files).contains(&files_read),
             "{kind}: {files_read} of {files} part files: {reader}"
         );
         let groups = reader["rowGroups"].as_u64().unwrap_or(0);
@@ -441,7 +442,11 @@ async fn an_overture_transportation_import_writes_the_street_network() {
         );
         assert!(
             reader["footerRequests"].as_u64().unwrap_or(0) >= files,
-            "{kind}: one footer per part file: {reader}"
+            "{kind}: missing candidate footer: {reader}"
+        );
+        assert!(
+            reader["requests"].as_u64().unwrap() > reader["footerRequests"].as_u64().unwrap(),
+            "{kind}: expected data beyond the footer: {reader}"
         );
     }
     let planned = details["plannedReadBytes"].as_u64().unwrap();
