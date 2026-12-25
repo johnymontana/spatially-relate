@@ -3,6 +3,10 @@
 [Instructions, API, conventions and worked graph examples](../../docs/terrain.md)
 use the same [synthetic fixtures](../../fixtures/terrain) in JavaScript and Rust.
 
+* With `geo-analyze` installed, use the [native JSON requests](native/)
+  following [the CLI guide](../../docs/native-terrain.md). After building
+  the browser package, run `node examples/terrain/native/compare.mjs` from
+  the checkout root to verify all five operations against browser WASM.
 * Run `cargo run -p relate-geo-raster --example terrain` at the repository root
   for the native example.
 * In a Vite project with the [browser package](../../browser) installed, copy

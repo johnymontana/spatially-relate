@@ -795,7 +795,7 @@ pub(crate) struct Parts {
 /// area 229 MB. The bound lets a few blocks through wherever they were
 /// measured and stops before the metropolitan area. (The bridge's wasm
 /// memory stood at 165 MiB after runs that planned up to 102 MB.)
-pub(crate) const MAX_READ_BYTES: u64 = 192 * 1024 * 1024;
+pub(crate) const MAX_READ_BYTES: u64 = relate_geo_io::remote::MULTIPASS_PROJECTED_BYTES;
 
 /// What a run has planned to fetch as data ranges, against its bound.
 #[derive(Debug)]

@@ -1,6 +1,6 @@
 ---
 name: spatially-relate
-description: Build and query spatial graphs in a Relate store with the spatially-relate extension packages (geo-inspect, geo-import, geo-enrich, geo-route, geo-export, geo-describe, overture-to-graph, osm-to-graph, gtfs-to-graph). Use when the user wants to load geospatial files or Overture Maps / OpenStreetMap / GTFS data into Relate, relate features spatially (within, touches, near, nearest), compute walk-sheds, routes or transit trips, or answer "what is near / inside / reachable from" questions with Cypher.
+description: Build and query spatial graphs in a Relate store with the spatially-relate extension packages (geo-inspect, geo-import, geo-enrich, geo-route, geo-analyze, geo-export, geo-describe, overture-to-graph, osm-to-graph, gtfs-to-graph). Use when the user wants to load geospatial files or Overture Maps / OpenStreetMap / GTFS data into Relate, relate features spatially (within, touches, near, nearest), compute walk-sheds, routes or transit trips, or answer "what is near / inside / reachable from" questions with Cypher.
 ---
 
 # spatially-relate
@@ -116,6 +116,8 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | Put several datasets on one grid | `geo-enrich --from A --predicate h3 --res 9` for each label → `(a)-[:IN_CELL]->(:H3Cell)` |
 | What can be reached within N metres or seconds? | `geo-route --mode isochrone --origin lon,lat --bands N [--weight time] [--profile walk\|bike\|drive]`, then `geo-enrich --from A --to Isochrone --predicate within` |
 | Walk-sheds around many things at once | `geo-route --mode isochrone --origins-from Label [--origins-where "n.category = 'school'"] --bands N` |
+| Cut a line, review a crossing, sample terrain or return a feature page | `geo-analyze --operation OP --request @request.json --json` |
+| Route through stops, compare alternatives or match a track | `geo-route --mode waypoints\|alternatives\|match-track --request @request.json --json` |
 | Route between points | `geo-route --mode pairs --pairs pairs.csv [--steps]` |
 | Nearest hospital by road, for every place | `geo-route --mode nearest-facility --snap-label Place --facility-label Hospital` |
 | Earliest arrival by transit | `geo-route --mode transit --from-stop K --to-stop K --depart HH:MM` (needs `gtfs-to-graph --time-expanded`) |

@@ -1,6 +1,6 @@
 # @johnymontana/spatially-relate
 
-Run the nine [spatial Relate commands](https://github.com/johnymontana/spatially-relate/tree/main/extensions)
+Run nine [spatial Relate commands](https://github.com/johnymontana/spatially-relate/tree/main/extensions)
 in a browser. Each store owns its graph and ontology. A page can hold several
 in memory or keep named databases in the origin private file system (OPFS).
 The npm package contains JavaScript, TypeScript declarations and the compiled
@@ -13,6 +13,13 @@ spatial WebAssembly module. Its only runtime dependency is
 with `npm install ./johnymontana-spatially-relate-0.4.0.tgz`. To build it from source or
 run the [two-store demo](https://github.com/johnymontana/spatially-relate/tree/main/browser/example),
 see [Development](#development).
+
+The [native command and MCP guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/regional-workflows.md)
+maps `geo-analyze` to typed store and raster methods. Use `store.plan`,
+`limits`, `signal` and `onProgress` for import controls. Native launch flags
+stay outside `store.run`. The three read-only `geo-route` modes also accept
+a JSON string in `request`. For interactive routing, keep a router open
+to reuse its network.
 
 ## Import and query
 

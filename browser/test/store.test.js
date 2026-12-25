@@ -26,12 +26,14 @@ async function run(store, command, flags, input) {
   return summary;
 }
 
-test("the public command and flag table tracks every extension manifest", () => {
+test("the public command and flag table tracks the shared manifests", () => {
   const extensions = new URL("../../extensions/", import.meta.url);
-  assert.deepEqual([...commands].sort(), readdirSync(extensions).sort());
+  assert.deepEqual([...commands].sort(), readdirSync(extensions).filter(name => name !== "geo-analyze").sort());
   for (const name of commands) {
     const spec = JSON.parse(readFileSync(new URL(name + "/package/extension.json", extensions)));
-    assert.deepEqual(commandSpec(name).flags, spec.flags);
+    const controls = ["geo-import", "osm-to-graph", "gtfs-to-graph", "overture-to-graph"].includes(name)
+      ? ["plan", "max-transfer-bytes", "max-decoded-bytes", "max-features"] : [];
+    assert.deepEqual(commandSpec(name).flags, spec.flags.filter(f => !controls.includes(f.name)));
     assert.equal(commandSpec(name).positional, spec.positional?.name ?? null);
   }
 });

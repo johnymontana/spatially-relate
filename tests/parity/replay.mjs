@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { equivalent } from "./compare.mjs";
+import { analyses, browserAnalysis } from "./analysis.mjs";
 import assert from "node:assert/strict";
 
 const queries = {
@@ -16,7 +17,7 @@ const queries = {
   routes:"MATCH (n:RoutePath) RETURN n.key AS key,n.geom AS geom,n.cost AS cost,n.lengthM AS lengthM,n.unit AS unit",
   steps:"MATCH (p:RoutePath)-[r:ROUTE_STEP]->(j) RETURN r.seq AS key,j.key AS junction"
 };
-async function workflow(command,query,resume) {
+async function workflow(command,query,resume,analyze) {
   const totals = { nodes:0, relationships:0, skipped:0, warnings:[] };
   async function run(name,flags,filename) {
     const result = await command(name,flags,filename);
@@ -47,12 +48,13 @@ async function workflow(command,query,resume) {
   }
   assert.ok(graph.buildings.shared.geom.includes("),("),"lost hole");
   assert.ok(Object.values(graph.arcs).filter(r => r.a === "n3").length > 1);
+  graph.analyses = await analyses(analyze);
   return graph;
 }
 
 if (!isMainThread) {
   globalThis.fetch = () => { throw Error("Parity workflow must be offline"); };
-  const {openSpatial} = await import("@johnymontana/spatially-relate");
+  const {openSpatial, interiorMetres} = await import("@johnymontana/spatially-relate");
   const store = await openSpatial({
     relateWasm:readFileSync(new URL(import.meta.resolve("@relate/relate-wasm/relate_bg.wasm"))),
     spatialWasm:readFileSync(new URL(import.meta.resolve("@johnymontana/spatially-relate/spatial.wasm"))),
@@ -63,10 +65,12 @@ if (!isMainThread) {
         flags.pairs ? readFileSync(flags.pairs,"utf8") : undefined;
       return store.run(name,flags,input);
     };
-    parentPort.postMessage(await workflow(command,async stmt => (await store.query(stmt)).rows, workerData));
+    parentPort.postMessage(await workflow(command,async stmt => (await store.query(stmt)).rows,
+      workerData, browserAnalysis(store, interiorMetres)));
   } finally { await store.close(); }
 } else {
   const root = process.argv[2];
+  cpSync(join(root,"examples/geometry"), "geometry", {recursive:true});
   const dist = process.env.SPATIAL_BIN_DIR || join(root,"target/debug");
   const source=readFileSync(join(root,"web/src/guide/portland.json"));
   assert.equal(createHash("sha256").update(source).digest("hex"),"2ece0cf22d205493f70837b47c0f62bce9318e6a39fe269b9eaf3c221a8c0ec0");
@@ -81,12 +85,14 @@ if (!isMainThread) {
   const env={...process.env, XDG_CONFIG_HOME:join(process.cwd(),"config"), RELATE_AGENT_MODE:"0", RELATE_MAX_ROWS:"0"};
   const cli=(...args)=>execFileSync(env.RELATE_BIN||"relate",args,{env,encoding:"utf8"}).trim();
   cli("telemetry","off");
-  for (const name of ["geo-import","geo-enrich","geo-route","osm-to-graph","overture-to-graph"]) {
+  for (const name of ["geo-import","geo-enrich","geo-route","osm-to-graph","overture-to-graph","geo-analyze"]) {
     mkdirSync(name);
     cpSync(join(dist,name),join(name,name));
     cpSync(join(root,"extensions",name,"package/extension.json"),join(name,"extension.json"));
     cli("extension","install",name,"--from",join(process.cwd(),name));
   }
+  // The checked-in terrain example uses the separate raster WASM build.
+  execFileSync(process.execPath, [join(root,"examples/terrain/native/compare.mjs")], {env,stdio:"inherit"});
   const version=JSON.parse(readFileSync("node_modules/@johnymontana/spatially-relate/package.json")).version;
   let expected;
   for (const resume of [false,true]) {
@@ -97,7 +103,13 @@ if (!isMainThread) {
       return JSON.parse(result.split("\n").find(line=>line.startsWith("{")));
     };
     const query=stmt=>JSON.parse(cli("query","-d",db,"--mode","json",stmt)).data;
-    const native=await workflow(cmd,query,resume);
+    const analyze=(operation,input)=>{
+      const report=cmd("geo-analyze",{operation,request:JSON.stringify(input)});
+      assert.equal(report.recorded,false);
+      assert.equal(report.rowsSent,0);
+      return report.details.result;
+    };
+    const native=await workflow(cmd,query,resume,analyze);
     expected??=native;
     equivalent(native,expected,"native."+db);
     const worker=new Worker(new URL(import.meta.url),{workerData:resume});

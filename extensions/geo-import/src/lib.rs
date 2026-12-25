@@ -106,6 +106,8 @@ pub struct Envelope {
     /// Print the run summary as one JSON object (handled by the session).
     #[serde(default)]
     pub json: bool,
+    #[serde(flatten)]
+    pub upload: relate_geo_child::upload::Upload,
 }
 
 fn default_label() -> String {
@@ -635,8 +637,41 @@ pub use relate_geo::model::{storable, stored_props};
 
 /// One import over the session: open the source, then [`import_source`].
 pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
+    session.run().read_only = envelope.upload.plan;
     let opts = envelope.opts()?;
-    let source = relate_geo_io::open(&opts.file, &opts.read).map_err(|e| source_err(&opts, e))?;
+    if envelope.upload.requested() {
+        let files = if relate_geo_io::is_remote(&opts.file) {
+            None
+        } else {
+            let mut paths =
+                relate_geo_io::resolve_paths(&opts.file).map_err(|e| source_err(&opts, e))?;
+            let mut sides = Vec::new();
+            for path in &paths {
+                if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("shp"))
+                {
+                    for ext in ["dbf", "prj", "shx"] {
+                        let mut side = path.with_extension(ext);
+                        if !side.exists() {
+                            side = path.with_extension(ext.to_ascii_uppercase());
+                        }
+                        if side.is_file() {
+                            sides.push(side);
+                        }
+                    }
+                }
+            }
+            paths.extend(sides);
+            Some(paths)
+        };
+        if envelope.upload.preflight(session, files)? {
+            return Ok(());
+        }
+    }
+    let source =
+        relate_geo_io::open_bounded(&opts.file, &opts.read, envelope.upload.transfer_limit())
+            .map_err(|e| source_err(&opts, e))?;
     import_source(session, &opts, source)
 }
 

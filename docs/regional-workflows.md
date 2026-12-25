@@ -11,7 +11,29 @@ Version 0.4.0 uses Relate 1.7.0. The native extensions and browser share Rust
 kernels. The browser also provides worker, progress and buffer APIs. Use the
 [package guide](../browser/README.md#versioned-releases) to install or build
 a pinned artifact. The [decision index](adr/README.md) records design and
-review status separately. ADRs 0036–0045 cover these changes.
+review status separately. ADRs 0036–0046 cover these changes.
+
+## Choose an interface
+
+[Install the native commands](../README.md#quick-start) for scripts. For an
+agent, launch the [local MCP adapter](../mcp/README.md) with a fixed database.
+For an application, use a worker and the [browser package](../browser/README.md).
+The following examples use the same data on each host.
+
+| Task | Native command | MCP | Browser |
+| --- | --- | --- | --- |
+| Plan a regional import | [`--plan` and limits](native-planning.md) | Choose a source alias. Planning is the default. | [`store.plan`](browser-imports.md) |
+| Prune and retry remote data | [Release index](native-imports.md) and [optional cache](native-cache.md) | Bind a pinned release at server startup | `release`, `RangeCache` |
+| Observe or cancel | [Progress file and stop sentinel](native-imports.md#observe-and-cancel-a-native-operation) | Progress token and cancellation notification | `onProgress`, `AbortSignal` |
+| Page a join | [`geo-analyze --operation feature-page`](../extensions/geo-analyze/README.md#reading-a-feature-page) | `geo-analyze` with a label and optional join | `store.featurePage`, `transferList` |
+| Cut, project, buffer and review crossings | [`geo-analyze` geometry operations](native-geometry.md) | `geo-analyze` with an operation and request object | Typed store methods and `interiorMetres` |
+| Waypoints, alternatives and matching | [`geo-route --mode`](native-routing.md) | `geo-route` with an ordered stop list or track | Router methods or `store.run` |
+| Points, cross sections, statistics and visibility | [`geo-analyze` grid operations](native-terrain.md) | `geo-analyze` with supplied pixels and metadata | `openRaster` and `surfaceFromHeight` |
+
+The [native page example](../extensions/geo-analyze/README.md#reading-a-feature-page),
+[MCP transcript](../examples/mcp/roadside.jsonl) and [worker](../examples/roadside/worker.js)
+all return the buildings `long` and `shared` with four section associations.
+The [parity tests](../tests/parity/README.md) compare geometry, masks and units.
 
 ## Feature guide
 

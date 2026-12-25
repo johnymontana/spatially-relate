@@ -7,6 +7,7 @@ export function equivalent(actual, expected, path = "graph") {
       path + " expected " + expected + ", received " + actual);
   } else if (expected !== null && typeof expected === "object") {
     assert.ok(actual && typeof actual === "object", "missing " + path);
+    assert.equal(Array.isArray(actual),Array.isArray(expected),path);
     assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), path);
     for (const key of Object.keys(expected)) equivalent(actual[key],expected[key],path+"."+key);
   } else assert.equal(actual,expected,path);

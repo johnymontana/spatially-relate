@@ -174,6 +174,14 @@ pub struct Inputs {
 /// source, told apart by its columns: areas have `division_id`,
 /// divisions have `parent_division_id`.
 pub fn inputs(base: &Path) -> Result<Inputs, String> {
+    if let Some(inputs) = typed_inputs(base) {
+        return Ok(inputs);
+    }
+    let (_, schema) = open(base, None, None)?;
+    classify(base, &schema)
+}
+
+pub(crate) fn typed_inputs(base: &Path) -> Option<Inputs> {
     let typed = |t: &str| {
         has_typed_dir(base, Theme::Divisions, t).then(|| typed_path(base, Theme::Divisions, t))
     };
@@ -183,15 +191,14 @@ pub fn inputs(base: &Path) -> Result<Inputs, String> {
         if is_remote(base) && text.contains("type=") {
             // A remote type directory is one or the other, by its name.
             let is_area = text.contains("type=division_area");
-            return Ok(Inputs {
+            return Some(Inputs {
                 areas: areas.filter(|_| is_area),
                 divisions: divisions.filter(|_| !is_area),
             });
         }
-        return Ok(Inputs { areas, divisions });
+        return Some(Inputs { areas, divisions });
     }
-    let (_, schema) = open(base, None, None)?;
-    classify(base, &schema)
+    None
 }
 
 /// Classify one extract by its columns, also used for in-memory uploads

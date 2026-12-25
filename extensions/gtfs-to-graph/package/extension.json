@@ -11,6 +11,10 @@
     {"kind": "boolean", "name": "time-expanded", "default": false},
     {"kind": "integer", "name": "max-trips", "default": 0},
     {"kind": "integer", "name": "offset", "default": 0},
+    {"kind": "boolean", "name": "plan", "default": false},
+    {"kind": "integer", "name": "max-transfer-bytes", "default": 0},
+    {"kind": "integer", "name": "max-decoded-bytes", "default": 0},
+    {"kind": "integer", "name": "max-features", "default": 0},
     {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "FEED"},

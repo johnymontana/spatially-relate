@@ -35,16 +35,15 @@ merged 27 divisions (9 created), 34 division areas (34 created), 0 stub parents 
 Wall time on a home connection (75 ms round trip): places 8 s, buildings 23 s,
 transportation 24 s, divisions 10 s. `--release latest` picks the newest release.
 
-What happens on the wire: the package lists the theme's part files, reads each file's
-footer (concurrently), uses the row-group statistics on the `bbox` column to find the few
-row groups that can intersect the box, and fetches only those groups' needed columns with
-HTTP range requests. For the places run above that was 26 requests and 64 MB out of 12 GB,
-nearly all of it footers; the summary's `details.reader` has the numbers
-(`--json`).
+For public releases the [spatial index](../native-imports.md#overture-release-index)
+can rule out files before the first footer request. The reader uses row-group
+statistics and column projection to narrow the remaining HTTP ranges.
+Use [`--plan`](../native-planning.md) to inspect selected inputs and costs.
+See [verified range reuse](../native-cache.md) for interrupted reads.
 
 Rules:
 
-- A remote read needs `--bbox`. Without one the run is refused before any request.
+- A remote read needs `--bbox` or a supported WGS84 `--polygon`. Without one the run is refused before any request.
 - Access is anonymous. Private buckets are not supported.
 - The box test is on each feature's bounding box, so a street or building that straddles
   the edge is included whole.

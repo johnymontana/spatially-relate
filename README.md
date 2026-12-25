@@ -6,7 +6,7 @@
 [![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)
 [![Spatial extensions 0.4.0](https://img.shields.io/badge/spatial_extensions-0.4.0-164562)](#packages)
 
-[**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
+[**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Native analysis and MCP](#native-analysis-and-mcp) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
 
 ![Four building footprints and the resulting graph. Pioneer Tower, Morrison Block and Alder House are within CX. Yamhill Lofts is within RX.](docs/diagrams/zones.nifdi.svg)
 
@@ -14,13 +14,13 @@
 
 ## Quick start
 
-Use a current stable Rust toolchain (1.99 or later), a C compiler and the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path. From the repository root, build and install the nine extensions. Each package consists of a manifest and an executable.
+Use a current stable Rust toolchain (1.99 or later), a C compiler and the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path. From the repository root, build and install the ten extensions. Each package consists of a manifest and an executable.
 
 ```sh
 relate --version
 cargo build --release --locked
 for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
-           geo-enrich geo-route geo-export geo-describe; do
+           geo-enrich geo-route geo-analyze geo-export geo-describe; do
   dir="dist/$pkg"
   mkdir -p "$dir"
   cp "extensions/$pkg/package/extension.json" "target/release/$pkg" "$dir/"
@@ -88,12 +88,32 @@ The [browser app](https://johnymontana.github.io/spatially-relate/app/) links a 
 
 [Browse 20 notebooks](https://johnymontana.github.io/spatially-relate/gallery.html) · [Route robots in a warehouse](https://johnymontana.github.io/spatially-relate/app/?store=warehouse) · [Build the example stores](examples/tools/README.md) · [Use the Python helpers](examples/py/spatially_relate/)
 
+## Native analysis and MCP
+
+The [regional workflow guide](docs/regional-workflows.md) maps the command,
+MCP and JavaScript interfaces to each feature. Try three offline queries
+after installing the extensions. These commands leave the graph unchanged.
+
+```sh
+relate run geo-analyze -d demo --operation substring --request @examples/geometry/substring.json --json
+relate run geo-analyze -d demo --operation profile --request @examples/terrain/native/profile.json --json
+python3 mcp/server.py --database demo < examples/mcp/analysis.jsonl
+```
+
+Inspect `details.result` in CLI JSON or `structuredContent.details.result`
+in an MCP tool reply. See [geometry and feature pages](extensions/geo-analyze/README.md),
+[waypoints and track matching](docs/native-routing.md) and
+[import planning, progress and cancellation](docs/native-imports.md).
+The [MCP adapter](mcp/README.md) defaults to read-only tools. Its
+[roadside example](examples/mcp/roadside.jsonl) demonstrates explicit
+access to two inputs and a writable graph.
+
 ## Browser package
 
 [JavaScript developer guide and editable Cypher examples](https://johnymontana.github.io/spatially-relate/javascript.html) · [Import and enrich](https://johnymontana.github.io/spatially-relate/javascript-data.html) · [Route and export](https://johnymontana.github.io/spatially-relate/javascript-routing.html)
 
-The [`@johnymontana/spatially-relate` npm package](browser/README.md) runs all nine commands in
-WebAssembly. Import a selected file, run spatial operations and query the graph
+The [`@johnymontana/spatially-relate` npm package](browser/README.md) runs nine commands in
+WebAssembly and provides the `geo-analyze` operations through typed store and raster methods. Import a selected file, run spatial operations and query the graph
 in the same tab. Open a second instance for an independent graph. A dedicated
 worker can persist either graph in OPFS.
 
@@ -157,7 +177,8 @@ Read its document with `CALL db.ontology.get('json')`.
 | [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network from a PBF extract. Select way tags for directed arcs independently of points of interest. |
 | [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | Import a service day with stops, routes, frequencies, transfers and an optional timetable. |
 | [`geo-enrich`](extensions/geo-enrich/README.md) | Join nearby or intersecting features, review possible matches, refresh derived links, or compute H3 cells and mesh adjacency. |
-| [`geo-route`](extensions/geo-route/README.md) | Snap locations to junctions or street edges, compute paths, isochrones and cost matrices, or find the earliest transit arrival. |
+| [`geo-analyze`](extensions/geo-analyze/README.md) | Buffer, cut and project lines, inspect encounters and crossings, query supplied terrain grids or page joined features. |
+| [`geo-route`](extensions/geo-route/README.md) | Snap locations to junctions or street edges, route via ordered stops, compare alternatives, match tracks, compute isochrones and cost matrices, or find the earliest transit arrival. |
 | [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON or CSV. |
 | [`geo-describe`](extensions/geo-describe/README.md) | Inspect layers and runs, audit missing fields and measure the physical road length covered by an attribute. |
 
@@ -218,7 +239,7 @@ checks the newest stable CLI tag. See [AGENTS.md](AGENTS.md) for dependency pins
 
 | Suite | What it checks |
 | --- | --- |
-| Native | Formatting, Clippy, unit and integration tests on Linux and macOS, all nine extension handshakes and full CLI workflows |
+| Native | Formatting, Clippy, unit and integration tests on Linux and macOS, all ten extension handshakes, CLI workflows and MCP round trips |
 | Live data | Public S3 range reads, Overture imports, and routing on a real OpenStreetMap extract |
 | WebAssembly | [Bridge tests](crates/relate-geo-web/tests/web.rs) compiled for wasm32 and run with the embedded database in Node |
 | JavaScript | [Unit and integration tests](browser/test/), a fresh tarball install, TypeScript checks and a dedicated Chrome worker using OPFS |

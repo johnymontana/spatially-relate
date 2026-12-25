@@ -156,6 +156,18 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
         layout_of(meta)
     }
 
+    /// Whether the GeoParquet layout identifies all four bounding-box
+    /// leaves. A native remote clip must retain the full-read guard.
+    pub fn has_covering(&mut self) -> io::Result<bool> {
+        let meta = self.metadata()?;
+        Ok(self
+            .layout(&meta)?
+            .covering
+            .as_ref()
+            .and_then(|c| covering_leaves(meta.metadata(), c))
+            .is_some())
+    }
+
     /// The byte ranges of the file that [`Self::features`] will ask the
     /// [`ChunkReader`] for, given the clip and projection currently set:
     /// the projected column chunks of the row groups the clip leaves

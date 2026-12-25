@@ -28,9 +28,9 @@
 //! request ([`plan_requests`]), and a few requests run at a time. Nothing
 //! else is requested; the object is never downloaded whole.
 //!
-//! For a prefix every object's footer has to be read (a listing carries no
-//! bounding box), so the footers are fetched eight at a time before the
-//! surviving files stream in order.
+//! For a clipped Overture release prefix the bounded STAC index can
+//! eliminate disjoint objects before fetching footers. Other prefixes
+//! require every footer. Fetch eight at a time, then stream in order.
 //!
 //! # The full-read guard
 //!
@@ -42,7 +42,8 @@
 //! covering bbox column, where a clip could not limit the download.
 //!
 //! [`ReadStats`](crate::ReadStats) carries the cost: `requests`,
-//! `bytes_fetched` (response bodies: listing, footers and data),
+//! `bytes_fetched` (response bodies including retries), `reused_bytes`
+//! (verified ranges restored from `RELATE_GEO_RANGE_CACHE`),
 //! `footer_requests` / `footer_bytes`, `files` against `files_read`, and
 //! `row_groups_total` / `row_groups_read` / `row_groups_matched`.
 //!
@@ -79,7 +80,10 @@ use std::time::Duration;
 use crate::{FeatureSource, Format, ReadOptions};
 
 #[cfg(feature = "remote")]
+mod disk;
+#[cfg(feature = "remote")]
 mod source;
+pub mod stac;
 #[cfg(all(test, feature = "remote"))]
 pub(crate) mod test_server;
 
@@ -104,6 +108,8 @@ pub(crate) const WORKERS: usize = 8;
 
 /// The tail of an object fetched first, before its footer length is known.
 pub const DEFAULT_TAIL: u64 = 256 * 1024;
+/// ADR 0032 caps the combined compressed columns of a multi-pass import.
+pub const MULTIPASS_PROJECTED_BYTES: u64 = 192 * 1024 * 1024;
 /// The largest tail fetched on a guess.
 pub const MAX_TAIL: u64 = 16 * 1024 * 1024;
 /// Two wanted ranges closer than this are fetched as one request: a
@@ -130,8 +136,15 @@ const DEMAND_CACHE: u64 = 64 * 1024 * 1024;
 #[cfg(feature = "remote")]
 #[derive(Debug, Default)]
 pub(crate) struct Traffic {
+    pub(crate) indexes: Mutex<Vec<serde_json::Value>>,
+    pub(crate) index_bytes: AtomicU64,
     pub(crate) requests: AtomicU64,
     pub(crate) bytes: AtomicU64,
+    pub(crate) reused: AtomicU64,
+    pub(crate) max_transfer_bytes: Option<u64>,
+    // Only used for a capped transfer. Concurrent requests may be in
+    // flight, but never spend the same remaining body bytes twice.
+    pub(crate) body_lock: Mutex<()>,
     pub(crate) footer_requests: AtomicU64,
     pub(crate) footer_bytes: AtomicU64,
 }
@@ -140,6 +153,7 @@ pub(crate) struct Traffic {
 #[cfg(feature = "remote")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
+    Index,
     Listing,
     Footer,
     Data,
@@ -147,6 +161,19 @@ pub(crate) enum Class {
 
 #[cfg(feature = "remote")]
 impl Traffic {
+    fn remaining(&self) -> u64 {
+        self.max_transfer_bytes
+            .unwrap_or(u64::MAX)
+            .saturating_sub(self.bytes.load(Ordering::Relaxed))
+    }
+
+    fn exceeded() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "remote read exceeds --max-transfer-bytes",
+        )
+    }
+
     fn request(&self, class: Class) {
         self.requests.fetch_add(1, Ordering::Relaxed);
         if class == Class::Footer {
@@ -155,6 +182,9 @@ impl Traffic {
     }
 
     fn received(&self, class: Class, bytes: usize) {
+        if class == Class::Index {
+            self.index_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        }
         self.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
         if class == Class::Footer {
             self.footer_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
@@ -234,6 +264,9 @@ enum Verb {
 struct Reply {
     status: u16,
     content_range: Option<String>,
+    etag: Option<String>,
+    cacheable: bool,
+    retry_after: Option<String>,
     content_length: Option<u64>,
     bucket_region: Option<String>,
     body: Vec<u8>,
@@ -250,6 +283,7 @@ fn shown(url: &str) -> &str {
 #[cfg(feature = "remote")]
 struct Ask<'a> {
     verb: Verb,
+    if_range: Option<&'a str>,
     url: &'a str,
     range: Option<String>,
     /// The most body bytes worth reading from a 2xx reply.
@@ -263,10 +297,12 @@ enum Failure {
     /// Worth another attempt.
     Transient(String),
     Permanent(String),
+    Stop(io::Error),
 }
 
 #[cfg(feature = "remote")]
-fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
+fn exchange(ask: &Ask<'_>, traffic: &Traffic, class: Class) -> Result<Reply, Failure> {
+    use ureq::ResponseExt;
     let mut req = match ask.verb {
         Verb::Get => agent().get(ask.url),
         Verb::Head => agent().head(ask.url),
@@ -275,6 +311,9 @@ fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
     .header("Accept-Encoding", "identity");
     if let Some(range) = &ask.range {
         req = req.header("Range", range);
+    }
+    if let Some(etag) = ask.if_range {
+        req = req.header("If-Range", etag);
     }
     if !ask.follow {
         req = req
@@ -297,7 +336,46 @@ fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
     };
-    let content_range = header("content-range");
+    let content_range = header("content-range")
+        .filter(|_| resp.headers().get_all("content-range").iter().count() == 1);
+    let retry_after = header("retry-after");
+    let etag = header("etag").filter(|s| {
+        s.len() >= 2
+            && s.starts_with('"')
+            && s.ends_with('"')
+            && s[1..s.len() - 1]
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && b != b'"')
+            && resp.headers().get_all("etag").iter().count() == 1
+    });
+    let cacheable = etag.is_some()
+        && status == 206
+        && !ask.url.contains(['?', '#', '@'])
+        && resp.get_uri() == ask.url
+        && !resp.headers().contains_key("set-cookie")
+        // Only allow Vary fields fixed across all these anonymous GETs.
+        && resp.headers().get_all("vary").iter().all(|v| {
+            v.to_str().is_ok_and(|v| v.split(',').all(|field| matches!(
+                field.trim().to_ascii_lowercase().as_str(),
+                "accept-encoding"|"origin"|"access-control-request-headers"|"access-control-request-method"
+            )))
+        })
+        && resp.headers().get_all("cache-control").iter().all(|v| {
+            v.to_str().is_ok_and(|v| {
+                let v = v.to_ascii_lowercase();
+                !["no-store", "private", "no-cache"]
+                    .iter()
+                    .any(|s| v.contains(s))
+            })
+        });
+    if ask.range.is_some()
+        && status == 206
+        && header("content-encoding").is_some_and(|v| !v.eq_ignore_ascii_case("identity"))
+    {
+        return Err(Failure::Permanent(
+            "expected identity encoding for byte ranges".into(),
+        ));
+    }
     let content_length = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
     let bucket_region = header("x-amz-bucket-region");
     let mut body = Vec::new();
@@ -311,14 +389,29 @@ fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
             // ignored the Range header): do not download it.
             truncated = true;
         } else {
+            let _guard = traffic
+                .max_transfer_bytes
+                .map(|_| traffic.body_lock.lock().unwrap_or_else(|e| e.into_inner()));
+            let remaining = traffic.remaining();
+            cancelled().map_err(Failure::Stop)?;
+            if content_length.is_some_and(|n| n.min(cap) > remaining) {
+                return Err(Failure::Stop(Traffic::exceeded()));
+            }
             if let Some(n) = content_length {
                 body.reserve_exact(n.min(cap) as usize);
             }
-            resp.body_mut()
+            let read = resp
+                .body_mut()
                 .as_reader()
-                .take(cap.saturating_add(1))
-                .read_to_end(&mut body)
-                .map_err(|e| Failure::Transient(format!("the response body broke off: {e}")))?;
+                .take(cap.saturating_add(1).min(remaining))
+                .read_to_end(&mut body);
+            // Include partial transfers before a disconnect, even if
+            // the request will be retried.
+            traffic.received(class, body.len());
+            read.map_err(|e| Failure::Transient(format!("the response body broke off: {e}")))?;
+            if content_length.is_none() && body.len() as u64 == remaining {
+                return Err(Failure::Stop(Traffic::exceeded()));
+            }
             if body.len() as u64 > cap {
                 body.truncate(cap as usize);
                 truncated = true;
@@ -328,6 +421,9 @@ fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
     Ok(Reply {
         status,
         content_range,
+        etag,
+        cacheable,
+        retry_after,
         content_length,
         bucket_region,
         body,
@@ -335,27 +431,75 @@ fn exchange(ask: &Ask<'_>) -> Result<Reply, Failure> {
     })
 }
 
+#[cfg(feature = "remote")]
+fn cancelled() -> io::Result<()> {
+    if std::env::var_os("RELATE_GEO_CANCEL_FILE")
+        .is_some_and(|path| std::path::Path::new(&path).exists())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "remote read cancelled",
+        ));
+    }
+    Ok(())
+}
+
 /// One request with retries: up to [`ATTEMPTS`] attempts, backing off, on
 /// connection errors and on 5xx / 429 replies. Every attempt is counted.
 #[cfg(feature = "remote")]
 fn fetch(ask: &Ask<'_>, traffic: &Traffic, class: Class) -> io::Result<Reply> {
     let mut last = String::new();
+    let mut retry_after = Duration::ZERO;
     for attempt in 0..ATTEMPTS {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(200 * u64::from(attempt * attempt)));
+            let mut delay =
+                Duration::from_millis(200 * u64::from(attempt * attempt)).max(retry_after);
+            retry_after = Duration::ZERO;
+            while !delay.is_zero() {
+                cancelled()?;
+                let step = delay.min(Duration::from_millis(250));
+                std::thread::sleep(step);
+                delay -= step;
+            }
         }
         let _permit = permit();
+        cancelled()?;
+        // On an exact range the body size is known before sending the
+        // request. For a suffix or index it is only known at response time.
+        let minimum = if ask
+            .range
+            .as_ref()
+            .is_some_and(|s| !s.starts_with("bytes=-"))
+        {
+            ask.max_body
+        } else {
+            u64::from(ask.verb == Verb::Get)
+        };
+        if minimum > traffic.remaining() {
+            return Err(Traffic::exceeded());
+        }
         traffic.request(class);
-        match exchange(ask) {
+        match exchange(ask, traffic, class) {
             Ok(reply) => {
-                traffic.received(class, reply.body.len());
                 if matches!(reply.status, 429 | 500 | 502 | 503 | 504) {
                     last = format!("HTTP {}", reply.status);
+                    if let Some(value) = reply.retry_after {
+                        // Never retry sooner than requested. Defer to a
+                        // later invocation for long or date-based delays.
+                        let Some(seconds) = value.trim().parse::<u64>().ok().filter(|n| *n <= 30)
+                        else {
+                            return Err(io::Error::other(format!(
+                                "{last}, Retry-After requires a later retry"
+                            )));
+                        };
+                        retry_after = Duration::from_secs(seconds);
+                    }
                     continue;
                 }
                 return Ok(reply);
             }
             Err(Failure::Transient(e)) => last = e,
+            Err(Failure::Stop(e)) => return Err(e),
             Err(Failure::Permanent(e)) => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -587,6 +731,7 @@ fn probe_region(bucket: &str, traffic: &Traffic) -> io::Result<Option<String>> {
     let said = fetch(
         &Ask {
             verb: Verb::Head,
+            if_range: None,
             url: &probe,
             range: None,
             max_body: 0,
@@ -780,8 +925,15 @@ pub(crate) fn list_at(
 ) -> io::Result<ListPage> {
     let mut all = ListPage::default();
     let mut token: Option<String> = None;
-    // 10,000 pages is ten million keys: a listing that long is a mistake.
-    for _ in 0..10_000 {
+    // Keep a release index fallback bounded like the browser. Other
+    // public buckets retain the generic ten-million-key guard.
+    let pages =
+        if base == s3_base(OVERTURE_BUCKET, OVERTURE_REGION) && prefix.starts_with("release/") {
+            32
+        } else {
+            10_000
+        };
+    for _ in 0..pages {
         let mut url = format!("{base}/?list-type=2&prefix={}", encode(prefix, false));
         if let Some(d) = delimiter {
             url.push_str(&format!("&delimiter={}", encode(d, false)));
@@ -792,6 +944,7 @@ pub(crate) fn list_at(
         let reply = fetch(
             &Ask {
                 verb: Verb::Get,
+                if_range: None,
                 url: &url,
                 range: None,
                 max_body: 64 * 1024 * 1024,
@@ -812,7 +965,7 @@ pub(crate) fn list_at(
         }
     }
     Err(io::Error::other(format!(
-        "{base}: the listing of '{prefix}' does not end"
+        "{base}: the listing of '{prefix}' exceeds {pages} pages"
     )))
 }
 
@@ -913,8 +1066,16 @@ pub fn overture_latest_release() -> io::Result<String> {
 /// date: `2026-11-18.0`).
 #[cfg(feature = "remote")]
 pub fn overture_releases() -> io::Result<Vec<String>> {
+    releases_counted(&Traffic::default())
+}
+
+#[cfg(feature = "remote")]
+pub mod budget;
+
+#[cfg(feature = "remote")]
+fn releases_counted(traffic: &Traffic) -> io::Result<Vec<String>> {
     let base = s3_base(OVERTURE_BUCKET, OVERTURE_REGION);
-    let page = list_at(&base, "release/", Some("/"), &Traffic::default())?;
+    let page = list_at(&base, "release/", Some("/"), traffic)?;
     let mut releases = release_ids(&page.prefixes);
     releases.sort();
     releases.dedup();
@@ -1007,6 +1168,7 @@ struct Inner {
     footer_len: u64,
     traffic: Arc<Traffic>,
     cache: Mutex<Cache>,
+    version: Version,
     /// On-demand fetches (requests nothing planned for).
     demand_requests: AtomicU64,
 }
@@ -1072,39 +1234,94 @@ fn no_ranges(url: &str, status: u16) -> io::Error {
     )
 }
 
-/// GET `start..end` of `url`: a 206 with exactly those bytes.
+/// The object's identity for the lifetime of a reader. The suffix
+/// request is always live and verifies the version before any reuse.
 #[cfg(feature = "remote")]
-fn get_range(url: &str, range: Range<u64>, traffic: &Traffic, class: Class) -> io::Result<Bytes> {
-    let want = range.end - range.start;
-    let reply = fetch(
-        &Ask {
-            verb: Verb::Get,
-            url,
-            range: Some(format!("bytes={}-{}", range.start, range.end - 1)),
-            max_body: want,
-            follow: true,
-        },
-        traffic,
-        class,
-    )?;
-    match reply.status {
-        206 => {}
-        200 => return Err(no_ranges(url, 200)),
-        _ => return Err(status_error(url, &reply)),
+#[derive(Debug)]
+struct Version {
+    len: u64,
+    etag: Option<String>,
+    disk: Option<disk::Disk>,
+}
+
+#[cfg(feature = "remote")]
+impl Version {
+    fn invalidate(&self) {
+        if let Some(disk) = &self.disk {
+            disk.invalidate();
+        }
     }
-    if reply.body.len() as u64 != want || reply.truncated {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            format!(
-                "{}: asked for bytes {}-{} and received {} bytes",
-                shown(url),
-                range.start,
-                range.end - 1,
-                reply.body.len()
-            ),
-        ));
+
+    /// GET an exact range. Every 206 must describe this object, interval
+    /// and validator, including the missing front of a long footer.
+    fn get(
+        &self,
+        url: &str,
+        range: Range<u64>,
+        traffic: &Traffic,
+        class: Class,
+    ) -> io::Result<Bytes> {
+        cancelled()?;
+        let want = range.end - range.start;
+        if let Some(data) = self.disk.as_ref().and_then(|disk| disk.get(&range)) {
+            traffic.reused.fetch_add(want, Ordering::Relaxed);
+            return Ok(data);
+        }
+        let reply = fetch(
+            &Ask {
+                verb: Verb::Get,
+                if_range: self.etag.as_deref(),
+                url,
+                range: Some(format!("bytes={}-{}", range.start, range.end - 1)),
+                max_body: want,
+                follow: true,
+            },
+            traffic,
+            class,
+        )?;
+        if reply.status != 206 {
+            self.invalidate();
+            return Err(if reply.status == 200 {
+                no_ranges(url, 200)
+            } else {
+                status_error(url, &reply)
+            });
+        }
+        if reply.content_range.as_deref().and_then(parse_content_range)
+            != Some((range.start, range.end - 1, self.len))
+            || (self.etag.is_some() && self.etag != reply.etag)
+        {
+            self.invalidate();
+            return Err(io::Error::other(format!(
+                "{}: invalid Content-Range or source changed during range read",
+                shown(url)
+            )));
+        }
+        if reply.body.len() as u64 != want
+            || reply.truncated
+            || reply.content_length.is_some_and(|n| n != want)
+        {
+            self.invalidate();
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!(
+                    "{}: asked for bytes {}-{} and received {} bytes",
+                    shown(url),
+                    range.start,
+                    range.end - 1,
+                    reply.body.len()
+                ),
+            ));
+        }
+        if let Some(disk) = &self.disk {
+            if reply.cacheable {
+                disk.put(&range, &reply.body);
+            } else {
+                disk.invalidate();
+            }
+        }
+        Ok(Bytes::from(reply.body))
     }
-    Ok(Bytes::from(reply.body))
 }
 
 #[cfg(feature = "remote")]
@@ -1123,6 +1340,7 @@ impl RangeReader {
         let tail = tail.clamp(8, MAX_TAIL);
         let ask = |range: String| Ask {
             verb: Verb::Get,
+            if_range: None,
             url: &url,
             range: Some(range),
             max_body: tail,
@@ -1142,8 +1360,10 @@ impl RangeReader {
                         ))
                     })?;
                 if reply.truncated
-                    || last + 1 != total
-                    || reply.body.len() as u64 != last + 1 - first
+                    || first != total.saturating_sub(tail)
+                    || last.checked_add(1) != Some(total)
+                    || reply.content_length.is_some_and(|n| n != total - first)
+                    || reply.body.len() as u64 != total - first
                 {
                     return Err(io::Error::other(format!(
                         "{}: asked for the last {tail} bytes and received bytes {first}-{last} \
@@ -1161,12 +1381,22 @@ impl RangeReader {
             200 => {
                 let total = reply.content_length.ok_or_else(|| no_ranges(&url, 200))?;
                 let first = total.saturating_sub(tail);
-                let body = get_range(&url, first..total, &traffic, Class::Footer)?;
+                let check = Version {
+                    len: total,
+                    etag: reply.etag.clone(),
+                    disk: None,
+                };
+                let body = check.get(&url, first..total, &traffic, Class::Footer)?;
                 (first, total, body.to_vec())
             }
             // An empty object satisfies no range.
-            416 => (0, 0, Vec::new()),
+            416 if reply.content_range.as_deref() == Some("bytes */0") => (0, 0, Vec::new()),
             _ => return Err(status_error(&url, &reply)),
+        };
+        let version = Version {
+            len,
+            disk: disk::Disk::open(&url, reply.etag.as_deref().filter(|_| reply.cacheable), len),
+            etag: reply.etag,
         };
         let mut data = Bytes::from(body);
         let mut start = start;
@@ -1175,7 +1405,7 @@ impl RangeReader {
         if footer_len <= len && footer_len > data.len() as u64 {
             // The footer starts before the tail: fetch the missing
             // front and make one piece of the two.
-            let front = get_range(&url, len - footer_len..start, &traffic, Class::Footer)?;
+            let front = version.get(&url, len - footer_len..start, &traffic, Class::Footer)?;
             let mut whole = BytesMut::with_capacity(front.len() + data.len());
             whole.extend_from_slice(&front);
             whole.extend_from_slice(&data);
@@ -1192,6 +1422,7 @@ impl RangeReader {
                 len,
                 footer_len,
                 traffic,
+                version,
                 cache: Mutex::new(Cache {
                     pinned,
                     demand: VecDeque::new(),
@@ -1230,6 +1461,11 @@ impl RangeReader {
         self.inner.traffic.bytes.load(Ordering::Relaxed)
     }
 
+    /// Verified bytes restored from the optional local cache.
+    pub fn reused_bytes(&self) -> u64 {
+        self.inner.traffic.reused.load(Ordering::Relaxed)
+    }
+
     /// Requests made for reads nothing was fetched ahead for.
     pub fn demand_requests(&self) -> u64 {
         self.inner.demand_requests.load(Ordering::Relaxed)
@@ -1251,27 +1487,49 @@ impl RangeReader {
             .map(|s| s.data.slice((pos - s.start) as usize..))
     }
 
+    fn missing_ranges(&self, ranges: &[Range<u64>]) -> Vec<Range<u64>> {
+        let cache = self.cache();
+        ranges
+            .iter()
+            .filter(|r| {
+                !cache
+                    .pinned
+                    .iter()
+                    .any(|s| s.start <= r.start && r.end <= s.end())
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Bytes in the ranges that [`Self::prefetch`] would request, including
+    /// merged gaps, before any optional persistent cache hits.
+    pub fn transfer_bytes(&self, ranges: &[Range<u64>]) -> u64 {
+        plan_requests(
+            &self.missing_ranges(ranges),
+            self.inner.len,
+            COALESCE_GAP,
+            MAX_PART,
+        )
+        .into_iter()
+        .map(|(r, _)| r.end - r.start)
+        .sum()
+    }
+
     /// Fetch the byte ranges that are about to be decoded, merged into as
     /// few requests as [`COALESCE_GAP`] and [`MAX_PART`] allow, a few at a
     /// time. Ranges already held are not fetched again.
     pub fn prefetch(&self, ranges: &[Range<u64>]) -> io::Result<()> {
-        let missing: Vec<Range<u64>> = {
-            let cache = self.cache();
-            ranges
-                .iter()
-                .filter(|r| {
-                    !cache
-                        .pinned
-                        .iter()
-                        .any(|s| s.start <= r.start && r.end <= s.end())
-                })
-                .cloned()
-                .collect()
-        };
-        let plan = plan_requests(&missing, self.inner.len, COALESCE_GAP, MAX_PART);
+        let plan = plan_requests(
+            &self.missing_ranges(ranges),
+            self.inner.len,
+            COALESCE_GAP,
+            MAX_PART,
+        );
         let parts: Vec<Range<u64>> = plan.iter().flat_map(|(_, p)| p.iter().cloned()).collect();
         let mut fetched = parallel(parts, WORKERS, |_, part| {
-            get_range(&self.inner.url, part, &self.inner.traffic, Class::Data)
+            self.inner
+                .version
+                .get(&self.inner.url, part, &self.inner.traffic, Class::Data)
         })?
         .into_iter();
         let mut segments = Vec::with_capacity(plan.len());
@@ -1323,7 +1581,10 @@ impl RangeReader {
         };
         let end = pos.saturating_add(need.max(window)).min(len);
         self.inner.demand_requests.fetch_add(1, Ordering::Relaxed);
-        let data = get_range(&self.inner.url, pos..end, &self.inner.traffic, Class::Data)?;
+        let data =
+            self.inner
+                .version
+                .get(&self.inner.url, pos..end, &self.inner.traffic, Class::Data)?;
         let mut cache = self.cache();
         cache.demand_next = end;
         cache.demand_bytes += data.len() as u64;
@@ -1459,12 +1720,13 @@ fn refuse_other_formats(url: &str) -> io::Result<()> {
     }
 }
 
-/// Open a remote path as one source: an `https://` object, an `s3://`
-/// object, or an `s3://` prefix (every `.parquet` object under it, in key
-/// order). See the module docs for the rules.
+/// Resolve the same ordered candidate objects for planning and reading.
 #[cfg(feature = "remote")]
-pub fn open(url: &str, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>> {
-    let traffic = Arc::new(Traffic::default());
+pub(crate) fn entries(
+    url: &str,
+    clip: Option<geo::Rect<f64>>,
+    traffic: &Traffic,
+) -> io::Result<Vec<source::Entry>> {
     let entries = match parse_url(url)? {
         Location::Http(u) => {
             refuse_other_formats(&u)?;
@@ -1474,7 +1736,7 @@ pub fn open(url: &str, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>>
             }]
         }
         Location::S3 { bucket, key } if is_parquet_name(&key) => {
-            let region = region_of(&bucket, &traffic)?;
+            let region = region_of(&bucket, traffic)?;
             vec![source::Entry {
                 name: base_name(&key).to_string(),
                 url: s3_https_url(&bucket, &region, &key),
@@ -1482,9 +1744,14 @@ pub fn open(url: &str, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>>
         }
         Location::S3 { bucket, key } => {
             refuse_other_formats(&key)?;
+            if let (Some(clip), Some(collection)) = (clip, stac::Collection::from_path(url)) {
+                if let Some(entries) = stac::native::select(collection, clip, traffic)? {
+                    return Ok(entries);
+                }
+            }
             let prefix = dir_prefix(&key);
-            let region = region_of(&bucket, &traffic)?;
-            list_counted(url, &traffic)?
+            let region = region_of(&bucket, traffic)?;
+            list_counted(url, traffic)?
                 .into_iter()
                 .map(|o| {
                     let key = o
@@ -1500,6 +1767,28 @@ pub fn open(url: &str, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>>
                 .collect()
         }
     };
+    Ok(entries)
+}
+
+/// Open a remote path as one source: an `https://` object, an `s3://`
+/// object, or an `s3://` prefix (every `.parquet` object under it, in key
+/// order). See the module docs for the rules.
+#[cfg(feature = "remote")]
+pub fn open(url: &str, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>> {
+    open_bounded(url, opts, None)
+}
+
+#[cfg(feature = "remote")]
+pub fn open_bounded(
+    url: &str,
+    opts: &ReadOptions,
+    max_transfer_bytes: Option<u64>,
+) -> io::Result<Box<dyn FeatureSource>> {
+    let traffic = Arc::new(Traffic {
+        max_transfer_bytes,
+        ..Traffic::default()
+    });
+    let entries = entries(url, opts.clip, &traffic)?;
     Ok(Box::new(source::RemoteSource::new(
         shown(url).to_string(),
         entries,
@@ -1733,6 +2022,49 @@ mod tests {
         assert_eq!(parse_content_range("bytes 5-5/6"), Some((5, 5, 6)));
         assert_eq!(parse_content_range("bytes */1234"), None);
         assert_eq!(parse_content_range("items 0-1/2"), None);
+    }
+
+    #[test]
+    fn network_budget_counts_failed_attempts_and_checks_planned_ranges_before_get() {
+        let server = Server::start();
+        server.put("/stable", vec![42; 1024]);
+        server.headers("ETag: \"v1\"\r\n");
+        server.fail_requests(1);
+        let traffic = Arc::new(Traffic {
+            max_transfer_bytes: Some(120),
+            ..Traffic::default()
+        });
+        let r = RangeReader::open_counted(server.url("/stable"), 100, traffic).unwrap();
+        assert_eq!(r.bytes_fetched(), 104); // 503 "busy" plus suffix
+        assert_eq!(
+            r.prefetch(&[0..17]).unwrap_err().kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        assert_eq!(server.requests(), 2);
+        r.prefetch(&[0..16]).unwrap();
+        assert_eq!(r.bytes_fetched(), 120);
+    }
+
+    #[test]
+    fn a_reader_does_not_accept_another_version_or_ignore_retry_after() {
+        let server = Server::start();
+        server.put("/versioned", vec![42; 1024]);
+        server.headers("ETag: \"v1\"\r\n");
+        let open = || {
+            RangeReader::open_counted(server.url("/versioned"), 100, Arc::new(Traffic::default()))
+        };
+        let r = open().unwrap();
+        server.headers("ETag: \"v2\"\r\n");
+        assert!(r
+            .prefetch(&[0..50])
+            .unwrap_err()
+            .to_string()
+            .contains("source changed"));
+        assert_eq!(server.if_range(), vec!["\"v1\""]);
+        server.headers("Retry-After: 120\r\n");
+        server.fail_requests(1);
+        assert!(open().unwrap_err().to_string().contains("Retry-After"));
+        assert_eq!(server.requests(), 3);
     }
 
     fn pattern(n: usize) -> Vec<u8> {

@@ -1,0 +1,274 @@
+//! Adapt caller-supplied JSON pixels to the same array reader and analysis
+//! kernels as the browser. The command never opens a raster source itself.
+use relate_geo_raster::{
+    sample::{surface_from_height, Points, Profile, Samples},
+    stats::Zones,
+    visibility::SightLines,
+    Array, Band, Limits, Raster,
+};
+use serde::{Deserialize, Deserializer};
+use serde_json::{json, Value};
+use std::{
+    future::Future,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Grid {
+    band: Band,
+    #[serde(deserialize_with = "pixels")]
+    data: Vec<f64>,
+    valid: Option<Vec<u8>>,
+}
+
+fn pixels<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
+    Ok(Vec::<Option<f64>>::deserialize(d)?
+        .into_iter()
+        .map(|v| v.unwrap_or(f64::NAN))
+        .collect())
+}
+
+impl Grid {
+    fn open(&self, limits: Limits) -> Result<Raster<Array<'_>>, String> {
+        Raster::from_array(self.band.clone(), &self.data, self.valid.as_deref(), limits)
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pair {
+    ground: Grid,
+    height: Grid,
+}
+
+// Array::read and its checkpoint never yield. Fail closed if that changes
+// instead of spinning, blocking the host or running an async I/O reader.
+fn ready<T>(work: impl Future<Output = relate_geo::Result<T>>) -> Result<T, String> {
+    match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result.map_err(|e| e.to_string()),
+        Poll::Pending => Err("the native array reader unexpectedly suspended".into()),
+    }
+}
+
+fn sample(grid: &mut Raster<Array<'_>>, op: &str, input: &Value) -> Result<Samples, String> {
+    match op {
+        "points" => ready(grid.points(Points::deserialize(input).map_err(|e| e.to_string())?)),
+        "profile" => ready(grid.profile(Profile::deserialize(input).map_err(|e| e.to_string())?)),
+        _ => Err("expected points or profile".into()),
+    }
+}
+
+fn surface(pair: Pair, input: &Value, limits: Limits) -> Result<Value, String> {
+    let Pair { ground, height } = pair;
+    ground
+        .band
+        .compatible(&height.band)
+        .map_err(|e| e.to_string())?;
+    let op = if input.get("points").is_some() {
+        "points"
+    } else {
+        "profile"
+    };
+    let a = sample(&mut ground.open(limits)?, op, input)?;
+    check_expansion(a.values.len().saturating_mul(4))?;
+    let b = sample(&mut height.open(limits)?, op, input)?;
+    let values =
+        surface_from_height((&ground.band, &a), (&height.band, &b)).map_err(|e| e.to_string())?;
+    if values.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("surface elevation exceeds the supported numeric range".into());
+    }
+    let valid: Vec<_> = values.iter().map(|v| u8::from(v.is_some())).collect();
+    Ok(json!({
+        "values": values, "valid": valid, "units": ground.band.units,
+        "datum": ground.band.datum, "sources": [ground.band, height.band]
+    }))
+}
+
+// A compact request can expand into a cross product of rows. Bound work
+// before the kernel allocates repeated ID strings or percentile arrays.
+// The host enforces the exact encoded size on the finished result.
+fn check_expansion(size: usize) -> Result<(), String> {
+    if size > crate::MAX_RESULT_BYTES {
+        return Err("raster report too large, split the request into smaller pages".into());
+    }
+    Ok(())
+}
+
+fn check_sight_lines(input: &SightLines, band: &Band) -> Result<(), String> {
+    let rays: usize = input.targets.iter().map(|t| t.points.len()).sum();
+    let stations = input
+        .observers
+        .len()
+        .saturating_sub(input.offset)
+        .min(input.max_rays / rays.max(1));
+    let blocker = input
+        .obstacles
+        .iter()
+        .map(|p| p.id.len())
+        .fold(band.layer.len(), usize::max);
+    let ids: usize = input.targets.iter().map(|t| t.id.len()).sum();
+    let row_bytes = ids.saturating_add(input.targets.len().saturating_mul(32 + blocker));
+    check_expansion(stations.saturating_mul(row_bytes))
+}
+
+pub fn run(operation: &str, mut request: Value) -> Result<Value, String> {
+    let fields = request
+        .as_object_mut()
+        .ok_or("expected a raster request object")?;
+    let input = fields.remove("input").ok_or("supply the query in input")?;
+    let limits: Limits = fields
+        .remove("limits")
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let max = Limits::default();
+    if limits.max_cells > max.max_cells || limits.max_bytes > max.max_bytes {
+        return Err(format!(
+            "native raster limits cannot exceed maxCells {} and maxBytes {}",
+            max.max_cells, max.max_bytes
+        ));
+    }
+    if operation == "surface-from-height" {
+        let pair = serde_json::from_value(request).map_err(|e| e.to_string())?;
+        return surface(pair, &input, limits);
+    }
+    let pixels: Grid = serde_json::from_value(request).map_err(|e| e.to_string())?;
+    let mut grid = pixels.open(limits)?;
+    let mut result = match operation {
+        "points" | "profile" => {
+            let samples = sample(&mut grid, operation, &input)?;
+            // Each point occupies at least two bytes in each of five columns.
+            check_expansion(samples.values.len().saturating_mul(10))?;
+            serde_json::to_value(samples).map_err(|e| e.to_string())?
+        }
+        "zones" => {
+            let q: Zones = serde_json::from_value(input).map_err(|e| e.to_string())?;
+            check_expansion(q.zones.len().saturating_mul(32 + 4 * q.percentiles.len()))?;
+            json!({"zones": ready(grid.zones(q))?})
+        }
+        "visibility" => {
+            let q: SightLines = serde_json::from_value(input).map_err(|e| e.to_string())?;
+            check_sight_lines(&q, grid.band())?;
+            let offset = q.offset;
+            let mut report =
+                serde_json::to_value(ready(grid.visibility(q))?).map_err(|e| e.to_string())?;
+            report["offset"] = json!(offset);
+            report
+        }
+        _ => return Err("unknown raster operation".into()),
+    };
+    result["band"] = json!(grid.band());
+    result["resolution"] = json!(grid.band().resolution());
+    result["usage"] = json!(grid.usage());
+    result["limits"] = json!(limits);
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(input: &str) -> Value {
+        let f: Value =
+            serde_json::from_str(include_str!("../../../fixtures/terrain/raster.json")).unwrap();
+        json!({"band":f["band"], "data":f["data"], "input":f[input]})
+    }
+
+    #[test]
+    fn nearest_distinguishes_zero_missing_and_outside() {
+        let mut q = fixture("profile");
+        q["data"][1] = Value::Null;
+        q["band"]["noData"] = json!(2);
+        q["input"] = json!({"frame":"yard","points":[[0,0],[1,0],[2,0],[5,0]]});
+        let result = run("points", q.clone()).unwrap();
+        assert_eq!(result["values"], json!([0.0, null, null, null]));
+        assert_eq!(result["quality"], json!([0, 2, 2, 1]));
+        assert_eq!(result["coverage"], 0.25);
+        q["valid"] = json!([1, 0]);
+        assert!(run("points", q).unwrap_err().contains("dimensions"));
+    }
+
+    #[test]
+    fn surface_uses_one_profile_and_intersects_both_masks() {
+        let mut q = fixture("profile");
+        let input = q.as_object_mut().unwrap().remove("input").unwrap();
+        let mut pair = json!({"ground":q, "height":q, "input":input});
+        pair["height"]["band"]["kind"] = json!("height");
+        pair["ground"]["data"][5] = Value::Null;
+        pair["height"]["data"][15] = Value::Null;
+        let result = run("surface-from-height", pair.clone()).unwrap();
+        assert_eq!(result["values"][0], Value::Null);
+        assert_eq!(result["values"][1], 8.0);
+        assert_eq!(result["values"][2], Value::Null);
+        assert_eq!(result["valid"].as_array().unwrap().len(), 15);
+        pair["height"]["band"]["datum"] = json!("unknown");
+        assert!(run("surface-from-height", pair)
+            .unwrap_err()
+            .contains("datum"));
+    }
+
+    #[test]
+    fn profile_preserves_ambiguous_tangents_and_checks_limits() {
+        let mut q = fixture("profile");
+        q["input"]["line"] = json!([[0, 2], [4, 2], [0, 2]]);
+        let result = run("profile", q.clone()).unwrap();
+        assert_eq!(result["quality"][12], 3);
+        assert!(result["values"][12].is_null());
+        assert!(result["x"][12].is_null());
+        assert_eq!(result["quality"][13], 0);
+        for limits in [json!({"maxBytes":1}), json!({"maxCells":5})] {
+            q["limits"] = limits;
+            assert!(run("profile", q.clone()).unwrap_err().contains("budget"));
+        }
+        for limits in [
+            json!({"maxCells":1_000_001}),
+            json!({"maxBytes":67_108_865}),
+        ] {
+            q["limits"] = limits;
+            assert!(run("profile", q.clone())
+                .unwrap_err()
+                .contains("cannot exceed"));
+        }
+        q["limits"] = json!({"cells":1});
+        assert!(run("profile", q).unwrap_err().contains("unknown field"));
+    }
+
+    #[test]
+    fn categorical_zones_and_refusal_of_result_expansion() {
+        let mut q = fixture("zones");
+        q["band"]["kind"] = json!("class");
+        q["input"]["percentiles"] = json!([]);
+        let result = run("zones", q.clone()).unwrap();
+        assert_eq!(
+            result["zones"][0]["values"]["histogram"],
+            json!({"0":1,"1":1,"2":2,"4":2,"5":1,"6":1})
+        );
+        q["band"]["kind"] = json!("ground");
+        q["input"]["percentiles"] = json!(vec![10; 1000]);
+        q["input"]["zones"] = json!(vec![q["input"]["zones"][0].clone(); 200]);
+        assert!(run("zones", q).unwrap_err().contains("split"));
+    }
+
+    #[test]
+    fn terrain_gaps_and_ray_pagination() {
+        let mut q = fixture("sight");
+        q["data"] =
+            json!([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        q["input"]["obstacles"] = json!([]);
+        q["input"]["maxRays"] = json!(2);
+        let result = run("visibility", q.clone()).unwrap();
+        assert_eq!(result["rows"][0]["state"], "unknown");
+        assert_eq!(result["rows"][0]["reason"], "terrainGap");
+        assert_eq!(result["complete"], false);
+        assert_eq!(result["incompleteM"], json!([2.0, 9.0]));
+        q["input"]["offset"] = result["nextStation"].clone();
+        let rest = run("visibility", q).unwrap();
+        assert_eq!(rest["offset"], 2);
+        assert_eq!(rest["rows"][0]["stationM"], 2.0);
+        assert_eq!(rest["complete"], true);
+    }
+}

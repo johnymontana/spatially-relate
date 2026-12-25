@@ -1,0 +1,10 @@
+{
+  "line": {
+    "frame": "WGS84",
+    "geometry": {
+      "type": "LineString",
+      "coordinates": [[-122.679,45.521],[-122.675,45.521],[-122.675,45.525]]
+    }
+  },
+  "radiusM": 100
+}

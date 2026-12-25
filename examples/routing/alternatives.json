@@ -1,0 +1,6 @@
+{
+  "stops": ["a", "b"],
+  "count": 3,
+  "maxOverlap": 0.8,
+  "budget": 32
+}

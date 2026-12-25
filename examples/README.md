@@ -7,6 +7,20 @@ app also opens packs exported from the example stores.
 A live version of the site and app is deployed at
 **<https://johnymontana.github.io/spatially-relate/>**.
 
+## Native commands and MCP
+
+After [installation](../README.md#quick-start), run these offline examples
+from the repository root.
+
+| Example | Command or guide |
+| --- | --- |
+| Project two observations onto a self-crossing road | `relate run geo-analyze -d demo --operation project --request @examples/geometry/project.json --json` |
+| Sample a grid and test visibility | [Native terrain examples](../docs/native-terrain.md) and [comparison with the browser](terrain/native/compare.mjs) |
+| Order stops, find alternatives and match local GPX | [Build and query the synthetic fork](../docs/native-routing.md#try-the-synthetic-fork) |
+| Plan an Overture import before writing | `python3 examples/plan_overture.py` |
+| Cut a line through a local MCP server | `python3 mcp/server.py --database demo < examples/mcp/analysis.jsonl` |
+| Reproduce the browser roadside join with MCP | [Run the configured transcript](../mcp/README.md#try-it-without-a-client-application) |
+
 ## Browser workers and regional data
 
 These examples use the [browser package](../browser/README.md) and small

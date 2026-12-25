@@ -7,11 +7,15 @@
 //! (`relate-geo-web`) implements it over the embedded engine's
 //! `execute`.
 
+pub mod columns;
+mod control;
 pub mod ident;
+pub mod request;
 pub mod run;
 pub mod session;
 pub mod statements;
 pub mod testing;
+pub mod upload;
 
 pub use ident::ident;
 pub use run::{continuation, Counts, Phase, Run, Status, Summary};

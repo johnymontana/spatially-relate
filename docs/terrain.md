@@ -5,6 +5,7 @@ route meet a feature? Which observations describe that encounter? What
 does a sampled field say about the terrain? Each operation is read-only.
 None creates a junction, routing edge or stored observation.
 
+[Native line and crossing requests](native-geometry.md) · [Native terrain requests](native-terrain.md) ·
 [Typed encounters](../browser/crossings.d.ts) · [Typed raster API](../browser/raster.d.ts) ·
 [Worker](../examples/terrain/worker.ts) · [Rust example](../crates/relate-geo-raster/examples/terrain.rs) ·
 [Fixtures](../fixtures/terrain) · [ADR 0041](adr/ADR/0041.md) · [ADR 0042](adr/ADR/0042.md)

@@ -68,6 +68,8 @@ pub struct Envelope {
     /// Print the run summary as one JSON object (handled by the session).
     #[serde(default)]
     pub json: bool,
+    #[serde(flatten)]
+    pub upload: relate_geo_child::upload::Upload,
 }
 
 fn default_network() -> String {
@@ -200,7 +202,18 @@ impl<S: Session> Sink for SessionSink<'_, S> {
 
 /// One import over the session: the file, then [`import_plan`].
 pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
+    session.run().read_only = envelope.upload.plan;
     let plan = envelope.plan()?;
+    if envelope.upload.requested()
+        && envelope.upload.preflight(
+            session,
+            Some(vec![PathBuf::from(
+                envelope.file.as_deref().ok_or("missing FILE")?,
+            )]),
+        )?
+    {
+        return Ok(());
+    }
     import_plan(session, &plan, &envelope.network, &envelope.window_label())
 }
 

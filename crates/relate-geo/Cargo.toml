@@ -23,7 +23,6 @@ rstar = { workspace = true }
 h3o = { workspace = true }
 geographiclib-rs = { workspace = true }
 proj4rs = { workspace = true, optional = true }
-crs-definitions = { workspace = true, optional = true }
 proj4wkt = { workspace = true, optional = true }
 spade = { workspace = true }
 
@@ -31,5 +30,9 @@ spade = { workspace = true }
 default = ["proj"]
 proj = ["dep:proj4rs", "dep:crs-definitions", "dep:proj4wkt"]
 
+[build-dependencies]
+crs-definitions = { workspace = true, optional = true }
+
 [dev-dependencies]
+crs-definitions = { workspace = true }
 proptest = { workspace = true }

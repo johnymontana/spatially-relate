@@ -1,5 +1,9 @@
 # geo-import
 
+Use [`--plan --json`](../../docs/native-imports.md) for a read-only preflight.
+Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
+
 Any supported file → labelled nodes in the geometry-as-properties convention
 ([docs/conventions.md](../../docs/conventions.md)).
 

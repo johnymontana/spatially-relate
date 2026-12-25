@@ -13,7 +13,7 @@ mod requests;
 
 use crate::session::WebSession;
 use geo::Coord;
-use geo_route::isochrone;
+use geo_route::{isochrone, requests::Closure};
 use relate_geo::network::{Components, Network};
 use relate_geo::wkt_io;
 use relate_geo_child::Session;
@@ -31,15 +31,6 @@ pub struct Router {
     base_comps: Components,
     closed: Vec<Closure>,
     opts: geo_route::Opts,
-}
-
-/// One closed street: its two junctions and its line.
-struct Closure {
-    a: usize,
-    b: usize,
-    line: Vec<Coord<f64>>,
-    // Edge mode closes only the selected physical piece when keys exist.
-    directions: Vec<String>,
 }
 
 /// The most positions a what-if or a search hands back for drawing.
@@ -91,18 +82,9 @@ impl Router {
 
     /// Recompute the working network from the store's and the closures.
     fn apply_closures(&mut self) {
-        let closed = &self.closed;
-        let net = self.base.without_arcs(|arc| {
-            closed.iter().any(|c| {
-                if c.directions.is_empty() {
-                    (arc.from == c.a && arc.to == c.b) || (arc.from == c.b && arc.to == c.a)
-                } else {
-                    arc.key
-                        .as_deref()
-                        .is_some_and(|k| c.directions.iter().any(|s| s == k))
-                }
-            })
-        });
+        let net = self
+            .base
+            .without_arcs(|arc| self.closed.iter().any(|c| c.matches(arc)));
         self.street.comps = net.components();
         self.street.net = net;
     }
@@ -144,23 +126,8 @@ impl Router {
     /// what-if state (see [`Self::closures`]).
     #[wasm_bindgen(js_name = close)]
     pub fn close(&mut self, lon: f64, lat: f64) -> Result<String, JsError> {
-        let snap = self.snap(lon, lat)?;
-        let net = &self.street.net;
-        let arc = net.arc(snap.arc);
-        let closure = Closure {
-            a: arc.from,
-            b: arc.to,
-            line: net.arc_line(snap.arc),
-            directions: if self.opts.edge_snap {
-                std::iter::once(snap.arc)
-                    .chain(net.opposite(snap.arc))
-                    .map(|id| net.arc(id).key.as_deref().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()
-                    .unwrap_or_default()
-            } else {
-                vec![]
-            },
-        };
+        let closure =
+            Closure::at(&self.street, &self.opts, Coord { x: lon, y: lat }).map_err(js_err)?;
         self.closed.push(closure);
         self.apply_closures();
         Ok(self.what_if())

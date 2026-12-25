@@ -27,6 +27,10 @@
     {"kind": "string", "name": "floor", "default": ""},
     {"kind": "string", "name": "frame-origin", "default": ""},
     {"kind": "string", "name": "frame-bearing", "default": ""},
+    {"kind": "boolean", "name": "plan", "default": false},
+    {"kind": "integer", "name": "max-transfer-bytes", "default": 0},
+    {"kind": "integer", "name": "max-decoded-bytes", "default": 0},
+    {"kind": "integer", "name": "max-features", "default": 0},
     {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "FILE"},

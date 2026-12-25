@@ -54,10 +54,10 @@ fn round5(v: &Value) -> Value {
 
 /// One description run.
 pub fn describe(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    session.run().read_only = true;
     if envelope.runs < 0 {
         return Err("--runs must be non-negative".into());
     }
-    session.run().read_only = true;
     session.run().source = "store".into();
     let only = (!envelope.label.is_empty()).then(|| envelope.label.clone());
 

@@ -3,7 +3,8 @@
 Use a horizontal line to choose an import area, place observations, cut road
 sections or recover travelled roads. All the line and snapshot operations below
 are read-only. The only writes in the examples are the explicit imports.
-See [the TypeScript types](../browser/routes.d.ts),
+Run the same examples from Relate using [native geometry](native-geometry.md)
+and [native routing](native-routing.md). See [the TypeScript types](../browser/routes.d.ts),
 [the offline worker](../examples/route-worker.ts) and
 [the synthetic fixtures](../browser/test/routes.test.js).
 
@@ -127,7 +128,7 @@ try {
 }
 ```
 
-The default snapshot and command pair mode attach coordinates to the nearer
+The default snapshot and command modes for pairs, waypoints and alternatives attach coordinates to the nearer
 junction of the nearest usable arc. Set `"snap-mode": "edge"` to include
 partial geometry and cost. Explicit junction keys always bypass snapping.
 Interior positions can travel in reverse only on a permitted opposing arc

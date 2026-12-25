@@ -2,7 +2,8 @@
 
 Routing over a street network stored in the graph: shortest paths, isochrones, snapping,
 cost matrices and nearest facilities, computed out of process and written back as graph
-structure. `--mode transit` answers earliest-arrival questions from a stored timetable.
+structure. [Ordered stops, alternatives and track matching](../../docs/native-routing.md)
+return read-only results. `--mode transit` answers earliest-arrival questions from a stored timetable.
 
 It reads the network contract of [`docs/conventions.md`](../../docs/conventions.md)
 ("Network": `(:Junction)-[:SEGMENT]->(:Junction)`, one relationship per direction of travel,
@@ -18,6 +19,9 @@ relate run geo-route --mode <mode> [flags] -d <store>
 | Mode | Needs | Writes |
 | --- | --- | --- |
 | `pairs` | `--pairs <csv>` | One `(:RoutePath)` per row; with `--steps`, `(:RoutePath)-[:ROUTE_STEP {seq}]->(:Junction)` |
+| `waypoints` | `--request` with ordered `stops` | Read-only journey with geometry, costs, snaps and per-leg offsets |
+| `alternatives` | `--request` with ordered `stops` | Read-only routes with overlaps and a search stopping reason |
+| `match-track` | `--request` with GPX or GeoJSON | Read-only matched segments, projected samples, gaps and uncertain intervals |
 | `isochrone` | `--origin <key \| lon,lat>` or `--origins-from <Label>`, and `--bands` | One `(:Isochrone)` polygon per origin and band, `(:Isochrone)-[:ISOCHRONE_OF]->(origin)`; with `--reachable`, `(:Junction)-[:REACHABLE]->(:Isochrone)` |
 | `snap` | `--snap-label <Label>` | `(feature)-[:NEAREST_NODE]->(:Junction)` |
 | `matrix` | `--snap-label <Label>` | `(a)-[:NETWORK_DISTANCE]->(b)` from each feature to its `--k` nearest others (never all pairs) |
@@ -32,14 +36,15 @@ Booleans are bare flags (`--steps`, never `--steps true`). Values follow a space
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--mode` | (required) | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility`, `transit` |
+| `--mode` | (required) | `pairs`, `waypoints`, `alternatives`, `match-track`, `isochrone`, `snap`, `matrix`, `nearest-facility`, `transit` |
+| `--request` | | Inline JSON or `@path` for the [read-only modes](../../docs/native-routing.md) |
 | `--node-label` | `Junction` | The network's node label. Used by every read and every write |
 | `--edge-type` | `SEGMENT` | The network's relationship type |
 | `--profile` | `walk` | `walk`, `bike` or `drive`: which arcs may be used, and how fast |
 | `--weight` | `distance` | `distance` (metres), `time` (seconds), or the name of a numeric relationship property |
 | `--speed-mps` | | With `--weight time`: one constant speed in metres per second for every arc, in place of the profile's speeds |
 | `--pairs` | | CSV with `fromKey,toKey` (node keys) or `fromLon,fromLat,toLon,toLat` columns (mode `pairs`) |
-| `--snap-mode` | `junction` | Set `edge` to include partial roads in pairs mode |
+| `--snap-mode` | `junction` | Set `edge` for partial roads in pairs, waypoints, alternatives and temporary closures. Matching always projects onto edges |
 | `--prorate-custom` | off | Permit proportional allocation of a custom weight in edge mode |
 | `--steps` | off | Also write `ROUTE_STEP` relationships (mode `pairs`) |
 | `--origin` | | A node key, or `lon,lat` to snap (mode `isochrone`) |
@@ -56,7 +61,7 @@ Booleans are bare flags (`--steps`, never `--steps true`). Values follow a space
 | `--any-component` | off | Snap to any part of the network, not only its largest connected component |
 | `--from-stop`, `--to-stop` | | `Stop` keys (mode `transit`) |
 | `--depart` | | `HH:MM` or `HH:MM:SS` on the stored service day; hours may pass 24 (mode `transit`) |
-| `--out` | | Also write the results as a GeoJSON FeatureCollection to this file (modes `pairs`, `isochrone`, `transit`) |
+| `--out` | | Also write the results as a GeoJSON FeatureCollection to this file (modes `pairs`, `waypoints`, `alternatives`, `match-track`, `isochrone`, `transit`) |
 | `--no-write` | off | Write nothing to the store; needs `--out` |
 | `--json` | off | Print the run summary as one JSON object |
 
@@ -242,6 +247,11 @@ reaches the store, not even the run record, and the summary's status is `dry-run
 
 ## What the summary reports
 
+For `waypoints`, `alternatives` and `match-track`, read `details.result` in the
+`--json` summary. These modes never write to the graph, even on failure.
+They do not take `--out` or `--no-write`. See the [CLI and MCP examples](../../docs/native-routing.md).
+
+
 Besides the counters every package prints, `details` (in `--json`) carries `junctions`,
 `arcs`, `components` and `largestComponentJunctions` for the loaded network, `loadMs`,
 `unsnapped`, `search` (`astar` or `dijkstra`, mode `pairs`), and per mode `pairs`/`paths`/
@@ -256,8 +266,8 @@ are skipped, counted in `skipped` and named in the warnings.
   `--bbox` window. Loading is the slow part (about 4 s for 125,000 arcs; snapping 20,000
   features onto them then takes under 0.1 s). Contraction hierarchies are not used: one A* per pair, one bounded
   Dijkstra per isochrone origin, one multi-target search for a matrix or nearest facility.
-- A snapped feature attaches to the nearer end of its nearest arc regardless of that arc's
-  direction of travel, and routes start and end at junctions.
+- By default, coordinate stops attach to the nearer end of the nearest usable arc.
+  Use `--snap-mode edge` for exact positions on roads.
 - Largest-component filtering is by weak connectivity: a junction reachable only against a
   one-way street still counts as connected.
 - Isochrone polygons are hulls of the reached junctions, not buffers of the reached arcs.

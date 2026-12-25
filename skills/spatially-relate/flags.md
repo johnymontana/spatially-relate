@@ -4,6 +4,11 @@
 Booleans are bare flags; everything else is `--flag value`. Every package takes `--json`
 (print the run summary as one JSON object) and the host's `-d <store>`.
 
+The four import commands accept `--plan` for a read-only preflight.
+Reapply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on execution. Zero disables a limit. Earlier batches can survive a refusal.
+See [import controls](../../docs/native-imports.md).
+
 ## geo-inspect `<FILE>`
 
 Describe a file (or directory, glob, `s3://` or `https://` path) before importing. Writes
@@ -123,6 +128,15 @@ Relate two labels spatially. Needs `--from` and `--predicate`.
 Both labels must be in one space: WGS 84, or the same local frame (then every distance is
 the frame's metres). A join across two spaces is refused; so is `h3` in a frame.
 
+## geo-analyze
+
+Read-only command. Use [geometry and terrain examples](../../extensions/geo-analyze/README.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--operation` | `corridor`, `substring`, `project`, `overlay`, `overlay-windows`, `interior-metres`, `assess-crossing`, `feature-page`, `points`, `profile`, `zones`, `visibility` or `surface-from-height` |
+| `--request` | Inline JSON or an explicit `@file`. Read the reply from `details.result` with `--json`. |
+
 ## geo-route
 
 Routing over a street network already in the store. Needs `--mode`.
@@ -131,7 +145,8 @@ Routing over a street network already in the store. Needs `--mode`.
 | --- | --- |
 | `--snap-mode` | Pairs use junctions by default. Set `edge` for exact positions on directed segments |
 | `--prorate-custom` | Allow proportional custom weights on partial segments only when meaningful |
-| `--mode` | `isochrone`, `pairs`, `snap`, `matrix`, `nearest-facility`, `transit` |
+| `--mode` | `isochrone`, `pairs`, `snap`, `matrix`, `nearest-facility`, `transit`, `waypoints`, `alternatives`, `match-track` |
+| `--request` | [Read-only routing input](../../docs/native-routing.md) for the last three modes, as inline JSON or `@file` |
 | `--profile` | `walk` (default), `bike`, `drive`: which streets may be used and how fast. `drive` respects one-way streets |
 | `--weight` | `distance` (metres, default), `time` (seconds), or a numeric relationship property |
 | `--speed-mps` | With `--weight time`: one constant speed in metres per second, in place of the profile's (a robot, a cart) |

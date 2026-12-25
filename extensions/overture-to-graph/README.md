@@ -1,5 +1,9 @@
 # overture-to-graph
 
+Use [`--plan --json`](../../docs/native-planning.md) for a read-only preflight.
+Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
+
 Imports [Overture Maps](https://overturemaps.org) GeoParquet into the shapes of
 [`docs/conventions.md`](../../docs/conventions.md): selected Base layers, places, buildings, parts and divisions as
 nodes with flat, queryable properties, and the transportation theme as the street network
@@ -19,6 +23,12 @@ were created); re-running anything creates nothing.
 The [regional imports recipe](../../docs/recipes/regional-imports.md) includes
 both CLI and JavaScript examples for choosing Base layers, resolving building
 parts, selecting fields, preserving sources and auditing roads.
+
+Use [native preflight](../../docs/native-planning.md) to inspect selected
+files, projected column bytes and row bounds with `--plan --json`.
+Limit execution with `--max-transfer-bytes`, `--max-decoded-bytes` and
+`--max-features`. The [offline example](../../examples/plan_overture.py)
+plans a transportation window and imports it into a temporary database.
 
 ## Getting the data
 

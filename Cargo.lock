@@ -783,6 +783,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "geo-analyze"
+version = "0.4.0"
+dependencies = [
+ "relate-geo",
+ "relate-geo-child",
+ "relate-geo-io",
+ "relate-geo-raster",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "geo-describe"
 version = "0.4.0"
 dependencies = [
@@ -1784,6 +1796,7 @@ dependencies = [
 name = "relate-geo-child"
 version = "0.4.0"
 dependencies = [
+ "geo",
  "js-sys",
  "relate-geo",
  "relate-wire",
@@ -1813,6 +1826,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "shapefile",
  "tempfile",
  "thiserror 2.0.21",

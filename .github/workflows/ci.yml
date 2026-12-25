@@ -19,7 +19,7 @@ env:
   # The relate release every job tests against. Bump together with the
   # `relate-wire` tag in Cargo.toml.
   RELATE_VERSION: v1.7.0
-  PACKAGES: geo-import geo-enrich geo-inspect geo-describe osm-to-graph gtfs-to-graph overture-to-graph geo-route geo-export
+  PACKAGES: geo-import geo-enrich geo-inspect geo-describe osm-to-graph gtfs-to-graph overture-to-graph geo-route geo-export geo-analyze
 
 jobs:
   lint:
@@ -217,7 +217,7 @@ jobs:
           version: ${{ env.RELATE_VERSION }}
       - name: Prepare offline parity reference commands
         run: |
-          cargo build --locked -p geo-import -p osm-to-graph -p overture-to-graph -p geo-enrich -p geo-route
+          cargo build --locked -p geo-import -p osm-to-graph -p overture-to-graph -p geo-enrich -p geo-route -p geo-analyze
           node --test tests/parity/compare.test.mjs
       - name: Test the npm package and its packed TypeScript consumer in Chrome
         working-directory: browser

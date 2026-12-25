@@ -14,7 +14,17 @@ async function open(t) {
   return store;
 }
 
+const geometryExample = operation => JSON.parse(
+  readFileSync(new URL("../../examples/geometry/" + operation + ".json", import.meta.url)),
+);
 const local = coordinates => ({ frame: "Lab", geometry: { type: "LineString", coordinates } });
+async function routeRequest(store, flags, mode, request) {
+  const run = await store.run("geo-route", { ...flags, mode, request: JSON.stringify(request) });
+  assert.equal(run.recorded, false);
+  assert.equal(run.rowsSent, 0);
+  return run.details.result;
+}
+
 const network = async store => {
   const nodes = new File(["id,x,y\na,0,0\nb,1000,0\nc,500,500\nd,1500,0\ne,1600,0\n"], "points.csv");
   await store.run("geo-import", { label: "Junction", key: "id", frame: "Lab", "lon-column": "x", "lat-column": "y" }, nodes);
@@ -31,14 +41,14 @@ const network = async store => {
 
 test("metric corridor, gaps, repeated visits, reversed cuts and level hints", async t => {
   const store = await open(t);
-  const road = local([[0,0],[500,0],[500,0],[1000,0]]);
+  const { line: road, start, end, unit } = geometryExample("substring");
   const corridor = store.corridor(road, 100);
   assert.equal(corridor.frame, "Lab");
   assert.equal(corridor.type, "MultiPolygon");
   await assert.rejects(store.run("overture-to-graph", { theme: "buildings", release: "2026-12-16.0" },
     { polygon: corridor }), /WGS84|georeferenced/);
   const cut = store.substring(road, 250, 750);
-  assert.deepEqual(store.substring(road, 0.25, 0.75, "fraction"), cut);
+  assert.deepEqual(store.substring(road, start, end, unit), cut);
   assert.equal(cut.lengthM, 500);
   assert.deepEqual(cut.parts[0].geometry.coordinates, [[250,0],[500,0],[500,0],[750,0]]);
   const gap = { frame: "Lab", geometry: { type: "MultiLineString", coordinates: [[[0,0],[10,0]], [[70,0],[80,0]]] } };
@@ -48,8 +58,8 @@ test("metric corridor, gaps, repeated visits, reversed cuts and level hints", as
   const [sign, far] = store.project(road, [{ at: [250,4] },{ at: [0,11] }], 10);
   assert.equal(sign.candidates[0].offsetM, 4);
   assert.equal(far.status, "unmatched");
-  const crossing = { ...local([[-1,-1],[1,1],[-1,1],[1,-1]]), levels: [2,1,0], segmentIds: ["deck","bend","under"] };
-  const [both, top] = store.project(crossing, [{ at: [0,0] },{ at: [0,0], level: 2 }], 0.1);
+  const { line: crossing, points, radiusM } = geometryExample("project");
+  const [both, top] = store.project(crossing, points, radiusM);
   assert.equal(both.status, "ambiguous");
   assert.equal(both.candidates.length, 2);
   assert.equal(top.candidates[0].segmentId, "deck");
@@ -68,14 +78,17 @@ test("edge router preserves the default, ordered stops and alternative search li
   const custom = await store.router({ ...edge, weight: "toll", "prorate-custom": true });
   t.after(() => custom.free());
   assert.equal(JSON.parse(custom.path(250,0,750,0)).properties.cost, 6);
-  const router = await store.router({ ...edge, weight: "time", "speed-mps": "10" });
+  const timed = { ...edge, weight: "time", "speed-mps": "10" };
+  const router = await store.router(timed);
   t.after(() => router.free());
   const path = JSON.parse(router.path(250,4,750,0));
   assert.equal(path.properties.cost, 50);
   assert.equal(path.properties.lengthM, 500);
   assert.equal(path.properties.legs[0].from.approachM, 4);
   assert.deepEqual(path.geometry.coordinates, [[250,0],[750,0]]);
-  const via = router.waypoints(["a",[250,0],[250,0],"b"]);
+  const stops = ["a",[250,0],[250,0],"b"];
+  const via = router.waypoints(stops);
+  assert.deepEqual(await routeRequest(store, timed, "waypoints", { stops }), via);
   assert.equal(via.cost, 100);
   assert.equal(via.legs[1].cost, 0);
   assert.equal(via.cost, via.legs.reduce((total, leg) => total + leg.cost, 0));
@@ -87,6 +100,7 @@ test("edge router preserves the default, ordered stops and alternative search li
   assert.equal(router.waypoints(["a",[NaN,0],"b"]).reason, "invalid-stop");
   assert.equal(router.waypoints(["a",[1500,0],"b"]).reason, "unsnapped");
   const choices = await router.alternatives(["a","b"]);
+  assert.deepEqual(await routeRequest(store, timed, "alternatives", { stops: ["a","b"] }), choices);
   assert.deepEqual(choices.routes.map(c => c.cost), [100,160]);
   assert.deepEqual(await router.alternatives(["a","b"]), choices);
   assert.equal((await router.alternatives(["a","b"], { budget: 1 })).reason, "budget");
@@ -95,6 +109,9 @@ test("edge router preserves the default, ordered stops and alternative search li
     signal: controller.signal, onProgress: () => controller.abort(),
   }), { name: "AbortError" });
   router.close(500,0);
+  assert.deepEqual(await routeRequest(store, timed, "waypoints", {
+    stops: ["a","b"], closed: [[500,0]],
+  }), router.waypoints(["a","b"]));
   assert.equal(router.waypoints(["a","b"]).cost,160);
   assert.equal(router.waypoints(["b","a"]).reason, "unreachable");
   assert.equal((await store.query("MATCH (n:Junction) RETURN count(n) AS n")).rows[0].n,5);
@@ -107,7 +124,11 @@ test("track samples are private, cancellable and split at source gaps or impossi
   t.after(() => router.free());
   const restricted = await router.matchTrack(local([[900,300],[1000,250]]), { radiusM: 5 });
   assert.deepEqual(restricted.parts[0].gaps.map(g => g.reason), ["unsnapped","unsnapped"]);
-  const match = await router.matchTrack(local([[100,0],[200,1],[800,1],[850,0]]), { maxJumpM:200 });
+  const samples = local([[100,0],[200,1],[800,1],[850,0]]);
+  const match = await router.matchTrack(samples, { maxJumpM: 200 });
+  assert.deepEqual(await routeRequest(store, { profile: "drive" }, "match-track", {
+    track: samples, maxJumpM: 200,
+  }), match);
   assert.ok(Math.abs(match.lengthM - 150) < 1e-6);
   assert.deepEqual(match.parts[0].gaps, [{ index: 2, reason:"no-plausible-transition" }]);
   assert.equal(match.parts[0].intervals[0].segments[0].key, "road/0/f");
@@ -134,9 +155,8 @@ test("a corridor clips an uploaded Base layer beyond its rectangular read window
   const store = await open(t);
   // Walk along the south and east sides of the window. The lift at (3,3)
   // is inside the request bbox but more than 100 m from either stretch.
-  const line = { frame: "WGS84", geometry: { type: "LineString",
-    coordinates: [[-122.679,45.521],[-122.675,45.521],[-122.675,45.525]] } };
-  const polygon = store.corridor(line, 100);
+  const { line, radiusM } = geometryExample("corridor");
+  const polygon = store.corridor(line, radiusM);
   const name = "overture/regional/base/type=infrastructure/data.parquet";
   const input = new File([readFileSync(new URL("../../fixtures/" + name, import.meta.url))], name);
   await store.run("overture-to-graph", { theme:"base", type:["infrastructure"], polygon: JSON.stringify(polygon) }, input);

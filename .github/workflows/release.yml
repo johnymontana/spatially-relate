@@ -24,6 +24,7 @@ on:
           - gtfs-to-graph
           - overture-to-graph
           - geo-route
+          - geo-analyze
           - geo-export
       version:
         description: Version (must match package/extension.json, e.g. 0.1.0)

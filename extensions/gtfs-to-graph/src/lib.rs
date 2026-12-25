@@ -65,6 +65,8 @@ pub struct Envelope {
     /// Print the run summary as one JSON object (handled by the session).
     #[serde(default)]
     pub json: bool,
+    #[serde(flatten)]
+    pub upload: relate_geo_child::upload::Upload,
 }
 
 fn default_transfer_m() -> i64 {
@@ -313,7 +315,25 @@ fn text(e: relate_geo::Error) -> String {
 
 /// One import over the session: open the feed, then [`import_feed`].
 pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
+    session.run().read_only = envelope.upload.plan;
     let opts = envelope.opts()?;
+    if envelope.upload.requested() {
+        let files = if opts.feed.is_dir() {
+            let mut paths = std::fs::read_dir(&opts.feed)
+                .map_err(|e| e.to_string())?
+                .map(|e| e.map(|e| e.path()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            paths.retain(|p| p.extension().is_some_and(|ext| ext == "txt"));
+            paths.sort();
+            paths
+        } else {
+            vec![opts.feed.clone()]
+        };
+        if envelope.upload.preflight(session, Some(files))? {
+            return Ok(());
+        }
+    }
     let feed = Feed::open(&opts.feed)?;
     import_feed(session, &opts, feed)
 }

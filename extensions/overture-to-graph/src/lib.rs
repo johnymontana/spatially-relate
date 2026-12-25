@@ -23,6 +23,8 @@
 
 pub mod flatten;
 pub mod network;
+#[cfg(not(target_arch = "wasm32"))]
+mod planning;
 pub mod theme;
 pub mod window;
 
@@ -98,6 +100,9 @@ pub struct Envelope {
     /// path: a release id such as `2026-11-18.0`, or `latest`.
     #[serde(default)]
     pub release: String,
+    /// Native metadata preflight and optional execution ceilings.
+    #[serde(flatten)]
+    pub upload: relate_geo_child::upload::Upload,
     /// Print the run summary as one JSON object (handled by the session).
     #[serde(default)]
     pub json: bool,
@@ -527,6 +532,10 @@ pub fn source_err(path: &Path, e: impl std::fmt::Display) -> String {
 
 /// One import over the session.
 pub fn import(session: &mut impl Session, mut envelope: Envelope) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if envelope.upload.requested() {
+        return planning::run(session, envelope);
+    }
     if envelope.release.trim() == "latest" {
         // Validate selections and require an area before listing any releases.
         envelope.opts()?;

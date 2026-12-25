@@ -26,6 +26,7 @@ pub mod isochrone;
 pub mod load;
 pub mod pairs;
 pub mod places;
+pub mod requests;
 pub mod transit;
 
 use geo::Coord;
@@ -48,6 +49,8 @@ use std::rc::Rc;
 pub struct Envelope {
     #[serde(default)]
     pub mode: String,
+    #[serde(default)]
+    pub request: String,
     #[serde(default = "d_edge")]
     pub edge_type: String,
     #[serde(default = "d_node")]
@@ -291,6 +294,7 @@ pub enum Origins {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
+    Query(Box<requests::Query>),
     Pairs {
         csv: PathBuf,
         steps: bool,
@@ -323,6 +327,7 @@ pub enum Mode {
 impl Mode {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Query(q) => q.name(),
             Self::Pairs { .. } => "pairs",
             Self::Isochrone { .. } => "isochrone",
             Self::Snap { .. } => "snap",
@@ -411,7 +416,9 @@ pub struct MemoryFiles {
     pub out: Option<Vec<u8>>,
 }
 
-const MODES: &str = "pairs|isochrone|snap|matrix|nearest-facility|transit";
+const MODES: &str =
+    "pairs|isochrone|snap|matrix|nearest-facility|transit|waypoints|alternatives|match-track";
+const QUERIES: &[&str] = &["waypoints", "alternatives", "match-track"];
 
 /// `HH:MM[:SS]` to seconds since midnight. Hours may pass 24: a service
 /// day runs on after midnight.
@@ -453,9 +460,11 @@ impl Envelope {
         let set = |s: &String| !s.is_empty();
         // Each mode's own flags; a flag given to a mode that does not
         // read it is an error rather than a silent no-op.
-        let given: [(&str, bool, &[&str]); 18] = [
-            ("snap-mode", self.snap_mode != d_snap_mode(), &["pairs"]),
-            ("prorate-custom", self.prorate_custom, &["pairs"]),
+        let pin_modes = &["pairs", "waypoints", "alternatives", "match-track"];
+        let given: &[(&str, bool, &[&str])] = &[
+            ("request", set(&self.request), QUERIES),
+            ("snap-mode", self.snap_mode != d_snap_mode(), pin_modes),
+            ("prorate-custom", self.prorate_custom, pin_modes),
             ("pairs", set(&self.pairs), &["pairs"]),
             ("steps", self.steps, &["pairs"]),
             ("origin", set(&self.origin), &["isochrone"]),
@@ -489,7 +498,7 @@ impl Envelope {
         if !MODES.split('|').any(|m| m == mode_name) {
             return Err(format!("--mode must be {MODES}, got '{mode_name}'"));
         }
-        for (flag, is_set, modes) in given {
+        for &(flag, is_set, modes) in given {
             if is_set && !modes.contains(&mode_name) {
                 let flag = if flag == "out" {
                     "out/--no-write"
@@ -512,7 +521,13 @@ impl Envelope {
                 self.k as usize
             }
         };
+        let query = QUERIES.contains(&mode_name);
         let mode = match mode_name {
+            _ if query => Mode::Query(Box::new(requests::Query::parse(
+                mode_name,
+                &self.request,
+                self.json,
+            )?)),
             "pairs" => {
                 if self.pairs.is_empty() {
                     return Err("--mode pairs needs --pairs <csv>".into());
@@ -657,7 +672,7 @@ impl Envelope {
             },
             max_snap_m: self.max_snap_m as f64,
             any_component: self.any_component,
-            write: !self.no_write,
+            write: !query && !self.no_write,
             out: (!self.out.is_empty()).then(|| PathBuf::from(&self.out)),
             files: Files::Disk,
             frame: None,
@@ -942,6 +957,9 @@ pub type Outcome = (String, Vec<String>);
 pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
     // Said before the flags are checked: a `--no-write` run that is
     // refused, or that fails, must leave the store as it found it.
+    // Never persist a trace, even if mode or flag validation fails.
+    session.run().read_only =
+        QUERIES.contains(&envelope.mode.as_str()) || !envelope.request.is_empty();
     session.run().dry_run = envelope.no_write;
     run_opts(session, envelope.opts()?)
 }
@@ -951,7 +969,9 @@ pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), Strin
 pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String> {
     // `--no-write` computes and writes `--out` only: nothing reaches the
     // store, not even a run record, which is what a dry run is.
-    session.run().dry_run = !opts.write;
+    let query = matches!(opts.mode, Mode::Query(_));
+    session.run().read_only = query;
+    session.run().dry_run = !opts.write && !query;
     session.run().detail("mode", opts.mode.name());
     if let Some(out) = &opts.out {
         session.run().detail("out", out.display().to_string());
@@ -986,7 +1006,7 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
         session.run().detail("weight", opts.costing.weight_name());
         session.run().detail("unit", opts.costing.unit());
         let started = now_ms();
-        let street = load::read_network(session, &opts)?;
+        let mut street = load::read_network(session, &opts)?;
         session
             .run()
             .detail("loadMs", now_ms().saturating_sub(started));
@@ -1011,6 +1031,7 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
             load::same_space(session, label, &opts)?;
         }
         match &opts.mode {
+            Mode::Query(q) => q.run(session, &opts, &mut street),
             Mode::Pairs { csv, steps } => pairs::run(session, &opts, &street, csv, *steps),
             Mode::Isochrone {
                 origins,
@@ -1069,7 +1090,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_snap_is_pairs_only_and_custom_weights_require_explicit_proration() {
+    fn exact_snap_is_for_pins_and_custom_weights_require_explicit_proration() {
         let mut request = json!({"mode":"pairs","pairs":"jobs.csv","weight":"toll"});
         assert!(!env(request.clone()).opts().unwrap().edge_snap);
         request["snap-mode"] = json!("edge");
@@ -1086,6 +1107,43 @@ mod tests {
                 .opts()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn query_modes_are_read_only_and_reject_file_outputs() {
+        for (mode, request) in [
+            (
+                "waypoints",
+                include_str!("../../../examples/routing/waypoints.json"),
+            ),
+            (
+                "alternatives",
+                include_str!("../../../examples/routing/alternatives.json"),
+            ),
+            (
+                "match-track",
+                include_str!("../../../examples/routing/match-track.json"),
+            ),
+        ] {
+            let mut input = json!({"mode":mode, "request":request});
+            let opts = env(input.clone()).opts().unwrap();
+            assert_eq!(opts.mode.name(), mode);
+            assert!(!opts.write);
+            assert!(opts.out.is_none());
+            input["out"] = json!("out.geojson");
+            assert!(env(input).opts().unwrap_err().contains("--out"));
+            assert!(env(json!({"mode":mode}))
+                .opts()
+                .unwrap_err()
+                .contains("--request"));
+        }
+        let query = |request: Value| {
+            env(json!({"mode":"match-track","request":request.to_string()})).opts()
+        };
+        assert!(query(json!({"track":"@recording.gpx"})).is_err());
+        assert!(query(json!({"track":{"type":"FeatureCollection","frame":"Lab","features":[
+            {"type":"Feature","frame":"WGS84","geometry":{"type":"LineString","coordinates":[[10,20]]}}
+        ]}})).unwrap_err().contains("mixed frames"));
     }
 
     #[test]

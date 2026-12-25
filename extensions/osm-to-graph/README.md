@@ -1,5 +1,9 @@
 # osm-to-graph
 
+Use [`--plan --json`](../../docs/native-imports.md) for a read-only preflight.
+Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
+on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
+
 Imports an OpenStreetMap PBF extract as the street network of
 [`docs/conventions.md`](../../docs/conventions.md#network): junction nodes joined by one
 `SEGMENT` relationship **per direction of travel**, each saying whether feet, bicycles and

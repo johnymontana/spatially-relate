@@ -98,6 +98,7 @@ pub mod geopackage;
 pub mod geoparquet;
 #[cfg(feature = "gpx")]
 pub mod gpx;
+pub mod linear;
 #[cfg(feature = "geoparquet")]
 pub mod remote;
 #[cfg(feature = "shapefile")]
@@ -117,7 +118,9 @@ pub use relate_geo::model::Feature;
 
 /// `Read + Seek` as one object-safe trait, for boxing a file or an
 /// in-memory cursor behind one reader type.
+#[cfg(any(feature = "flatgeobuf", feature = "shapefile"))]
 pub(crate) trait ReadSeek: io::Read + io::Seek {}
+#[cfg(any(feature = "flatgeobuf", feature = "shapefile"))]
 impl<T: io::Read + io::Seek> ReadSeek for T {}
 
 /// Where a reader's bytes come from: a file on disk ([`open`]), or a
@@ -143,6 +146,7 @@ impl Input {
     }
 
     /// A fresh seekable reader over the input.
+    #[cfg(feature = "flatgeobuf")]
     pub(crate) fn cursor(&self) -> io::Result<Box<dyn ReadSeek>> {
         Ok(match self {
             Self::Path(path) => Box::new(io::BufReader::with_capacity(
@@ -408,6 +412,10 @@ impl Schema {
 /// What a reader actually read, for the run summary.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadStats {
+    /// Overture release file selections or index fallback reasons.
+    pub indexes: Vec<Value>,
+    /// Bytes spent on STAC release indexes (included in bytes_fetched).
+    pub index_bytes: u64,
     /// Files opened for reading.
     pub files: u64,
     /// Records the reader looked at (decoded or tested against the clip).
@@ -433,6 +441,8 @@ pub struct ReadStats {
     pub requests: u64,
     /// Remote: response body bytes received.
     pub bytes_fetched: u64,
+    /// Verified remote ranges reused from the opt-in local cache.
+    pub reused_bytes: u64,
     /// Remote: the requests that fetched Parquet footers …
     pub footer_requests: u64,
     /// … and their bytes. The rest of `bytes_fetched` is listing and data.
@@ -442,6 +452,8 @@ pub struct ReadStats {
 impl ReadStats {
     /// Add another source's numbers (a directory of files is one source).
     pub fn merge(&mut self, other: &ReadStats) {
+        self.indexes.extend_from_slice(&other.indexes);
+        self.index_bytes += other.index_bytes;
         self.files += other.files;
         self.rows_scanned += other.rows_scanned;
         self.rows_without_geometry += other.rows_without_geometry;
@@ -456,6 +468,7 @@ impl ReadStats {
         self.files_read = add(self.files_read, other.files_read);
         self.requests += other.requests;
         self.bytes_fetched += other.bytes_fetched;
+        self.reused_bytes += other.reused_bytes;
         self.footer_requests += other.footer_requests;
         self.footer_bytes += other.footer_bytes;
     }
@@ -469,6 +482,10 @@ impl ReadStats {
             "rowsWithoutGeometry": self.rows_without_geometry,
             "rowsClipped": self.rows_clipped,
         });
+        if !self.indexes.is_empty() {
+            v["indexes"] = json!(self.indexes);
+            v["indexBytes"] = json!(self.index_bytes);
+        }
         if let Some(t) = self.row_groups_total {
             v["rowGroups"] = json!(t);
             v["rowGroupsRead"] = json!(self.row_groups_read.unwrap_or(0));
@@ -482,6 +499,7 @@ impl ReadStats {
         if self.requests > 0 {
             v["requests"] = json!(self.requests);
             v["bytesFetched"] = json!(self.bytes_fetched);
+            v["reusedBytes"] = json!(self.reused_bytes);
             v["footerRequests"] = json!(self.footer_requests);
             v["footerBytes"] = json!(self.footer_bytes);
         }
@@ -620,16 +638,20 @@ fn no_layers(format: Format) -> io::Error {
 
 /// A remote path as a source (GeoParquet over HTTP range requests).
 #[cfg(feature = "remote")]
-fn open_remote(path: &Path, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>> {
+fn open_remote(
+    path: &Path,
+    opts: &ReadOptions,
+    max_transfer_bytes: Option<u64>,
+) -> io::Result<Box<dyn FeatureSource>> {
     if opts.layer.is_some() {
         return Err(no_layers(Format::GeoParquet));
     }
-    let source = remote::open(&path.to_string_lossy(), opts)?;
+    let source = remote::open_bounded(&path.to_string_lossy(), opts, max_transfer_bytes)?;
     Ok(with_types(source, opts))
 }
 
 #[cfg(not(feature = "remote"))]
-fn open_remote(path: &Path, _: &ReadOptions) -> io::Result<Box<dyn FeatureSource>> {
+fn open_remote(path: &Path, _: &ReadOptions, _: Option<u64>) -> io::Result<Box<dyn FeatureSource>> {
     Err(remote_refusal(path))
 }
 
@@ -637,8 +659,17 @@ fn open_remote(path: &Path, _: &ReadOptions) -> io::Result<Box<dyn FeatureSource
 /// glob of same-format files is one source, read in sorted order; so is
 /// a remote `s3://bucket/prefix/` (see [`remote`]).
 pub fn open(path: &Path, opts: &ReadOptions) -> io::Result<Box<dyn FeatureSource>> {
+    open_bounded(path, opts, None)
+}
+
+/// Use the usual source selection with an optional HTTP response body budget.
+pub fn open_bounded(
+    path: &Path,
+    opts: &ReadOptions,
+    max_transfer_bytes: Option<u64>,
+) -> io::Result<Box<dyn FeatureSource>> {
     if is_remote(path) {
-        return open_remote(path, opts);
+        return open_remote(path, opts, max_transfer_bytes);
     }
     let files = resolve_paths(path)?;
     let format = Format::from_path(&files[0]).ok_or_else(|| unsupported(&files[0]))?;

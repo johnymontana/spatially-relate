@@ -290,6 +290,8 @@ pub(crate) struct RemoteSource {
     context: Context,
     /// The first object's footer, read once for the schema.
     first: Option<Opened>,
+    /// An indexed source may have dropped objects for a previous clip.
+    reselect: bool,
 }
 
 impl RemoteSource {
@@ -312,7 +314,19 @@ impl RemoteSource {
                 many,
             },
             first: None,
+            reselect: false,
         }
+    }
+
+    fn refresh(&mut self) -> io::Result<()> {
+        if self.reselect {
+            self.entries =
+                super::entries(&self.label, self.context.opts.clip, &self.context.traffic)?;
+            self.first = None;
+            self.context.many = self.entries.len() > 1;
+            self.reselect = false;
+        }
+        Ok(())
     }
 
     fn first(&mut self) -> io::Result<Opened> {
@@ -334,6 +348,16 @@ impl FeatureSource for RemoteSource {
     /// the feature count and the extent are unknown (they would take
     /// every footer).
     fn schema(&mut self) -> io::Result<Schema> {
+        self.refresh()?;
+        if self.entries.is_empty() {
+            // Every asset of this Overture type was provably disjoint.
+            return Ok(Schema {
+                format: "GeoParquet",
+                crs: Some(Crs::Wgs84),
+                feature_count: Some(0),
+                ..Schema::default()
+            });
+        }
         let first = self.first()?;
         let layout = layout_of(&first.meta)?;
         let mut schema = schema_of(&first.meta, &layout, &self.context.opts, &self.label)?;
@@ -345,6 +369,11 @@ impl FeatureSource for RemoteSource {
     }
 
     fn set_clip(&mut self, clip: Option<Rect<f64>>) {
+        if self.context.opts.clip != clip
+            && !self.context.traffic.indexes.lock().unwrap().is_empty()
+        {
+            self.reselect = true;
+        }
         self.context.opts.clip = clip;
     }
 
@@ -362,9 +391,13 @@ impl FeatureSource for RemoteSource {
                 ),
             ));
         }
-        let first = self.first()?;
+        self.refresh()?;
         self.context.counters = Arc::new(Counters::default());
         self.context.tally.reset();
+        if self.entries.is_empty() {
+            return Ok(Box::new(std::iter::empty()));
+        }
+        let first = self.first()?;
         let context = self.context.clone();
         let crs = layout_of(&first.meta)?.crs;
 
@@ -403,6 +436,8 @@ impl FeatureSource for RemoteSource {
         let c = &self.context;
         let load = |a: &AtomicU64| a.load(Ordering::Relaxed);
         ReadStats {
+            indexes: c.traffic.indexes.lock().unwrap().clone(),
+            index_bytes: load(&c.traffic.index_bytes),
             files: load(&c.tally.files),
             rows_scanned: load(&c.counters.scanned),
             rows_without_geometry: load(&c.counters.without_geometry),
@@ -413,6 +448,7 @@ impl FeatureSource for RemoteSource {
             files_read: Some(load(&c.tally.files_read)),
             requests: load(&c.traffic.requests),
             bytes_fetched: load(&c.traffic.bytes),
+            reused_bytes: load(&c.traffic.reused),
             footer_requests: load(&c.traffic.footer_requests),
             footer_bytes: load(&c.traffic.footer_bytes),
         }

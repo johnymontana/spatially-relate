@@ -5,6 +5,7 @@
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "mode", "default": ""},
+    {"kind": "string", "name": "request", "default": ""},
     {"kind": "string", "name": "edge-type", "default": "SEGMENT"},
     {"kind": "string", "name": "node-label", "default": "Junction"},
     {"kind": "string", "name": "profile", "default": "walk"},
