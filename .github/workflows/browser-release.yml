@@ -1,4 +1,4 @@
-name: Browser package
+name: Browser package dry run
 
 on:
   workflow_dispatch:
@@ -7,10 +7,6 @@ on:
         description: Version in browser/package.json
         type: string
         required: true
-      publish:
-        description: Create a new GitHub release with the tested archive
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -52,22 +48,3 @@ jobs:
           name: browser
           path: dist/browser-v${{ inputs.version }}/
           if-no-files-found: error
-  publish:
-    needs: archive
-    if: inputs.publish && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: browser
-      - name: Create a release without replacing existing assets
-        env:
-          VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha256sum -c SHA256SUMS
-          gh release create "browser-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Spatially Relate browser $VERSION" --notes-file compatibility.md \
-            *.tgz SHA256SUMS compatibility.md sizes.json

@@ -204,10 +204,14 @@ jobs:
           wasm-pack test --node -- --locked
 
   browser:
+    outputs:
+      npm-version: ${{ steps.release.outputs.version }}
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Compare the changelog across the entire push and check tags.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -219,6 +223,23 @@ jobs:
       - uses: ./.github/actions/install-relate
         with:
           version: ${{ env.RELATE_VERSION }}
+      - name: Check browser version and extract new release notes
+        id: release
+        working-directory: browser
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: node scripts/release.mjs check
+      - name: Check that the release tag is available
+        if: steps.release.outputs.version
+        env:
+          TAG: browser-v${{ steps.release.outputs.version }}
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA" || {
+              echo "::error::Tag $TAG already points to another commit"
+              exit 1
+            }
+          fi
       - name: Prepare offline parity reference commands
         run: |
           cargo build --locked -p geo-import -p osm-to-graph -p overture-to-graph -p geo-enrich -p geo-route -p geo-analyze
@@ -237,6 +258,13 @@ jobs:
           name: browser-package-sizes
           path: dist/browser-v*/sizes.json
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.version
+        with:
+          name: npm-release
+          path: dist/browser-v${{ steps.release.outputs.version }}/
+          if-no-files-found: error
+          overwrite: true
       - name: Check every guided query and build the production app
         working-directory: web
         run: |
@@ -301,3 +329,70 @@ jobs:
           npm ci
           node scripts/ensure-bridge.mjs
           npm run test:smoke -- --workers=2 --retries=1 --forbid-only
+
+  publish-npm:
+    needs: [lint, unit, extension-check, e2e, examples, wasm, browser, browser-e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.browser.outputs.npm-version
+    runs-on: ubuntu-latest
+    environment: npm
+    concurrency: publish-spatially-relate
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      VERSION: ${{ needs.browser.outputs.npm-version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish the tested tarball with provenance
+        env:
+          # Only for bootstrapping an unregistered package. Then use npm OIDC.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          tarball="johnymontana-spatially-relate-$VERSION.tgz"
+          sha256sum -c SHA256SUMS
+          status=$(curl -sS -o metadata.json -w '%{http_code}' "https://registry.npmjs.org/@johnymontana%2fspatially-relate/$VERSION")
+          if [[ "$status" == 200 ]]; then
+            # A retry may find that publish succeeded before the job failed.
+            integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+            test "$(jq -r .dist.integrity metadata.json)" = "$integrity" || {
+              echo "::error::npm already has a different tarball for $VERSION"
+              exit 1
+            }
+            exit 0
+          fi
+          if [[ "$status" != 404 ]]; then
+            echo "::error::npm version lookup failed with HTTP $status"
+            exit 1
+          fi
+          if [[ -n "$NODE_AUTH_TOKEN" ]]; then
+            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > .npmrc
+          fi
+          npm publish "./$tarball" --access public --provenance --ignore-scripts
+
+  release-npm:
+    needs: [browser, publish-npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release
+      - name: Tag the tested commit and publish the changelog entry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.browser.outputs.npm-version }}
+        run: |
+          sha256sum -c SHA256SUMS
+          printf '\n' >> notes.md
+          cat compatibility.md >> notes.md
+          gh release create "browser-v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "@johnymontana/spatially-relate v$VERSION" --notes-file notes.md \
+            *.tgz SHA256SUMS compatibility.md sizes.json

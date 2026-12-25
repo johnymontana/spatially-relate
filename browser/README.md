@@ -9,7 +9,8 @@ spatial WebAssembly module. Its only runtime dependency is
 
 [Read the JavaScript developer guide and try the live queries](https://johnymontana.github.io/spatially-relate/javascript.html).
 
-**Try it before publication.** Install the local tarball in your application
+**Install from npm** after publication with `npm install @johnymontana/spatially-relate`.
+For a local build, install the tarball in your application
 with `npm install ./johnymontana-spatially-relate-0.4.0.tgz`. To build it from source or
 run the [two-store demo](https://github.com/johnymontana/spatially-relate/tree/main/browser/example),
 see [Development](#development).
@@ -278,19 +279,19 @@ the tarball in `browser/`. It does not publish it.
 To run the release check locally after the two locked installs above, use
 `npm run release:check --prefix browser`. The check builds and tests the
 package and then installs the exact archive into a fresh TypeScript/Vite
-project. The output under `dist/browser-v0.4.0/` includes the tarball,
+project. The output under `dist/browser-v<version>/` includes the tarball,
 SHA256SUMS, runtime requirements and sizes.json. To compare with a previous
-report, run `node scripts/artifact.mjs 0.4.0 /path/to/previous/sizes.json`
+report, run `node scripts/artifact.mjs <version> /path/to/previous/sizes.json`
 inside `browser/` after building. The report counts bytes for packaged
 JavaScript, Relate, the spatial bridge and the optional raster module
 separately, using gzip and Brotli quality 6. It measures distribution size.
 Measure peak memory on your own data and devices.
 
-The [Browser package workflow](https://github.com/johnymontana/spatially-relate/actions/workflows/browser-release.yml)
-defaults to a dry run. Enter the exact package version. A maintainer can
-select publication on main to create a new `browser-v0.4.0` GitHub release.
-The workflow leaves npm and native extension releases alone. A published
-version cannot be replaced by rerunning the workflow.
+The [Browser package dry run](https://github.com/johnymontana/spatially-relate/actions/workflows/browser-release.yml)
+tests the exact package version without publishing. To release, review the
+[changelog](CHANGELOG.md) and follow the [maintainer instructions](https://github.com/johnymontana/spatially-relate/blob/main/docs/npm-releases.md).
+Merging the prepared release PR triggers publication to npm and GitHub after
+CI passes.
 
 When available, download the archive and SHA256SUMS from the same release.
 Read compatibility.md and verify the archive before installation.
