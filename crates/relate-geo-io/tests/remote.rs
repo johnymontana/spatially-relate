@@ -585,9 +585,20 @@ fn overture_places_for_downtown_portland() {
     );
     assert!(first.props["names"]["primary"].is_string());
 
-    assert_eq!(stats.files, 16, "every part file's footer was read");
+    // For this pinned collection, one of sixteen parts overlaps Portland.
+    // If the index is offline the prefix listing still has to scan all parts.
+    let index = stats.indexes.first().expect("release index decision");
+    if index["fallback"].is_string() {
+        assert_eq!(stats.files, 16);
+        assert_eq!(stats.row_groups_total, Some(6912));
+    } else {
+        assert_eq!(index["candidates"], 1);
+        assert_eq!(index["skippedFooters"], 15);
+        assert_eq!(stats.files, 1);
+        assert_eq!(stats.row_groups_total, Some(512));
+        assert!(stats.footer_requests <= 2);
+    }
     assert_eq!(stats.files_read, Some(1));
-    assert_eq!(stats.row_groups_total, Some(6912));
     assert!(stats.row_groups_read.unwrap() <= 12, "{stats:?}");
     assert!(stats.requests <= 16 * 2 + 16, "{stats:?}");
     assert!(

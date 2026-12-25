@@ -204,9 +204,17 @@ fn overture_places_for_downtown_portland() {
         "every place carries its names"
     );
     let reader = &s["details"]["reader"];
-    assert_eq!(reader["files"], 16, "{s}");
+    let index = &reader["indexes"][0];
+    if index["fallback"].is_string() {
+        assert_eq!(reader["files"], 16, "{s}");
+        assert_eq!(reader["rowGroups"], 6912, "{s}");
+    } else {
+        assert_eq!(index["candidates"], 1, "{s}");
+        assert_eq!(index["skippedFooters"], 15, "{s}");
+        assert_eq!(reader["files"], 1, "{s}");
+        assert_eq!(reader["rowGroups"], 512, "{s}");
+    }
     assert_eq!(reader["filesRead"], 1, "{s}");
-    assert_eq!(reader["rowGroups"], 6912, "{s}");
     assert!(reader["requests"].as_u64().unwrap() <= 48, "{s}");
     assert!(
         reader["bytesFetched"].as_u64().unwrap() < 120_000_000,

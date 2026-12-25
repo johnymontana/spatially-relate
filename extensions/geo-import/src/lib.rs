@@ -282,6 +282,17 @@ impl Envelope {
             // `--srid` overrides whatever the file declares, so an
             // unreadable declaration must not stop the run.
             assume_crs: srid.map(|s| Crs::from_epsg(Some(s))),
+            // The release index is consulted before schema discovery. Only
+            // public Overture collections have a known WGS84 source frame.
+            // Defer all other clips to the CRS-aware step in import_source.
+            clip: if frame.is_none()
+                && matches!(srid, None | Some(4326))
+                && relate_geo_io::remote::stac::Collection::from_path(file).is_some()
+            {
+                bbox
+            } else {
+                None
+            },
             allow_full_remote: self.allow_full_remote,
             ..ReadOptions::default()
         };
@@ -1024,6 +1035,22 @@ mod tests {
             "the URL reaches the reader as written"
         );
         assert!(!o.read.allow_full_remote);
+        assert_eq!(
+            o.read.clip, o.window.bbox,
+            "the release index sees the box at open"
+        );
+        for extra in [
+            json!({"srid":3857}),
+            json!({"frame":"Lab"}),
+            json!({"FILE":"https://example.org/projected.parquet"}),
+            json!({"FILE":"local.parquet"}),
+        ] {
+            let mut input = extra;
+            input["bbox"] = json!("-122.70,45.50,-122.64,45.54");
+            let opts = envelope(input).opts().unwrap();
+            assert!(opts.read.clip.is_none());
+            assert!(opts.window.bbox.is_some());
+        }
         let o = envelope(json!({"allow-full-remote": true})).opts().unwrap();
         assert!(o.read.allow_full_remote && o.window.bbox.is_none());
         // A local path is never asked for either.
