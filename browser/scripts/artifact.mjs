@@ -15,7 +15,8 @@ assert.equal(pkg.name,"@johnymontana/spatially-relate");
 assert.match(version,/^\d+\.\d+\.\d+$/);
 assert.equal(version,pkg.version,"release version must match package.json");
 assert.equal(version,read("package-lock.json").version);
-assert.equal(version,read("../extensions/geo-import/package/extension.json").version);
+const spatial = read("../extensions/geo-import/package/extension.json").version;
+assert.equal(spatial,read("../crates/relate-geo-web/package.json").version);
 assert.equal(runtime,read("node_modules/@relate/relate-wasm/package.json").version);
 for (const path of ["../web","../crates/relate-geo-web"]) {
   const dep = read(path+"/package.json");
@@ -32,9 +33,9 @@ for (const name of [".","./bridge","./ontology","./raster","./spatial.wasm","./r
     assert.ok(entries.has(path.slice(2)),path+" missing from package");
   }
 }
-for (const file of ["generated/flags.d.ts","generated/commands.js","operations.d.ts"]) assert.ok(entries.has(file),file);
+for (const file of ["CHANGELOG.md","generated/flags.d.ts","generated/commands.js","operations.d.ts"]) assert.ok(entries.has(file),file);
 const sizes = data => ({raw:data.length,gzip:gzipSync(data).length,brotli:brotliCompressSync(data,{ params: { [constants.BROTLI_PARAM_QUALITY]: 6 } }).length});
-const report = {version,runtime,archive:packed.size,integrity:packed.integrity,
+const report = {version,runtime,spatialVersion:spatial,archive:packed.size,integrity:packed.integrity,
   js:sizes(Buffer.concat([...entries].filter(p=>p.endsWith(".js")).sort().map(p=>readFileSync(p)))),
   spatial:sizes(readFileSync(pkg.exports["./spatial.wasm"])),
   raster:sizes(readFileSync(pkg.exports["./raster.wasm"])),
@@ -50,6 +51,6 @@ console.log(report);
 execFileSync(process.execPath,["../web/scripts/test-package.mjs",archive],{stdio:"inherit"});
 const save = (name,text) => writeFileSync(join(out,name),text+"\n");
 save("sizes.json",JSON.stringify(report,null,2));
-save("compatibility.md",pkg.name+" "+version+" requires @relate/relate-wasm "+runtime+
+save("compatibility.md",pkg.name+" "+version+" includes spatial modules "+spatial+" and requires @relate/relate-wasm "+runtime+
   ". Serve the WASM assets as application/wasm. OPFS requires a secure worker context.");
 save("SHA256SUMS",createHash("sha256").update(readFileSync(archive)).digest("hex")+"  "+packed.filename);

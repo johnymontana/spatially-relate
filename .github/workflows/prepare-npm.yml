@@ -1,0 +1,44 @@
+name: Prepare npm release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version increment (initial keeps the current version for the first release)
+        type: choice
+        required: true
+        options: [patch, minor, major, initial]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Version the browser package and open a release PR
+        working-directory: browser
+        env:
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node scripts/release.mjs prepare "$BUMP")
+          node scripts/release.mjs check
+          branch="release/browser-v$version"
+          title="Release @johnymontana/spatially-relate v$version"
+          git switch -c "$branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add CHANGELOG.md package.json package-lock.json README.md ../examples/roadside/package.json ../examples/site/javascript.qmd
+          git commit -m "$title"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "$title" \
+            --body "Review the changelog and version. Merging triggers public npm publication and a GitHub release after CI passes."

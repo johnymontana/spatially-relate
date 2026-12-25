@@ -144,8 +144,8 @@ try {
 Use the [two-database example](browser/example/) to compare the four buildings
 above before and after the join. Build the [package locally](browser/README.md#development)
 or, when available, install the archive from a [versioned browser release](https://github.com/johnymontana/spatially-relate/releases).
-The [release workflow](.github/workflows/browser-release.yml) tests the exact
-tarball and produces checksums, compatibility notes and compressed sizes.
+See the [browser changelog](browser/CHANGELOG.md) and [release guide](docs/npm-releases.md)
+for the GitHub Actions workflow that publishes the tested archive to npm and GitHub.
 
 ### Build a regional map
 
