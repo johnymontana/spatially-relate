@@ -1,40 +1,112 @@
-# spatially-relate
+# ![spatially-relate](examples/site/images/banner.svg)
 
-**Turn spatial joins and routes into relationships you can query with Cypher.** Import buildings and zoning polygons into [Relate](https://github.com/relatedb/relate), compute containment once, then follow `(:Building)-[:WITHIN]->(:Zoning)` to answer questions about the neighborhood.
+Developer tooling for building spatial knowledge graphs entirely in the browser or on device, based on Neo4j’s [Relate](https://relate.run) embedded graph database.
+
+Import places from CSV, building footprints from GeoJSON or streets from OpenStreetMap.
+Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
+with `WITHIN`. Each time you query the graph, Cypher follows the stored relationships
+without repeating the spatial calculations.
 
 [![CI](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml)
 [![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)
 [![Spatial extensions 0.4.0](https://img.shields.io/badge/spatial_extensions-0.4.0-164562)](#packages)
 
-[**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Native analysis and MCP](#native-analysis-and-mcp) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
-
-![Four building footprints and the resulting graph. Pioneer Tower, Morrison Block and Alder House are within CX. Yamhill Lofts is within RX.](docs/diagrams/zones.nifdi.svg)
-
-*The same four synthetic buildings appear in the map, the graph and the quick start below. Each dashed outline is a zoning polygon.*
+[Documentation](https://johnymontana.github.io/spatially-relate/) · [**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Native analysis and MCP](#native-analysis-and-mcp) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
 
 ## Quick start
 
-Use a current stable Rust toolchain (1.99 or later), a C compiler and the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path. From the repository root, build and install the ten extensions. Each package consists of a manifest and an executable.
+**Which places are within 100 metres of Pioneer Square in Portland?**
+Start with four points. Import them as `Place` nodes, then use `dwithin` to find
+pairs within 100 metres of each other in a straight line.
+
+![Four CSV rows become four Place nodes. One NEAR edge leads to one result.](examples/site/images/proximity.nifdi.svg)
+
+**You should see one row** with `Pioneer Courthouse` in the `nearby` column.
+The graph stores one `NEAR` relationship per pair, so the query matches it in either
+direction. To measure walking distance along streets, use `geo-route` with a street network.
+
+Choose [npm for the browser](#browser-with-npm) or [Relate extensions for the CLI](#on-device-with-relate-extensions).
+
+### Browser with npm
+
+Install the [browser package](https://www.npmjs.com/package/@johnymontana/spatially-relate)
+in your JavaScript project. It includes the spatial WebAssembly module and pulls in
+`@relate/relate-wasm` for the embedded database.
 
 ```sh
-relate --version
-cargo build --release --locked
-for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
-           geo-enrich geo-route geo-analyze geo-export geo-describe; do
-  dir="dist/$pkg"
-  mkdir -p "$dir"
-  cp "extensions/$pkg/package/extension.json" "target/release/$pkg" "$dir/"
-  relate extension check "./$dir" && relate extension install "$pkg" --from "./$dir"
+npm install @johnymontana/spatially-relate
+```
+
+Run this ES module in your browser app with a bundler that serves WebAssembly assets.
+It creates an in-memory graph in the tab and prints the result in the browser console.
+
+```js
+import { openSpatial } from "@johnymontana/spatially-relate";
+
+const graph = await openSpatial();
+try {
+  const places = new File([`name,lon,lat
+Pioneer Square,-122.6775,45.5189
+Pioneer Courthouse,-122.6779,45.5184
+Director Park,-122.6818,45.5186
+Powell's City of Books,-122.6815,45.5231
+`], "places.csv");
+
+  await graph.run("geo-import", { label: "Place", key: "name" }, places);
+  await graph.run("geo-enrich", {
+    from: "Place", predicate: "dwithin", "distance-m": 100
+  });
+
+  const { rows } = await graph.query(`
+    MATCH (:Place {name: 'Pioneer Square'})-[:NEAR]-(p:Place)
+    RETURN p.name AS nearby
+  `);
+  console.table(rows);
+} finally {
+  await graph.close();
+}
+```
+
+If Vite moves the WebAssembly files during development, add both packages to
+[`optimizeDeps.exclude`](https://vite.dev/config/dep-optimization-options.html#optimizedeps-exclude).
+
+### On device with Relate extensions
+
+With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0),
+[Rust 1.99 or newer](https://rustup.rs/) and a C compiler on your PATH, build and install the two
+command extensions for this example. Run these commands in a POSIX shell.
+If you already have a checkout, start at `cargo build` in the repository root.
+
+```sh
+git clone https://github.com/johnymontana/spatially-relate.git
+cd spatially-relate
+cargo build --release --locked -p geo-import -p geo-enrich
+for name in geo-import geo-enrich; do
+  mkdir -p "dist/$name"
+  cp "extensions/$name/package/extension.json" "target/release/$name" "dist/$name/"
+  relate extension check "./dist/$name" &&
+    relate extension install "$name" --from "./dist/$name"
 done
 ```
 
-### Which zone has the tallest building?
+From the repository root, load the sample CSV into a new local store and query it.
+
+```sh
+relate run geo-import fixtures/downtown-pois.csv --label Place --key name -d ./pdx
+relate run geo-enrich --from Place --predicate dwithin --distance-m 100 -d ./pdx
+relate query -d ./pdx "
+  MATCH (:Place {name: 'Pioneer Square'})-[:NEAR]-(p:Place)
+  RETURN p.name AS nearby"
+```
+
+For routing, inspection and the other commands, [install all ten extensions](#install-all-ten-extensions).
+
+## Which zone has the tallest building?
 
 Start with the [building footprints](fixtures/downtown-buildings.geojson) and [zoning polygons](fixtures/downtown-zoning.geojson) included in this checkout. These commands work offline after installation. Use a fresh store for the example.
 
 ```sh
 db=./out/zoning
-relate run geo-inspect fixtures/downtown-buildings.geojson -d :memory:
 relate run geo-import fixtures/downtown-buildings.geojson --label Building -d "$db"
 relate run geo-import fixtures/downtown-zoning.geojson --label Zoning -d "$db"
 relate run geo-enrich --from Building --to Zoning --predicate within -d "$db"
@@ -58,9 +130,7 @@ Try [shared walls and nearest neighbors](docs/recipes/buildings-and-zoning.md) w
 
 Which places lie inside an 800 m walk from Pioneer Courthouse Square? Import streets and places from Overture Maps. The routing step creates an `Isochrone` node with a polygon. The enrichment step connects each place inside that polygon to the new node.
 
-![Street junctions and arcs feed geo-route, which produces an 800 m isochrone. geo-enrich tests Overture places against the polygon and writes IN_WALKSHED relationships.](docs/diagrams/walkshed.nifdi.svg)
-
-This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release.
+Install `overture-to-graph` and `geo-route` using the [full installation](#install-all-ten-extensions) below. This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release.
 
 ```sh
 bb="-122.70,45.50,-122.64,45.54"
@@ -190,6 +260,22 @@ Read its document with `CALL db.ontology.get('json')`.
 
 Run `relate run <package> --help` for flags. Use `--flag value` with a space, even for negative coordinates. Boolean flags stand alone. For example, add `--dry-run --json` to a `geo-enrich` command to inspect candidate pairs before writing.
 
+### Install all ten extensions
+
+Use a current stable Rust toolchain (1.99 or later), a C compiler and the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path. From the repository root, build and install the ten extensions. Each package consists of a manifest and an executable.
+
+```sh
+relate --version
+cargo build --release --locked
+for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
+           geo-enrich geo-route geo-analyze geo-export geo-describe; do
+  dir="dist/$pkg"
+  mkdir -p "$dir"
+  cp "extensions/$pkg/package/extension.json" "target/release/$pkg" "$dir/"
+  relate extension check "./$dir" && relate extension install "$pkg" --from "./$dir"
+done
+```
+
 ### What gets stored
 
 - **Features** have a stable `key`, a representative point in `loc`, full WKT geometry in `geom`, `geomType`, `bbox` and applicable measures. Relate’s point functions and point indexes work on `loc`. Use the full shape for containment or shared boundaries.
@@ -205,7 +291,7 @@ OSM imports skip multipolygon and boundary relations. Routing currently ignores 
 
 ## Architecture
 
-![The Relate CLI uses McpSession over standard I/O. A browser worker uses the WebAssembly bridge and a JavaScript database handle. Both call the same spatial packages, geometry kernel and statement builders.](docs/diagrams/architecture.nifdi.svg)
+![A browser app calls spatial WebAssembly and RelateDb. The CLI runs native extensions against a Relate store.](examples/site/images/architecture.nifdi.svg)
 
 The **CLI** launches each extension as a separate process. The [session layer](crates/relate-geo-child/) sends parameterized Cypher over MCP. Only the host opens the store. In the **browser**, the [WebAssembly bridge](crates/relate-geo-web/README.md) runs the same package logic against `@relate/relate-wasm` in a worker. The [app](web/README.md) saves its stores in the browser’s origin private file system (OPFS).
 
@@ -261,4 +347,4 @@ JavaScript library, with full and windowed imports.
 The [browser guide](browser/README.md#development) and [app checks](web/README.md#checks)
 give the local commands.
 
-Edit the [three diagrams](docs/diagrams/) in [Nifdi](https://nifdi.app/) or with its local MCP server (`npx -y @nifdi/mcp`). Keep the `.nifdi.svg` extension and embedded model so each SVG stays editable.
+Edit the [README diagrams](examples/site/images/) in [Nifdi](https://nifdi.app/) or with its local MCP server (`npx -y @nifdi/mcp`). Keep the `.nifdi.svg` extension and embedded model so each SVG stays editable.
