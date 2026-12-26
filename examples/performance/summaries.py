@@ -35,6 +35,14 @@ def render_host(header, rows):
             disk = [r["diskBytes"] for r in good]
             counts = ", ".join(f"{good[0][k]:,} {k}" for k in ("arcs","trips","pairs") if k in good[0])
             print(f"{counts} · median on disk {median(disk):,.0f} bytes\n")
+            if "inputMs" in good[0]:
+                search = good[0]["phases"]["preview"]["search"]
+                print(f"{search['candidates']:,} candidates · {search['refinements']:,} refinements · "
+                      f"{good[0]['outputBytes']:,} output bytes\n")
+                for field in good[0]["inputMs"]:
+                    samples = [r["inputMs"][field] for r in good]
+                    print(f"- {field} p50 / p95 · {median(samples):.4f} / {percentile(samples,95):.4f} ms")
+                print()
             print("Phase | p50 / p95 ms | min–max ms | load p50 ms | host / children / combined peak MiB")
             print("---|---:|---:|---:|---:")
             for phase in good[0]["phases"]:
@@ -45,4 +53,3 @@ def render_host(header, rows):
                 load = f"{median(p['loadMs'] for p in data):,.0f}" if "loadMs" in data[0] else "–"
                 print(f"{phase} | {median(wall):,.1f} / {percentile(wall,95):,.1f} | "
                       f"{min(wall):,.1f}–{max(wall):,.1f} | {load} | {memory}")
-            print()

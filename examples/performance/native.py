@@ -1,5 +1,8 @@
 """Resource-bounded synthetic Relate host, routing and GTFS controls."""
 import argparse
+import csv
+from io import StringIO
+from time import perf_counter_ns
 from hashlib import sha256
 import json
 import os
@@ -9,6 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo
 
+from grid import plan
 from run import HERE, metadata, monitor
 
 
@@ -87,7 +91,39 @@ def trial(root, workload, n, limits):
         return report
 
     try:
-        if workload == "network":
+        if workload == "polygon":
+            data = plan(root, n)
+            result.update(checksums=data["inputs"], vertices=n+50, pairs=n, overlaps=0,
+                          inputBytes=sum((root/name).stat().st_size for name in ("sites.csv","yards.csv")))
+            source = root / "sites.csv"
+            # First access via this consumer. The generator has already touched
+            # the filesystem cache. No network or kernel cold-start inference.
+            timings = {}
+            for mode in ("first", "cached"):
+                t = perf_counter_ns()
+                if mode == "first":
+                    cached = source.read_bytes()
+                raw = memoryview(cached)
+                timings[mode+"ReadMs"] = (perf_counter_ns()-t)/1e6
+                t = perf_counter_ns()
+                rows = list(csv.DictReader(StringIO(str(raw, "utf-8"))))
+                timings[mode+"DecodeMs"] = (perf_counter_ns()-t)/1e6
+                assert len(rows) == n and [int(r["id"]) for r in rows] == list(range(n))
+                del rows
+            result["inputMs"] = timings
+            for label, name in (("Site", "sites.csv"), ("Yard", "yards.csv")):
+                run("import"+label,"geo-import",root/name,"--label",label,"--key","id","--frame","Grid")
+            opts = ("geo-enrich","--from","Site","--to","Yard","--predicate","within")
+            preview = run("preview",*opts,"--dry-run")
+            assert preview["details"]["pairs"] == n and not preview["recorded"]
+            search = preview["details"]["search"]
+            assert search["candidates"] >= search["refinements"] >= n
+            run("join",*opts)
+            rows = query("reopen","MATCH (s:Site)-[:WITHIN]->(y:Yard) RETURN s.key AS s,y.key AS y")
+            assert len(rows) == n
+            assert {r["s"]:r["y"] for r in rows} == {str(i):"Y"+str(i%100//10) for i in range(n)}
+            result["outputBytes"] = (root/"log").stat().st_size
+        elif workload == "network":
             seed = (f"CREATE (:Frame {{key:'Floor',unit:'m'}}) WITH 1 AS a UNWIND range(0,{n-1}) AS i "
                     "CREATE (:Waypoint {key:toString(i),frame:'Floor',loc:point({x:i*10.0,y:0.0})})")
             edges = (f"UNWIND range(0,{n-2}) AS i MATCH (a:Waypoint {{key:toString(i)}}),"
@@ -146,17 +182,17 @@ if __name__ == "__main__":
     parser.add_argument("--rss", type=int, default=1024)
     parser.add_argument("--ceiling", type=int, default=10000)
     args = parser.parse_args()
-    if not 1 <= args.trials <= 100 or not 1 <= args.ceiling <= 100000:
+    if min(args.seconds,args.rss) <= 0 or not 1 <= args.trials <= 100 or not 1 <= args.ceiling <= 100000:
         parser.error("use 1–100 trials with a ceiling of up to 100000")
     failed = False
     with TemporaryDirectory() as tmp, args.output.open("x") as out:
         info = metadata()
-        info.update(install(Path(tmp), args.binaries),revision="host-v1", release="spatial 0.4.0",
+        info.update(install(Path(tmp), args.binaries),revision="host-v2", release="spatial 0.4.0",
                     profile=args.binaries.name, command=["python","native.py", *info["command"][2:]])
         info["locks"].update({p.name:digest(p) for p in (Path(__file__),HERE.parents[1]/"Cargo.lock")})
         print(json.dumps(dict(metadata=info,rssMiB=args.rss,seconds=args.seconds,ceiling=args.ceiling)),file=out)
         for i in range(args.trials):
-            for case in ["network","timetable","dense"]:
+            for case in ["polygon","network","timetable","dense"]:
                 for size in ([100,400,1000,10000] if case == "dense" else [1000,10000,100000,1000000]):
                     if size > args.ceiling or (case == "dense" and size*(size-1)//2 > 100000):
                         row = dict(workload=case,size=size,state="skipped",reason="row or 100k pair ceiling")

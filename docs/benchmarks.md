@@ -1,5 +1,15 @@
 # Benchmarks
 
+## Current controls
+
+Start with the [reproduction protocol](../examples/performance/README.md) and
+[phase timings, memory and cost curves](../examples/performance/dashboard.md).
+The synthetic 0.4.0 runs include DuckDB Spatial, published Node/WASM and the
+native Relate 1.7.0 host. Compare identical workloads within one environment.
+Point counts alone cannot predict dense output or traversal savings.
+
+## Historical release observations
+
 Recorded 2026-11-21 on an Apple M4 Max, relate 1.2.0, release builds of the 0.2 packages.
 Each number is from one or a few runs, not a statistical study; re-run before a release and
 update the table. Wall time includes the `relate` host. "Before" is the 0.1 code as
@@ -7,7 +17,7 @@ measured in the adversarial review.
 
 ## Imports
 
-| Workload | Before (0.1) | Now (0.2) |
+| Workload | Before (0.1) | 0.2 |
 | --- | --- | --- |
 | Overture places, 19,689 features, local GeoParquet, `overture-to-graph` | 1–3 s, reported "imported 0", no names | 3.2 s, all named |
 | Overture buildings, 13,043 polygons, local | 1–3 s | 1.5 s |
@@ -39,7 +49,7 @@ divisions 10 s.
 
 ## Enrichment and routing
 
-| Workload | Before (0.1) | Now (0.2) |
+| Workload | Before (0.1) | 0.2 |
 | --- | --- | --- |
 | `dwithin` 100 m self-join on 19,689 places → 957,033 relationships | truncated at about 545,000 with a success message | 52 s, 412 MB, summary equals store |
 | Places `within` one walk-shed polygon (19,690 places) | — | 2.5 s |

@@ -110,6 +110,20 @@ jobs:
           git diff --exit-code -- fixtures/geometry
       - name: Verify the two-command quick start, embedded reader and read-only MCP transcript
         run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_runtime.py --smoke
+      - name: Check point, polygon, network and timetable benchmark answers
+        working-directory: examples/performance
+        run: |
+          python3 -m venv "$RUNNER_TEMP/controls"
+          source "$RUNNER_TEMP/controls/bin/activate"
+          python -m pip install -r requirements.txt
+          npm ci --ignore-scripts --no-audit
+          mkdir "$RUNNER_TEMP/grid"
+          python grid.py "$RUNNER_TEMP/grid" 1000
+          node graph.mjs "$RUNNER_TEMP/grid"
+          export HOST_SAMPLE="$RUNNER_TEMP/native.jsonl"
+          python native.py "$HOST_SAMPLE" ../../target/release --ceiling 1000 --trials 1
+          python -m unittest test_performance
+          python report.py observations/{polygon-linux,spatial-node24,linux-node24,host-linux}.jsonl | diff - dashboard.md
       - name: Rebuild the border graph offline and verify every pair
         run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_borders.py
       - name: Check isolated network scenarios and replacement service days
