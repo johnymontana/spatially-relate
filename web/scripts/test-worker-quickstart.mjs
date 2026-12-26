@@ -1,3 +1,4 @@
+import { checkRecovery } from "./check-recovery.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
@@ -35,6 +36,7 @@ try {
         assert.equal(status, 200);
       }
       console.log(mode, [...wasm], await page.locator("output").innerText());
+      await checkRecovery(page);
       await page.route("**/*.wasm", route =>
         route.fulfill({ status: 200, contentType: "text/html", body: "<html>Fallback</html>" }));
       await page.reload();

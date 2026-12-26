@@ -86,6 +86,28 @@ them. A cancelled call rejects with `AbortError`. Retry from
 `error.execution.resume` with the same inputs and pinned release. It points
 at the start of the interrupted window. MERGE safely replays that window.
 
+### Choose the right checkpoint
+
+The [interactive CSV exercise](../examples/worker-quickstart#recover-a-partial-csv-import)
+uses explicit two-row limits and a fresh plan per offset. With published
+0.4.0, accumulate each call’s `details.execution.committed` counters and
+inspect each window’s skips and warnings. Never derive a cursor by adding
+those counters. Replaying a committed prefix can send the same key twice.
+Check the stored features before offering an export.
+
+| Operation | Advance only on a verified window | Hold constant |
+|---|---|---|
+| geo-import | Copy nextOffset into offset | File digest, feature order, bbox, key and label |
+| geo-enrich pair join | Copy nextOffset into from-cursor, with from-limit | Both sets, source ordering, predicate, relationship type and parameters |
+| geo-route isochrone | Manually copy nextOffset into origins-cursor, with origins-limit | Network revision, origin selection, profile, weight and bands |
+
+A pair-join dry run creates no edges. A `failed` or `capacity` result can
+leave commits. Inspect the run, correct the problem and replay from the
+last verified boundary. Check exceptions for `execution.resume` and
+`committed`. A cancelled queued operation may have neither. A metadata
+warning can require a separate ontology refresh. Do not advance on
+unexplained skips, a missing cursor or a cursor that does not increase.
+
 A range cache belongs to its caller. Reuse the same instance for retries.
 It always revalidates the suffix and needs a strong exposed ETag, total
 length and an exact Content-Range. Signed URLs, credentials, redirected,
