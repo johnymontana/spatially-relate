@@ -401,3 +401,78 @@ test("access reports the surveyed detour, uncertainty and vertical links",async 
   await store.query("MATCH ()-[r:ACCESS {key:'elevator'}]->() SET r.kind='walk'");
   await assert.rejects(ask({}),/vertical links/);
 });
+
+test("service-day access crosses midnight and replays private GTFS Realtime snapshots",async t=>{
+  const store=await open(t);
+  const load=name=>readFileSync(new URL("../../examples/routing/"+name,import.meta.url),"utf8");
+  for (const name of ["access","overnight"]) await store.query(load(name+".cypher"));
+  const {transit,...request}=JSON.parse(load("overnight.json"));
+  const feed=JSON.parse(load("delay.json"));
+  const ask=(realtime,change={},opts={})=>routeRequest(store,{"network-revision":"survey-1"},"access",
+    {...request,...opts,transit:{...transit,...change,realtime}});
+  const planned=await ask();
+  assert.equal(planned.accessRevision,"survey-1");
+  assert.equal(planned.service.coverage,"sampled");
+  assert.equal(planned.service.freshness.reason,"absent");
+  assert.equal(planned.seconds,840);
+  assert.equal(planned.transfers,1);
+  assert.deepEqual(planned.legs.map(l=>[l.kind,l.seconds]),[
+    ["access",60],["wait",60],["ride",240],["transfer",120],["ride",300],["egress",60]
+  ]);
+  assert.equal(planned.legs.at(-1).arrive,"24:13:00");
+  assert.equal((await ask(undefined,{wheelchair:undefined},{profile:"walk"})).legs[1].seconds,12);
+  assert.equal((await ask(undefined,{wheelchair:undefined},{profile:"walk"})).seconds,420);
+  assert.equal((await ask(undefined,{wheelchair:{...transit.wheelchair,transfers:[]}})).reason,"no-stored-journey");
+  assert.equal((await ask(undefined,{},{maxWalkS:59})).reason,"no-boarding-access");
+  assert.equal((await ask(undefined,{},{maxWalkS:119})).reason,"no-stored-journey");
+  await assert.rejects(ask(undefined,{serviceDate:"20270112"}),/ServiceDay/);
+  await assert.rejects(ask(undefined,{wheelchair:undefined}),/wheelchair survey/);
+  const late=await ask(feed);
+  const {serviceReport}=await import("../../examples/routing/service-report.mjs");
+  assert.match(serviceReport(late),/snapshot age 10 s\nIn retimed, age 20 s/);
+  assert.match(serviceReport(planned),/Scheduled \(absent\)/);
+  assert.equal(late.seconds,1260);
+  assert.equal(late.legs.at(-1).arrive,"24:20:00");
+  assert.equal(late.service.freshness.ageS,10);
+  assert.equal(late.service.freshness.applied[0].ageS,20);
+  assert.equal(late.legs.at(-2).tripKey,"Local");
+  assert.equal(late.legs.reduce((n,l)=>n+l.seconds,0),late.seconds);
+  assert.deepEqual(await ask(feed),late);
+  const raw=feed.feed.entity[0];
+  const play=(...entity)=>ask({...feed,feed:{...feed.feed,entity}});
+  const event=patch=>({id:"next",tripUpdate:{...raw.tripUpdate,...patch}});
+  const cancel=event({trip:{...raw.tripUpdate.trip,scheduleRelationship:"CANCELED"},stopTimeUpdate:[]});
+  assert.equal((await play(cancel)).reason,"no-stored-journey");
+  const newer=event({timestamp:1799711925});
+  assert.deepEqual(await play(newer,cancel),await play(cancel,newer));
+  assert.equal((await play(newer,cancel)).seconds,1260);
+  assert.equal((await play(raw,raw)).service.freshness.ignored.duplicate,1);
+  assert.equal((await play(cancel,raw)).service.freshness.ignored.conflict,1);
+  assert.equal((await play(cancel,raw)).seconds,840);
+  const stop=raw.tripUpdate.stopTimeUpdate[0];
+  for (const [item,why] of [
+    [event({timestamp:1799711000}),"expired"],
+    [event({timestamp:1799712000}),"future"],
+    [event({trip:{...raw.tripUpdate.trip,tripId:"absent"}}),"unmatched"],
+    [event({trip:{...raw.tripUpdate.trip,startDate:"20270112"}}),"unmatched"],
+    [event({stopTimeUpdate:[{...stop,stopSequence:9}]}),"sequence-mismatch"],
+    [event({stopTimeUpdate:[{...stop,stopId:"wrong"}]}),"stop-mismatch"],
+    [event({stopTimeUpdate:[{...stop,arrival:{time:100,delay:60}}]}),"event-mismatch"],
+    [event({stopTimeUpdate:[{...stop,arrival:{delay:-900}}]}),"invalid-chronology"]
+  ]){
+    const fallback=await play(item);
+    assert.equal(fallback.seconds,840);
+    assert.equal(fallback.service.freshness.ignored[why],1);
+  }
+  for (const patch of [{agency:"other"},{revision:"old"},{ttlS:8},{nowS:1799711900}]){
+    const fallback=await ask({...feed,...patch});
+    assert.equal(fallback.service.freshness.basis,"scheduled");
+    assert.equal(fallback.seconds,840);
+  }
+  await assert.rejects(ask({...feed,ttlS:-2}),/TTL/);
+  assert.deepEqual(await ask(),planned);
+  await store.query("MATCH (b:Stop {key:'B'})-[r:TRANSFER]->(b) SET r.minTransferS=60");
+  assert.equal((await ask()).legs.at(-2).tripKey,"Tight");
+  await store.query("MATCH ()-[r:ACCESS {key:'exit'}]->() SET r.barrier=true");
+  assert.equal((await ask()).reason,"no-egress");
+});

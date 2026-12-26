@@ -443,3 +443,67 @@ fn access_distinguishes_unknown_and_blocked_from_verified() {
         false
     );
 }
+
+#[test]
+fn transit_connects_access_and_egress_without_mutating_the_schedule() {
+    let Some(env) = Env::new() else { return };
+    env.install("geo-route");
+    let store = env.store("overnight");
+    env.query(
+        &store,
+        include_str!("../../../examples/routing/access.cypher"),
+    );
+    env.query(
+        &store,
+        include_str!("../../../examples/routing/overnight.cypher"),
+    );
+    let mut req: Value =
+        serde_json::from_str(include_str!("../../../examples/routing/overnight.json")).unwrap();
+    let ask = |request: &Value| {
+        let r = env.run_checked(
+            "geo-route",
+            &store,
+            &["--mode", "access", "--request", &request.to_string()],
+        );
+        assert_eq!(r["recorded"], false);
+        assert_eq!(
+            r["details"]["diagnostics"]["service"]["coverage"],
+            "sampled"
+        );
+        let v = r["details"]["result"].clone();
+        if v["ok"] == true {
+            assert_eq!(
+                v["seconds"],
+                v["legs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x["seconds"].as_i64().unwrap())
+                    .sum::<i64>()
+            );
+            assert_eq!(v["access"]["seconds"], 60);
+            assert_eq!(v["egress"]["seconds"], 60);
+        }
+        v
+    };
+    let schedule = ask(&req);
+    assert_eq!(schedule["seconds"], 840);
+    assert_eq!(schedule["legs"][4]["tripKey"], "Express");
+    let mut rt: Value =
+        serde_json::from_str(include_str!("../../../examples/routing/delay.json")).unwrap();
+    req["transit"]["realtime"] = rt.clone();
+    let delayed = ask(&req);
+    assert_eq!(delayed["seconds"], 1260);
+    assert_eq!(delayed["legs"][5]["tripKey"], "Local");
+    assert_eq!(delayed["service"]["freshness"]["ageS"], 10);
+    assert_eq!(ask(&req), delayed);
+    let u = &mut rt["feed"]["entity"][0]["tripUpdate"];
+    u["trip"]["scheduleRelationship"] = json!("CANCELED");
+    u["stopTimeUpdate"] = json!([]);
+    req["transit"]["realtime"] = rt;
+    assert_eq!(ask(&req)["reason"], "no-stored-journey");
+    req["transit"]["realtime"]["ttlS"] = json!(4);
+    assert_eq!(ask(&req)["service"]["freshness"]["reason"], "expired");
+    req["transit"]["realtime"] = Value::Null;
+    assert_eq!(ask(&req), schedule);
+}

@@ -1,5 +1,6 @@
 //! Read-only bounded walking over an explicitly surveyed pedestrian graph.
 //! Node identity includes the level through a unique key. No geometric snap.
+mod service;
 use crate::{Files, Opts, Outcome};
 use relate_geo_child::{request, statements, Session};
 use serde::Deserialize;
@@ -19,6 +20,8 @@ pub struct Request {
     unknown_penalty_s: Option<i64>,
     #[serde(default)]
     max_walk_s: Option<i64>,
+    #[serde(default)]
+    transit: Option<service::Transit>,
     #[serde(skip)]
     json: bool,
 }
@@ -325,10 +328,15 @@ impl Tree {
 pub(crate) fn run(session: &mut impl Session, opts: &Opts, r: &Request) -> Result<Outcome, String> {
     let graph = Graph::load(session, r)?;
     let search = graph.search(&r.from, false, r.budget());
-    let mut result = search
-        .path(&graph, &r.to)
-        .unwrap_or_else(|| json!({"reason":"no-eligible-path"}));
+    let mut result = if let Some(t) = &r.transit {
+        t.plan(session, &graph, r, &search)?
+    } else {
+        search
+            .path(&graph, &r.to)
+            .unwrap_or_else(|| json!({"reason":"no-eligible-path"}))
+    };
     result["ok"] = json!(result["reason"].is_null());
+    result["accessRevision"] = json!(opts.revision);
     result["frame"] = json!(graph.nodes[&r.from].frame);
     result["profile"] = json!(r.profile);
     result["from"] = json!(r.from);
@@ -349,6 +357,14 @@ pub(crate) fn run(session: &mut impl Session, opts: &Opts, r: &Request) -> Resul
     d["outcome"] = json!("ready");
     d["accessIncluded"] = json!(true);
     d["approachM"] = result["lengthM"].clone();
+    if r.transit.is_some() {
+        d["service"] = result["service"].clone();
+        d["approachM"] = result["access"]["lengthM"].clone();
+        d["egressM"] = result["egress"]["lengthM"].clone();
+        if d["service"]["coverage"] != "complete" {
+            session.run().warn("Timetable coverage is incomplete. A faster or missing service may be outside the supplied calls.".to_string());
+        }
+    }
     d["profile"] = json!(r.profile);
     d["unit"] = json!("s");
     d["reachedAccessPoints"] = json!(search.labels.len());

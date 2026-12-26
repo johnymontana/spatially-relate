@@ -454,3 +454,10 @@ nonnegative `lengthM` and positive integer `seconds`. Only explicit
 and `widthM` when known. Omit unknown values. Use zero for a measured
 flush threshold. The [access example](recipes/entrances.md) defines
 the read-only policy and limits. [ADR 0058](adr/ADR/0058.md).
+
+For optional transit in `access`, prepare one `ServiceDay` marker with
+`key` in YYYYMMDD, `agency`, `revision`, `timezone` and `coverage`.
+Use a fresh, single-day, single-agency store. Explicitly map platform
+point keys to timetable stop keys. Temporary delays and cancellations
+never modify the graph. See the [overnight example](recipes/multimodal.md#from-a-plaza-to-a-clinic-after-midnight)
+and [ADR 0059](adr/ADR/0059.md).

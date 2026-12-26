@@ -1,0 +1,19 @@
+{
+  "source":"civic-playback-01",
+  "agency":"Civic",
+  "revision":"winter-1",
+  "serviceEpochS":1799625600,
+  "nowS":1799711940,
+  "ttlS":120,
+  "feed":{
+    "header":{"gtfsRealtimeVersion":"2.0","incrementality":"FULL_DATASET","timestamp":"1799711930"},
+    "entity":[{
+      "id":"arrival-1",
+      "tripUpdate":{
+        "timestamp":"1799711920",
+        "trip":{"tripId":"In","startDate":"20270111","scheduleRelationship":"SCHEDULED"},
+        "stopTimeUpdate":[{"stopSequence":2,"stopId":"B","arrival":{"time":"1799712360","delay":60}}]
+      }
+    }]
+  }
+}

@@ -449,8 +449,13 @@ The rider is ready at 07:59, boards at 08:00 and arrives at 08:02.
 The **180 seconds** include waiting. [Compare waiting and riding](javascript.qmd#transit)
 in the editable graph. Times are seconds from service
 midnight, so a late trip can depart at `25:10`. Search uses the stored
-day's stop times and transfers. Include access to and from the stops in
-your app. Store each service day separately.
+day's stop times and transfers. Store each service day separately.
+
+For a door-to-door journey with an optional recorded delay, use the
+[overnight example](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/multimodal.md#from-a-plaza-to-a-clinic-after-midnight)
+on a matched checkout. It shows a missed departure, a transfer, two
+surveyed walks and the age of the forecast. Published 0.4.0 predates
+this read-only `access` mode.
 
 ## Export for maps and analysis {#export}
 

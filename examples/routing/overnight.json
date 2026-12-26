@@ -1,0 +1,12 @@
+{
+  "from":"plaza", "to":"clinic", "profile":"wheelchair", "maxWalkS":180,
+  "transit":{
+    "serviceDate":"20270111", "depart":"23:59:00",
+    "platforms":{"platform-a":"A","platform-d":"D"},
+    "wheelchair":{
+      "source":"fictional vehicle and platform survey 1",
+      "trips":["Early","In","Tight","Express","Local"],
+      "transfers":[["B","C"]]
+    }
+  }
+}

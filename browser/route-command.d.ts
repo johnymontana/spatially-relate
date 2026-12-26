@@ -20,11 +20,31 @@ export type AccessLink = {
   barrier: boolean | null; stairs: boolean | null; modeAllowed: boolean | null;
   status: "verified" | "unknown" | "blocked"; reason: string; eligible: boolean;
 };
+type AccessWalk = { status: "verified" | "unknown"; links: AccessLink[]; lengthM: number; seconds: number };
+export type ServiceReport = {
+  agency: string; revision: string; serviceDate: string; timezone: string;
+  coverage: "complete" | "unknown" | "sampled" | "clipped"; coverageSource: "ServiceDay";
+  storedCalls: number; eligibleCalls: number; eligibleTransfers: number;
+  accessibilitySource: string | null;
+  boarding: {point: string; stop: string; seconds: number}[];
+  alighting: {point: string; stop: string; seconds: number}[];
+  freshness: {
+    basis: "scheduled" | "schedule-with-updates"; reason?: string; timestamp?: number;
+    source: string | null; ageS: number | null; ttlS?: number; asOf?: number;
+    applied: { tripKey: string; timestamp: number; ageS: number; action: "canceled" | "retimed" }[];
+    ignored?: Record<string, number>;
+  };
+};
 export type AccessResult = {
+  service?: ServiceReport; accessRevision: string | null; departS?: number;
   profile: "walk" | "wheelchair"; from: string; to: string; frame: string; maxWalkS: number;
   review: AccessLink[]; reviewTruncated: boolean;
   linkCounts: Partial<Record<AccessLink["status"], number>>;
-} & ({ ok: true; status: "verified" | "unknown"; links: AccessLink[]; lengthM: number; seconds: number }
+} & (({ ok: true; access?: AccessWalk; egress?: AccessWalk; arriveS?: number; transfers?: number;
+    legs?: {kind: "access" | "egress" | "wait" | "ride" | "transfer"; from: string; to: string;
+      tripKey: string | null; depart: string; arrive: string; departS: number; arriveS: number;
+      seconds: number}[];
+  } & AccessWalk)
   | { ok: false; reason: string });
 interface Requests {
   access: AccessResult;
