@@ -507,7 +507,10 @@ def run(extension: str, store: str, *positional: str, config_home: str | None = 
         env = {**os.environ, "XDG_CONFIG_HOME": os.path.abspath(config_home)}
     done = subprocess.run(args, capture_output=True, text=True, env=env)
     if done.returncode != 0:
-        raise RuntimeError(done.stderr.strip() or done.stdout.strip())
+        message = done.stderr.strip() or done.stdout.strip()
+        if "://" in message or any("/" in str(a) and str(a) in message for a in args[1:]):
+            raise RuntimeError("Spatial command failed. Check the private input and configuration.")
+        raise RuntimeError(message)
     return json.loads(done.stdout)
 
 

@@ -3,6 +3,7 @@
 //! JSON summary and the stored `GeoImportRun` node are all rendered from
 //! this one struct, so they cannot disagree.
 
+use crate::privacy;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -296,6 +297,16 @@ impl Run {
         if self.warnings_dropped > 0 {
             warnings.push(format!("… and {} more warnings", self.warnings_dropped));
         }
+        for item in &mut warnings {
+            *item = privacy::message(item, &self.source);
+        }
+        let mut details = self.details.clone();
+        for (key, value) in &mut details {
+            if key != "result" {
+                privacy::scrub_addresses(value);
+            }
+        }
+        let continuation = continuation.filter(|s| privacy::diagnostic(s) == *s);
         Summary {
             tool: self.tool.clone(),
             tool_version: self.tool_version.clone(),
@@ -305,7 +316,7 @@ impl Run {
             // A run that was to write nothing leaves nothing, however it
             // ends: a dry run that failed is not recorded either.
             recorded: !(self.read_only || self.dry_run || status == Status::DryRun),
-            source: self.source.clone(),
+            source: privacy::source(&self.source),
             window: self.window.clone(),
             rows_sent: self.rows_sent(),
             counts: self.counts(),
@@ -315,8 +326,8 @@ impl Run {
             next_offset: self.next_offset,
             continuation,
             elapsed_ms: now_ms().saturating_sub(self.started_at_ms),
-            details: self.details.clone(),
-            message: message.to_string(),
+            details,
+            message: privacy::message(message, &self.source),
         }
     }
 }
@@ -325,6 +336,8 @@ impl Summary {
     /// The `GeoImportRun` row. `written` keeps its original meaning (rows
     /// the run wrote) so older queries still read.
     pub fn row(&self, args: &Value, started_at_ms: u64) -> Value {
+        let mut continuation = self.continuation.clone();
+        let args = privacy::history(args, &mut continuation);
         json!({
             "key": self.run,
             "tool": self.tool,
@@ -342,7 +355,7 @@ impl Summary {
             "skipped": self.skipped,
             "warnings": self.warnings,
             "nextOffset": self.next_offset,
-            "continuation": self.continuation,
+            "continuation": continuation,
             "startedAtMs": started_at_ms,
             "elapsedMs": self.elapsed_ms,
             "message": self.message,

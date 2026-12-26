@@ -201,14 +201,21 @@ packages (`geo-inspect`, `geo-describe`, `geo-export`) store no record; their su
 | `tool`, `toolVersion`, `hostVersion` | Which package wrote it, on which relate |
 | `status` | As above |
 | `source`, `window` | What was read, and which window of it |
-| `args` | The whole invocation (every flag and the positional) as a JSON string |
+| `args` | Invocation flags and positional input as JSON, with private references masked in new records |
 | `written` | Rows the host accepted across all phases |
 | `nodesCreated`, `relationshipsCreated`, `propertiesSet` | The host's own counters, summed. A re-run creates nothing and still writes rows |
 | `phases` | Per-phase rows and counters, as a JSON string |
 | `skipped`, `warnings` | Source records skipped, and why (the first 20) |
-| `nextOffset`, `continuation` | Where the next window starts, and the full command that continues, with every flag |
+| `nextOffset`, `continuation` | Next cursor and continuation when available. Private sources require an operator-supplied reference |
 | `startedAtMs`, `elapsedMs`, `finishedAt` | Timing |
 | `message` | The one-line headline |
+
+Treat run history as private. The checkout masks recognized local paths and
+credential-bearing URLs in newly stored records. A local CLI continuation may
+still contain the original input so the operator can execute it. A signed
+URL continuation is omitted. Recover from `nextOffset` with your own trusted
+source. Do not use a stored placeholder as a filename. See the
+[privacy guide](privacy.md) for migration and disclosure limits.
 
 Every package accepts `--json`, which prints that record as one JSON object and nothing
 else: the same fields in camelCase (`rowsSent` for `written`), plus `recorded`, `details`

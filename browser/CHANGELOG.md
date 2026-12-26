@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Mask private source references in new run records. Preserve the original source separately for continuation. Existing history remains private.
+
 - Add read-only `store.deriveGeometry` for metric buffers, polygon union, clipping, subtraction and display simplification.
 
 - Page structured inspection and import rejections, optionally validate geometry and summarize rejected rows across browser windows.

@@ -658,7 +658,9 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
     ctx.postMessage({
       id: m.id,
       ok: false,
-      error: e instanceof Error ? e.message : String(e),
+      error: /(?:https?|s3):\/\/\S*(?:[?#]|@)/i.test(String(e))
+        ? "Private URL omitted. Check the source."
+        : e instanceof Error ? e.message : String(e),
     });
   }
 };

@@ -278,3 +278,29 @@ test("an incompatible index schema uses the original prefix within budget",async
   await assert.rejects(store.run(run,args,undefined,{limits:{maxTransferBytes:plan.networkBytes-1}}),/maxTransferBytes/);
   assert.equal(await count(store,"GeoImportRun"),0);
 });
+
+test("private URL material stays out of retry diagnostics, cancellations and history", async t=>{
+  const s=await open(t);
+  const privateUrl=url+"?signature=CANARY-field";
+  let fails=1;
+  const requests=server(t,(uri,init)=>{
+    if (fails-->0) throw new TypeError("Retry "+uri);
+    return reply(padded,init.headers.Range);
+  });
+  const safe=value=>assert.doesNotMatch(JSON.stringify(value),/CANARY/);
+  const plan=await s.plan(run,flags,privateUrl);
+  safe(plan);
+  assert.ok(requests.length>1);
+  safe(await s.run(run,flags,privateUrl,{plan}));
+  const abort=new AbortController();
+  await assert.rejects(s.run(run,flags,privateUrl,{signal:abort.signal,onProgress:()=>abort.abort()}),
+    error=>{safe([error.execution,String(error)]);return error.name==="AbortError";});
+  fails=5;
+  await assert.rejects(s.run(run,flags,privateUrl),error=>{
+    safe([error.execution,String(error)]);
+    return true;
+  });
+  const rows=(await s.query("MATCH (r:GeoImportRun) RETURN properties(r) AS props")).rows;
+  assert.ok(rows.length);
+  safe(rows);
+});
