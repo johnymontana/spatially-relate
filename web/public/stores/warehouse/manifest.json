@@ -1,5 +1,63 @@
 {
  "bytes": 69182,
+ "credits": {
+  "layers": {
+   "AT": [
+    "fixture"
+   ],
+   "Charger": [
+    "fixture"
+   ],
+   "Dock": [
+    "fixture"
+   ],
+   "Frame": [
+    "fixture"
+   ],
+   "GeoImportRun": [
+    "fixture"
+   ],
+   "LANE": [
+    "fixture"
+   ],
+   "NEAREST_NODE": [
+    "fixture"
+   ],
+   "NEAR_CHARGER": [
+    "fixture"
+   ],
+   "RIDE": [
+    "fixture"
+   ],
+   "Room": [
+    "fixture"
+   ],
+   "Shelf": [
+    "fixture"
+   ],
+   "StopTime": [
+    "fixture"
+   ],
+   "TOUCHES": [
+    "fixture"
+   ],
+   "WITHIN": [
+    "fixture"
+   ],
+   "Waypoint": [
+    "fixture"
+   ]
+  },
+  "review": "Default source references. Check overrides and actual input hashes before redistribution.",
+  "sources": {
+   "fixture": {
+    "provider": "Spatially-relate synthetic inputs",
+    "revision": "checkout",
+    "source": "https://github.com/johnymontana/spatially-relate/tree/main/fixtures",
+    "terms": "Generated for the project. Retain software notices. Confirm separate data rights before external reuse."
+   }
+  }
+ },
  "format": 1,
  "nodes": 205,
  "parts": [

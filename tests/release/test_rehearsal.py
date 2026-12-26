@@ -44,7 +44,9 @@ class Release(unittest.TestCase):
             evidence = self.root / (name + ".json")
             evidence.write_text(json.dumps(record))
         check()
-        self.assertEqual(len((self.root / "SHA256SUMS").read_text().splitlines()), 4)
+        self.assertEqual(len((self.root / "SHA256SUMS").read_text().splitlines()), 6)
+        for name in ["LICENSE", "NOTICE"]:
+            self.assertTrue((self.root / name).read_text().strip())
         bad = asset.rename(self.root / "extension-1-ubuntu-22.04-X64.tar.gz")
         self.assertRaisesRegex(ValueError, "unexpected archive", check)
         bad.rename(asset)

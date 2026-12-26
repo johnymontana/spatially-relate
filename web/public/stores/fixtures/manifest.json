@@ -1,5 +1,51 @@
 {
  "bytes": 29785,
+ "credits": {
+  "layers": {
+   "Building": [
+    "fixture"
+   ],
+   "Connector": [
+    "fixture"
+   ],
+   "Division": [
+    "fixture"
+   ],
+   "GeoImportRun": [
+    "fixture"
+   ],
+   "Junction": [
+    "fixture"
+   ],
+   "PART_OF": [
+    "fixture"
+   ],
+   "Place": [
+    "fixture"
+   ],
+   "Poi": [
+    "fixture"
+   ],
+   "SEGMENT": [
+    "fixture"
+   ],
+   "WITHIN": [
+    "fixture"
+   ],
+   "Zone": [
+    "fixture"
+   ]
+  },
+  "review": "Default source references. Check overrides and actual input hashes before redistribution.",
+  "sources": {
+   "fixture": {
+    "provider": "Spatially-relate synthetic inputs",
+    "revision": "checkout",
+    "source": "https://github.com/johnymontana/spatially-relate/tree/main/fixtures",
+    "terms": "Generated for the project. Retain software notices. Confirm separate data rights before external reuse."
+   }
+  }
+ },
  "format": 1,
  "nodes": 50,
  "parts": [

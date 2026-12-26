@@ -266,7 +266,7 @@ dump_store() {
   esac
   mkdir -p "$ROOT/web/public/stores"
   "$PYTHON" "$ROOT/examples/tools/dump_pack.py" "$DATA/$store_id" \
-    "$ROOT/web/public/stores/$store_id" "$@" \
+    "$ROOT/web/public/stores/$store_id" --curated "$@" \
     --rewrite-path "$ROOT=."
 }
 

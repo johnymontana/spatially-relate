@@ -120,4 +120,4 @@ jobs:
             exit 1
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$PKG v$VER" --generate-notes ./*.tar.gz SHA256SUMS
+            --title "$PKG v$VER" --generate-notes ./*.tar.gz SHA256SUMS LICENSE NOTICE

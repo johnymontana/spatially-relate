@@ -192,6 +192,9 @@ def fixture(name, work, env):
 def rehearse(name, version, target, binary, output):
     manifest, filename = identity(name, version, target)
     output.mkdir(parents=True, exist_ok=True)
+    legal = (ROOT / "LICENSE").read_bytes() + (ROOT / "browser/NOTICE").read_bytes()
+    require(subprocess.check_output([binary.resolve(), "--license"], timeout=10) == legal,
+            "missing or out-of-date embedded license")
     archive = output / filename
     digest = pack(archive, name, manifest, binary)
     with tempfile.TemporaryDirectory() as root:

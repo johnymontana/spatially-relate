@@ -20,7 +20,7 @@
     "./raster.wasm": "./generated/relate_geo_raster_bg.wasm",
     "./spatial.wasm": "./generated/relate_geo_web_bg.wasm"
   },
-  "files": ["CHANGELOG.md", "*.js", "*.d.ts", "ontology/", "generated/"],
+  "files": ["LICENSE", "NOTICE", "CHANGELOG.md", "*.js", "*.d.ts", "ontology/", "generated/"],
   "scripts": {
     "build": "node scripts/build.mjs",
     "release:check": "npm test && node scripts/artifact.mjs",

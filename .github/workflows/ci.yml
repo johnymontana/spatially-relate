@@ -90,6 +90,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Check example attribution and artwork inventory
+        run: python3 examples/tools/credits.py
       - name: Build native reference pack
         run: |
           python3 -m venv .venv
