@@ -30,9 +30,12 @@
     "pmtiles": "^4.5.0"
   },
   "devDependencies": {
+    "@jupyter-widgets/html-manager": "1.0.15",
     "@playwright/test": "^1.65.1",
     "@types/d3-force": "^3.0.10",
     "@types/geojson": "^7946.0.16",
+    "parquet-wasm": "0.9.0",
+    "requirejs": "2.3.8",
     "typescript": "^5.6.3",
     "vite": "^6.0.7"
   }
