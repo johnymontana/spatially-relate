@@ -285,6 +285,10 @@ for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
 done
 ```
 
+For packaged installs, first check the [native archive support table and
+rehearsal procedure](docs/native-releases.md). A target needs its own
+successful installation record for the selected version.
+
 ### What gets stored
 
 - **Features** have a stable `key`, a representative point in `loc`, full WKT geometry in `geom`, `geomType`, `bbox` and applicable measures. Relate’s point functions and point indexes work on `loc`. Use the full shape for containment or shared boundaries.

@@ -73,6 +73,16 @@ jobs:
             test "$want" = "$got" || { echo "$pkg: manifest version $got != crate version $want" >&2; exit 1; }
           done
 
+      - name: Rehearse native GitHub installation without publishing
+        run: |
+          set -euo pipefail
+          python3 tests/release/test_rehearsal.py
+          for pkg in $PACKAGES; do
+            ver=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "dist/$pkg/extension.json")
+            python3 tests/release/rehearse.py "$pkg" "$ver" x86_64-unknown-linux-gnu \
+              "target/release/$pkg" "$RUNNER_TEMP/rehearsal"
+          done
+
       # Reuse the verified executables for a fresh reference graph.
       - uses: actions/setup-node@v4
         with:
