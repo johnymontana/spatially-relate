@@ -34,7 +34,7 @@ jobs:
           relate --version
           cargo build --locked -p geo-import -p osm-to-graph -p overture-to-graph -p geo-enrich -p geo-route -p geo-analyze
           node --test tests/parity/compare.test.mjs
-      - name: Build both WASM modules from the lockfiles
+      - name: Build all WASM modules from the lockfiles
         working-directory: browser
         run: |
           npm ci

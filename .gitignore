@@ -21,6 +21,7 @@
 node_modules/
 /crates/relate-geo-web/pkg/
 /crates/relate-geo-raster/pkg/
+/crates/relate-geo-local/pkg/
 
 # Editors
 .idea/
