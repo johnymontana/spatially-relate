@@ -61,6 +61,7 @@ The notes follow the [freestyle-biathlon format](https://github.com/johnymontana
 | [0051](ADR/0051.md) | Extensions | Bound rejection reports independently of import windows |
 | [0052](ADR/0052.md) | Examples | Retain source changes outside the working graph |
 | [0053](ADR/0053.md) | Geometry | Compute bounded geometry derivatives without changing stored features |
+| [0054](ADR/0054.md) | Examples | Export a warehouse graph for simulation only |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
