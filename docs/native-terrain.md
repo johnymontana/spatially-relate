@@ -25,6 +25,9 @@ contents directly when using MCP.
 | [visibility](../examples/terrain/native/visibility.json) | `visibility` | A shed blocks the first two views. The model has incomplete obstacle coverage. |
 | [surface-from-height](../examples/terrain/native/surface-from-height.json) | `surfaceFromHeight` | The height mask removes the middle sample, giving `[3,null,39]`. |
 
+For a route crossing multiple assets, [prepare a verified corridor](../examples/terrain/README.md#prepare-a-verified-corridor)
+with a one-cell halo and a mask before sampling.
+
 ## Supply a grid
 
 The request contains `band`, `data`, optional `valid`, `input` and

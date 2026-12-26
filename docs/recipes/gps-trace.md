@@ -10,6 +10,9 @@ Recorded on 2026-11-23 with relate 1.2.0 and the 0.3.0 packages (release builds)
 `examples/tools/build_data.sh trace` runs the same sequence and writes the app's pack; the
 browser story is "Where the trace really went".
 
+For private GPX or indoor fixes, [check the observation window](../../examples/field-inputs/README.md)
+for missing times, uncertainty and frame changes before matching.
+
 ## The data
 
 | Source | Pinned to | Licence and attribution |
