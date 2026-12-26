@@ -59,6 +59,7 @@ The notes follow the [freestyle-biathlon format](https://github.com/johnymontana
 | [0049](ADR/0049.md) | Examples | Load notebook maps on demand with local widget assets |
 | [0050](ADR/0050.md) | Enrichment | Expose the exact inverse of covers as coveredBy |
 | [0051](ADR/0051.md) | Extensions | Bound rejection reports independently of import windows |
+| [0052](ADR/0052.md) | Examples | Retain source changes outside the working graph |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
