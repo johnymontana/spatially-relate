@@ -214,6 +214,11 @@ or run their Python notebooks locally. [Compare walls with points](examples/note
 [check a driver's view from a bridge](examples/notebooks/23-reading-a-crossing.qmd).
 The [offline setup](examples/README.md#offline-fieldwork) uses only small, included samples.
 
+To rehearse an inspection without a server, [build the field viewer](examples/field/OFFLINE.md)
+and [follow the two-road assignment](examples/field/INSPECTION.md).
+Check [measured limits and device status](examples/field/QUALIFICATION.md)
+before planning a trial. Physical recording support remains unverified.
+
 ## Native analysis and MCP
 
 The [regional workflow guide](docs/regional-workflows.md) maps the command,
