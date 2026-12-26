@@ -68,3 +68,16 @@ export function routing(router) {
     },
   });
 }
+
+/** Parse the six synchronous text methods only. This facade owns no
+ * resources. Its closures and lifetime are those of the supplied router. */
+export function decodedRouter(router) {
+  return {
+    describe: () => JSON.parse(router.describe()),
+    path: (x, y, u, v) => JSON.parse(router.path(x, y, u, v)),
+    isochrone: (x, y, limits) => JSON.parse(router.isochrone(x, y, limits)),
+    close: (x, y) => JSON.parse(router.close(x, y)),
+    closures: () => JSON.parse(router.closures()),
+    reopen: () => JSON.parse(router.reopen()),
+  };
+}

@@ -6,6 +6,8 @@ export * from "./crossings.js";
 import type { InitInput, RelateDb } from "@relate/relate-wasm";
 import type { LineOperations, Router } from "./routes.js";
 export * from "./routes.js";
+import type { RouteFlags, RouteReport } from "./route-command.js";
+export * from "./route-command.js";
 import type { CommandFlags } from "./generated/flags.js";
 import type { OntologyProfile } from "./ontology/index.js";
 
@@ -68,18 +70,27 @@ export interface QueryResult {
 }
 type Input<C> = C extends "geo-inspect" | "geo-import" ? Source
   : C extends "overture-to-graph" ? Source | { polygon: object | string }
-  : C extends "geo-route" ? Upload | string
   : C extends "osm-to-graph" ? Upload
   : C extends "gtfs-to-graph" ? Upload | Files : never;
 type Output<C> = C extends "geo-inspect" ? Inspection
   : C extends "geo-describe" ? RunSummary & { details: import("./coverage.js").DescribeDetails }
   : C extends "geo-enrich" ? EnrichReport
   : C extends "geo-export" ? RunSummary & { out: string }
-  : C extends "geo-route" ? RunSummary & { out?: { type: "FeatureCollection"; features: unknown[] } }
   : RunSummary;
+type NonRoute = Exclude<Command, "geo-route">;
+type Args<C extends NonRoute> = C extends "geo-inspect" | "geo-import" | "osm-to-graph" | "gtfs-to-graph"
+  ? [flags: CommandFlags[C], input: Input<C>, options?: ExecutionOptions]
+  : C extends "geo-export"
+  ? [flags: CommandFlags[C] & ({ label: string; "rel-type"?: never } | { "rel-type": string; label?: never }),
+      input?: undefined, options?: ExecutionOptions]
+  : [flags?: CommandFlags[C], input?: Input<C>, options?: ExecutionOptions];
 export interface SpatialStore extends LineOperations, Crossings {
   readonly db: RelateDb;
-  run<C extends Command>(command: C, flags?: CommandFlags[C], input?: Input<C>, options?: ExecutionOptions): Promise<Output<C>>;
+  run<const F extends RouteFlags>(command: "geo-route",
+    flags: F & Record<Exclude<keyof F, keyof CommandFlags["geo-route"]>, never>,
+    ...args: F extends { mode: "pairs" } ? [csv: Upload | string, options?: ExecutionOptions]
+      : [input?: undefined, options?: ExecutionOptions]): Promise<RouteReport<F["mode"]>>;
+  run<C extends NonRoute>(command: C, ...args: Args<C>): Promise<Output<C>>;
   plan<C extends "overture-to-graph" | "geo-import" | "gtfs-to-graph" | "osm-to-graph">(command: C, flags: CommandFlags[C], input?: Input<C>, options?: Omit<ExecutionOptions,"plan">): Promise<ImportPlan>;
   featurePage(options: ColumnRequest): Promise<FeaturePage>;
   reconcile(flags: Omit<CommandFlags["geo-enrich"],"scope"|"facts">, scope: DerivationScope, facts?: readonly DerivedFact[], options?: ExecutionOptions): Promise<EnrichReport>;

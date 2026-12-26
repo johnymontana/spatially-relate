@@ -1,5 +1,5 @@
 // Compiled against the npm tarball and executed in a real dedicated worker.
-import { commands, commandSpec, openSpatial } from "@johnymontana/spatially-relate";
+import { commands, commandSpec, openSpatial, decodedRouter } from "@johnymontana/spatially-relate";
 import { geoPackageLayers } from "@johnymontana/spatially-relate/bridge";
 import { spatialOntology } from "@johnymontana/spatially-relate/ontology";
 
@@ -11,7 +11,53 @@ async function sample(path: string) {
 
 // These compile-time assertions must reject typos and flags from a
 // different command even when consuming the published declarations.
-function typeChecks(store: Awaited<ReturnType<typeof openSpatial>>) {
+async function typeChecks(store: Awaited<ReturnType<typeof openSpatial>>) {
+  // @ts-expect-error Missing the GeoJSON or other input
+  store.run("geo-import", { label: "Place" });
+  // @ts-expect-error Missing the CSV argument
+  store.run("geo-route", { mode: "pairs" });
+  // @ts-expect-error A request mode needs a JSON request
+  store.run("geo-route", { mode: "match-track" });
+  // @ts-expect-error Request modes do not create output files
+  store.run("geo-route", { mode: "alternatives", request: "{}", out: "ignored" });
+  // @ts-expect-error Supply only one origin selection
+  store.run("geo-route", { mode: "isochrone", origin: "x", "origins-from": "A", bands: ["1"] });
+  // @ts-expect-error Street cost cannot be used with a timetable
+  store.run("geo-route", { mode: "transit", weight: "distance", "from-stop": "a", "to-stop": "b", depart: "08:00" });
+  // @ts-expect-error Unknown options must not silently pass through a generic overload
+  store.run("geo-route", { mode: "waypoints", request: "{}", wieght: "time" });
+  // @ts-expect-error A route needs a supported mode
+  store.run("geo-route", { mode: "path" });
+  // @ts-expect-error A nearest-facility query requires facilities
+  store.run("geo-route", { mode: "nearest-facility", "snap-label": "Shop" });
+  // @ts-expect-error Export links or nodes, not both
+  store.run("geo-export", { label: "Shop", "rel-type": "NEAR" });
+  const exports = await store.run("geo-export", { label: "Shop" });
+  exports.out.trim();
+  const areas = await store.run("geo-route", { mode: "isochrone", origin: "a", bands: ["10"] });
+  const polygon: "Polygon" | undefined = areas.out?.features[0]?.geometry.type;
+  // @ts-expect-error A GeoJSON object is not a string
+  areas.out?.trim();
+  const alternatives = await store.run("geo-route", { mode: "alternatives", request: "{}" });
+  const choices = alternatives.details.result;
+  if (choices.ok) choices.routes.map(route => route.cost);
+  else choices.leg.toFixed();
+  const match = await store.run("geo-route", { mode: "match-track", request: "{}" });
+  for (const part of match.details.result.parts) part.gaps.map(gap => gap.reason);
+  const report = await store.run("geo-route", { mode: "pairs" }, "fromKey,toKey\na,b");
+  switch (report.status) {
+    case "complete": case "dry-run": report.details.paths.toFixed(); break;
+    case "window": case "capacity": console.log(report.continuation); break;
+    case "failed": console.error(report.message); break;
+    default: { const exhaustive: never = report.status; return exhaustive; }
+  }
+  const unknown = report.details.extraMetric;
+  if (typeof unknown === "number") console.log(unknown.toFixed());
+  report.out?.features[0]?.properties.costS?.toFixed();
+  const plan = await store.run("geo-route", { mode: "waypoints", request: '{"stops":["x","y"]}' });
+  const journey = plan.details.result;
+  if (journey.ok) console.log(journey.legs.map(leg => leg.geometry.type));
+  else console.log(journey.reason, journey.leg, journey.stop);
   // @ts-expect-error Typo in a selected Overture path
   store.run("overture-to-graph", { theme: "places", field: ["names.prmary"] });
   // @ts-expect-error No native command with this name
@@ -99,6 +145,16 @@ async function smoke() {
   await other.run("osm-to-graph", {}, await sample("osm/contract.osm.pbf"));
   const editor = await other.router({ profile: "drive", "snap-mode": "edge" });
   try {
+    const snapshot = decodedRouter(editor);
+    if (snapshot.describe().snapMode !== "edge") throw Error("Wrong router snapshot");
+    const abortSearch = new AbortController();
+    abortSearch.abort();
+    try {
+      await editor.alternatives(["n1", "n3"], { signal: abortSearch.signal });
+      throw Error("Unexpected search after cancellation");
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+    }
     const trip = editor.waypoints([[-122.6795,45.521],[-122.679,45.521],[-122.6785,45.521]]);
     if (!trip.ok || trip.legs.length !== 2 || Math.abs(trip.lengthM - 78) > 1) {
       throw Error("OSM partial street did not traverse the mandatory stop");
