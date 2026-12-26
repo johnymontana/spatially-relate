@@ -40,6 +40,12 @@ export function schema(m) {
       p.extentM[2]-p.extentM[0]>=1200 && p.extentM[3]-p.extentM[1]>=700 &&
       p.source && p.projection && p.crs && p.terms && Date.parse(p.expires)>Date.parse(p.date),
       "Incomplete or incompatible coverage");
+    const stem=p.file.slice(0,-5);
+    requireValid(p.coreFile===stem+"-visits.json" && index.get(p.coreFile)?.required &&
+      Number.isSafeInteger(p.fields.Asset) && p.fields.Asset>0 && p.fields.Asset<=10000 &&
+      p.pages.length===Math.ceil(p.fields.Asset/256) &&
+      p.pages.every((file,i)=>file===stem+"-assets-"+i+".json" && index.get(file)?.bytes<=65536),
+      "Missing projection or page");
     projects.add(p.file);
   }
   requireValid(m.parts.reduce((sum,p)=>sum+p.bytes,0)===m.bytes && m.bytes<=192*1024**2,"Disk estimate");

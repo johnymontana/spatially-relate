@@ -1,3 +1,4 @@
+import {meter,sample} from "./field-sample.mjs";
 import {inspect} from "./test-journal.mjs";
 import {exerciseStorage} from "./test-vault.mjs";
 import {chromium,expect} from "@playwright/test";
@@ -37,6 +38,9 @@ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
 const url="http://127.0.0.1:"+server.address().port+"/crew/";
 const options=process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:"chrome"};
 async function session(round) {
+  const profileRun=Boolean(process.env.FIELD_PROFILE);
+  const tier=profileRun && (round%4===0 || round%4===3)?"visits":"full";
+  const monitor=profileRun && round?meter():null;
   const start=performance.now();
   const ctx=await chromium.launchPersistentContext(profile,{...options,offline:round>0,
     viewport:{width:390,height:844}});
@@ -56,6 +60,10 @@ async function session(round) {
       await expect(status).toContainText("Installed",{timeout:40000});
     }
     await expect(page.locator("#base")).toContainText("synthetic grid");
+    if (round && tier==="visits") {
+      await page.locator("#limits").evaluate(el=>el.open=true);
+      await page.selectOption("#tier",tier);
+    }
     const list=catalog.projects.map(p=>p.file);
     const selection=round?[round%2===0 && list.includes("region1.json")?"region1.json":"warehouse1.json"]:list;
     for (const file of selection) {
@@ -73,6 +81,39 @@ async function session(round) {
       await expect(page.locator("#route")).toContainText("1000 m");
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       console.log(records.at(-1));
+      if (monitor) await sample({ctx,page,round,file,ms:records.at(-1).ms,tier,
+        project:catalog.projects.find(p=>p.file===file),parts:files,monitor});
+    }
+    if (round===1) {
+      await page.locator("#limits").evaluate(el=>el.open=true);
+      await page.fill("#limit","1");
+      await page.locator("#limit").blur();
+      await page.click("#check");
+      await expect(status).toContainText("Working memory budget exceeded");
+      await expect(page.locator("#close")).toBeDisabled();
+      await page.selectOption("#tier","list");
+      await page.click("#check");
+      await expect(status).toContainText("Read-only reference");
+      for (const id of ["claim","save","activate","close"]) await expect(page.locator("#"+id)).toBeDisabled();
+      await page.selectOption("#tier","visits");
+      await page.fill("#limit","1792");
+      await page.locator("#limit").blur();
+      await page.click("#check");
+      await expect(status).toContainText("Ready offline",{timeout:30000});
+      await page.click("#assets");
+      await expect(page.locator("#range")).toContainText("Page 1");
+      await page.click("#pick");
+      await expect(page.locator("#picked")).toContainText("long");
+      await page.selectOption("#project","warehouse2.json");
+      await expect(page.locator("#close")).toBeDisabled();
+      await page.click("#check");
+      await expect(status).toContainText("verified warehouse2",{timeout:30000});
+      await page.click("#pick");
+      await expect(page.locator("#picked")).toContainText("shared");
+      await page.reload();
+    }
+    if (round===restarts && tier==="visits") {
+      await page.selectOption("#tier","full");
     }
     if (round===1) {
       await exerciseStorage(ctx,page,url);
@@ -82,6 +123,14 @@ async function session(round) {
       await expect(status).toContainText("Ready offline",{timeout:30000});
     }
     if (round===2) await inspect(page,round,profile);
+    if (round>2) {
+      await page.selectOption("#project","warehouse1.json");
+      await page.locator("#capture").evaluate(el=>el.open=true);
+      const rows=page.locator("#history li");
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText(readFileSync(join(profile,"known"),"utf8"));
+      await expect(rows).toContainText("recipient acknowledged");
+    }
     if (round===restarts) {
       await page.evaluate(async()=>{
         for (const key of await caches.keys()) if (key.startsWith("spatial-field:")) {
@@ -102,7 +151,7 @@ async function session(round) {
   } catch(e) {
     console.error((await page.locator("body").textContent()).slice(0,800));
     throw e;
-  } finally {await ctx.close();}
+  } finally {monitor?.stop();await ctx.close();}
 }
 try {
   await session(0);

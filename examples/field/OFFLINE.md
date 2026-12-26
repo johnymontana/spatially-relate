@@ -184,3 +184,64 @@ a stale client, ownership after reload and close, rollback, backup
 and restore, a revoked quota, an incompatible record and injected
 transaction aborts at activation and migration. These are software
 faults in Chromium. Test real suspension and power loss separately.
+
+## Working memory and layers
+
+Before loading, set **Available memory budget** to a measured allowance
+after reserving space for the OS, other tabs, background apps and safety
+margin. The initial 1,792 MiB is a desktop rehearsal allowance. The
+planning estimate reserves 1,280 MiB for the browser and engine, twice
+the WASM bytes, eight times the selected JSON size, 8 KiB per graph row
+for indexes, 16 MiB for the tiny training network and 32 MiB for display.
+These are conservative scenario inputs. A transfer limit or this
+admission check cannot prevent an OS from reclaiming a process.
+
+* **Full graph** includes Asset. For a smaller region choose the
+  warehouse edition. These selections change the synthetic workload.
+  A different area requires a prepared pack with verified context.
+* **Inspection graph** keeps all junctions, roads, sections, footprints,
+  date-line controls, original extent and 100 m margin. Asset is absent
+  from graph queries. **Next asset page** requests a verified page of up
+  to 256 features, 64 KiB maximum, with two pages retained in the worker.
+  The display replaces the previous page. The full source, indexes and
+  projections consume extra disk space. Backup and durable staging still
+  use the original bytes. Missing optional pages do not erase the graph.
+* **Read-only reference list** shows expected IDs from the catalog.
+  There is no fresh query, routing answer or local save in this mode.
+  Back up unsent work before reducing storage or changing profiles.
+
+**Inspect first visit** queries the current graph. Close and reopen
+the road to reuse its drive snapshot. Project changes, remote tab
+updates, expired editions, budget and layer changes require a fresh
+check. Release the writer before swapping a deployment. Rebuild older
+packages that lack pinned projections.
+
+### Profile on Linux
+
+```sh
+FIELD_PROFILE=1 node web/scripts/test-field.mjs "$work/crew" 80 > "$work/field.log"
+grep '^SAMPLE ' "$work/field.log" | cut -c8- > "$work/samples.jsonl"
+```
+
+Use the large build for 20 starts of each workload and mode. The harness
+alternates warehouse and region, two full graph runs then two inspection
+runs. It stops the server after installation. Each fresh process checks
+join IDs and route, pans, changes closures, runs ten selections and ten
+warm reroutes, reads four pages with bounded cache churn, then rebuilds
+the graph. The grid is on. The final corruption test also runs without
+it. The short CI run exercises budget refusal, list mode, reduced
+queries, layer pages, stale-selection suppression and the backup path.
+
+`ms` includes process launch, automated control selection and readiness.
+`reopenMs` includes worker replacement. Selection and reroute times are
+handler-to-DOM milliseconds excluding a paint. `rssKiB` samples the
+browser process tree with procps about every 150 ms through reopen,
+before separate failure tests. Summed RSS includes duplicate shared
+pages and can miss transient peaks. CDP `usedSize` and
+`backingStorageSize` are main-page bytes after reopening, excluding the
+dedicated worker heap. `input` is one graph payload transfer, `reads`
+counts feature page bytes read into the worker, `transfers` counts page
+bytes sent to the UI and `retained` measures the worker page cache just
+before reopening. These exclude shell provisioning, shared WASM,
+messages and rendered objects. Compare the same build on the same
+device before changing an allowance.
