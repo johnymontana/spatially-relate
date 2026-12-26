@@ -250,3 +250,53 @@ test("corrupt files and duplicate upload paths leave the database usable", async
   assert.equal((await store.query("MATCH (n) RETURN count(n) AS n")).rows[0].n, 0);
   assert.equal((await run(store, "geo-import", { label: "Poi" }, source)).nodesCreated, 4);
 });
+
+test("filtered self-joins canonicalize only after checking both orientations", async t => {
+  const graph = await open(t, { ontology: false });
+  const csv = "id,lon,lat\nZ,0.0005,0\nA,0,0\nM,0.0002,0\n";
+  await run(graph, "geo-import", { key: "id", label: "Site" }, new File([csv], "sites.csv"));
+  const flags = { from: "Site", predicate: "dwithin", "distance-m": 100 };
+  const preview = async filter => (await run(graph, "geo-enrich", {
+    ...flags, ...filter, "dry-run": true,
+  })).details.samplePairs;
+  for (const selection of [
+    {}, { "from-where": "n.key = 'A'" }, { "from-where": "n.key = 'Z'" },
+    { "to-where": "n.key = 'A'" },
+    { "from-where": "n.key = 'Z'", "to-where": "n.key = 'A'" },
+    { "from-where": "n.key <> 'A'", "to-where": "n.key <> 'Z'" },
+    { bbox: "0.0004,-0.001,0.0006,0.001" },
+  ]) {
+    const directed = await preview({ ...selection, directed: true });
+    const expected = new Set(directed.map(pair => pair.sort().join("-")));
+    const actual = await preview(selection);
+    assert.deepEqual(actual.map(pair => pair.join("-")).sort(), [...expected].sort());
+  }
+  assert.deepEqual(await preview({ "from-where": "n.key = 'Z'", "to-where": "n.key = 'A'" }), [["A", "Z"]]);
+  const query = "MATCH (a)-[:NEAR]->(b) RETURN a.key AS a, b.key AS b ORDER BY a, b";
+  assert.deepEqual((await graph.query(query)).rows, []);
+  const window = { ...flags, "from-where": "n.key <> 'A'", "from-limit": 1 };
+  const first = await run(graph, "geo-enrich", window);
+  assert.equal(first.status, "window");
+  const next = { ...window, "from-cursor": first.nextOffset };
+  const second = await run(graph, "geo-enrich", next);
+  assert.equal(first.details.pairs + second.details.pairs, 3);
+  assert.equal((await run(graph, "geo-enrich", next)).relationshipsCreated, 0);
+  assert.deepEqual((await graph.query(query)).rows, [
+    { a: "A", b: "M" }, { a: "A", b: "Z" }, { a: "M", b: "Z" },
+  ]);
+});
+
+test("a reverse-only polygon match measures overlap from the canonical start", async t => {
+  const graph = await open(t, { ontology: false });
+  await graph.query("CREATE (:Zone {key:'Z', geom:'POLYGON((0 0,2 0,2 2,0 2,0 0))'}), " +
+    "(:Zone {key:'A', geom:'POLYGON((0 0,1 0,1 1,0 1,0 0))'})");
+  const result = await run(graph, "geo-enrich", {
+    from: "Zone", predicate: "intersects", "from-where": "n.key = 'Z'", props: ["overlapFraction"],
+  });
+  assert.equal(result.relationshipsCreated, 1);
+  const { rows } = await graph.query(
+    "MATCH (a)-[r:INTERSECTS]->(b) RETURN a.key AS a, b.key AS b, r.overlapFraction AS fraction"
+  );
+  assert.deepEqual([rows[0].a, rows[0].b], ["A", "Z"]);
+  assert.ok(Math.abs(rows[0].fraction - 1) < 1e-7);
+});

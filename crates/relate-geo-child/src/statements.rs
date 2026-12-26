@@ -208,8 +208,25 @@ pub fn paged_read(
     columns: &[&str],
     extra_where: Option<&str>,
 ) -> Result<String, relate_geo::Error> {
+    paged_read_with_membership(label, columns, extra_where, None)
+}
+
+/// Like [`paged_read`], but also test membership in another filtered
+/// set without filtering out rows. Both predicates follow the same
+/// validation rules. A missing property (null) does not pass a WHERE.
+pub fn paged_read_with_membership(
+    label: &str,
+    columns: &[&str],
+    extra_where: Option<&str>,
+    membership: Option<&str>,
+) -> Result<String, relate_geo::Error> {
     let l = ident(label)?;
     let mut cols = String::from("id(n) AS id, n.key AS key");
+    if let Some(filter) = membership {
+        cols.push_str(&format!(
+            ", CASE WHEN ({filter}) THEN true ELSE false END AS eligible"
+        ));
+    }
     for c in columns {
         let c = ident(c)?;
         cols.push_str(&format!(", n.{c} AS {c}"));

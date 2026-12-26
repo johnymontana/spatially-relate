@@ -61,6 +61,14 @@ for completeness checks, storage, invalidation and cleanup.
   direction that holds. `(a)-[:WITHIN]->(b)` means a is within b, in a self-join too. `knn`
   writes `k` relationships out of every from-node, each with its `rank`.
 
+For a symmetric pair join, filters decide which pairs qualify before key
+order decides how to store them. Suppose A and Z are within 100 m. With
+`--from-where "n.key = 'Z'" --to-where "n.key = 'A'"` the default result
+is still A → Z. Use `--directed` to keep the selected direction Z → A.
+A from-side bbox works the same way. If both orientations qualify, the
+smaller source key owns the pair even across windows. The denominator
+for `overlapFraction` is the area of the stored start geometry.
+
 ## Distance
 
 `dwithin` and `knn` use each node's `loc` by default. Candidates come from an index on the
