@@ -1,0 +1,10 @@
+{
+  "line": {
+    "frame": "valley",
+    "geometry": { "type": "LineString", "coordinates": [[0,0],[20,0],[60,0]] },
+    "levels": [1,1],
+    "segmentIds": ["west/0/f","deck/0/f"]
+  },
+  "points": [{ "at": [30,0], "level": 1 }, { "at": [30,0], "level": 0 }],
+  "radiusM": 0.1
+}

@@ -155,8 +155,98 @@ that gap. For a private recording, keep the projected results local too.
 
 ## What can the driver see? {#sightline}
 
-[Inspect the sightline](index.qmd#sightline) or combine terrain and a
-bridge deck in [Reading a crossing](notebooks/23-reading-a-crossing.qmd).
+### Follow one visit from the road to a CSV
+
+Select **Prepare visit CSV** in the [interactive sightline](index.qmd#sightline).
+That action loads the graph engine on demand. Its [worker](https://github.com/johnymontana/spatially-relate/blob/main/web/src/guide/fieldwork.worker.ts)
+reads the [synthetic input](samples/routing/valley.csv) and routes west → joint → east
+on the [one-way network](samples/routing/valley.cypher). The CSV contains one row.
+
+```csv
+id,x,y,grade,deckM,waterM
+V1,30,0,1,10,5.2
+```
+
+```{=html}
+<svg role="img" aria-labelledby="plan-title plan-desc" viewBox="0 0 720 254" width="100%" xmlns="http://www.w3.org/2000/svg">
+<title id="plan-title">Plan of valley in local metres</title>
+<desc id="plan-desc">Eastbound level 1 road. west/0/f spans x 0 to 20, deck/0/f spans 20 to 60. Creek and visit at (30,0). Mask at (29,2). From (36,0) the ray toward (54,6) grazes the screen at (45,3).</desc>
+<rect width="720" height="254" rx="14" fill="#f3f7f6"/>
+<g font-family="system-ui,sans-serif" font-size="15" fill="#153449">
+<text x="24" y="27" font-weight="bold">PLAN · valley · metres</text>
+<path d="M360 38V238" stroke="#80c8e3" stroke-width="14"/>
+<path d="M60 138H260" stroke="#153449" stroke-width="7"/>
+<path d="M260 138H660" stroke="#087669" stroke-width="7"/>
+<path d="M241 128L255 138 241 148M643 128L657 138 643 148" stroke="white" stroke-width="3" fill="none"/>
+<path d="M60 98V48l-5 10m5 -10 5 10" stroke="currentColor" fill="none" color="#153449" stroke-width="2"/>
+<text x="74" y="66">+y north</text><text x="555" y="211">+x east →</text>
+<rect x="490" y="68" width="20" height="40" fill="#b54b1e"/>
+<path d="M420 138L600 78" stroke="#153449" stroke-width="2" stroke-dasharray="6 4"/>
+<g fill="#153449"><circle cx="360" cy="138" r="7"/><circle cx="420" cy="138" r="6"/><circle cx="600" cy="78" r="6"/></g>
+<path d="M344 112l12 12m0 -12 -12 12" stroke="#965211" stroke-width="4"/>
+<text x="240" y="106">Mask (29, 2)</text>
+<text x="380" y="55">Screen</text><text x="550" y="55">Sign (54, 6)</text>
+<text x="116" y="166">west/0/f</text><text x="520" y="166">deck/0/f</text>
+<text x="51" y="166">0</text><text x="245" y="166">20</text><text x="649" y="166">60</text>
+<text x="385" y="176">Eye (36, 0)</text><text x="203" y="213">V1 · creek (30, 0)</text>
+</g></svg>
+```
+
+`geo-import` stores `(30, 0)` in `valley` metres. Heading east on grade 1,
+the ordered segment keys are `west/0/f` from 0 to 20 m and `deck/0/f`
+from 20 to 60 m. Project V1 onto the routed line. Its station is 30 m,
+half the route and **0.25 of the second segment**. The point crossing
+has equal start and end measures. Reversing the line would change the
+fraction on that segment to 0.75 and require a reverse arc.
+
+Run the [same projection](https://github.com/johnymontana/spatially-relate/blob/main/examples/geometry/valley.json)
+from the repository root. The second query point uses grade 0 and returns
+`unmatched`. See [notebook 23](notebooks/23-reading-a-crossing.qmd#where-do-the-lines-cross)
+for the native `overlay` call on this alignment.
+
+```sh
+relate run geo-analyze -d demo --operation project --request @examples/geometry/valley.json --json
+```
+
+```{=html}
+<svg role="img" aria-labelledby="section-title section-desc" viewBox="0 0 720 288" width="100%" xmlns="http://www.w3.org/2000/svg">
+<title id="section-title">Longitudinal section along the valley road</title>
+<desc id="section-desc">Heights above local-benchmark in metres. Creek bed 4, water 5.2, level 1 deck 10. Eye 1.5 above deck at station 36. Sign at station 54 and 6 metres north is at the same elevation 11.5.</desc>
+<rect width="720" height="288" rx="14" fill="#f3f7f6"/>
+<g font-family="system-ui,sans-serif" font-size="15" fill="#153449">
+<text x="24" y="28" font-weight="bold">SECTION · z above local-benchmark (m)</text>
+<path d="M60 108H240L330 192H390L480 108H660V248H60Z" fill="#d2e5db"/>
+<path d="M312 175.2H408L390 192H330Z" fill="#459abb"/>
+<path d="M60 108H660" stroke="#153449" stroke-width="6"/>
+<path d="M420 108V87H600V108" stroke="#087669" stroke-width="3" fill="none"/>
+<circle cx="420" cy="87" r="5" fill="#087669"/><circle cx="600" cy="87" r="5" fill="#087669"/>
+<text x="68" y="93">Grade 1 · deck 10</text><text x="365" y="64">Eye +1.5</text>
+<text x="519" y="64">Sign z 11.5</text>
+<text x="124" y="178">Water 5.2</text><path d="M208 175H314" stroke="#153449"/>
+<text x="319" y="216">Bed 4</text><text x="500" y="157">Ground (y = 0)</text>
+<path d="M60 248H660M60 248V47" stroke="#153449" fill="none"/>
+<text x="23" y="113">10</text><text x="33" y="197">4</text><text x="33" y="252">0</text>
+<text x="55" y="271">0</text><text x="349" y="271">30</text><text x="409" y="271">36</text>
+<text x="589" y="271">54</text><text x="648" y="271">60</text><text x="142" y="271">Station (m)</text>
+</g></svg>
+```
+
+Grade is a level identifier. At station 30 m the deck is 6 m above ground
+and 4.8 m above water. The worker checks the crossing against the projection
+and runs `assessCrossing` with the shared datum. **Download visit CSV**
+preserves V1, the directed key, grade, part, occurrence, interval, heights,
+datum and pair order. `secondAbove` means road above creek. `unknown`
+topology leaves the question of a network connection open.
+
+The section projects the sign 6 m south onto the page. In plan the eye at
+`(36, 0, 11.5)` looks toward `(54, 6, 11.5)`. It just grazes the screen
+corner at `(45, 3)`. At 2 m intervals the last blocked sample is 34 m.
+The missing shoulder pixel at `(29, 2)` makes five decisions from 12 to
+20 m uncertain in **both** screen scenarios. Toggle the [screen](index.qmd#sightline)
+and compare the [native visibility calls and finer samples](notebooks/23-reading-a-crossing.qmd)
+with the [surface comparison](notebooks/17-rasters-meet-the-graph.qmd).
+
+### A separate five-by-five test
 
 Load the optional raster module for a five-by-five grid. The ground,
 observers and obstacles share a local metre frame and vertical datum.
