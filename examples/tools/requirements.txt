@@ -1,3 +1,4 @@
 relate-db==1.7.0
 pytest
 defusedxml  # make_trace.py reads a downloaded GPX
+shapely>=2  # independent polygon checks for the pdx pack

@@ -32,6 +32,8 @@ export interface StepView {
 }
 
 export interface TourStep {
+  /** Compare the reference run with the loaded Portland layers. */
+  walkshed?: "junctions" | "buildings";
   /** Short step heading in the steps list. */
   title: string;
   /** The narrative: a paragraph of prose shown when the step is active. */

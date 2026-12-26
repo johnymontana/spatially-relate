@@ -1231,3 +1231,14 @@ body.embed #panel {
   white-space: normal;
 }
 .timetable-note a { color: var(--accent); text-decoration: underline; }
+
+.walk-audit { margin: 8px 0; font-size: 13px; line-height: 1.4; }
+.walk-audit table { width: 100%; font-variant-numeric: tabular-nums; table-layout: fixed; }
+.walk-audit caption { text-align: left; overflow-wrap: anywhere; margin-bottom: 6px; }
+.walk-audit td, .walk-audit th { padding: 3px; text-align: left; }
+.walk-audit td span { display: block; height: 5px; margin-top: 3px; background: var(--accent); }
+.walk-audit td:last-child span { background: #69db7c; }
+.walk-audit select { width: 100%; margin: 3px 0; }
+#tour-steps .walk-audit button::before { content: none; }
+#tour-steps .walk-audit button { border: 1px solid var(--accent); text-align: center; }
+#tour-steps li:not(.active) .walk-audit { display: none; }

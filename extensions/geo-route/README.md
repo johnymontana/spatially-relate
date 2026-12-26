@@ -205,6 +205,13 @@ are used as given.
 
 ## Isochrones for many origins
 
+With `--reachable`, a junction links to the smallest qualifying band.
+An exact band filter counts the newly reached junctions. For a cumulative
+count, include all smaller bands in the same run and deduplicate keys.
+Use one network revision and keep origin, profile, weight and unit fixed.
+The [worked Portland query](../../docs/recipes/walkshed.md#portlands-time-bands)
+returns 2,650 new junctions and 5,714 total at 900 seconds.
+
 ```
 relate run geo-route --mode isochrone --origins-from School \
   --origins-where "n.kind = 'primary'" --bands 400 --bands 800 --reachable -d city

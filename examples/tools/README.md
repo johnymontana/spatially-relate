@@ -132,9 +132,16 @@ the browser app fetches (`web/public/stores/<store>/`, via `dump_pack.py`), so
 a rebuild and the served pack cannot diverge:
 
 ```console
-$ python3 dump_pack.py ../data/pdx ../../web/public/stores/pdx
+$ python3 dump_pack.py ../data/pdx ../../web/public/stores/pdx --pdx-walkshed --gtfs-feed ../data/downloads/trimet.zip
 $ python3 dump_pack.py ../data/fixtures ../../web/public/stores/fixtures --plain
 ```
+
+For Portland, `--pdx-walkshed` uses Shapely 2 to verify the full set
+of building keys against the 600-second hull before replacing the pack.
+It records the street release, run, origin, footprint and point totals
+and disagreement keys for the [walkshed comparison](../../docs/recipes/walkshed.md#which-geometry-qualifies).
+Example doors are illustrative wall locations. The comparison rejects
+ambiguous builds with multiple street releases or walking runs.
 
 A pack is a `manifest.json` and one JSON Lines part per node label set and per
 (start label, relationship type, end label), gzip-compressed. The app loads a

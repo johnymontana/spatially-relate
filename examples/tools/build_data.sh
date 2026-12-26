@@ -263,7 +263,7 @@ dump_store() {
   set --
   case "$store_id" in
     fixtures|warehouse|borders) set -- --plain ;;
-    pdx) set -- --gtfs-feed "$DOWNLOADS/trimet.zip" ;;
+    pdx) set -- --pdx-walkshed --gtfs-feed "$DOWNLOADS/trimet.zip" ;;
   esac
   mkdir -p "$ROOT/web/public/stores"
   "$PYTHON" "$ROOT/examples/tools/dump_pack.py" "$DATA/$store_id" \
