@@ -517,6 +517,8 @@ test("bounded transportation diagnostics separate closures, losses, directions a
   assert.equal(entries[0].version,3);
   assert.equal(entries[0].outcome,"closed");
   assert.deepEqual(entries[0].rules,[0]);
+  assert.equal(entries[0].ruleCount,1);
+  assert.equal(entries[0].rulesTruncated,false);
   assert.deepEqual(entries[0].directions,[]);
   assert.equal(entries.at(-1).outcome,"missingReference");
   assert.ok(entries[1].directions.includes(1));

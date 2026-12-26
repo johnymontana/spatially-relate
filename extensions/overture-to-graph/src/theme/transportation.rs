@@ -84,9 +84,20 @@ impl Audit {
                 .take(self.limit.saturating_sub(self.entries.len())),
         );
         for (key, value) in other.turns {
-            *self.turns.entry(key).or_default() += value;
+            self.count_turn(&key, value);
         }
     }
+    // Apply the same limit when combining committed chunks. A source
+    // can have a different set of turn types in every chunk.
+    fn count_turn(&mut self, kind: &str, count: u64) {
+        let key = if self.turns.len() < 64 || self.turns.contains_key(kind) {
+            kind
+        } else {
+            "other"
+        };
+        *self.turns.entry(key.to_owned()).or_default() += count;
+    }
+
     fn segment(&mut self, f: &Feature) {
         if let Some(turns) = f
             .props
@@ -100,12 +111,7 @@ impl Audit {
                     .and_then(Value::as_str)
                     .filter(|s| s.len() <= 64)
                     .unwrap_or("unspecified");
-                let key = if self.turns.len() < 64 || self.turns.contains_key(kind) {
-                    kind
-                } else {
-                    "other"
-                };
-                *self.turns.entry(key.to_owned()).or_default() += 1;
+                self.count_turn(kind, 1);
             }
         }
     }
@@ -287,6 +293,7 @@ fn build_with_intervals(
         // walks, cycles or drives along them.
         let entry = chunk.tally.audit.entries.get_mut(base + piece.ordinal);
         let mut rules = Vec::new();
+        let mut rule_count = 0;
         let dirs = if road {
             traced_directions(
                 class,
@@ -295,6 +302,7 @@ fn build_with_intervals(
                 b,
                 &mut chunk.tally.rules,
                 |index| {
+                    rule_count += 1;
                     if entry.is_some() && rules.len() < 64 {
                         rules.push(index);
                     }
@@ -342,6 +350,8 @@ fn build_with_intervals(
                     }
                 )
                 .collect::<Vec<_>>());
+            entry["ruleCount"] = json!(rule_count);
+            entry["rulesTruncated"] = json!(rule_count > rules.len());
             entry["rules"] = json!(rules);
         }
         if rows.is_empty() {
@@ -909,6 +919,34 @@ mod tests {
             &mut chunk,
         );
         chunk
+    }
+
+    #[test]
+    fn audit_limits_span_chunks_and_retain_exact_rule_totals() {
+        let mut total = Audit::default();
+        for i in 0..70 {
+            let mut chunk = Chunk::default();
+            chunk.tally.audit.limit = 1;
+            let f = segment(
+                "road",
+                json!({
+                    "subtype":"road", "class":"secondary",
+                    "connectors":connectors(&[("a",0.),("c",1.)]),
+                    "prohibited_transitions":[{"type":format!("turn-{i}")}],
+                    "access_restrictions":vec![json!({"access_type":"denied"}); 66],
+                }),
+            );
+            build(&f, &table(), &mut IdSet::default(), false, &mut chunk);
+            total.append(chunk.tally.audit);
+        }
+        assert_eq!(total.total, 70);
+        assert_eq!(total.entries.len(), 1);
+        assert_eq!(total.entries[0]["ruleCount"], 66);
+        assert_eq!(total.entries[0]["rulesTruncated"], true);
+        assert_eq!(total.entries[0]["rules"].as_array().unwrap().len(), 64);
+        assert_eq!(total.turns.len(), 65);
+        assert_eq!(total.turns["other"], 6);
+        assert_eq!(total.turns.values().sum::<u64>(), 70);
     }
 
     fn keys(rows: &[Value]) -> Vec<&str> {
