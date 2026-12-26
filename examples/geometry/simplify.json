@@ -1,0 +1,20 @@
+{
+  "toleranceM": 0.1,
+  "features": [
+    {
+      "id": "road",
+      "frame": "Lab",
+      "geom": "LINESTRING(0 0,1 0.02,2 -0.01,3 0.05,4 0)"
+    },
+    {
+      "id": "next",
+      "frame": "Lab",
+      "geom": "LINESTRING(4 0,5 0.04,6 0)"
+    },
+    {
+      "id": "parcel",
+      "frame": "Lab",
+      "geom": "POLYGON((0 0,3 0.01,6 0.02,10 0,10 5,10 10,0 10,0 0),(4 4,4 6,6 6,6 4,4 4))"
+    }
+  ]
+}

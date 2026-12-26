@@ -345,3 +345,5 @@ optional raster module together. For an upgrade, test the new archive and
 runtime pair against a copy of the store. To roll back, restore the previous
 archive, lockfile and compatible store snapshot, run `npm ci`, rebuild and
 invalidate the app's old service-worker caches.
+
+In a build from main, [deriveGeometry](https://github.com/johnymontana/spatially-relate/blob/main/docs/derivatives.md) returns read-only geometry results. This method is newer than the published 0.4.0 package.

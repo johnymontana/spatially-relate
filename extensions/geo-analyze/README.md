@@ -21,6 +21,7 @@ four metres of valid coverage. The underlying functions also power the
 
 | Operation | Request and examples |
 | --- | --- |
+| `buffer`, `union`, `clip`, `difference`, `simplify` | [Keyed WKT features, metric parameters and polygon masks](../../docs/derivatives.md) |
 | `corridor`, `substring`, `project` | [A line with a coordinate frame, distances and optional segment identifiers](../../docs/native-geometry.md) |
 | `overlay`, `overlay-windows`, `interior-metres`, `assess-crossing` | [Repeated events, overlaps and grade-separation evidence](../../docs/native-geometry.md#review-encounters) |
 | `points`, `profile`, `zones`, `visibility`, `surface-from-height` | [Pixel grids, masks, spatial references and analysis parameters](../../docs/native-terrain.md) |

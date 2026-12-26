@@ -85,3 +85,5 @@ same part's station range. The [bridge example](../fixtures/terrain/crossing.jso
 supports a deck above the water and leaves connectivity unknown. Only a
 shared authoritative vertex can establish a connection. See
 [crossing evidence and scope](terrain.md#assess-crossing-evidence).
+
+For metric buffers, grouped union, clipping, difference and guarded simplification, see [geometry derivatives](derivatives.md).

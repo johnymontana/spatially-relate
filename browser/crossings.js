@@ -1,4 +1,4 @@
-import { OverlayCursor, assessCrossing } from "./generated/relate_geo_web.js";
+import { OverlayCursor, assessCrossing, deriveGeometry } from "./generated/relate_geo_web.js";
 
 function* overlayWindows(input, segments = 1024) {
   if (!Number.isInteger(segments) || segments <= 0 || segments > 0xffffffff) {
@@ -17,6 +17,9 @@ function* overlayWindows(input, segments = 1024) {
 }
 
 export const crossings = {
+  deriveGeometry(operation, request) {
+    return JSON.parse(deriveGeometry(operation, JSON.stringify(request)));
+  },
   overlayWindows,
   overlay(input) {
     return Array.from(overlayWindows(input, 0xffffffff)).flatMap(w => w.rows);

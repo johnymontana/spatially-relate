@@ -16,6 +16,11 @@ ROOT = Path(__file__).resolve().parents[1] / "extensions"
 PROTOCOL = "2025-06-18"
 MAX_LINE = 32 * 1024 * 1024
 OPERATIONS = {
+    "buffer": "features, radiusM",
+    "union": "features (group on each input polygon)",
+    "clip": "features, masks",
+    "difference": "features, masks",
+    "simplify": "features, toleranceM, preserveShared?",
     "corridor": "line, radiusM",
     "substring": "line, start, end, unit?",
     "project": "line, points, radiusM",

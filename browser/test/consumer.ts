@@ -12,6 +12,10 @@ async function sample(path: string) {
 // These compile-time assertions must reject typos and flags from a
 // different command even when consuming the published declarations.
 async function typeChecks(store: Awaited<ReturnType<typeof openSpatial>>) {
+  // @ts-expect-error Buffer requires a metric radius.
+  store.deriveGeometry("buffer", { features: [] });
+  // @ts-expect-error Each union member needs its own group.
+  store.deriveGeometry("union", { features: [{id:"a",frame:"Lab",geom:"POINT(0 0)"}] });
   const predicate: EnrichPredicate = "coveredBy";
   store.run("geo-enrich", { from: "Item", to: "Zone", predicate });
   // @ts-expect-error Predicate names use the shared spelling.
@@ -78,6 +82,11 @@ async function smoke() {
   const uri = "opfs://package-smoke";
   const [store, other] = await Promise.all([openSpatial({ uri }), openSpatial()]);
   // Exercise actual packaged declarations and WASM inside the worker.
+  const derived = other.deriveGeometry("clip", {
+    features:[{id:"road",frame:"Lab",geom:"LINESTRING(-1 0,3 0)"}],
+    masks:[{id:"mask",frame:"Lab",geom:"POLYGON((0 -1,2 -1,2 1,0 1,0 -1))"}]
+  });
+  if (derived.results[0].parts[0].lengthM !== 2) throw Error("Incorrect clipped length");
   const road = { frame: "Lab", geometry: { type: "LineString", coordinates: [[0,0],[1000,0]] } } as const;
   const cut = other.substring(road, 0.75, 0.25, "fraction");
   const points = other.project(road, [{ at: [250,4] }, { at: [750,-2] }], 10);

@@ -33,7 +33,33 @@ export interface Assessment extends Omit<Crossing, "toleranceM" | "reverse"> {
   structures: [Finding, Finding]; applied: string[]; warnings: string[];
   windowM: [number, number];
 }
+export type DerivativeRequest = {
+  buffer: { features: readonly EncounterFeature[]; radiusM: number };
+  union: { features: readonly (EncounterFeature & {group: string})[] };
+  clip: { features: readonly EncounterFeature[]; masks: readonly EncounterFeature[] };
+  difference: { features: readonly EncounterFeature[]; masks: readonly EncounterFeature[] };
+  simplify: { features: readonly EncounterFeature[]; toleranceM: number; preserveShared?: boolean };
+};
+export interface DerivedPart {
+  id: string; geom: string; vertices: number; bytes: number;
+  lengthM: number | null; areaM2: number | null; perimeterM: number | null;
+  sourcePart?: number; startM?: number; endM?: number; contact?: "inside" | "boundary";
+}
+export interface DerivativeResult {
+  operation: keyof DerivativeRequest;
+  frame: string;
+  parameters: { radiusM: number | null; toleranceM: number | null; preserveShared: boolean };
+  maskIds: string[];
+  results: {
+    id: string; contributors: string[]; parts: DerivedPart[]; emptyReason: string | null;
+    display: null | {
+      beforeVertices: number; beforeBytes: number; maxVertexDisplacementM: number;
+      retainedReason: "no-safe-reduction" | "shared-boundaries-preserved" | null;
+    };
+  }[];
+}
 export interface Crossings {
+  deriveGeometry<K extends keyof DerivativeRequest>(operation: K, request: DerivativeRequest[K]): DerivativeResult;
   overlay(input: Overlay): Encounter[];
   overlayWindows(input: Overlay, segments?: number): IterableIterator<{
     segments: number; complete: boolean; rows: Encounter[];

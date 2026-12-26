@@ -32,7 +32,7 @@ changes and leave no `GeoImportRun`, including on invalid requests.
 
 | MCP tool | Arguments |
 | --- | --- |
-| [geo-analyze](../extensions/geo-analyze/README.md) | `operation` and a JSON object in `request`. Covers lines, encounters, crossings, feature pages and grid analysis. |
+| [geo-analyze](../extensions/geo-analyze/README.md) | `operation` and a JSON object in `request`. Covers [geometry derivatives](../docs/derivatives.md), lines, encounters, crossings, feature pages and grid analysis. |
 | [geo-route](../docs/native-routing.md) | `mode` of `waypoints`, `alternatives` or `match-track`, a `request` object and optional network, snapping and cost flags. |
 | [geo-describe](../extensions/geo-describe/README.md) | Optional `label`, `field` list, `rel-type`, `length-weighted`, `inferred-field` or `runs`. |
 | [geo-enrich](../docs/recipes/derived-evidence.md) | `from` and `to` with optional match thresholds, distance, extent and cursor. The default predicate is `match`. Writing predicates require `--allow-writes`. |
