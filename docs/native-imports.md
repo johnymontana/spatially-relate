@@ -46,6 +46,12 @@ The [offline STAC fixture](../fixtures/overture/collections.parquet)
 exercises the same [selection rules](browser-imports.md) in the native
 reader and browser.
 
+## Refresh an offline edition
+
+[Replay normalized OSM changes or compare complete Overture selections](../examples/interop/updates/README.md)
+before activating a replacement. The example tests deletions, split roads,
+changed restrictions and rollback in independent regional stores.
+
 ## Plan an import and set limits
 
 Use `--plan --json` with `geo-import`, `osm-to-graph`, `gtfs-to-graph` or
