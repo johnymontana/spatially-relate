@@ -21,7 +21,7 @@ const bands = [
 ];
 const topology = [
   "TOUCHES", "INTERSECTS", "OVERLAPS", "CROSSES", "WITHIN",
-  "CONTAINS", "COVERS", "EQUALS", "NEAR", "ADJACENT",
+  "CONTAINS", "COVERS", "COVERED_BY", "EQUALS", "NEAR", "ADJACENT",
 ].map((type) => ["Feature", type, "Feature"]);
 const lattice = ["H3Cell", "ADJACENT", "H3Cell"];
 const profile = (name, description, labels = [], edges = []) => ({ name, description, labels, edges });

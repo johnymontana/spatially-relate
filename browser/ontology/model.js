@@ -335,6 +335,7 @@ export const relationships = {
   TOUCHES: edge("Boundaries touch. Polygon joins may use a boundary tolerance in metres.", overlap),
   WITHIN: edge("Source geometry lies within the target. Follow this direction from a building to its zone.", overlap),
   CONTAINS: edge("The source contains the target, the inverse of WITHIN.", overlap),
+  COVERED_BY: edge("Every point of the source lies on or inside the target, the inverse of COVERS.", overlap),
   COVERS: edge("Every point of the target lies on or inside the source.", overlap),
   INTERSECTS: edge("The two geometries have at least one point in common.", overlap),
   CROSSES: edge("The interiors cross at lower dimension than the larger geometry.", overlap),

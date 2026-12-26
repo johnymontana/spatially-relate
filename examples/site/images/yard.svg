@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 730 430" role="img" aria-labelledby="title desc">
+  <title id="title">The Bench yard, in metres</title>
+  <desc id="desc">A concave yard with a hole shares its east wall with a neighbour. Its gate sits two metres north of the road, while their representative points are 6.29 metres apart.</desc>
+  <rect width="730" height="430" rx="12" fill="#f8fafc"/>
+  <g font-family="system-ui,sans-serif" font-size="16" fill="#172b46">
+    <path fill="#c0ebe2" stroke="#156159" stroke-width="3" fill-rule="evenodd" d="M65 315h336V175H233V35H65Z M121 259v-56h56v56Z"/>
+    <path fill="#ffe3ad" stroke="#9d5615" stroke-width="3" d="M401 315h84V175h-84Z"/>
+    <path stroke="#172b46" stroke-width="6" d="M65 371H401"/>
+    <path stroke="#7444a4" stroke-width="3" stroke-dasharray="6 4" d="M207.6 196.8L233 371"/>
+    <path stroke="#156159" stroke-width="3" stroke-dasharray="5 3" d="M205 315v56"/>
+    <g fill="#7444a4"><circle cx="207.6" cy="196.8" r="6"/><circle cx="233" cy="371" r="6"/></g>
+    <circle cx="205" cy="315" r="6" fill="#156159"/>
+    <g font-weight="600"><text x="86" y="68">Yard</text><text x="65" y="405">Road</text></g>
+    <text x="130" y="237">hole</text><text x="260" y="130">notch</text>
+    <text x="245" y="203">yard location</text><text x="247" y="352">6.29 m</text>
+    <text x="145" y="301">gate</text><text x="155" y="349">2 m</text>
+    <text x="244" y="405">road location</text>
+    <path d="M443 221h62M401 268l104 28" stroke="#172b46" fill="none"/>
+    <text x="517" y="226">neighbour</text><text x="517" y="302">5 m shared wall</text>
+    <path stroke="#172b46" stroke-width="2" d="M530 98V44m-5 7 5-8 5 8M530 98h54m-7-5 8 5-8 5"/>
+    <text x="512" y="40">y</text><text x="596" y="103">x</text>
+    <path stroke="#172b46" stroke-width="2" d="M529 383v8m0-4h140m0-4v8"/>
+    <text x="580" y="378">5 m</text>
+  </g>
+</svg>

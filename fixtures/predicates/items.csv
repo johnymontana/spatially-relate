@@ -1,0 +1,16 @@
+name,shape
+inside,POINT(1 1)
+gate,POINT(5 0)
+outside,POINT(13 1)
+notch,POINT(9 8)
+hole,POINT(3 3)
+rim,POINT(2 3)
+edge,"LINESTRING(1 0,4 0)"
+across,"LINESTRING(1 3,5 3)"
+road,"LINESTRING(0 -2,12 -2)"
+same,"POLYGON((0 0,12 0,12 5,6 5,6 10,0 10,0 0),(2 2,2 4,4 4,4 2,2 2))"
+neighbour,"POLYGON((12 0,15 0,15 5,12 5,12 0))"
+gap03,"POLYGON((12.03 0,15 0,15 5,12.03 5,12.03 0))"
+gap06,"POLYGON((12.06 0,15 0,15 5,12.06 5,12.06 0))"
+islands,"MULTIPOLYGON(((1 6,2 6,2 7,1 7,1 6)),((3 6,4 6,4 7,3 7,3 6)))"
+part,"POLYGON((11 1,14 1,14 4,11 4,11 1))"

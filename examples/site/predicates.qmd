@@ -1,0 +1,202 @@
+---
+title: "Which features qualify?"
+description: "Choose containment, boundary contact, point distance, footprint distance, snapping or actual travel using one yard in metres."
+toc: true
+---
+
+A surveyor needs a list of gates belonging to a depot and the distance
+from the depot to the road. The gate is **on** the wall. The road is
+2 m away at its closest point. A pin-to-pin search within 2 m misses it.
+
+![Bench is a local metre frame. A line between locations measures 6.29 m. The gate lies on the south wall, 2 m from the road.](images/yard.svg)
+
+## Run the reference
+
+Use a fresh store and [the current source build](runtime.qmd). The
+`coveredBy` spelling is new since npm 0.4.0. From the checkout with the
+extensions configured, load the [input files](https://github.com/johnymontana/spatially-relate/tree/main/fixtures/predicates).
+For local tests `sh examples/tools/build_data.sh fixtures` prepares a
+configuration at `examples/data/xdg`.
+
+```sh
+export XDG_CONFIG_HOME="$PWD/examples/data/xdg"
+db=$(mktemp -d)/yard
+p=fixtures/predicates
+relate run geo-import "$p/zone.csv" --label Zone --key name --wkt-column shape --frame Bench -d "$db"
+relate run geo-import "$p/items.csv" --label Item --key name --wkt-column shape --frame Bench -d "$db"
+relate run geo-enrich --from Item --to Zone --predicate coveredBy --dry-run --json -d "$db"
+relate run geo-enrich --from Item --to Zone --predicate coveredBy -d "$db"
+relate run geo-enrich --from Item --to Zone --predicate within -d "$db"
+relate run geo-enrich --from Zone --to Item --predicate covers -d "$db"
+relate run geo-enrich --from Item --to Zone --predicate touches --tolerance-m 0 -d "$db"
+relate run geo-enrich --from Item --to Zone --predicate touches --tolerance-m 0.05 --type SOFT_TOUCH -d "$db"
+```
+
+For JavaScript, start with [an open worker store](javascript.qmd)
+named `graph`. Supply `zoneFile` and `itemsFile` as File objects from
+the same CSVs. Each snippet below continues in that store.
+
+```js
+for (const [label, file] of [["Zone", zoneFile], ["Item", itemsFile]]) {
+  await graph.run("geo-import", {label, key:"name", "wkt-column":"shape", frame:"Bench"}, file);
+}
+const pair = {from:"Item", to:"Zone"};
+const join = options => graph.run("geo-enrich", {...pair, ...options});
+for (const predicate of ["coveredBy", "within", "intersects", "equals", "crosses", "overlaps"]) {
+  await join({predicate});
+}
+for (const predicate of ["covers", "contains"]) {
+  await join({from:"Zone", to:"Item", predicate});
+}
+await join({predicate:"touches", "tolerance-m":"0"});
+await join({predicate:"touches", "tolerance-m":"0.05", type:"SOFT_TOUCH"});
+```
+
+Run the following with `relate query -d "$db"` or `await graph.query(text)`.
+It returns six keys. Change `COVERED_BY` to `WITHIN` for three.
+
+```cypher
+MATCH (i:Item)-[:COVERED_BY]->(:Zone {key:'yard'})
+RETURN i.key AS id ORDER BY id
+```
+
+## Membership and contact
+
+Read each row as **item → yard**, except `contains` and `covers` which
+run **yard → item** and give the same columns as their inverses.
+The last two columns measure contact with 0 and 0.05 m tolerances.
+A dash means false.
+
+|Item|within / contains|coveredBy / covers|intersects|equals|touches 0|touches 0.05|
+|:--|:-:|:-:|:-:|:-:|:-:|:-:|
+|inside|yes|yes|yes|–|–|–|
+|gate, rim, edge|–|yes|yes|–|yes|yes|
+|hole, notch, outside, road|–|–|–|–|–|–|
+|same|yes|yes|yes|yes|–|–|
+|islands|yes|yes|yes|–|–|–|
+|neighbour|–|–|yes|–|yes|yes|
+|gap03|–|–|–|–|–|yes|
+|gap06|–|–|–|–|–|–|
+|across, part|–|–|yes|–|–|–|
+
+- `within` requires some interior in the yard and nothing outside it.
+  An identical polygon qualifies. A point on the rim of the hole, a gate
+  on the wall and a line entirely on the wall need `coveredBy`.
+- The hole and notch are outside, even inside the bounding box. The
+  multipart islands fit. The line `across` crosses the hole and `part`
+  overlaps only part of the yard.
+- A shared 5 m wall counts as exact contact. Default `touches` can
+  also accept polygon gaps and small sliver overlaps. Here the parallel
+  face 3 cm away qualifies and the one 6 cm away misses. Non-polygon
+  contact stays exact. Only `touches` and the optional `sharedBoundaryM`
+  measurement use this tolerance. Use separate relationship types to
+  keep both results since ordinary joins accumulate edges.
+
+[Notebook 02](notebooks/02-geopandas-shapely-round-trip.qmd) checks every
+ID against Shapely, including both directions, and quarantines an invalid
+ring. Run `python examples/predicates/check.py` with the notebook dependencies
+and `node --test browser/test/predicates.test.js` after building the package
+to check native and WASM against the same answers.
+
+## Distance, access and travel
+
+Use `loc` for a pin, `geom` for the closest parts of two features,
+a snap to find a candidate attachment, and directed segments for travel.
+This network has two levels. The default largest-component snap searches
+the lower road in this fixture. The upper path has its own component.
+Run the network file once in the fresh store.
+
+```sh
+relate run geo-enrich --from Item --from-where "n.key = 'road'" --to Zone --predicate dwithin --distance-m 2 --props distanceM --type PIN_NEAR -d "$db"
+relate run geo-enrich --from Item --from-where "n.key = 'road'" --to Zone --predicate dwithin --distance-m 2 --props distanceM --geometry -d "$db"
+relate query "$(cat "$p/network.cypher")" -d "$db"
+relate run geo-route --mode snap --snap-label Item --profile walk --max-snap-m 20 -d "$db"
+relate run geo-route --mode waypoints --request '{"stops":["west","east"]}' --profile walk --json -d "$db"
+```
+
+In the worker, `networkFile` is the provided `network.cypher` file.
+Use only trusted Cypher. The waypoint query returns its result directly.
+
+```js
+const near = {predicate:"dwithin", "from-where":"n.key = 'road'", "distance-m":2, props:["distanceM"]};
+await join({...near, type:"PIN_NEAR"});
+await join({...near, geometry:true});
+await graph.query(await networkFile.text());
+await graph.run("geo-route", {mode:"snap", "snap-label":"Item", profile:"walk", "max-snap-m":20});
+const route = await graph.run("geo-route", {
+  mode:"waypoints", request:JSON.stringify({stops:["west","east"]}), profile:"walk"
+});
+console.log(route.details.result.lengthM); // 12
+```
+
+Read each query separately. The first returns only `NEAR` with value 2.
+The second gives a 2 m offset to the road and 0 m along it to `ground`.
+The third sums this particular two-edge walk. For general paths use
+the router, which checks permission and reachability.
+
+```cypher
+MATCH (:Item {key:'road'})-[r]->(:Zone)
+WHERE type(r) IN ['PIN_NEAR','NEAR'] RETURN type(r), r.distanceM
+```
+
+```cypher
+MATCH (:Item {key:'gate'})-[s:NEAREST_NODE]->(j:Junction)
+RETURN j.key, s.distanceM, s.alongM
+```
+
+```cypher
+MATCH (:Junction {key:'west'})-[a:SEGMENT]->(:Junction {key:'ground'})-[b:SEGMENT]->(:Junction {key:'east'})
+WHERE a.foot AND b.foot RETURN a.lengthM + b.lengthM AS metres
+```
+
+## Coordinates and precision
+
+Run `python examples/predicates/coords.py` to reproduce these imports,
+errors and paths. In the app use **Import a file → CSV coordinates**.
+Check the source CRS and axes in the summary before relating features.
+CSV options reset after a successful upload.
+
+```sh
+relate run geo-import "$p/gps.csv" --label GPS --key name --lon-column longitude --lat-column latitude --srid 4326 --json -d "$db"
+relate run geo-import "$p/mercator.csv" --label Projected --key name --wkt-column shape --srid 3857 --json -d "$db"
+relate run geo-import "$p/local.csv" --label Survey --key name --wkt-column shape --frame Bench --json -d "$db"
+relate run geo-enrich --from Survey --from-where "n.key = 'origin'" --predicate dwithin --distance-m 100 --directed --dry-run --json -d "$db"
+```
+
+The GPS file uses **longitude then latitude** in degrees. The WKT file
+uses **easting then northing** in metres. Declaring EPSG:3857 transforms
+`POINT(111319.490793274 0)` to `POINT(1 0)` in WGS 84. Reversing the
+GPS axes gives a plausible point in a different place. Check a known
+landmark. EPSG:99999 raises `unsupported CRS`. Confirm the source with
+the producer or reproject externally. Bench x/y stays local. Mixing it
+with GPS raises `a spatial relationship never joins two spaces`.
+Use one surveyed coordinate system for both sides.
+
+|East of origin|Stored x|Within 100 m including equality?|
+|:--|:--|:--|
+|0.000898349° at equator|0.0008983°|yes|
+|0.000898351° at equator|0.0008984°|no|
+|100.00049 m in Bench|100.000 m|yes|
+|100.00051 m in Bench|100.001 m|no|
+
+The stored coordinates govern the comparison. Seven decimal places in
+degrees or millimetres in a frame describe rounding, independent of survey
+accuracy. Inspect observations close to a cutoff.
+
+- Topology is planar in x/y. A display elevation or level property alone
+  cannot connect floors. The lobby and upper landing share x/y, as
+  do the ground road and bridge. Before applying `connectors.cypher`
+  both trips are unreachable. Explicit one-way foot segments produce a
+  6 m stair trip and a 36 m west-to-north walk via a 30 m ramp. Neither
+  reverse trip works. Use explicit stop keys where a coordinate snap
+  could select the wrong level.
+- Geographic point indexes search on the sphere. Final point distances
+  use a WGS 84 geodesic. Full geometry uses a local projection for
+  positive distances involving lines or areas. Keep the combined extent
+  within 2° per axis, ±85° latitude and 0.9% endpoint cosine variation.
+  Allow roughly 1% for distortion. Subdivide wider features. Longitude
+  wraps at ±180° along the narrow interval. Pair joins reject a residual
+  span of 180° or more. Named frames use Euclidean metres throughout.
+
+See the [distance limits](https://github.com/johnymontana/spatially-relate/blob/main/extensions/geo-enrich/README.md#distance)
+and [storage convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md).

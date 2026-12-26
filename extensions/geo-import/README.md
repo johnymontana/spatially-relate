@@ -101,6 +101,10 @@ Format notes:
 - **GPX**: a track is one feature — a `MultiLineString` when it has several segments, so a
   pause in recording stays a gap. Routes are lines, waypoints are points; `kind` says which.
 
+[Try the coordinate fixtures](../../examples/site/predicates.qmd#coordinates-and-precision)
+for longitude and latitude, a projected CSV, a named local frame and
+rejected inputs. The examples compare rounded locations at a 100 m cutoff.
+
 ## What happens to each feature
 
 The same policy for every format, in this order:
