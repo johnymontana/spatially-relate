@@ -558,7 +558,7 @@ export class TimeView {
     this.pause();
     this.now = Math.min(Math.max(at, this.table.first), this.table.last);
     this.setCube(cube, false);
-    if (!cube) this.play();
+    if (!cube && !matchMedia("(prefers-reduced-motion: reduce)").matches) this.play();
     // A step that shows the timetable starts without another step's reach.
     this.clearReach();
   }

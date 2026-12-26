@@ -396,3 +396,9 @@ including a short keyboard viewport, rotation and the warehouse store.
 Build the PDX pack for the Portland case. Screenshots use public sample data.
 Browser emulation covers viewport changes. Test a real OS keyboard, safe
 areas and screen reader on the intended device before field deployment.
+
+See the [accessibility checks](ACCESSIBILITY.md) for keyboard controls,
+screen reader and daylight test steps. The Storage button identifies a
+curated sample or local project and describes persistence. Use **Link to this
+step** for a public story link. **Share view + query** exposes your camera
+and query in the URL.

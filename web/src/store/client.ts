@@ -176,9 +176,9 @@ export class StoreClient {
     return this.call("load-parts", { store, base, parts });
   }
 
-  /** Wipe the open store. */
-  reset(): Promise<void> {
-    return this.call("reset");
+  /** Clear a sample only if the same sample is still open. */
+  reset(store: string): Promise<void> {
+    return this.call("reset", {store});
   }
 
   /** Run one Cypher statement against the selected store. */

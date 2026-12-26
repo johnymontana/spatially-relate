@@ -298,7 +298,7 @@ export class Build {
       .addTo(this.ctx.map);
     this.origin.on("drag", () => void this.compute(this.origin!.getLngLat()));
     await this.compute(this.origin.getLngLat());
-    this.play();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) this.play();
   }
 
   /** Take the tab's drawings off the map. */

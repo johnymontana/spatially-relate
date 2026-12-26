@@ -415,6 +415,32 @@ function rememberCoverage(c: Coverage) {
   }));
 }
 
+const storage = el<HTMLDialogElement>("storage-info");
+const resetSample = el<HTMLButtonElement>("reset-sample");
+el("storage").onclick = () => {
+  el("storage-description").textContent = coverage
+    ? `Sample · ${coverage.pack.store} · OPFS · revision ${coverage.pack.revision ?? "unknown (legacy pack)"}. ` +
+      coverage.scope + ". Reset or a changed pack revision replaces this sample, including local edits. Your project is separate."
+    : "Project · OPFS · local edits, no published revision. Queries see your stored project. Sample resets never delete this database.";
+  resetSample.hidden = !coverage;
+  storage.showModal();
+};
+resetSample.onclick = async () => {
+  const sample = currentStore;
+  if (!sample || !coverage || sample !== coverage.pack.store || storeById(sample)?.kind !== "curated") return;
+  if (!confirm(`Replace the ${sample} sample and discard your edits to it? Your project will be kept.`)) return;
+  storage.close();
+  const mine = generation;
+  try {
+    const key = coverageKey(coverage);
+    await client.reset(sample);
+    localStorage.removeItem(key);
+    if (mine === generation) await selectStore(sample);
+  } catch (error) {
+    fail("resetting sample", error);
+  }
+};
+
 function showCoverage() {
   packInfo.hidden = !coverage;
   if (!coverage) return;
@@ -522,6 +548,8 @@ async function selectStore(id: string): Promise<void> {
   const spec = storeById(id);
   if (!spec) return;
   const mine = ++generation;
+  storage.close();
+  el<HTMLButtonElement>("storage").disabled = true;
   storeSelectEl.value = id;
   storeBlurbEl.textContent = spec.blurb;
   storeMetaEl.textContent = "";
@@ -588,7 +616,7 @@ async function selectStore(id: string): Promise<void> {
       const fingerprintKey = `spatially-relate:pack:${id}`;
       if (opened.loaded && localStorage.getItem(fingerprintKey) !== packFingerprint(found)) {
         setStatus(`the ${id} pack changed — reloading it…`);
-        await client.reset();
+        await client.reset(id);
         if (mine !== generation) return;
       }
       localStorage.setItem(fingerprintKey, packFingerprint(found));
@@ -626,6 +654,8 @@ async function selectStore(id: string): Promise<void> {
     }
     if (mine !== generation) return;
     currentStore = id;
+    el<HTMLButtonElement>("storage").disabled = false;
+    el("storage").textContent = coverage ? "Sample · OPFS" : "Project · OPFS";
     localStorage.setItem(LAST_STORE_KEY, id);
     consoleRunEl.disabled = false;
     updateStoreMeta(nodes);
@@ -1311,6 +1341,10 @@ async function runTourStep(
   if (currentStore !== tour.store) return null; // the store failed to load
   if (activeTour !== tour) showTour(tour);
   activeStep = step;
+  // Use a fresh URL. Views and console text can describe private work.
+  const publicLink = new URL(location.pathname, location.origin);
+  publicLink.search = new URLSearchParams({store: tour.store, tour: tour.id, step: String(step + 1)}).toString();
+  el<HTMLAnchorElement>("story-link").href = publicLink.href;
   const s = tour.steps[step];
   stepViewEl.hidden = false;
   stepTitleEl.textContent = s.title;
@@ -1330,11 +1364,11 @@ async function runTourStep(
   try {
     await directView(s);
     if (!active()) return null;
-    const { envelope, elapsedMs, scope } = await runQuery(s.query);
+    const { envelope, elapsedMs, scope } = await runQuery(s.query, true);
     if (!active()) return null;
     // What goes on the map: the highlight's rows when the step has one
     // (its own query often returns counts, which draw nothing).
-    const drawn = s.highlight ? (await runQuery(s.highlight)).envelope : envelope;
+    const drawn = s.highlight ? (await runQuery(s.highlight, true)).envelope : envelope;
     if (!active()) return null;
     paintResults(drawn, !s.view);
     if (coverage) {
@@ -1394,7 +1428,7 @@ async function directView(s: TourStep): Promise<void> {
       zoom: s.view.zoom,
       pitch: s.view.pitch ?? 0,
       bearing: s.view.bearing ?? 0,
-      duration: 1200,
+      duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1200,
     });
   }
   for (const id of s.hide ?? []) layers.setVisible(id, false);
@@ -1432,9 +1466,9 @@ async function runTool(s: TourStep): Promise<void> {
   if (!tool) return;
   if (tool.kind === "morph") {
     // Lay the graph out where the camera settles, then play it there and back.
-    if (s.view) await new Promise((resolve) => map.once("moveend", resolve));
+    if (s.view && map.isMoving()) await new Promise((resolve) => map.once("moveend", resolve));
     await openMorph();
-    if (!morphEl.hidden) el("morph-play").click();
+    if (!morphEl.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches) el("morph-play").click();
   } else if (tool.kind === "reach") {
     await build.reachAt(tourPosition(tool.at), tool);
   } else if (tool.kind === "run") {
@@ -2974,7 +3008,8 @@ function startApp(): void {
     }
     if (tour) {
       showTab("stories");
-      const step = Math.max(1, Number(params.get("step") ?? 1)) - 1;
+      const requested = Number(params.get("step"));
+      const step = Number.isSafeInteger(requested) && requested > 0 ? requested - 1 : 0;
       void runTourStep(tour.id, Math.min(step, tour.steps.length - 1));
       return;
     }

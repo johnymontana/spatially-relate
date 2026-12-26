@@ -12,7 +12,7 @@ let browser;
 try {
   browser = await chromium.launch(process.env.CHROME_BIN
     ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
-  const page = await browser.newPage();
+  const page = await browser.newPage({reducedMotion: "reduce"});
   const errors = [];
   const binaries = new Set();
   page.on("pageerror", error => errors.push(error.message));
@@ -41,6 +41,15 @@ try {
   await expect(map.locator("path.road")).toBeVisible();
   await expect(lab.locator(".lab-labels")).toContainText("Pioneer Tower");
   await expect(lab.locator("tbody tr")).toHaveCount(4);
+
+  const picker = lab.getByRole("combobox", {name:"Inspect a node"});
+  await picker.focus();
+  await picker.press("ArrowDown");
+  await expect(lab.locator(".lab-inspector")).toContainText("Pioneer Tower");
+  await picker.press("Tab");
+  await expect(picker).not.toBeFocused();
+  await expect(lab.locator(".lab-storage")).toContainText("in memory");
+  await expect(lab.locator(".lab-storage")).toContainText("first 100 rows");
 
   // The center of the first footprint should actually hit the NVL node.
   // Zooming changes its screen position. A stale SVG transform will miss.
@@ -71,6 +80,19 @@ try {
   await results("1 row · 0 nodes");
   await expect(stage).toBeHidden();
   await expect(lab.locator("td")).toHaveText("4");
+  await query("UNWIND range(1, 125) AS i RETURN i");
+  await results("First 100 of 125 rows");
+  await expect(lab.locator("tbody tr")).toHaveCount(100);
+  await expect(lab.locator("tbody tr").last()).toHaveText("100");
+  const params = lab.locator("#lab-params");
+  await params.fill("[]");
+  await query("RETURN $limit AS bound");
+  await expect(status).toContainText("JSON object");
+  await params.fill('{"limit":17}');
+  await query("RETURN $limit AS bound");
+  await results("1 row · 0 nodes");
+  await expect(lab.locator("td")).toHaveText("17");
+  await params.fill("{}");
   await query("MATCH (x:Absent) RETURN x");
   await results("0 rows");
   await query("CREATE (b:Building {name:'Temporary'}) RETURN b");
@@ -127,7 +149,10 @@ try {
   await outcome("First visible at 36 m");
   assert.equal(binaries.size, 1, "Only the raster binary loads on the initial overview");
   await expect(field.locator(".fw-insight")).toHaveText(/last blocked view is at 34 m.*5 positions uncertain/);
-  await expect(field.locator('svg rect[fill="#ad7311"]')).toHaveCount(5);
+  await expect(field.locator('svg rect[fill="#ffd779"]')).toHaveCount(5);
+  await expect(field.locator("svg")).toHaveAccessibleName(/Synthetic crossing.*36 m/);
+  await expect(field.locator("svg text.station").filter({hasText:"?"})).toHaveCount(5);
+  await expect(field.locator(".fw-caption")).toContainText("× blocked");
   await page.route("**/samples/routing/valley.csv", route => route.fulfill({
     body: "id,x,y,grade,deckM,waterM\nV1,30,0,0,10,5.2\n",
   }), { times: 1 });
@@ -166,7 +191,8 @@ try {
   await outcome("150 m matched");
   await choose("Line of sight");
   await outcome("First visible at 36 m");
-  await choose("Screen removed");
+  const remove = field.getByRole("button", {name:"Screen removed"});
+  await remove.press("Enter");
   await outcome("First visible at 0 m");
   await expect(field.locator(".fw-insight")).toContainText("5 positions uncertain");
   await field.getByRole("link", { name: "Notebook 23" }).click();

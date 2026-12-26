@@ -37,6 +37,9 @@ connectivity tell different stories. [Skip to installation](#install).
   </div>
   <label class="visually-hidden" for="lab-query">Cypher query</label>
   <textarea id="lab-query" spellcheck="false" autocapitalize="off" rows="5"></textarea>
+  <label for="lab-params">Parameters · JSON object</label>
+  <input id="lab-params" type="text" spellcheck="false" autocomplete="off">
+  <p class="lab-storage"></p>
   <div class="lab-bar">
     <button data-action="run"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 0 12 6 2 12Z" fill="currentColor"/></svg> Run</button>
     <button data-action="reset">Reset</button>
@@ -64,6 +67,9 @@ connectivity tell different stories. [Skip to installation](#install).
         <a href="https://overturemaps.org/">Overture</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
       </div>
     </div>
+    <label class="lab-picker">Inspect a node
+      <select aria-label="Inspect a node"></select>
+    </label>
     <div class="lab-inspector" aria-live="polite"></div>
     <div class="lab-rows" tabindex="0" role="region" aria-label="Query results"></div>
   </div>
@@ -76,7 +82,13 @@ Each sample opens a fresh, in-memory database in a dedicated worker. **Run**
 executes your statement, including writes. **Reset** discards the database
 and restores the starting query. Switching samples does the same. The first
 100 rows drive the table and graph. Use `LIMIT` in the query to bound the
-result the engine produces.
+result the engine produces. Copy the JSON object above Run to reuse bound
+values. Try the Counts query `MATCH (p:Poi {name:$poi}) RETURN p`.
+
+[Open the public zoning story at step 3](app/index.html?store=fixtures&tour=fixtures-intro&step=3).
+Use **Link to this step** to share a story without camera coordinates, custom
+queries or local edits. **Share view + query** includes those view settings
+and your console text.
 
 ### What to try next
 
