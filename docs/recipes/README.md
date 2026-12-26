@@ -12,6 +12,7 @@ the operation you need.
 | Preview a read, cancel or resume an import and transfer geometry | [Browser imports](../browser-imports.md) | [Roadside example](../../examples/roadside/README.md) or public release |
 | Follow a corridor, visit mandatory stops and match a recording | [Line operations and routing](../linear-routing.md) | [Route worker](../../examples/route-worker.ts), PBF and optional GPX |
 | Assess crossing evidence, cross slopes and sight lines | [Route encounters and terrain](../terrain.md) | [Local grids and example worker](../../examples/terrain/README.md) |
+| Apply a change set and reconstruct an earlier decision | [Source history](source-history.md) | Ordered regional GeoJSON edits |
 | Score matches and refresh reviewed facts | [Derived evidence](derived-evidence.md) | Independent labels with stable keys, plus reviewed matches or a complete spatial join |
 
 ### Compare two Overture releases
