@@ -29,6 +29,7 @@ through **c** runs one way, while the direct road runs both ways.
 
 ```{python}
 import json
+from datetime import datetime, timezone
 from math import isclose
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,17 +47,39 @@ try:
 finally:
     db.close()
 
-def route(mode, request, **flags):
+def route(mode, request, database=store, **flags):
     # Keep the request out of the process arguments.
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "request.json"
         path.write_text(json.dumps(request), encoding="utf-8")
         report = sr.run(
-            "geo-route", store, config_home="../data/xdg",
+            "geo-route", database, config_home="../data/xdg",
             mode=mode, request=f"@{path}", profile="drive", snap_mode="edge", **flags
         )
     assert report["recorded"] is False
     return report["details"]["result"]
+```
+
+## Which shift is affected?
+
+The dates below are exercise inputs in UTC. An external shift log decides
+which closures to send with each request. The router does not schedule them.
+The lower bound is inclusive, the upper bound exclusive. Keep the network
+revision with the closure so that its segment IDs remain meaningful.
+
+```{python}
+shift = json.loads((inputs / "shift.json").read_text())
+def utc(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+def active(hour):
+    instant = datetime(2026, 6, 8, hour, tzinfo=timezone.utc)
+    return [shift["at"]] if utc(shift["from"]) <= instant < utc(shift["until"]) else []
+
+print(shift["pack"], shift["closure"], shift["from"], "until", shift["until"])
+for hour in (7, 8, 10):
+    print(f'{hour:02d}:00 UTC', "closed" if active(hour) else "open", *shift["segments"])
+assert not active(7) and active(8) and not active(10)
 ```
 
 Ask for three alternatives with at most 80% of the shorter route in
@@ -97,6 +120,9 @@ for name, point in zip("acb", [a, c, b]):
 ax.text(500, 195, f'One way · {detour["lengthM"]:,.0f} m', ha="center", color=orange, size=13)
 ax.text(500, -80, f'Two ways · {direct["lengthM"]:,.0f} m', ha="center", color=teal, size=13)
 ax.set(xlim=(-90, 1090), ylim=(-120, 590), aspect="equal")
+ax.set_title(f'{shift["pack"]} · {shift["closure"]} · 8 June 2026, 08:00–10:00 UTC', color=ink)
+ax.scatter(*shift["at"], marker="X", s=170, color=orange, edgecolor="white", zorder=4)
+ax.text(500, 54, "Closed during C-01", color=orange, ha="center")
 ax.set_axis_off()
 plt.show()
 ```
@@ -111,7 +137,7 @@ A closure at the midpoint disables that road in both directions for one
 request. Test the outbound journey, then require a return to the start.
 
 ```{python}
-closure = [[500, 0]]
+closure = active(8)
 outbound = route("waypoints", {"stops": ["a", "b"], "closed": closure})
 assert outbound["ok"] and outbound["lengthM"] == detour["lengthM"]
 print(f'The closure adds {outbound["lengthM"] - direct["lengthM"]:.0f} m outbound.')
@@ -121,7 +147,7 @@ blocked = route("waypoints", {**round_trip, "closed": closure})
 assert not blocked["ok"] and blocked["reason"] == "unreachable" and blocked["leg"] == 1
 print(f'Leg {blocked["leg"] + 1} is {blocked["reason"]}.')
 
-reopened = route("waypoints", round_trip)
+reopened = route("waypoints", {**round_trip, "closed": active(10)})
 assert reopened["ok"] and reopened["lengthM"] == 2000
 print([leg["segments"][0]["key"] for leg in reopened["legs"]])
 ```
@@ -131,6 +157,74 @@ command completed successfully, so check `ok` before using the result.
 The zero-based `leg` identifies the failed return. Omit `closed` on the next
 call and the direct road is available again, with separate forward and
 reverse segment keys.
+
+### Check the direction without the router
+
+Read the actual directed car segments from the pack. Start a new search at
+**b**, adding only the endpoints of permitted outgoing arcs. The walking
+connection to the island does not qualify. This checks connectivity only.
+The example enforces direction and car access, but models no turn restrictions,
+turn penalties or waiting for a road to reopen.
+
+```{python}
+db = relate.connect(store, read_only=True)
+try:
+    arcs = db.execute("""
+        MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) WHERE s.car = true
+        RETURN a.key AS start, b.key AS end, s.key AS segment
+    """).fetchall()
+finally:
+    db.close()
+
+def reachable(start, disabled):
+    seen = {start}
+    while True:
+        more = {arc["end"] for arc in arcs
+                if arc["start"] in seen and arc["segment"] not in disabled} - seen
+        if not more:
+            return sorted(seen)
+        seen.update(more)
+
+disabled = set(shift["segments"])
+assert disabled == {leg["segments"][0]["key"] for leg in reopened["legs"]}
+via = [s["key"] for s in outbound["legs"][0]["segments"]]
+assert via == ["up", "down"]
+assert reachable("b", set()) == ["a", "b", "c"]
+assert reachable("b", disabled) == ["b"]
+assert reachable("a", disabled) == ["a", "b", "c"]
+print("C-01 outbound", via, "· reachable from b after closure", reachable("b", disabled))
+```
+
+### What if the fork falls outside the pack?
+
+Crop Lab-1 to a narrow strip around the direct road. Keep only the two
+junctions on the boundary and their two arcs. A trip that touches this
+boundary needs a larger pack before we can rule out a detour. The edge
+warning here comes from the exercise manifest, outside the router.
+
+```{python}
+cropped = str(Path(work.name) / "strip")
+db = relate.connect(cropped)
+try:
+    db.execute((inputs / "network.cypher").read_text())
+    db.execute("MATCH (j:Junction) WHERE j.key IN ['c', 'd', 'e'] DETACH DELETE j")
+    kept = db.execute("MATCH ()-[s:SEGMENT]->() RETURN s.key AS segment").fetchall()
+    assert {arc["segment"] for arc in kept} == disabled
+finally:
+    db.close()
+
+boundary = {"a", "b"}
+trip = {"stops": ["a", "b"], "closed": closure}
+partial = route("waypoints", trip, database=cropped)
+assert not partial["ok"] and partial["leg"] == 0 and partial["reason"] == "unreachable"
+if boundary.intersection(trip["stops"]):
+    print("Lab-1-strip · pack edge · coverage unknown · load the full pack")
+print("Lab-1 · same closure · outbound", outbound["lengthM"], "m via", via)
+```
+
+Here an incomplete pack hides a known alternative. Even in Lab-1, a blocked
+return is a statement about this synthetic graph and profile alone. Check the
+coverage, revision and active restrictions before making a real dispatch decision.
 
 ## Put a stop between junctions
 
@@ -169,7 +263,14 @@ relaxed = route("match-track", {**recording, "maxJumpM": 650})
 assert isclose(strict["lengthM"], 150) and isclose(relaxed["lengthM"], 750)
 assert strict["parts"][0]["gaps"][0]["index"] == 2
 assert not relaxed["parts"][0]["gaps"]
-print(strict["parts"][0]["gaps"])
+part = strict["parts"][0]
+gap = part["gaps"][0]
+by_index = {sample["index"]: sample for sample in part["samples"]}
+for index in (gap["index"] - 1, gap["index"]):
+    sample = by_index[index]
+    assert sample["segmentKey"] == "road/0/f"
+    print(f'Fix {index} · {sample["segmentKey"]} at {sample["fraction"]:.0%}')
+print("Between these fixes", gap["reason"], "· intervening travel unknown")
 ```
 
 ```{python}

@@ -115,6 +115,38 @@ relate query -d ./pdx "
 
 For routing, inspection and the other commands, [install all ten extensions](#install-all-ten-extensions).
 
+## Can the inspection crew get home?
+
+[Try the closure in the browser](https://johnymontana.github.io/spatially-relate/#detour). Select **Close a–b**, then **Reset · open**.
+The Lab-1 exercise uses only bundled files. For the same offline CLI replay,
+[install the extensions](#install-all-ten-extensions) and run `python3 examples/routing/inspect_shift.py`
+from the checkout. The [script](examples/routing/inspect_shift.py) shows every command and checks the results.
+
+Two building footprints lie within 100 m of both road sections. Each section’s
+crew stages at junction **b**. The work assignment connects geographic sections
+to a synthetic network in local metres. No coordinate conversion or driveway
+access is implied. Follow the stored links and count each building once.
+
+```cypher
+MATCH (b:Building)<-[:NEAR]-(s:Section)-[:STAGED_AT]->(j:Junction)
+RETURN DISTINCT b.key AS building, j.key AS stage
+ORDER BY building
+```
+
+| Driving from a | Within 100 m | Reachable at b | Can return to a |
+|---|---|---|---|
+| Open | `long`, `shared` | Both in 1,000 m | Both, 2,000 m round trip |
+| Closure C-01 | `long`, `shared` | Both via c in 1,600 m | Neither. Leg 1 (b → a) fails |
+
+The fork runs one way. Keep the import and join run IDs shown with the result
+to identify the source of the work list. Changing the route leaves that list
+intact. If a footprint changes, refresh the spatial links.
+
+Use indexed point distance for a one-off radius filter on points. Store a
+spatial join when repeated questions follow relationships such as assignments
+and road directions. Spatial SQL suits set-based overlays and aggregation.
+Use a specialist router when you need turn restrictions or live traffic.
+
 ## Which zone has the tallest building?
 
 Start with the [building footprints](fixtures/downtown-buildings.geojson) and [zoning polygons](fixtures/downtown-zoning.geojson) included in this checkout. These commands work offline after installation. Use a fresh store for the example.
@@ -144,7 +176,7 @@ Try [shared walls and nearest neighbors](docs/recipes/buildings-and-zoning.md) w
 
 Which places lie inside an 800 m walk from Pioneer Courthouse Square? Import streets and places from Overture Maps. The routing step creates an `Isochrone` node with a polygon. The enrichment step connects each place inside that polygon to the new node.
 
-Install `overture-to-graph` and `geo-route` using the [full installation](#install-all-ten-extensions) below. This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release.
+Install `overture-to-graph` and `geo-route` using the [full installation](#install-all-ten-extensions) below. This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release. `latest` resolves at import time. For repeatable results, pass the same explicit release ID to both imports and retain the run records.
 
 ```sh
 bb="-122.70,45.50,-122.64,45.54"
