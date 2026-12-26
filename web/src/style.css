@@ -1242,3 +1242,21 @@ body.embed #panel {
 #tour-steps .walk-audit button::before { content: none; }
 #tour-steps .walk-audit button { border: 1px solid var(--accent); text-align: center; }
 #tour-steps li:not(.active) .walk-audit { display: none; }
+
+#pack-inspector {
+  width: min(46rem, 92vw);
+  max-height: 85dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#pack-inspector::backdrop { background: #0009; }
+#pack-inspector form { float: right; }
+#pack-inspector h2 { margin-top: 0; }
+#pack-summary table { width: 100%; border-collapse: collapse; }
+#pack-summary :is(th, td) { text-align: left; padding: 5px; border-bottom: 1px solid var(--line); }
+#pack-inspector #load-all { margin-top: 12px; }
+.query-scope { color: var(--accent); padding: 4px 0; }

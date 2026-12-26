@@ -209,3 +209,16 @@ journeys. A full service day can exceed a browser's memory budget. The
 [CLI recipe](../../docs/recipes/multimodal.md) shows how to query it on disk.
 Even complete timetables describe scheduled service. They cannot establish
 passenger counts, actual vehicle positions, cancellations or delays.
+
+### Pack revisions and coverage
+
+Each new format-1 manifest records the uncompressed UTF-8 byte length
+(`decodedBytes`) and SHA-256 of each JSON Lines stream (`sha256`). The
+snapshot `revision` hashes the sorted-key JSON manifest including those
+part descriptors, before optional story summaries. Even a same-length
+coordinate edit changes the revision. The map uses it to invalidate the
+curated OPFS copy and uses the part hashes to key downloads. These are
+cache identifiers. The loader verifies row counts, without authenticating
+the publisher or the payload. Older packs use the legacy counts-and-size
+fingerprint and cannot detect same-size replacements. Rebuild them to
+enable revision checks. See [Coverage](../../web/README.md) for query scope.

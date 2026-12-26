@@ -9,6 +9,7 @@ export function ident(name: string): string {
   return "`" + name.replace(/`/g, "``") + "`";
 }
 
+export const COUNT_RELS = "MATCH ()-[r]->() RETURN count(r) AS n";
 export const COUNT_NODES = "MATCH (n) RETURN count(n) AS n";
 
 /** What the store holds, by label set and by relationship pattern: how a

@@ -20,7 +20,13 @@
         <select id="store-select" disabled></select>
       </label>
       <span id="store-meta" class="muted"></span>
-      <button id="load-all" hidden title="load every part of this store's pack"></button>
+      <button id="pack-info" hidden aria-haspopup="dialog">Coverage</button>
+      <dialog id="pack-inspector" aria-labelledby="pack-heading">
+        <form method="dialog"><button autofocus>Close</button></form>
+        <h2 id="pack-heading">Graph coverage</h2>
+        <div id="pack-summary"></div>
+        <button id="load-all" hidden></button>
+      </dialog>
       <span class="spacer"></span>
       <select id="basemap-flavor" aria-label="Basemap style" title="basemap style"></select>
       <button id="globe-toggle" aria-pressed="false" title="show the map on a globe">

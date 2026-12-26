@@ -21,6 +21,7 @@ import {
 import { readNodeLayer, readRelLayer } from "./layers";
 import {
   COUNT_NODES,
+  COUNT_RELS,
   FRAMES,
   FRAME_EXTENTS,
   HAS_WGS84,
@@ -272,11 +273,16 @@ async function open(
   return { loaded: nodes > 0, nodes, openMs: performance.now() - started };
 }
 
+let download = new AbortController();
+
 /** A pack part's text, as it downloads: gunzipped when the bytes are
  * gzip (sniffed, since a static host may or may not have decoded a `.gz`
  * file already). */
-async function* partText(url: string): AsyncGenerator<string> {
-  const reply = await fetch(url);
+async function* partText(base: string, part: PackPart): AsyncGenerator<string> {
+  const url = new URL(part.file, base);
+  if (part.sha256) url.searchParams.set("revision", part.sha256);
+  const signal = download.signal;
+  const reply = await fetch(url, { signal });
   if (!reply.ok || !reply.body) throw new Error(`${url}: HTTP ${reply.status}`);
   const reader = reply.body.getReader();
   const first = await reader.read();
@@ -303,6 +309,7 @@ async function* partText(url: string): AsyncGenerator<string> {
   for (;;) {
     const chunk = await out.read();
     if (chunk.done) return;
+    signal.throwIfAborted();
     yield chunk.value;
   }
 }
@@ -314,7 +321,7 @@ async function loadParts(
   store: string,
   base: string,
   parts: PackPart[],
-): Promise<{ nodes: number; loaded: string[] }> {
+): Promise<{ nodes: number; relationships: number; loaded: string[] }> {
   const handle = stores.get(store);
   if (!handle || current !== store) throw new Error(`store '${store}' is not open`);
   const total = parts.reduce((n, p) => n + p.count, 0);
@@ -325,7 +332,7 @@ async function loadParts(
     const added = await ensurePart(
       handle,
       part,
-      () => partText(new URL(part.file, base).href),
+      () => partText(base, part),
       (done) =>
         ctx.postMessage({ type: "progress", store, part: part.id, done: offset + done, total }),
     );
@@ -334,7 +341,11 @@ async function loadParts(
     ctx.postMessage({ type: "progress", store, part: part.id, done: before, total });
   }
   invalidateFrames();
-  return { nodes: Number(rows(COUNT_NODES)[0]?.n ?? 0), loaded };
+  return {
+    nodes: Number(rows(COUNT_NODES)[0]?.n ?? 0),
+    relationships: Number(rows(COUNT_RELS)[0]?.n ?? 0),
+    loaded,
+  };
 }
 
 /** What the store can put on the map: its geometry-bearing labels and
@@ -453,6 +464,8 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
     let result: unknown;
     switch (m.op) {
       case "open":
+        download.abort();
+        download = new AbortController();
         result = await open(m.store as string);
         break;
       case "load-parts":
