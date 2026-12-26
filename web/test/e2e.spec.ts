@@ -529,6 +529,11 @@ test("the graph view: the imported nodes render and leaving it destroys the inst
     timeout: 120_000,
   });
 
+  // The summary precedes layer loading. Wait for landed() to refresh
+  // the map before computing which features are in the viewport.
+  await expect(page.locator("#status")).toContainText("imported downtown-buildings.geojson: complete", {
+    timeout: 30_000,
+  });
   // Opening the graph view with nothing selected renders the nodes the
   // map has in view on an NVL canvas: the 4 :Feature nodes. (The import's
   // run record has no place and no relationship to them, so it is not

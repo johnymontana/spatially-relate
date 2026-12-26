@@ -43,6 +43,8 @@ test("the Borders story: a globe, borders as a graph, a chain of borders, the mo
 
   // The shortest chain of borders is a path query; its countries are drawn.
   const chain = await app.evaluate((a) => a.runTourStep("borders", 3));
+  expect(chain, await page.locator("#status").innerText()).not.toBeNull();
+  expect(chain!.error).toBeNull();
   expect(chain!.rows[0].borders).toBe(6);
   expect(chain!.rows[0].chain).toEqual([
     "Portugal",
