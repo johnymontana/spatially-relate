@@ -217,8 +217,9 @@ conn.execute(
 conn.execute("MATCH (st:StopTime) RETURN st.tripKey AS robot, count(*) AS calls, max(st.arrivesS) AS doneS ORDER BY robot").to_df()
 ```
 
-Because the plan is in the graph, "is it safe?" is a query: are there two calls at one
-waypoint whose times overlap?
+The stored plan answers one narrow question. Do two calls occupy the
+same waypoint at overlapping times? This check alone cannot detect all
+conflicts along a lane.
 
 ```{python}
 conn.execute(
@@ -249,13 +250,103 @@ floor.set_aspect("equal"); floor.legend(); floor.set_title("Where each robot goe
 cube = fig.add_subplot(1, 2, 2, projection="3d")
 for robot, path in plans.items():
     cube.plot([at[n][0] for n, _ in path], [at[n][1] for n, _ in path], [t * TICK for _, t in path], color=colors[robot], linewidth=2)
-cube.set_zlabel("seconds"); cube.set_title("…and when: paths that never touch")
+cube.set_zlabel("seconds"); cube.set_title("Scheduled waypoint times")
 ```
 
 The right-hand plot is the space-time cube of [notebook 10](10-a-day-of-transit.qmd),
 with robots for vehicles. Two paths may cross on the floor; in the cube they pass at
 different heights. The same structure that answers "when does the next train leave"
 answers "can these robots share an aisle" — which is the argument for one convention.
+
+## When the same floor coordinates mean different places
+
+This is a **simulator-only** feasibility test. Export the current directed
+lanes in a [Nav2 Route Server format](https://github.com/ros-navigation/navigation2/tree/main/nav2_route).
+The [example adapter](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/warehouse_handoff.py)
+adds a simulated lift at `a0b1` and a reader directly above it. In
+`warehouse` metres both nodes are at (8, 4), on levels 0 and 1. The
+versioned transformation maps (x, y) to (120 − y, 20 + x) in `map`.
+Only a lift action may cross levels. A stamped, localized pose is an input.
+
+```{python}
+import json
+import sys
+import pandas as pd
+sys.path.insert(0, os.path.abspath("../tools"))
+from warehouse_handoff import exercise, export, propose, reservation
+
+graph = export(conn)
+replay = exercise(graph)
+assert exercise(json.loads(json.dumps(graph))) == replay
+job = replay["mission"]
+print(graph["schema"], graph["transform"], graph["revision"])
+print("Task", job["task"], "for", job["asset"], "from", job["pose"])
+print("Assigned shelf access", graph["assets"]["s-a0b1L"])
+assert replay["result"]["segments"] == ["dock1>a0b0", "a0b0>a0b1", "a0b1>upper"]
+assert replay["closure"]["lengthM"] > replay["result"]["lengthM"]
+assert replay["liftClosed"]["decision"] == "blocked"
+decisions = {
+    "Open": replay["result"],
+    "Close a0b0 → a0b1": replay["closure"],
+    "Lift unavailable": replay["liftClosed"],
+    "Stale pose": propose(graph, dict(job, nowS=104)),
+    "Wrong floor": propose(graph, dict(job, pose=dict(job["pose"], level=1))),
+    "Graph changed": propose(graph, dict(job, revision="earlier")),
+    "Too wide for lift": propose(graph, dict(job, widthM=1.1)),
+}
+assert all(row["decision"] == "blocked" for row in list(decisions.values())[2:])
+pd.DataFrame([{"case": name, "decision": result["decision"],
+               "metres": result.get("lengthM"), "reason": result.get("reason", "—")}
+              for name, result in decisions.items()])
+```
+
+## Can two robots swap ends?
+
+Use two 0.8 m wide circular robots with 0.1 m clearance on each side.
+Each needs a 1 m corridor. They travel the same 4 m aisle in opposite
+directions from 10 to 15 s, with ±0.5 s timing uncertainty. At both
+sampled endpoints they occupy different nodes. At 12.5 s constant-speed
+motion would put both at (8, 2). A waypoint-only query misses this.
+
+Reserve the **whole** swept corridor for the expanded closed time
+interval. Horizontal clearance equals centreline separation minus the
+two buffered radii. A zero or negative gap conflicts when levels agree
+and the windows overlap. This conservative rule can over-report a
+conflict. It is a scheduling check, not a continuous dynamics solver.
+
+```{python}
+a, b, later = replay["reservations"]
+uncertain = dict(b, startS=16, endS=21)
+cases = {"Swap": replay["swap"], "Uncertainty touches": reservation(a, uncertain),
+         "Dispatch at 17 s": replay["delayed"], "Other level": reservation(a, dict(b, level=1))}
+assert not cases["Swap"]["endpoints"] and cases["Swap"]["conflict"]
+assert cases["Uncertainty touches"]["conflict"]
+assert not cases["Dispatch at 17 s"]["conflict"] and not cases["Other level"]["conflict"]
+pd.DataFrame.from_dict(cases, orient="index")
+```
+
+```{python}
+#| fig-alt: "Two opposing aisle reservations overlap from 9.5 to 15.5 seconds. A later dispatch occupies 16.5 to 22.5 seconds."
+fig, ax = plt.subplots(figsize=(7, 2.6))
+for i, leg in enumerate([a, b, later]):
+    margin = leg["uncertaintyS"]
+    start, span = leg["startS"], leg["endS"] - leg["startS"]
+    ax.barh(i, span + 2*margin, left=start-margin, color="#ccd9de", height=0.6)
+    ax.barh(i, span, left=start, color=["#194766","#b54b1e","#087669"][i], height=0.4)
+ax.set(yticks=[0,1,2], yticklabels=["A north", "B south", "B later"], xlabel="Seconds · grey includes uncertainty")
+ax.invert_yaxis()
+plt.show()
+```
+
+The later dispatch assumes a separate staging bay and that A has
+vacated the exit. Waiting in A's path is unsafe. This example checks
+one leg at a time. It does not model acceleration, braking, lift doors,
+stationary occupancy outside the stated intervals or other traffic.
+Localization, obstacle sensing, collision avoidance, emergency stop and
+command deadlines stay in the robot's navigation and safety systems.
+The [replay instructions](https://github.com/johnymontana/spatially-relate/blob/main/examples/routing/warehouse.md)
+describe the frame chain and how to inspect the saved mission.
+
 
 ```{python}
 conn.close()
