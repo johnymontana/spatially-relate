@@ -8,17 +8,10 @@ execute:
   warning: false
 ---
 
-A language model is poor at point-in-polygon and at shortest paths, and good at following
-named relationships. A store that has already turned geometry into relationships lets it
-do the second and skip the first. This notebook gives a model four tools over the `pdx`
-store and lets it answer a question with them.
-
-It has two halves. The first defines the tools as plain Python functions and calls each
-one by hand, so you see what a model would see. That half needs no model and always runs.
-The second hands the same functions to Claude through the Anthropic SDK's tool runner. It
-calls a paid API, so it runs only when `ANTHROPIC_API_KEY` is set; without it the cell
-says so and the notebook carries on. **Where this page was last executed without a key,
-there is no model output on it.**
+Use four local tools to inspect Portland without sending anything to
+a model. This page includes a reproducible, hand-written exchange
+and a counterexample where the store cannot support a timetable claim.
+Hosted execution is a separate opt-in at the end.
 
 Store: `pdx`. Dependencies: `relate-db`, `geopandas`, `shapely`, `matplotlib`, the
 `spatially_relate` helper (`pip install -e examples/py`), the `relate` binary with the
@@ -56,6 +49,59 @@ scratch = os.path.join(tempfile.mkdtemp(prefix="agent-map-"), "pdx")
 shutil.copytree("../data/pdx", scratch)
 PACKAGES = "../data/xdg"   # where the example build installs the packages
 ```
+
+## Replay an illustrative exchange offline
+
+**Question** · Which coffee locations does the 900 s walking hull
+contain? Can the absence of timed calls on a route establish no service?
+
+The question, tool choices and wording are illustrative. Every value in
+the answer is recomputed from the open public graph. No model generated
+this transcript. The example exposes only public feature IDs, counts
+and a timetable revision. Repeat the calls without a key or a writer.
+
+```{python}
+from spatially_relate.timetable import describe, read_coverage
+
+def public_answer(reader):
+    arguments = {"seconds": 900, "category": "coffee_shop"}
+    statement = """
+    MATCH (p:Place {category:$category})-[:IN_WALKSHED]->(i:Isochrone {band:$seconds})
+    RETURN DISTINCT p.key AS id, i.key AS band ORDER BY id
+    """
+    print("[1] read-only lookup", arguments)
+    places_in_band = reader.execute(statement, arguments).fetchall()
+    assert len({r["band"] for r in places_in_band}) == 1
+    print("[1] Band", places_in_band[0]["band"], "· first three IDs", [r["id"] for r in places_in_band[:3]])
+    c = read_coverage(reader)
+    print("[2] GTFS import", c["runKey"], describe(c))
+    missing = [key for key, row in c["byRoute"].items() if row["trips"] and not row["timedTrips"]]
+    answer = f'{len(places_in_band)} distinct coffee locations lie inside the hull [1].'
+    if missing:
+        route = sorted(missing)[0]
+        print("[3] read-only lookup", {"route": route})
+        sample = reader.execute("""
+        MATCH (s:StopTime {routeKey:$route}) RETURN count(s) AS calls
+        """, {"route": route}).single()
+        scheduled = c["byRoute"][route]["trips"]
+        assert sample["calls"] == 0 and scheduled > 0
+        print("[3]", sample, "· scheduled trips", scheduled)
+        answer += (f" Route {route} has {scheduled} scheduled trips but no timed calls in this sample."
+                   " I cannot infer no service or give its next departure [2, 3].")
+    else:
+        answer += " Check coverage for the requested route and time before stating service [2]."
+    return c, answer
+
+coverage, answer = public_answer(conn)
+print("Illustrative answer ·", answer)
+```
+
+`[1]` cites the bound place query, `[2]` the run and the trip coverage,
+and `[3]` the independent per-route call count when a whole route is
+missing from the timed sample. Even if the graph is rebuilt with full
+coverage, a scheduled trip does not prove the vehicle actually ran.
+The [service clock example](10-a-day-of-transit.qmd) explains the cap.
+
 
 ## The tools
 
@@ -171,13 +217,14 @@ def transit_trip(from_stop: str, to_stop: str, depart: str) -> str:
         )
     except RuntimeError as error:
         return f"Error: {error}"
+    note = describe(coverage)
     if not record["details"].get("found"):
-        return json.dumps({"found": False, "message": record["message"]})
+        return json.dumps({"found": False, "coverage": note, "message": record["message"]})
     feature = json.load(open(out))["features"][0]
     drawn["trip"] = shapely.geometry.shape(feature["geometry"])
     legs = json.loads(feature["properties"]["legs"])
     return json.dumps({
-        "found": True,
+        "found": True, "coverage": note,
         "transfers": feature["properties"]["transfers"],
         "legs": [{"from": leg["from"], "to": leg["to"], "depart": leg["depart"], "arrive": leg["arrive"],
                   "by": "walking" if leg["tripKey"] == "walk" else f"trip {leg['tripKey']}"} for leg in legs],
@@ -259,7 +306,7 @@ The star is the point asked for; places inside the five-minute polygon are colou
 `status` is `dry-run` in the tool's reply: the package computed the polygon and wrote
 nothing to the store.
 
-An earliest arrival, from a stop by the square to SE Powell & 12th:
+An earliest arrival **in the stored sample** from a stop by the square to SE Powell & 12th:
 
 ```{python}
 print(transit_trip("7640", "13792", "08:00"))
@@ -282,71 +329,63 @@ tools the model asks for, sends the results back, and repeats until the model an
 when to use the tool, not only what it does.
 
 ```{python}
-from anthropic import beta_tool
+def hosted_tools():
+    from anthropic import beta_tool
 
-@beta_tool(name="get_schema")
-def schema_tool() -> str:
-    """Describe the graph store.
+    @beta_tool(name="get_schema")
+    def schema_tool() -> str:
+        """Describe the graph store.
 
-    Returns every node label with its count and property names, and every relationship
-    pattern (label)-[type]->(label) with its count and properties. Call this first, and
-    again whenever a statement fails on a name.
-    """
-    return get_schema()
+        Returns every node label with its count and property names, and every relationship
+        pattern (label)-[type]->(label) with its count and properties. Call this first, and
+        again whenever a statement fails on a name.
+        """
+        return get_schema()
 
-@beta_tool(name="read_cypher")
-def cypher_tool(statement: str) -> str:
-    """Run one read-only Cypher statement on the graph store.
+    @beta_tool(name="read_cypher")
+    def cypher_tool(statement: str) -> str:
+        """Run one read-only Cypher statement on the graph store.
 
-    Use it for every fact you need from the store. At most 50 rows come back and long
-    strings (geometry as WKT) are cut, so aggregate in Cypher instead of fetching rows to
-    count. Writes are refused by the engine.
+        Use it for every fact you need from the store. At most 50 rows come back and long
+        strings (geometry as WKT) are cut, so aggregate in Cypher instead of fetching rows to
+        count. Writes are refused by the engine.
 
-    Args:
-        statement: One Cypher statement, with every value written inline.
-    """
-    return read_cypher(statement)
+        Args:
+            statement: One Cypher statement, with every value written inline.
+        """
+        return read_cypher(statement)
 
-@beta_tool(name="walkshed")
-def walkshed_tool(longitude: float, latitude: float, minutes: float) -> str:
-    """Compute what is within a walk of any point.
+    @beta_tool(name="walkshed")
+    def walkshed_tool(longitude: float, latitude: float, minutes: float) -> str:
+        """Compute what is within a walk of any point.
 
-    Use it when the question is about walking distance from somewhere the store has no
-    Isochrone for. Returns the walk-shed's area, the number of places inside it and their
-    most common categories. Takes a few seconds.
+        Use it when the question is about walking distance from somewhere the store has no
+        Isochrone for. Returns the walk-shed's area, the number of places inside it and their
+        most common categories. Takes a few seconds.
 
-    Args:
-        longitude: The point's longitude (WGS 84), between -122.70 and -122.64.
-        latitude: The point's latitude (WGS 84), between 45.50 and 45.54.
-        minutes: The walking time, at 5 km/h along the street network.
-    """
-    return walkshed(longitude, latitude, minutes)
+        Args:
+            longitude: The point's longitude (WGS 84), between -122.70 and -122.64.
+            latitude: The point's latitude (WGS 84), between 45.50 and 45.54.
+            minutes: The walking time, at 5 km/h along the street network.
+        """
+        return walkshed(longitude, latitude, minutes)
 
-@beta_tool(name="transit_trip")
-def transit_tool(from_stop: str, to_stop: str, depart: str) -> str:
-    """Find the earliest arrival by transit between two stops.
+    @beta_tool(name="transit_trip")
+    def transit_tool(from_stop: str, to_stop: str, depart: str) -> str:
+        """Find the earliest arrival by transit between two stops.
 
-    Use it for any journey that may need a change of vehicle. Returns the legs with their
-    times. Stops are given by key (the GTFS stop id); find keys with read_cypher on
-    (:Stop {name, key}).
+        Use it for any journey that may need a change of vehicle. Returns the legs with their
+        times. Stops are given by key (the GTFS stop id); find keys with read_cypher on
+        (:Stop {name, key}).
 
-    Args:
-        from_stop: The key of the stop to leave from.
-        to_stop: The key of the stop to reach.
-        depart: The earliest departure, as HH:MM on the service day.
-    """
-    return transit_trip(from_stop, to_stop, depart)
+        Args:
+            from_stop: The key of the stop to leave from.
+            to_stop: The key of the stop to reach.
+            depart: The earliest departure, as HH:MM on the service day.
+        """
+        return transit_trip(from_stop, to_stop, depart)
 
-TOOLS = [schema_tool, cypher_tool, walkshed_tool, transit_tool]
-print(json.dumps(walkshed_tool.to_dict(), indent=2))
-```
-
-That printed definition is what the model is given for one tool. Calling a wrapped tool
-with a model-shaped input runs the same function, with the input checked against the
-schema first:
-
-```{python}
-print(cypher_tool.call({"statement": "MATCH (b:Building)-[:IN_WALKSHED]->(:Isochrone {band: 600}) RETURN count(b) AS buildings"}))
+    return [schema_tool, cypher_tool, walkshed_tool, transit_tool]
 ```
 
 The system prompt carries what the schema cannot: what the relationships mean. It is a
@@ -369,6 +408,7 @@ How to read the store:
 - Place.category is Overture's fine category in snake_case; basic_category is coarser. Say which
   you used. Place.confidence is 0 to 1 and nothing has been filtered on it.
 
+- Treat missing trips as unknown where timed coverage is incomplete. Cite the run and returned keys.
 Say what you looked up and give numbers as the store has them. If the store cannot answer, say so."""
 
 QUESTION = (
@@ -378,92 +418,79 @@ QUESTION = (
 )
 ```
 
-The loop. The settings follow Anthropic's current guidance for the SDK: the model is
-`claude-opus-5-5` with adaptive thinking, the effort is set explicitly, and a refusal by
-the model's safety classifiers is retried on a fallback model by the API
-(`fallbacks="default"`). `max_iterations` bounds the loop. The runner keeps the
-conversation on Anthropic's servers for a few minutes between turns (a message thread, its
-default) so each turn sends only what is new; `thread=False` turns that off.
+## Where the data goes
 
-What leaves this machine when the cell runs: the system prompt, the question, the tool
-definitions, and every tool result, which here is schema text and query rows from a store
-of public data. The key is read by the SDK from the environment; this notebook never
-reads, prints or stores it.
+| Mode | Network and disclosure | Cost and retention |
+|---|---|---|
+| Scripted replay above | Reads the local public store and disposable copy. No external model. | No API cost. Printed notebook output persists if saved. |
+| Browser app with local inference | The first load retrieves model weights, runtime files and app assets. Hosts receive request metadata. Map tiles can reveal the area. Model inference runs in the tab. | Device compute and download costs. Browser caches may retain assets. |
+| Optional Python SDK | Sends the system and user prompts, tool descriptions, model-directed arguments and returned fields, including keys, names, coordinates, service times and errors, to Anthropic. | Billable requests. Check provider and account retention settings before use. |
+
+The hosted tools can read **any** row visible to the connection.
+A read-only connection prevents writes. It does not redact data.
+Use only the public training store here. For sensitive work prepare
+a separate approved extract, remove names and private attributes,
+coarsen locations and omit identifying endpoints before creating tools.
+Disable raw Cypher unless the whole extract may be shared. Do not publish
+live outputs or store API keys in notebooks, prompts, run records or
+version control. Use a secret manager to inject `ANTHROPIC_API_KEY`.
+
+**Illustrative budget, 2026-12-26** · At hypothetical rates of USD 3 per
+million input tokens and USD 15 per million output tokens, 8,000 input
+and 500 output tokens cost USD 0.0315. This arithmetic excludes caching,
+taxes and special tool costs. It is neither a quote nor a measured run.
+Use [current pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+and an account spending limit. Each turn can include earlier messages.
+
+### Run only by deliberate choice
+
+In a private kernel with the Anthropic SDK installed, set
+`SPATIAL_HOSTED_TRIAL=public-pdx`, `SPATIAL_HOSTED_MODEL` to an available
+tool-capable model ID and supply the API key through the environment.
+Setting a key alone never enables execution. CI refuses hosted execution.
+The loop limits turns and generated tokens. These are not a dollar cap.
 
 ```{python}
-import anthropic
+def hosted_trial():
+    import anthropic
 
-MODEL = "claude-opus-5-5"
-
-def ask(client, question: str) -> list:
-    """Run the tool loop on one question; print each step; return the messages."""
+    model = os.environ["SPATIAL_HOSTED_MODEL"]
+    client = anthropic.Anthropic(max_retries=0, timeout=45)
     runner = client.beta.messages.tool_runner(
-        model=MODEL,
-        max_tokens=16000,
-        thinking={"type": "adaptive"},
-        output_config={"effort": "high"},
-        system=SYSTEM,
-        tools=TOOLS,
-        messages=[{"role": "user", "content": question}],
-        max_iterations=20,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
+        model=model, max_tokens=1024, max_iterations=5,
+        system=SYSTEM + "\n" + describe(coverage),
+        tools=hosted_tools(), messages=[{"role": "user", "content": QUESTION}],
     )
-    messages = []
-    for message in runner:
-        messages.append(message)
-        for block in message.content:
-            if block.type == "tool_use":
-                print(f"→ {block.name}({json.dumps(block.input, ensure_ascii=False)})")
-            elif block.type == "text" and block.text.strip():
-                print(block.text)
-    final = messages[-1]
-    if final.stop_reason == "refusal":
-        print("The model declined to answer (stop_reason: refusal).")
-    elif final.stop_reason == "max_tokens":
-        print("The reply was cut off at max_tokens.")
-    elif final.stop_reason == "tool_use":
-        print("The loop stopped at max_iterations before the model answered.")
-    return messages
-```
+    messages = list(runner)
+    if not messages:
+        return "No reply"
+    reply = messages[-1]
+    print("Hosted usage", reply.model, len(messages), "turns",
+          sum(m.usage.input_tokens for m in messages), "input",
+          sum(m.usage.output_tokens for m in messages), "output tokens")
+    return reply.stop_reason, [b.text for b in reply.content if b.type == "text"]
 
-```{python}
-if os.environ.get("ANTHROPIC_API_KEY"):
+if (os.environ.get("SPATIAL_HOSTED_TRIAL") == "public-pdx"
+        and not os.environ.get("CI") and not os.environ.get("GITHUB_ACTIONS")):
+    if not all(os.environ.get(k) for k in ["ANTHROPIC_API_KEY", "SPATIAL_HOSTED_MODEL"]):
+        raise ValueError("Supply the SDK key and an explicit model only in a private environment")
     try:
-        messages = ask(anthropic.Anthropic(), QUESTION)
-        usage = [m.usage for m in messages]
-        print(f"\n{len(messages)} model turns, {sum(u.input_tokens for u in usage)} input and "
-              f"{sum(u.output_tokens for u in usage)} output tokens, served by {messages[-1].model}")
-    except anthropic.AuthenticationError:
-        print("The API rejected the key in ANTHROPIC_API_KEY. The agent was not run.")
-    except anthropic.RateLimitError:
-        print("Rate limited by the API. The agent was not run to the end; try again later.")
-    except anthropic.APIStatusError as error:
-        print(f"The API returned an error ({error.status_code}). The agent was not run to the end.")
-    except anthropic.APIConnectionError:
-        print("Could not reach the API. The agent was not run.")
+        print("LIVE HOSTED RESPONSE", hosted_trial())
+    except Exception as error:
+        print("Hosted trial stopped", type(error).__name__)
 else:
-    print("ANTHROPIC_API_KEY is not set, so the agent was not run and there is no model output here.\n"
-          "Set it and run this cell to see the tool calls and the answer.")
+    print("Hosted trial unrun · offline tools only")
 ```
 
-What a run should be checked against is above: 104 places have the category `coffee_shop`
-in the fifteen-minute walk-shed (77 with confidence of at least 0.9), the nearest stop is
-Pioneer Square South MAX Station at 44 seconds, and `transit_trip` gives the arrival for
-one boarding stop. Whether a model gets there, and how often, is not something one run
-shows. Notebook 19 is the measurement.
+### What to verify
 
-## What this is not
+Compare every claim with the earlier tool outputs. For example, the
+walking time to a stop's attached **junction** excludes the connector
+and waiting time. A transit result is conditional on the stored
+timetable. [Notebook 19](19-a-spatial-question-benchmark.qmd) separates
+scoring checks from model measurements. A single reply cannot establish
+accuracy. The benchmark adds a separate deadline for database calls.
 
-- Not a result. No model output is recorded in this notebook's source; the page shows one
-  only if it was rendered with a key.
-- Not the browser app's agent. That one runs a small model inside the tab with no key
-  (ADR 0018). This one calls a hosted model from Python.
-- Not drawn on a shared map widget. The figures above are static; the plan's `GraphMap`
-  widget, which would draw each tool call as it happens, is not built.
-- The connection has no time limit by default. With `relate-db` 1.7.0, set
-  `conn.statement_timeout = 20` to cancel statements that exceed 20 seconds.
-  The benchmark (`examples/bench/tools.py`) enforces its own deadline in a separate process.
 
 ```{python}
 conn.close()

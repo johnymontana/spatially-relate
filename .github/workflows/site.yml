@@ -94,6 +94,9 @@ jobs:
       - name: Build the site (executes the notebooks)
         run: QUARTO_PYTHON=$PWD/.venv/bin/python quarto render examples/site --execute
 
+      - name: Require offline examples and screen agent outputs before publishing
+        run: .venv/bin/python tests/check_training_output.py
+
       - name: Check the interactive guide under the Pages path
         working-directory: web
         run: |

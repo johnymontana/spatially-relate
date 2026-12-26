@@ -70,7 +70,7 @@ website:
           - href: notebooks/14-arrow-all-the-way.qmd
             text: "14 — Arrow all the way"
           - href: notebooks/15-geo-semantic-search.qmd
-            text: "15 — Geo-semantic search"
+            text: "15 — Hashed lexical search"
           - href: notebooks/16-moving-things.qmd
             text: "16 — Moving things"
           - href: notebooks/17-rasters-meet-the-graph.qmd
