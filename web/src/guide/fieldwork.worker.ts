@@ -26,7 +26,12 @@ async function roadside(base: string) {
     ] as const) {
       const file = new File([await (await sample(base, "roadside/" + name)).blob()], name);
       const plan = await store.plan(command, flags, file, { limits });
-      checked(await store.run(command, flags, file, { limits, plan }));
+      const options = { limits, plan };
+      // Keep each upload paired with its command-specific flags.
+      const result = command === "geo-import"
+        ? await store.run("geo-import", flags, file, options)
+        : await store.run("overture-to-graph", flags, file, options);
+      checked(result);
       uploadBytes += plan.uploadBytes;
     }
     const radius = 100;

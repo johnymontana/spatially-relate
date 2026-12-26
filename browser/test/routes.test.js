@@ -219,3 +219,30 @@ test("an outlier on one folded segment stays on the approaching side of the bend
   assert.equal(part.samples[4].at[1], 10);
   assert.ok(Math.abs(match.lengthM - 125) < 1e-6);
 });
+
+test("decoded router borrows the same snapshot without parsing typed methods twice", async t => {
+  const { decodedRouter } = await import("../index.js");
+  const store = await open(t);
+  await network(store);
+  const raw = await store.router({ profile: "drive" });
+  try {
+    const view = decodedRouter(raw);
+    assert.deepEqual(view.describe(), JSON.parse(raw.describe()));
+    assert.equal(view.describe().frame, "Lab");
+    assert.deepEqual(view.path(0, 0, 1000, 0), JSON.parse(raw.path(0, 0, 1000, 0)));
+    assert.deepEqual(view.isochrone(0, 0, [1200]), JSON.parse(raw.isochrone(0, 0, [1200])));
+    const before = view.path(0, 0, 1000, 0);
+    assert.equal(before.properties.cost, 1000);
+    const closed = view.close(500, 0);
+    assert.deepEqual(closed, JSON.parse(raw.closures()));
+    assert.deepEqual(view.closures(), closed);
+    assert.equal(view.path(0, 0, 1000, 0).properties.cost, 1600);
+    assert.equal(view.path(1000, 0, 0, 0), null);
+    assert.deepEqual(view.reopen().closed, []);
+    assert.deepEqual(view.path(0, 0, 1000, 0), before);
+    assert.equal(raw.waypoints(["a", "b", "e"]).reason, "unreachable");
+    assert.equal((await raw.alternatives(["a", "b"], { count: 5 })).reason, "search-exhausted");
+  } finally {
+    raw.free();
+  }
+});

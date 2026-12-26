@@ -18,6 +18,12 @@ for (const name of readdirSync(pkg)) {
 // Use the actual manifest flags for validation, discoverability and TS completion.
 // Command dispatch coverage is checked against these names in the tests.
 const commands = {};
+// The manifest supplies flag names and scalar types. The native mode
+// registry supplies the discriminant for route-command.d.ts.
+const routeSource = readFileSync(join(extensions, "geo-route/src/lib.rs"), "utf8");
+const modes = /const MODES: &str =\s*"([a-z|-]+)";/.exec(routeSource);
+if (!modes) throw Error("Missing geo-route mode registry");
+const routeModes = modes[1].split("|").map(mode => JSON.stringify(mode)).join(" | ");
 const types = { string: "string", boolean: "boolean", integer: "number", repeatable: "readonly string[]" };
 const fields = JSON.parse(readFileSync(join(extensions, "overture-to-graph/fields.json"), "utf8"));
 const union = values => [...new Set(values)].sort().map(value => JSON.stringify(value)).join(" | ");
@@ -39,7 +45,8 @@ for (const entry of readdirSync(extensions, {withFileTypes: true}).sort((a, b) =
   for (const flag of flags) {
     if (!Object.hasOwn(types, flag.kind)) throw Error(`Unsupported flag kind ${flag.kind}`);
     const selection = name === "overture-to-graph";
-    const type = name === "geo-route" && flag.name === "snap-mode" ? '"junction" | "edge"'
+    const type = name === "geo-route" && flag.name === "mode" ? routeModes
+      : name === "geo-route" && flag.name === "snap-mode" ? '"junction" | "edge"'
       : selection && flag.name === "field" ? "readonly OvertureField[]"
       : selection && flag.name === "type" ? "readonly OvertureType[]" : types[flag.kind];
     lines.push(`    "${flag.name}"?: ${type};`);

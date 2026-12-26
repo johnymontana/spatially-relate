@@ -1,3 +1,4 @@
+export { decodedRouter } from "./routes.js";
 import { crossings } from "./crossings.js";
 export { interiorMetres } from "./crossings.js";
 import { linear, routing } from "./routes.js";

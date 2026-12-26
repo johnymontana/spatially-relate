@@ -14,6 +14,28 @@ Use `graph.run("geo-route", …)` to save answers for later Cypher queries.
 Use `graph.router()` to recalculate as a user drags a marker. Both run on the
 device. The [transit example](#transit) uses a timetable instead of streets.
 
+## Pick a routing mode
+
+| `mode` | Required input after the common network flags | Additional controls and output |
+|---|---|---|
+| `pairs` | CSV text or upload as the third argument | `steps`, pin settings and optional GeoJSON. Writes paths by default |
+| `isochrone` | `bands` as strings and either `origin` or `origins-from` | Multi-origin filters and cursors belong to `origins-from`. Optional `reachable` and GeoJSON |
+| `snap` | `snap-label` | Writes connections to the network |
+| `matrix` | `snap-label` | Writes costs to up to `k` other places |
+| `nearest-facility` | `snap-label` and `facility-label` | Writes up to `k` facility links per place |
+| `transit` | `from-stop`, `to-stop` and `depart` | Optional GeoJSON. Reads the timetable. Omit street costs, profile and snapping flags |
+| `waypoints` | JSON `request` with ordered `stops` | Read-only journey or failed leg |
+| `alternatives` | JSON `request` with `stops` | Read-only candidates with a stopping reason, or a failed leg |
+| `match-track` | JSON `request` with `track` | Read-only matched intervals, ambiguity and gaps |
+
+Only `pairs`, `isochrone` and `transit` accept `out` and `no-write`.
+In the browser a preview supplies an output name automatically.
+Only `pairs` and the three request modes accept edge pin options.
+Supply request JSON inline. Native `@filename` references cannot read
+your device's files from a browser. The
+[flag reference](https://github.com/johnymontana/spatially-relate/blob/main/extensions/geo-route/README.md#flags)
+lists defaults and units.
+
 ## Load the network {#network}
 
 Use a fresh browser module with the [package installed](javascript.qmd).
@@ -122,8 +144,27 @@ local frame of metres throughout.
 
 ## Test a closure interactively {#router}
 
-Load the network once for a route editor. Each router method runs
-synchronously and returns JSON text, so parse it before drawing the result.
+A router snapshots the current network. Keep it while dragging a marker.
+After editing the stored network, free the old snapshot and load a new one.
+Parsing depends on the method.
+
+| Method | Return value | Failure and state |
+|---|---|---|
+| `describe()` | Synchronous JSON text → network counts, frame, profile, weight and unit | Read only. A null frame denotes WGS 84 |
+| `path(x,y,u,v)` | Synchronous JSON text → GeoJSON feature or `null` | No path yields JSON null. Invalid snaps throw |
+| `isochrone(x,y,bands)` | Synchronous JSON text → origin, polygon features and reached triples | An empty set of positive bands throws |
+| `close(x,y)` | Synchronous JSON text → closure state | Temporarily closes the nearest physical street on this router only |
+| `closures()` | Synchronous JSON text → closed pieces and cut-off count | Read only |
+| `reopen()` | Synchronous JSON text → cleared closure state | Restores all streets in this snapshot |
+| `waypoints(stops)` | Synchronous **object** | Check `ok`, then read `legs` or the failed `leg`, `reason` and optional `stop` |
+| `alternatives(stops, options)` | **Promise of an object** | Check `ok`. Success can stop at the budget or exhaust the search before the requested count |
+| `matchTrack(track, options)` | **Promise of an object** | Check the gaps and ambiguous samples in every part. A gap has no verified path |
+| `free()` | Synchronous, no result | Releases this snapshot. Never call a method on it again |
+
+Await pending searches before calling `free()`. An aborted search rejects
+with `AbortError`. Handle other exceptions separately. Release the store
+with `await graph.close()` after the last example. Calling `router.close`
+changes the network in memory and leaves the database open.
 
 ```js
 const router = await graph.router({ profile: "walk", weight: "distance" });
@@ -142,7 +183,9 @@ try {
   const area = JSON.parse(router.isochrone(-122.678, 45.521, [100, 200]));
   console.log(area.bands.features, area.reached);
   console.log(JSON.parse(router.closures()));
-  router.reopen();
+  const reopened = JSON.parse(router.reopen());
+  if (reopened.closed.length || walk()?.properties.cost !== before?.properties.cost ||
+      after?.properties.cost === before?.properties.cost) throw Error("Closure check failed");
 } finally {
   router.free();
 }
@@ -177,6 +220,66 @@ Draw `area.bands` as polygons or animate the search using the flat
 All coordinates use the network's own space. Reload the router after a
 network edit, and call `free()` when the view unmounts. The saved trip above
 still measures 313 m.
+
+### Inspect three read-only requests
+
+This independent example uses the five-junction
+<a href="./samples/routing/network.cypher" download>Lab fixture</a>.
+Put it in `public/samples/routing/`. It uses local metres. The only
+connection to the island is a footpath, so a driver cannot complete
+leg 1 from b to d. A search for five alternatives exhausts the two
+available routes. The track has a jump above the allowed distance.
+
+```js
+const checks = await openSpatial();
+try {
+  const file = await fetch(new URL("./samples/routing/network.cypher", document.baseURI));
+  if (!file.ok) throw Error("Missing network fixture");
+  await checks.query(await file.text());
+  const ask = async (mode, input) => {
+    const report = await checks.run("geo-route", {
+      profile: "drive", mode, request: JSON.stringify(input)
+    });
+    return report.details.result;
+  };
+  const journey = await ask("waypoints", { stops: ["a", "b", "d"] });
+  const choices = await ask("alternatives", { stops: ["a", "b"], count: 5 });
+  const matching = await ask("match-track", {
+    track: { frame: "Lab", geometry: { type: "LineString",
+      coordinates: [[100,0], [200,1], [800,1], [850,0]] } },
+    maxJumpM: 200
+  });
+  if (!journey.ok) console.log(journey.leg, journey.reason);
+  if (choices.ok) console.log(choices.routes.length, choices.reason);
+  for (const part of matching.parts) console.log(part.gaps);
+  if (journey.ok || journey.leg !== 1 || journey.reason !== "unreachable" ||
+      !choices.ok || choices.routes.length !== 2 || choices.reason !== "search-exhausted" ||
+      matching.parts[0].gaps[0]?.reason !== "no-plausible-transition") {
+    throw Error("Unexpected Lab result");
+  }
+} finally {
+  await checks.close();
+}
+```
+
+The request results are already decoded. For repeated searches with
+cancellation or progress, prefer the
+[typed router methods](javascript-fieldwork.qmd). Check
+`report.status` and any continuation before interpreting a partial run.
+On a failed leg, correct the named stop or check connectivity before
+trying a different cost.
+
+### Optional typed decoding in the development build
+
+The package built from this checkout also exports `decodedRouter`.
+The published 0.4.0 archive uses the text methods shown above.
+For a development build, import `decodedRouter` from the package root
+and call `const view = decodedRouter(router)` inside the router's
+`try` block. Then `view.path(x,y,u,v)` is a feature or null and
+`view.closures()` is an object. The view borrows the same router.
+Continue to call the three already-decoded methods on the original.
+See the [strict consumer example](https://github.com/johnymontana/spatially-relate/blob/main/browser/test/consumer.ts)
+for narrowing results, optional properties and cancellation.
 
 ## Measure access to services {#access}
 
