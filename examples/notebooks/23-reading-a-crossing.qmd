@@ -395,7 +395,7 @@ assert summary.loc["Screen removed", "first clear (m)"] == 0
 assert summary.loc["14 m sign elevation", "first clear (m)"] == 0
 assert summary.loc["2 m grid", "unknown"] > summary.loc["1 m stations", "unknown"]
 print("Last blocked → first clear · 34–36 m, 35–36 m, 35.5–36 m")
-summary.style.format(na_rep="—")
+summary.astype(object).where(summary.notna(), "—")
 ```
 
 ```{python}
