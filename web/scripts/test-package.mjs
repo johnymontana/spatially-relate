@@ -11,6 +11,7 @@ import { chromium } from "@playwright/test";
 import { build, preview } from "vite";
 import { readdirSync as listAssets } from "node:fs";
 import { testRaster } from "./test-raster.mjs";
+import { testModules } from "./test-modules.mjs";
 
 const pkg = fileURLToPath(new URL("../../browser/", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "spatial-consumer-"));
@@ -105,6 +106,7 @@ try {
   // The raster-only build must have just the original single-worker entry.
   writeFileSync(join(root, "main.js"), main);
   await testRaster(config, page, server.resolvedUrls.local[0]);
+  await testModules(config, page, pkg);
 } finally {
   await browser?.close();
   await server?.close();

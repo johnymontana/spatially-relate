@@ -114,3 +114,13 @@ export type SpatialOptions = {
   engineOptions?: Record<string, unknown>;
 } | { db: RelateDb });
 export function openSpatial(options?: SpatialOptions): Promise<SpatialStore>;
+
+export interface TrackPart {
+  part:number; type:"LineString"; coordinates:[number,number][];
+  offsetsM:number[]; startM:number; endM:number; lengthM:number;
+}
+export function readTrackParts(blob:Blob, options:{
+  format:"geojson"|"gpx"; signal?:AbortSignal; spatialWasm?:BufferSource|WebAssembly.Module;
+  maxBytes?:number; maxPoints?:number; maxTracks?:number; maxParts?:number;
+  part?:number; startM?:number; endM?:number;
+}):Promise<TrackPart[]>;

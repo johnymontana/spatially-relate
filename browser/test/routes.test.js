@@ -476,3 +476,25 @@ test("service-day access crosses midnight and replays private GTFS Realtime snap
   await store.query("MATCH ()-[r:ACCESS {key:'exit'}]->() SET r.barrier=true");
   assert.equal((await ask()).reason,"no-egress");
 });
+
+test("bounded track preview preserves part identity, trims privately and rejects trailing damage",async()=>{
+  const {readTrackParts}=await import("../index.js");
+  const seg='<trkseg><trkpt lat="0" lon="0"/><trkpt lat="0" lon=".001"/></trkseg>';
+  const xml='<gpx version="1.1" creator="secret"><trk><name>secret</name>'+seg+seg+'</trk><trk>'+seg+'</trk></gpx>';
+  const read=(text,options={})=>readTrackParts(new File([text],"secret.gpx"),
+    {spatialWasm:assets.spatialWasm,format:"gpx",...options});
+  const result=await read(xml);
+  assert.deepEqual(result.map(p=>p.part),[0,1,2]);
+  assert.doesNotMatch(JSON.stringify(result),/secret/);
+  const json=JSON.stringify({type:"FeatureCollection",features:[{type:"Feature",
+    properties:{id:"secret"},geometry:{type:"MultiLineString",coordinates:result.map(p=>p.coordinates)}}]});
+  assert.deepEqual(await read(json,{format:"geojson"}),result);
+  const [cut]=await read(xml,{part:1,startM:10,endM:30});
+  assert.ok(Math.abs(cut.offsetsM.at(-1)-20)<1e-5);
+  assert.equal(cut.part,1);
+  for(const limits of [{maxBytes:1},{maxPoints:5},{maxTracks:1},{maxParts:2},{part:5}])
+    await assert.rejects(read(xml,limits),/Invalid track/);
+  for(const bad of [xml+"<broken",xml.replace('lat="0"','lat="999"')])
+    await assert.rejects(read(bad),e=>!String(e).includes("secret"));
+  await assert.rejects(read(xml,{signal:AbortSignal.abort("secret")}),{name:"AbortError"});
+});
