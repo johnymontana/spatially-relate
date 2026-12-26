@@ -72,7 +72,19 @@ if (action==="build") {
     if (await hash(bytes)!==sha256) throw Error("Source digest mismatch");
     const {project,revision,title,source,date,crs,projection,extentM,marginM,coverage,layers,expected}=JSON.parse(bytes);
     const fields=Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,v.length]));
-    projects.push({file,project,revision,title,source,date,crs,projection,extentM,marginM,coverage,
+    const stem=file.slice(0,-5);
+    const coreFile=stem+"-visits.json",pages=[];
+    const {Asset,...visits}=layers;
+    const compact={...JSON.parse(bytes),layers:visits};
+    write(at(coreFile),JSON.stringify(compact));
+    await record(coreFile);
+    for (let i=0;i<Asset.length;i+=256) {
+      const page=stem+"-assets-"+pages.length+".json";
+      write(at(page),JSON.stringify(Asset.slice(i,i+256)));
+      await record(page,false);
+      pages.push(page);
+    }
+    projects.push({file,coreFile,pages,project,revision,title,source,date,crs,projection,extentM,marginM,coverage,
       contextM:100,fields,expected,expires:"2030-01-01T00:00:00Z",terms:"Original synthetic exercise. Retain project notices."});
     write(at(file),bytes);
     await record(file);

@@ -15,7 +15,7 @@ def query(statement):
     output = subprocess.check_output(
         [
             os.environ.get("RELATE_BIN", "relate"), "query", "--database", VAULT,
-            "--snapshot-format", "markdown", "--read-only", "--mode", "jsonl", statement,
+            "--snapshot-format", "markdown", "--read-only", "--mode", "jsonl", "--max-rows", "0", statement,
         ],
         env={**os.environ, "RELATE_MAX_OUTPUT_BYTES": "0"},
         text=True,

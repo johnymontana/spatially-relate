@@ -12,6 +12,12 @@
 <section class="top"><div><h1>Inspection route</h1><p id="status" role="status">Checking local files…</p></div>
 <label>Project edition<select id="project" disabled></select></label></section>
 <details><summary>Coverage, storage and attribution</summary><p id="details"></p></details>
+<details id="limits"><summary>Working memory and layers</summary>
+<div class="fields">
+<label>Load<select id="tier"><option value="full">Full graph</option><option value="visits">Inspection graph · assets on demand</option><option value="list">Read-only reference list</option></select></label>
+<label>Available memory budget (MiB)<input id="limit" type="number" step="1" min="1" max="32768" value="1792"></label>
+</div><p id="estimate" role="status"></p>
+<button id="assets" disabled>Next asset page</button><p id="range" aria-live="polite"></p></details>
 <button id="install" hidden>Install for offline use</button>
 <div class="work">
 <section class="map">
@@ -29,6 +35,7 @@
 <button id="pan">Pan diagram</button><span id="base">Schematic · no basemap</span>
 </section>
 <section class="facts"><h2>Visit list</h2><p id="visits">Choose an edition and run the checks.</p>
+<button id="pick" disabled>Inspect first visit</button><p id="picked" aria-live="polite"></p>
 <h2>Drive from A to B</h2><p id="route" aria-live="polite">Not computed</p>
 <div class="buttons"><button id="check" disabled>Check readiness</button><button id="close" disabled>Close direct road</button></div></section></div>
 <details id="manager"><summary>Offline projects and backups</summary>
