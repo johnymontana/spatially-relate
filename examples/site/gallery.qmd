@@ -168,9 +168,9 @@ Questions whose answers Cypher computes, and three ways of asking a model; the m
 ::: {.nb-card}
 [![](thumbs/20.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/20-a-graph-neural-network-on-a-city.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
 
-[20]{.nb-number} [A graph neural network on a city](notebooks/20-a-graph-neural-network-on-a-city.qmd) [`pdx`]{.nb-store}
+[20]{.nb-number} [Can a street classifier travel?](notebooks/20-a-graph-neural-network-on-a-city.qmd) [`pdx` · `one-way-out`]{.nb-store}
 
-Streets exported to PyTorch Geometric, a held-out road class predicted by a small graph network and by a baseline that ignores the graph, the difference between the two, and the misses mapped
+Compare a neighbour vote, a feature model and GraphSAGE across a river, a buffer and a second city.
 :::
 
 ::::
