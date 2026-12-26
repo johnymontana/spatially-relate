@@ -24,6 +24,9 @@ try {
   execFileSync("npm", ["install", "--prefer-offline", "--ignore-scripts", "--no-fund", "--no-audit",
     archive], { cwd: root, stdio: "inherit" });
   cpSync(join(pkg, "../examples/route-worker.ts"), join(root, "route-worker.ts"));
+  for (const file of ["scenarios.mjs", "scenarios.worker.mjs"]) {
+    cpSync(join(pkg, "../examples/routing", file), join(root, file));
+  }
   for (const file of ["preview.mjs", "preview.worker.mjs"]) {
     cpSync(join(pkg, "../examples/predicates", file), join(root, file));
   }
@@ -41,6 +44,11 @@ try {
     worker.onerror = (event) => { window.answer = { error: event.message || "Worker failed" }; };
   `;
   writeFileSync(join(root, "main.js"), main + `
+    window.scenarios = () => new Promise((resolve, reject) => {
+      const job = new Worker(new URL("./scenarios.worker.mjs", import.meta.url), { type: "module" });
+      job.onmessage = ({data}) => { job.terminate(); resolve(data); };
+      job.onerror = event => { job.terminate(); reject(Error(event.message)); };
+    });
     window.compare = async () => {
       const load = async name => new File([await (await fetch("/fixtures/predicates/" + name)).blob()], name);
       const left = await load("items.csv"), right = await load("zone.csv");
@@ -84,6 +92,9 @@ try {
   assert.equal(compared.report.refinements, 11);
   assert.equal(compared.report.pairs, 9);
   assert.match(compared.warning, /Dense/);
+  const scenario = await page.evaluate(() => window.scenarios());
+  assert.ifError(scenario.error);
+  assert.deepEqual(scenario.results, [["yard",1,10], ["yard",2,5], ["plant",1,16], ["plant",2,8]]);
   await roadside(browser,root,pkg);
   console.log("Packed ESM and TypeScript consumer passed in Chromium (nine commands, OPFS, memory and ontologies).");
   // The raster-only build must have just the original single-worker entry.

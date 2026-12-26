@@ -10,6 +10,7 @@ the operation you need.
 | --- | --- | --- |
 | Choose layers and audit missing attributes | [Regional imports](regional-imports.md) | [Synthetic Base, building, place and street extracts](../../fixtures/overture/README.md#regional-extracts) and [OSM ways](../../fixtures/osm/README.md) |
 | Preview a read, cancel or resume an import and transfer geometry | [Browser imports](../browser-imports.md) | [Roadside example](../../examples/roadside/README.md) or public release |
+| Compare route costs or replace a service day | [Isolated scenarios](scenarios.md) | Two local networks and a synthetic two-day GTFS feed |
 | Follow a corridor, visit mandatory stops and match a recording | [Line operations and routing](../linear-routing.md) | [Route worker](../../examples/route-worker.ts), PBF and optional GPX |
 | Assess crossing evidence, cross slopes and sight lines | [Route encounters and terrain](../terrain.md) | [Local grids and example worker](../../examples/terrain/README.md) |
 | Score matches and refresh reviewed facts | [Derived evidence](derived-evidence.md) | Independent labels with stable keys, plus reviewed matches or a complete spatial join |

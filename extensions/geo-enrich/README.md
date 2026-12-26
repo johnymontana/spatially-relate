@@ -183,3 +183,5 @@ $ relate run geo-enrich --from Place --predicate dwithin --distance-m 300 --dry-
 # The H3 lattice at resolution 9 over all buildings
 $ relate run geo-enrich --from Building --predicate h3 --res 9 -d ./store
 ```
+
+See [isolated network scenarios and GTFS day replacement](../../docs/recipes/scenarios.md) for executable retry and migration checks.

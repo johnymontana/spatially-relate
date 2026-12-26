@@ -144,3 +144,5 @@ The time of a time-expanded import is almost all the host's, and so is most of t
 the `relate` process itself peaked at 0.9 GB for the one day and 6.4 GB for the whole feed.
 That follows the size of the graph in the store, not the size of a window, so
 `--max-trips` bounds how long one run takes rather than how much memory the host needs.
+
+See [isolated network scenarios and GTFS day replacement](../../docs/recipes/scenarios.md) for executable retry and migration checks.
