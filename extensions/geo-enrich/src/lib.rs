@@ -337,6 +337,9 @@ enum Need {
 
 /// The to-side of the join, in memory.
 struct Side {
+    /// For a filtered symmetric join, can each target be a source too?
+    /// None when all targets qualify. Independent of the source cursor.
+    eligible: Option<Vec<bool>>,
     ids: Vec<i64>,
     keys: Vec<String>,
     geoms: Vec<Geometry<f64>>,
@@ -399,13 +402,16 @@ fn columns(need: Need) -> &'static [&'static str] {
 fn read_side(
     session: &mut impl Session,
     label: &str,
-    extra_where: Option<&String>,
+    extra_where: Option<&str>,
+    membership: Option<&str>,
     need: Need,
     space: Space,
 ) -> Result<Side, String> {
-    let stmt = statements::paged_read(label, columns(need), extra_where.map(String::as_str))
-        .map_err(|e| e.to_string())?;
+    let stmt =
+        statements::paged_read_with_membership(label, columns(need), extra_where, membership)
+            .map_err(|e| e.to_string())?;
     let mut side = Side {
+        eligible: membership.map(|_| Vec::new()),
         ids: Vec::new(),
         keys: Vec::new(),
         geoms: Vec::new(),
@@ -417,7 +423,15 @@ fn read_side(
         .read_paged(&stmt, 512)
         .map_err(|e: SessionError| e.to_string())?
     {
-        let node = decode_node(&row.map_err(String::from)?, label, need)?;
+        let row = row.map_err(String::from)?;
+        let node = decode_node(&row, label, need)?;
+        if let Some(eligible) = &mut side.eligible {
+            eligible.push(
+                row["eligible"]
+                    .as_bool()
+                    .ok_or("missing source membership")?,
+            );
+        }
         side.ids.push(node.id);
         side.keys.push(node.key);
         if let Some(g) = node.geom {
@@ -599,7 +613,13 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
                     predicate::eval(pred, ga, gb)
                 };
                 if holds {
-                    out.push((j, measure_props(ga, gb, opts, None)));
+                    // overlapFraction is relative to the stored start node.
+                    let (start, end) = if opts.undirected() && a.key > to.keys[j] {
+                        (gb, ga)
+                    } else {
+                        (ga, gb)
+                    };
+                    out.push((j, measure_props(start, end, opts, None)));
                 }
             }
         }
@@ -704,11 +724,24 @@ fn run_pairs(
         Mode::DWithin(_) if opts.geometry => Need::Geometries,
         _ => Need::Points,
     };
-    let to = read_side(session, &opts.to, opts.to_where.as_ref(), need, opts.space)?;
     let undirected = opts.undirected();
+    let filter_from = opts.filter_from();
+    let different_sets = undirected && filter_from != opts.to_where;
+    let membership = if different_sets {
+        filter_from.as_deref()
+    } else {
+        None
+    };
+    let to = read_side(
+        session,
+        &opts.to,
+        opts.to_where.as_deref(),
+        membership,
+        need,
+        opts.space,
+    )?;
     let stmt = statements::merge_rel_by_id(&opts.from, &opts.to, &opts.rel_type)
         .map_err(|e| e.to_string())?;
-    let filter_from = opts.filter_from();
     let from_stmt = statements::paged_read(&opts.from, columns(need), filter_from.as_deref())
         .map_err(|e| e.to_string())?;
 
@@ -742,30 +775,40 @@ fn run_pairs(
             let a = decode_node(row, &opts.from, need)?;
             from_nodes += 1;
             last_id = a.id;
+            // When both orientations qualify, only the smaller source
+            // owns the pair. Otherwise keep the sole eligible orientation,
+            // canonicalizing its endpoints for preview, scope and write.
+            // Target IDs are sorted by the paged read. Never use the
+            // current page to infer eligibility on another page.
+            let also_target =
+                !different_sets || opts.to_where.is_none() || to.ids.binary_search(&a.id).is_ok();
             for (j, props) in matches_for(&a, &to, opts)? {
-                if undirected {
-                    // Each unordered pair is met twice, once from each
-                    // end; keep the meeting from the smaller key.
-                    if a.key >= to.keys[j] {
+                let mut start = (&a.key, a.id);
+                let mut end = (&to.keys[j], to.ids[j]);
+                if undirected && a.key >= to.keys[j] {
+                    if a.key == to.keys[j]
+                        || (also_target && to.eligible.as_ref().is_none_or(|set| set[j]))
+                    {
                         continue;
                     }
+                    std::mem::swap(&mut start, &mut end);
                 }
                 if opts.dry_run && sample.len() < SAMPLE_PAIRS {
-                    sample.push(json!([a.key, to.keys[j]]));
+                    sample.push(json!([start.0, end.0]));
                 }
                 if scope.is_some() {
                     if staged.len() >= 8192 {
                         return Err("too many assertions in one complete partition".into());
                     }
                     staged.push(reconcile::Fact {
-                        from: a.key.clone(),
-                        to: to.keys[j].clone(),
+                        from: start.0.clone(),
+                        to: end.0.clone(),
                         predicate: opts.rel_type.clone(),
                         occurrence: String::new(),
                         evidence: Value::Object(props),
                     });
                 } else {
-                    rows.push(json!({"a": a.id, "b": to.ids[j], "props": props}));
+                    rows.push(json!({"a": start.1, "b": end.1, "props": props}));
                 }
             }
         }
@@ -946,7 +989,8 @@ fn run_mesh(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<Stri
     let from = read_side(
         session,
         &opts.from,
-        filter_from.as_ref(),
+        filter_from.as_deref(),
+        None,
         Need::Points,
         opts.space,
     )?;

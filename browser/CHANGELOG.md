@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep qualifying symmetric self-join pairs across filters, bounding boxes and source windows, even when only the larger key can start the match.
+
 ## 0.4.0 - 2026-12-25
 
 - Run nine spatial commands in the browser with TypeScript declarations, in-memory stores and persistent OPFS stores.

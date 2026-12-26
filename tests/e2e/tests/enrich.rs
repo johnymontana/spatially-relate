@@ -721,3 +721,97 @@ fn proposals_and_complete_replacement_preserve_manual_assertions() {
         1
     );
 }
+
+#[test]
+fn filtered_self_join_owns_pairs_across_source_windows() {
+    let Some((env, store)) = setup("filtered") else {
+        return;
+    };
+    // Insert Z first to make cursor order disagree with canonical key order.
+    create(
+        &env,
+        &store,
+        "Site",
+        &[
+            Feat {
+                key: "Z",
+                wkt: "POINT(0.0005 0)",
+                lon: 0.0005,
+                lat: 0.,
+            },
+            Feat {
+                key: "A",
+                wkt: "POINT(0 0)",
+                lon: 0.,
+                lat: 0.,
+            },
+        ],
+    );
+    let base = [
+        "--from",
+        "Site",
+        "--predicate",
+        "dwithin",
+        "--distance-m",
+        "100",
+    ];
+    let run = |args: &[&str]| {
+        let mut flags = base.to_vec();
+        flags.extend(args);
+        env.run_checked("geo-enrich", &store, &flags)
+    };
+    for filter in [
+        vec![],
+        vec!["--from-where", "n.key = 'A'"],
+        vec!["--from-where", "n.key = 'Z'"],
+        vec!["--to-where", "n.key = 'A'"],
+        vec!["--from-where", "n.key = 'Z'", "--to-where", "n.key = 'A'"],
+        vec!["--bbox", "0.0004,-0.001,0.0006,0.001"],
+    ] {
+        let preview = run(&[filter.as_slice(), &["--dry-run"]].concat());
+        assert_eq!(
+            preview["details"]["samplePairs"],
+            serde_json::json!([["A", "Z"]]),
+            "{filter:?}"
+        );
+    }
+    let directed = run(&["--directed", "--from-where", "n.key = 'Z'", "--dry-run"]);
+    assert_eq!(
+        directed["details"]["samplePairs"],
+        serde_json::json!([["Z", "A"]])
+    );
+    assert!(near_pairs(&env, &store).is_empty());
+    // M and Z satisfy both predicates, A is target-only. Each pair has
+    // exactly one eligible owner even if the reverse lies on another page.
+    create(
+        &env,
+        &store,
+        "Site",
+        &[Feat {
+            key: "M",
+            wkt: "POINT(0.0002 0)",
+            lon: 0.0002,
+            lat: 0.,
+        }],
+    );
+    let filters = ["--from-where", "n.key <> 'A'", "--to-where", "n.key <> 'B'"];
+    let reference = run(&[&filters[..], &["--directed", "--dry-run"]].concat());
+    assert_eq!(reference["details"]["pairs"], 4);
+    let paged = |cursor: &str| {
+        run(&[
+            &filters[..],
+            &["--from-limit", "1", "--from-cursor", cursor],
+        ]
+        .concat())
+    };
+    let first = paged("0");
+    assert_eq!(first["details"]["pairs"], 1);
+    let cursor = first["nextOffset"].as_i64().unwrap().to_string();
+    let second = paged(&cursor);
+    assert_eq!(second["details"]["pairs"], 2);
+    assert_eq!(paged(&cursor)["relationshipsCreated"], 0);
+    assert_eq!(
+        near_pairs(&env, &store),
+        [("A", "M"), ("A", "Z"), ("M", "Z")].map(|(a, b)| (a.to_string(), b.to_string()))
+    );
+}
