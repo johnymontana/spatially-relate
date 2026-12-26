@@ -94,3 +94,4 @@ format:
     css: styles.css
     include-after-body: _mobile-map.html
     toc: true
+    keep-ipynb: true

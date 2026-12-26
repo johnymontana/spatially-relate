@@ -56,7 +56,7 @@ jobs:
           python3 -m venv .venv
           # Notebook 20 uses PyG's SelectOutput, which still calls torch.jit.script.
           .venv/bin/pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
-          .venv/bin/pip install "relate-db==${RELATE_VERSION#v}" jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard==0.17.0 duckdb matplotlib scikit-learn pydeck anywidget==0.11.0 beautifulsoup4 psutil anthropic defusedxml rasterio torch_geometric==2.7.0
+          .venv/bin/pip install -r examples/tools/notebook-requirements.txt
           .venv/bin/pip install -e examples/py
 
       - name: GDAL (two story stores cut their sources with ogr2ogr)
@@ -96,6 +96,7 @@ jobs:
           .venv/bin/python examples/site/_notebooks.py
           QUARTO_PYTHON=$PWD/.venv/bin/python quarto render examples/site --execute
           .venv/bin/python tests/check_reference.py
+          .venv/bin/python tests/check_gallery.py --replay
 
       - name: Require offline examples and screen agent outputs before publishing
         run: .venv/bin/python tests/check_training_output.py

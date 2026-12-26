@@ -2,8 +2,20 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const read = name => readFileSync(new URL("../../" + name, import.meta.url));
+// Under the release gate every package URL must resolve in the tarball's
+// consumer tree, including the worker's relative imports and WASM assets.
+const checkout = fileURLToPath(new URL("../../", import.meta.url));
+const consumer = process.argv[2];
+const packageRoot = consumer ? join(consumer, "node_modules/@johnymontana/spatially-relate") : join(checkout, "browser");
+function asset(name) {
+  if (consumer && name.startsWith("browser/node_modules/")) return join(consumer, name.slice(8));
+  if (name.startsWith("browser/")) return join(packageRoot, name.slice(8));
+  return join(checkout, name);
+}
+const read = name => readFileSync(asset(name));
 const pkg = JSON.parse(read("browser/package.json"));
 const imports = {
   ...Object.fromEntries(Object.entries(pkg.exports).map(([key, path]) =>
@@ -49,8 +61,8 @@ const modules = new Map([
   ["/project.worker.js", [resolve(opfs.js[0])]],
   [imports[pkg.name], [resolve(read("browser/index.js").toString())]],
   ["/data.js", [...data.js, "export { feed, graph, layers, preview };"]],
-  ["/routing.js", ['import { feed } from "./data.js";', ...routing.js,
-    "export { layer, steps, snapped, bus, collection, streets, assignments, removeDownload };"]],
+  ["/routing.js", [capture, 'import { feed } from "./data.js";', ...routing.js,
+    "export { layer, steps, snapped, bus, preview, collection, streets, assignments, removeDownload };"]],
 ]);
 
 // Serve the release listing and HTTP byte ranges from synthetic GeoParquet.
@@ -75,6 +87,7 @@ function overture(route, url) {
 
 const browser = await chromium.launch(process.env.CHROME_BIN
   ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
+let section = "javascript.qmd · setup, stores, OPFS and ontology";
 try {
   const page = await browser.newPage();
   await page.route("**/*", route => {
@@ -86,7 +99,7 @@ try {
     if (modules.has(path)) return route.fulfill({ body: modules.get(path).join("\n"), contentType: "text/javascript" });
     if (samples.has(path)) return route.fulfill({ body: read("examples/" + samples.get(path)) });
     if (!/^\/(browser|fixtures)\//.test(path)) return route.abort();
-    return route.fulfill({ path: ".." + path });
+    return route.fulfill({ path: asset(path.slice(1)) });
   });
   await page.goto("http://localhost/");
 
@@ -107,38 +120,52 @@ try {
   assert.equal(survey.error, undefined);
   assert.equal(survey.inventory.labels.find(layer => layer.label === "Site").nodes, 4);
 
+  section = "javascript-data.qmd · zoning and imports";
   const imported = await page.evaluate(async () => {
     const { graph, layers, preview } = await import("/data.js");
     const count = async pattern => (await graph.query(`MATCH ${pattern} RETURN count(*) AS n`)).rows[0].n;
     return {
+      zones: (await graph.query("MATCH (b:Building)-[:WITHIN]->(z:Zone) RETURN b.key AS b,z.key AS z ORDER BY b")).rows,
       layers: layers.map(x => x.name), preview: preview.details.pairs,
       joined: await count("(:Building)-[:WITHIN]->(:Zone)"), visible: await count("(:VisibleBuilding)"),
       sites: await count("(:ProjectedSite)"), shelves: await count("(:Shelf)-[:NEAREST]->(:Charger)"),
       segments: await count("()-[:SEGMENT]->()"), rides: await count("()-[:RIDE]->()"),
     };
   });
+  if (process.env.SPATIAL_TEST_WRONG_PAIR === "1") imported.zones[0].z = "wrong-zone";
   assert.deepEqual(imported, {
+    zones: [{b:"b1",z:"z-cx"},{b:"b2",z:"z-cx"},{b:"b3",z:"z-cx"},{b:"b4",z:"z-rx"}],
     layers: ["sites", "sites_utm"], preview: 4, joined: 4, visible: 3, sites: 5, shelves: 84, segments: 27, rides: 1,
   });
   await page.locator("#source").setInputFiles("../fixtures/downtown-buildings.geojson");
   await page.waitForFunction(() => document.querySelector("#report").textContent.includes("GeoJSON"));
   await page.evaluate(async () => (await import("/data.js")).graph.close());
 
+  section = "javascript-routing.qmd · closure, no-write, transit and export";
   const routes = await page.evaluate(async () => {
-    const { layer, steps, snapped, bus, collection, streets, assignments, removeDownload } = await import("/routing.js");
+    const { layer, steps, snapped, bus, preview, output, collection, streets, assignments, removeDownload } = await import("/routing.js");
     const csv = await (await fetch(document.querySelector("a[download='pois.csv']").href)).text();
     removeDownload();
     return {
+      preview: [preview.recorded, preview.rowsSent],
+      closure: output.filter(v => typeof v === "number").map(n => Number(n.toFixed(2))),
       junctions: layer.nodes, steps: steps.rows.map(r => r.junction), metres: steps.rows[0].metres,
       unsnapped: snapped.details.unsnapped, transit: bus.details.found, areas: collection.features.length,
       streets: streets.out.trim().split("\n").map(line => JSON.parse(line)).length,
       assignments: JSON.parse(assignments.out).features.length, header: csv.split("\n")[0].trim(),
     };
   });
-  assert.deepEqual(routes, {
+  const {closure, ...rest} = routes;
+  assert.ok(closure.some((m,i) => m === 312.52 && closure[i+1] === 534.8),
+    "expected 312.52 m → 534.80 m, saw " + closure.join(", "));
+  assert.ok(closure.some((arrival,i) => arrival === 28920 && closure[i+1] === 180),
+    "expected S2 at 08:02 after 180 s, saw " + closure.join(", "));
+  assert.deepEqual(rest, {
+    preview: [false, 0],
     junctions: 13, steps: ["n1", "n3", "n4", "n5"], metres: 313, unsnapped: 1, transit: true,
     areas: 3, streets: 18, assignments: 3, header: "key,geom,kind",
   });
+  section = "javascript-fieldwork.qmd · buildings, failed leg and crossing";
   const [sections, buildings, points, walls, lengths, stop, matched, gaps, failure, views,
     uncertain, pair, vertical, structures, topology] = await output("fieldwork");
   for (const upload of [sections, buildings]) {
@@ -163,6 +190,8 @@ try {
   assert.deepEqual(structures, ["unknown", { known: "bridge" }]);
   assert.equal(topology, "unknown");
   console.log(`Chromium verified setup and OPFS, ${data.js.length} import, ${routing.js.length} routing and ${fieldwork.js.length} fieldwork guide snippets.`);
+} catch (error) {
+  throw Error(`${section} · Chromium · ${pkg.name}@${pkg.version} · ${consumer ? "packed" : "checkout"}: ${error.message}`, {cause:error});
 } finally {
   await browser.close();
 }

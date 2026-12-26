@@ -21,7 +21,8 @@ async function workflow(command,query,resume,analyze) {
   const totals = { nodes:0, relationships:0, skipped:0, warnings:[] };
   async function run(name,flags,filename) {
     const result = await command(name,flags,filename);
-    assert.ok(["window","complete"].includes(result.status),result.message);
+    if (flags["dry-run"]) assert.equal(result.status,"dry-run",result.message);
+    else assert.ok(["window","complete"].includes(result.status),result.message);
     totals.nodes += result.nodesCreated;
     totals.relationships += result.relationshipsCreated;
     totals.skipped += result.skipped;
@@ -38,7 +39,30 @@ async function workflow(command,query,resume,analyze) {
   } while (offset != null);
   await run("geo-enrich",{from:"Street",to:"Building",predicate:"dwithin",geometry:true,"distance-m":100,props:["distanceM"]});
   await run("geo-route",{mode:"pairs",steps:true,pairs:"pairs.csv"});
-  const graph = {totals};
+  // A feature count alone would miss the wrong side of a dateline cut,
+  // reversed source ownership and an exclusive boundary at exactly zero.
+  await run("geo-import",{label:"Seam",key:"id"},"public/fixtures/antimeridian.csv");
+  const inside = await run("geo-enrich", {from:"Seam",to:"Seam",predicate:"within",
+    "from-where":"n.key IN ['east','west','zero','minus','plus']",
+    "to-where":"n.key = 'zone'", "dry-run":true});
+  assert.deepEqual(inside.details.samplePairs.map(p=>p[0]).sort(), ["east","minus","plus","west"]);
+  const owner = await run("geo-enrich", {from:"Seam",predicate:"dwithin",
+    "from-where":"n.key = 'track'","to-where":"n.key = 'pin'",geometry:true,"distance-m":23,
+    type:"CLOSE_PAIR"});
+  assert.equal(owner.details.pairs,1);
+  const pairs = await query("MATCH (a:Seam)-[:CLOSE_PAIR]->(b:Seam) RETURN a.key AS a,b.key AS b");
+  assert.deepEqual(pairs,[{a:"pin",b:"track"}]);
+  const local = {key:"name",frame:"Bench","wkt-column":"shape"};
+  await run("geo-import",{...local,label:"Item"},"public/fixtures/predicates/items.csv");
+  await run("geo-import",{...local,label:"Yard"},"public/fixtures/predicates/zone.csv");
+  const boundary = await run("geo-enrich",{from:"Item",to:"Yard",predicate:"coveredBy",
+    "from-where":"n.key IN ['inside','gate','hole','outside']", "dry-run":true});
+  assert.deepEqual(boundary.details.samplePairs.map(p=>p[0]).sort(),["gate","inside"]);
+  for (const report of [inside,boundary]) {
+    assert.equal(report.recorded,false);
+    assert.equal(report.rowsSent,0);
+  }
+  const graph = {totals, pairs, seam:inside.details.samplePairs, boundary:boundary.details.samplePairs};
   for (const [name,statement] of Object.entries(queries)) {
     const rows = await query(statement);
     const byKey = Object.fromEntries(rows.map(({key,...other}) => [key,other]));

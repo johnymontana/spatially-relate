@@ -344,6 +344,16 @@ jobs:
           npm ci --ignore-scripts --no-audit
           node ../../web/scripts/profile-pages.mjs "$RUNNER_TEMP/pages.jsonl" --smoke
           python3 page_report.py pages-linux.jsonl | diff - pages-results.md
+      - name: Require actionable errors for an equal-count wrong pair
+        working-directory: web
+        run: |
+          if SPATIAL_TEST_WRONG_PAIR=1 node scripts/test-guide-snippets.mjs > "$RUNNER_TEMP/wrong-pair.log" 2>&1; then
+            echo "::error::Guide check accepted the wrong zone"
+            exit 1
+          fi
+          grep -F 'javascript-data.qmd · zoning and imports · Chromium' "$RUNNER_TEMP/wrong-pair.log"
+          grep -F 'wrong-zone' "$RUNNER_TEMP/wrong-pair.log"
+          grep -F 'z-cx' "$RUNNER_TEMP/wrong-pair.log"
       - name: Check every guided query and build the production app
         working-directory: web
         run: |
@@ -363,7 +373,9 @@ jobs:
           retention-days: 1
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
-        run: quarto render examples/site
+        run: |
+          python3 examples/site/_notebooks.py
+          quarto render examples/site
       - name: Run the JavaScript guide examples and query the rendered site in Chrome
         working-directory: web
         run: npm run test:guide

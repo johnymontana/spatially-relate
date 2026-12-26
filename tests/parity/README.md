@@ -47,3 +47,32 @@ ordered coordinates for the first twelve lines with a vertex within 0.003°
 of (-122.68,45.52) on each axis and assigns ordinal keys. To refresh, review
 the source licence, geometry and changed rows, then update both pinned
 checksums and the release reported here and in the harness.
+
+## Copyable examples in the archive gate
+
+Both release workflows for npm set `SPATIAL_PARITY=1`. Rehearse from
+`browser` with the command above. The exact packed consumer supplies
+JavaScript, workers, exports, the Relate runtime and WASM. The checkout
+supplies Markdown and fixture inputs. Chromium blocks outbound requests
+and answers Overture listings and ranges from local files. The script
+closes the browser and the parent deletes the temporary installation on
+success or failure. Real downloads run in the separate network job.
+Hosted model calls are excluded from release checks.
+
+The routing tutorial passes its feed from the data tutorial into the
+next module. Expect a 312.52 m walk, a 534.80 m detour, an unrecorded
+preview, and arrival at 08:02 after 180 s. The separate crew example
+expects 1,000 and 1,600 m, plus an unreachable leg. Its multi-stop leg
+index 2 belongs to the tutorial fixture. The dated shift in the field
+experiment uses its own leg index. The isolated native and npm runs
+also compare the exact seam keys, gate inclusion, exclusion of a hole,
+filtered source ownership and write counts. The generated Portland
+tests check timetable scope in the application, and the worker example
+exercises resumption after cancellation.
+
+From `web`, `SPATIAL_TEST_WRONG_PAIR=1 node scripts/test-guide-snippets.mjs`
+must fail with `javascript-data.qmd`, Chromium, the package version,
+`wrong-zone` and `z-cx`. This control corrupts one observed pair in
+memory without changing the count or editing the source. The published
+runtime check verifies six sample SHA-256 digests against the checkout.
+If a sample changes, verify the new Pages deployment before promotion.

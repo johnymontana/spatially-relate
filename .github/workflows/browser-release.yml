@@ -26,6 +26,14 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: curl -fsSL --retry 3 https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
+      - uses: ./.github/actions/install-relate
+        with:
+          version: v1.7.0
+      - name: Require the native parity host and the locked spatial commands
+        run: |
+          relate --version
+          cargo build --locked -p geo-import -p osm-to-graph -p overture-to-graph -p geo-enrich -p geo-route -p geo-analyze
+          node --test tests/parity/compare.test.mjs
       - name: Build both WASM modules from the lockfiles
         working-directory: browser
         run: |
@@ -42,7 +50,7 @@ jobs:
           if [ -n "$previous" ]; then
             gh release download "$previous" --pattern sizes.json --dir "$RUNNER_TEMP"
           fi
-          node scripts/artifact.mjs "$VERSION" "$RUNNER_TEMP/sizes.json"
+          SPATIAL_PARITY=1 node scripts/artifact.mjs "$VERSION" "$RUNNER_TEMP/sizes.json"
           echo '### Browser package sizes (bytes)' >> "$GITHUB_STEP_SUMMARY"
           sed 's/^/    /' "../dist/browser-v$VERSION/sizes.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
