@@ -26,7 +26,7 @@ def metadata():
         cpu = next((s.split(":")[-1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
                     if s.startswith("model name")), cpu)
     return {
-        "schema": 1, "revision": "cartesian-v1", "release": "npm 0.4.0",
+        "schema": 1, "revision": "cartesian-v2", "release": "npm 0.4.0",
         "os": platform.system(), "kernel": platform.release(), "arch": platform.machine(),
         "python": platform.python_version(), "cpu": cpu, "logical": psutil.cpu_count(),
         "memoryBytes": psutil.virtual_memory().total, "freeDisk": shutil.disk_usage(HERE).free,
@@ -78,7 +78,7 @@ def execute(args, n, trial, emit):
     # Preflight upper bounds before allocating source arrays. A fully
     # connected undirected sample has n*(n-1)/2 edges before any export.
     for density, pairs in [("coincident", n*(n-1)//2), ("grid",count)]:
-        if pairs+n > args.edges or n > args.sites:
+        if pairs+n + (n//100 if density=="grid" else 0) > args.edges or n > args.sites:
             emit(dict(size=n, density=density, pairs=pairs, trial=trial,
                       state="skipped", reason="output or site ceiling"))
         elif density == "coincident":

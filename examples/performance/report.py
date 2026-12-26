@@ -7,8 +7,7 @@ from statistics import median
 import sys
 
 
-def percentile(values, percent):
-    return sorted(values)[math.ceil(percent/100 * len(values))-1]
+from summaries import lower_saving, percentile, render_host
 
 
 def methods(task):
@@ -49,24 +48,25 @@ def crossover(runs, direct, linked, scenario):
     for run in runs:
         prep, latency = cost(run, direct, scenario)
         built, stored = cost(run, linked, scenario)
-        gains.append(latency - stored)
+        paired = tuple(a-b for a,b in zip(run["samples"][direct], run["samples"][linked], strict=True))
+        gains.append(min(latency - stored, lower_saving(paired)))
         overhead.append(built - prep)
     if min(gains) <= 0:
         return "no stable saving"
     return f"≥ {math.ceil(max(0, max(overhead)) / min(gains)):,} queries"
 
 
-def draw(runs, task):
+def draw(runs, task, scenario):
     budgets = [1, 100, 1000, 10000, 100000]
     series = []
     for engine, method in methods(task):
         if not runs[engine]:
             continue
-        vals = [cost(row, method, "initial") for row in runs[engine]]
+        vals = [cost(row, method, scenario) for row in runs[engine]]
         series.append((engine+" "+method, [median(a + q*b for a,b in vals) for q in budgets]))
     if not series:
         return
-    print("\nMedian estimated initial cost in ms. Each block is 0.25 log₁₀(ms).\n\n```text")
+    print(f"\nMedian estimated {scenario} cost in ms. Each block is 0.25 log₁₀(ms).\n\n```text")
     for n, q in enumerate(budgets):
         print(f"{q:,} queries")
         for name, points in series:
@@ -79,7 +79,10 @@ def render(path):
     meta = header["metadata"]
     print(f"\n## {meta['revision']} · {meta['release']} · {meta['cpu']}\n")
     print(f"[Raw trials]({Path(path).as_posix()}) · {meta['os']} {meta['arch']} · "
-          f"{meta['pythonPackages']} · {header['limits']}\n")
+          f"{meta['pythonPackages']} · {meta['disk']} · {meta['power']} power mode\n")
+    if meta["revision"].startswith("host-"):
+        return render_host(header,rows)
+    print(f"Limits · {header['limits']}\n")
     groups = defaultdict(lambda: defaultdict(list))
     skipped = set()
     for row in rows:
@@ -92,7 +95,7 @@ def render(path):
         print(f"- {n:,} {load} {engine} {state} · {why}")
     for size, data in sorted(groups.items()):
         print(f"\n### {size:,} sites · {next(iter(data.values()))[0]['pairs']:,} unordered pairs\n")
-        print("Engine | trials | child process peak MiB | load sites ms | build near ms | edit + refresh ms | export bytes")
+        print("Engine | trials | median process peak MiB | load sites ms | build near ms | edit + refresh ms | export bytes")
         print("---|---:|---:|---:|---:|---:|---:")
         for engine, runs in sorted(data.items()):
             values = [[r["peakBytes"]["combined"]/1024**2, r["ms"]["sites"], r["ms"]["near"],
@@ -112,7 +115,8 @@ def render(path):
                 cols = [median(cost(r, method, s)[0] for r in data[engine]) for s in scenarios]
                 print(f"{engine} {method} | {median(values):.3f} / {percentile(values,95):.3f} | "
                       f"{min(medians):.3f}–{max(medians):.3f} | " + " | ".join(f"{c:,.1f}" for c in cols))
-            draw(data,task)
+            for scenario in scenarios:
+                draw(data, task, scenario)
             print("\nPreparation recovery bounds, in order of initial, edited and replaced sources.\n")
             for engine in ["graph","sql"]:
                 if task == "inspection" and engine == "graph":
@@ -123,7 +127,7 @@ def render(path):
 
 if __name__ == "__main__":
     print("# Workload observations\n\nRead the [protocol](README.md) before comparing engines. "
-          "Curves model repeated median latencies. They are extrapolations, not measured throughput. "
-          "Bounds require a positive saving in every paired trial. They do not imply statistical significance.")
+          "Curves model repeated median latencies. Throughput beyond the measured probes is extrapolated. "
+          "Bounds require positive paired savings in every trial including a bootstrap sensitivity check. See the protocol for limitations.")
     for filename in sys.argv[1:]:
         render(filename)

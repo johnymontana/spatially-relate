@@ -39,14 +39,20 @@ def create_sources(name, prefix):
         db.execute("CREATE INDEX yard_shapes ON yards USING RTREE (geom)")
 
 
+# OFFSET 0 keeps the inequality out of the distance join. In DuckDB
+# 2.0.1 pushing it into ON changes the spatial join to a nested loop.
+join_sql = """WITH candidates AS MATERIALIZED (
+        SELECT a.id AS origin, b.id AS k, ST_Distance(a.geom,b.geom) AS d
+        FROM sites a JOIN sites b ON ST_DWithin(a.geom,b.geom,11) OFFSET 0)
+    SELECT * FROM candidates WHERE origin <> k"""
+
+
 def materialize(prefix):
+    plan = db.execute("EXPLAIN " + join_sql).fetchone()[1]
+    if "Spatial Join" not in plan and "SPATIAL_JOIN" not in plan:
+        raise RuntimeError(f"Distance query did not use a spatial join. Plan was {plan}")
     with measure(prefix+"near"):
-        # Store both directions for indexed equality probes. Report
-        # undirected cardinality separately from physical storage.
-        db.execute("""CREATE TABLE near AS SELECT a.id AS origin,b.id AS k,
-              ST_Distance(a.geom,b.geom) AS d FROM sites a
-              JOIN sites b ON ST_Intersects(a.geom,ST_Expand(b.geom,11))
-              WHERE a.id <> b.id AND ST_DWithin(a.geom,b.geom,11)""")
+        db.execute("CREATE TABLE near AS " + join_sql)
         db.execute("CREATE INDEX origins ON near(origin)")
     with measure(prefix+"within"):
         db.execute("""CREATE TABLE membership AS SELECT s.id AS k,y.id AS z
@@ -126,4 +132,4 @@ with measure("reopen"):
     db = open_db()
     assert db.execute("SELECT count(*) FROM sites").fetchone()[0] == meta["size"]
 db.close()
-(folder / "sql.json").write_text(json.dumps(dict(ms=ms, bytes=sizes, samples=samples, version=duckdb.__version__)))
+(folder / "sql.json").write_text(json.dumps(dict(ms=ms, bytes=sizes, samples=samples, version=duckdb.__version__, join="spatial")))
