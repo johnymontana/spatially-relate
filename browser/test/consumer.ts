@@ -1,5 +1,5 @@
 // Compiled against the npm tarball and executed in a real dedicated worker.
-import { commands, commandSpec, openSpatial, decodedRouter } from "@johnymontana/spatially-relate";
+import { type EnrichPredicate, commands, commandSpec, openSpatial, decodedRouter } from "@johnymontana/spatially-relate";
 import { geoPackageLayers } from "@johnymontana/spatially-relate/bridge";
 import { spatialOntology } from "@johnymontana/spatially-relate/ontology";
 
@@ -12,6 +12,11 @@ async function sample(path: string) {
 // These compile-time assertions must reject typos and flags from a
 // different command even when consuming the published declarations.
 async function typeChecks(store: Awaited<ReturnType<typeof openSpatial>>) {
+  const predicate: EnrichPredicate = "coveredBy";
+  store.run("geo-enrich", { from: "Item", to: "Zone", predicate });
+  // @ts-expect-error Predicate names use the shared spelling.
+  const badPredicate: EnrichPredicate = "covered_by";
+  void badPredicate;
   // @ts-expect-error Missing the GeoJSON or other input
   store.run("geo-import", { label: "Place" });
   // @ts-expect-error Missing the CSV argument

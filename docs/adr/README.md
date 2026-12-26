@@ -56,6 +56,8 @@ The notes follow the [freestyle-biathlon format](https://github.com/johnymontana
 | [0046](ADR/0046.md) | Extensions | Share spatial queries across native commands, MCP and browser workers |
 | [0047](ADR/0047.md) | Browser | Publish the tested browser archive to npm and GitHub |
 | [0048](ADR/0048.md) | Enrichment | Use the stored longitude interval for geographic joins |
+| [0049](ADR/0049.md) | Examples | Load notebook maps on demand with local widget assets |
+| [0050](ADR/0050.md) | Enrichment | Expose the exact inverse of covers as coveredBy |
 | [0051](ADR/0051.md) | Extensions | Bound rejection reports independently of import windows |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.

@@ -27,7 +27,13 @@ const routeModes = modes[1].split("|").map(mode => JSON.stringify(mode)).join(" 
 const types = { string: "string", boolean: "boolean", integer: "number", repeatable: "readonly string[]" };
 const fields = JSON.parse(readFileSync(join(extensions, "overture-to-graph/fields.json"), "utf8"));
 const union = values => [...new Set(values)].sort().map(value => JSON.stringify(value)).join(" | ");
+const predicateSource = readFileSync(join(extensions, "../crates/relate-geo/src/predicate.rs"), "utf8");
+const registry = /pub const ALL:[^=]+= &\[([\s\S]*?)\];/.exec(predicateSource);
+if (!registry) throw Error("Missing topology predicate registry");
+const predicates = [...registry[1].matchAll(/"([a-zA-Z]+)"/g)].map(match => match[1]);
 const lines = [
+  "export type EnrichPredicate = " + union([...predicates, "knn", "dwithin", "match", "facts",
+    "h3", "delaunay", "voronoi"]) + ";",
   "export type OvertureField = " + union(Object.values(fields).flat()) + ";",
   'export type OvertureType = "building" | "building_part" | "infrastructure" | "water" | "land" | "land_cover" | "land_use";',
   "export interface CommandFlags {",
@@ -47,6 +53,7 @@ for (const entry of readdirSync(extensions, {withFileTypes: true}).sort((a, b) =
     const selection = name === "overture-to-graph";
     const type = name === "geo-route" && flag.name === "mode" ? routeModes
       : name === "geo-route" && flag.name === "snap-mode" ? '"junction" | "edge"'
+      : name === "geo-enrich" && flag.name === "predicate" ? "EnrichPredicate | (string & {})"
       : selection && flag.name === "field" ? "readonly OvertureField[]"
       : selection && flag.name === "type" ? "readonly OvertureType[]" : types[flag.kind];
     lines.push(`    "${flag.name}"?: ${type};`);

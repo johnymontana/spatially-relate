@@ -347,3 +347,25 @@ h1.spatial-banner img,
     overflow-wrap: anywhere;
   }
 }
+
+.notebook-map {
+  margin: .8rem 0;
+  padding: 1rem;
+  border: 1px solid #b4cacc;
+  border-radius: .6rem;
+  background: #f5faf9;
+}
+.notebook-map button {
+  color: white;
+  background: #12625f;
+  border: 0;
+  border-radius: .4rem;
+  min-height: 44px;
+  padding: .5rem .85rem;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+.notebook-map button:focus-visible { outline: 3px solid #b74919; outline-offset: 3px; }
+.notebook-map p { margin: .6rem 0 0; color: #324f58; font-size: .9rem; }
+.notebook-map iframe { display: block; margin-top: .75rem; border: none; }

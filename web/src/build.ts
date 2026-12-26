@@ -861,6 +861,12 @@ export class Build {
       await this.ctx.ensureLoaded(oneLabel ? [from] : [from, to]);
       const summary = await this.ctx.client.enrich(opts);
       info.textContent = String(summary.message ?? summary.status);
+      if (dryRun) {
+        const frame = summary.details?.frame;
+        info.textContent += frame
+          ? ` · ${frame} x, y in metres`
+          : " · WGS 84 longitude, latitude in degrees";
+      }
       // What a dry run found is drawn; what a real run wrote is a layer.
       this.preview = dryRun ? this.previewOf(summary, from, oneLabel ? from : to) : [];
       this.drawReach(Infinity);

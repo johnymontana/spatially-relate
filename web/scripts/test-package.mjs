@@ -24,6 +24,9 @@ try {
   execFileSync("npm", ["install", "--prefer-offline", "--ignore-scripts", "--no-fund", "--no-audit",
     archive], { cwd: root, stdio: "inherit" });
   cpSync(join(pkg, "../examples/route-worker.ts"), join(root, "route-worker.ts"));
+  for (const file of ["preview.mjs", "preview.worker.mjs"]) {
+    cpSync(join(pkg, "../examples/predicates", file), join(root, file));
+  }
   cpSync(join(pkg, "test/consumer.ts"), join(root, "consumer.ts"));
   cpSync(join(pkg, "../fixtures"), join(root, "public/fixtures"), { recursive: true });
   if (process.env.SPATIAL_PARITY === "1") {
@@ -32,10 +35,22 @@ try {
     execFileSync(process.execPath, ["parity/replay.mjs", resolve(pkg,"..")], {cwd:root,stdio:"inherit"});
   }
   writeFileSync(join(root, "index.html"), '<script type="module" src="/main.js"></script>');
-  writeFileSync(join(root, "main.js"), `
+  const main = `
     const worker = new Worker(new URL("./consumer.ts", import.meta.url), { type: "module" });
     worker.onmessage = ({ data }) => { worker.terminate(); window.answer = data; };
     worker.onerror = (event) => { window.answer = { error: event.message || "Worker failed" }; };
+  `;
+  writeFileSync(join(root, "main.js"), main + `
+    window.compare = async () => {
+      const load = async name => new File([await (await fetch("/fixtures/predicates/" + name)).blob()], name);
+      const left = await load("items.csv"), right = await load("zone.csv");
+      return new Promise((resolve, reject) => {
+        const job = new Worker(new URL("./preview.worker.mjs", import.meta.url), { type: "module" });
+        job.onmessage = ({data}) => { job.terminate(); resolve(data); };
+        job.onerror = event => { job.terminate(); reject(Error(event.message)); };
+        job.postMessage({left, right, options:{frame:"Bench"}});
+      });
+    };
   `);
   execFileSync(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
     "--noEmit", "--strict", "--module", "esnext", "--target", "esnext",
@@ -63,8 +78,16 @@ try {
     isolated: 0, layers: 2, sites: 5, places: 5, bands: 2, stops: 2,
     fetched: 4, ranged: 6, hasSite: true, hasZone: false,
   });
+  const compared = await page.evaluate(() => window.compare());
+  assert.ifError(compared.error);
+  assert.equal(compared.report.candidates, 11);
+  assert.equal(compared.report.refinements, 11);
+  assert.equal(compared.report.pairs, 9);
+  assert.match(compared.warning, /Dense/);
   await roadside(browser,root,pkg);
   console.log("Packed ESM and TypeScript consumer passed in Chromium (nine commands, OPFS, memory and ontologies).");
+  // The raster-only build must have just the original single-worker entry.
+  writeFileSync(join(root, "main.js"), main);
   await testRaster(config, page, server.resolvedUrls.local[0]);
 } finally {
   await browser?.close();

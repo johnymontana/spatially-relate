@@ -1,0 +1,61 @@
+{
+  "within": [
+    "inside",
+    "islands",
+    "same"
+  ],
+  "contains": [
+    "inside",
+    "islands",
+    "same"
+  ],
+  "covers": [
+    "edge",
+    "gate",
+    "inside",
+    "islands",
+    "rim",
+    "same"
+  ],
+  "coveredBy": [
+    "edge",
+    "gate",
+    "inside",
+    "islands",
+    "rim",
+    "same"
+  ],
+  "intersects": [
+    "across",
+    "edge",
+    "gate",
+    "inside",
+    "islands",
+    "neighbour",
+    "part",
+    "rim",
+    "same"
+  ],
+  "equals": [
+    "same"
+  ],
+  "touches": [
+    "edge",
+    "gate",
+    "neighbour",
+    "rim"
+  ],
+  "crosses": [
+    "across"
+  ],
+  "overlaps": [
+    "part"
+  ],
+  "tolerant": [
+    "edge",
+    "gap03",
+    "gate",
+    "neighbour",
+    "rim"
+  ]
+}

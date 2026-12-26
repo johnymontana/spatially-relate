@@ -28,6 +28,10 @@ stay outside `store.run`. The three read-only `geo-route` modes also accept
 a JSON string in `request`. For interactive routing, keep a router open
 to reuse its network.
 
+[Spatial predicate guide](https://johnymontana.github.io/spatially-relate/predicates.html) · current builds
+support `predicate: "coveredBy"` with the source inside or on the boundary.
+Check the coordinate and distance limits before running a join.
+
 ## Import and query
 
 Run this ES module in a browser. It creates a database, imports a CSV, indexes

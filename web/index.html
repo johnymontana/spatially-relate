@@ -130,6 +130,18 @@
 
         <section class="pane" data-pane="data" hidden>
           <h2>Import a file</h2>
+          <p class="muted">Map coordinates use WGS 84 longitude, latitude in degrees.
+            Confirm the source CRS before uploading. Files without a CRS default to WGS 84.</p>
+          <details>
+            <summary>CSV coordinates for the next upload</summary>
+            <p class="muted">Use longitude, latitude or WKT in x, y order.
+              For projected WKT enter its EPSG code (3857 uses easting, northing in metres).
+              For unprojected site plans use a named local frame in metres.
+              Leave both blank for WGS 84.</p>
+            <label>Source EPSG code <input id="csv-srid" inputmode="numeric" placeholder="4326" /></label>
+            <label>Local frame <input id="csv-frame" placeholder="Bench" /></label>
+            <label>WKT column <input id="csv-wkt" placeholder="auto" /></label>
+          </details>
           <div id="dropzone" tabindex="0">
             Drop a file on the map, or click to browse.<br />
             <small>
@@ -182,6 +194,7 @@
           </div>
 
           <h2>Last run</h2>
+          <div id="summary-space" class="muted" role="status"></div>
           <pre id="summary">no run yet</pre>
 
           <h2>Export</h2>
@@ -252,6 +265,9 @@
               <option value="intersects">intersects</option>
               <option value="touches">touches</option>
               <option value="contains">contains</option>
+              <option value="covers">covers (includes boundary)</option>
+              <option value="coveredBy">coveredBy (includes boundary)</option>
+              <option value="equals">equals</option>
               <option value="overlaps">overlaps</option>
               <option value="crosses">crosses</option>
               <option value="dwithin">within distance</option>

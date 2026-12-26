@@ -17,6 +17,7 @@ from the repository root.
 | Project two observations onto a self-crossing road | `relate run geo-analyze -d demo --operation project --request @examples/geometry/project.json --json` |
 | Sample a grid and test visibility | [Native terrain examples](../docs/native-terrain.md) and [comparison with the browser](terrain/native/compare.mjs) |
 | Order stops, find alternatives and match local GPX | [Build and query the synthetic fork](../docs/native-routing.md#try-the-synthetic-fork) |
+| Preview two files and count index candidates | [Disposable CLI and worker examples](predicates/README.md) |
 | Plan an Overture import before writing | `python3 examples/plan_overture.py` |
 | Cut a line through a local MCP server | `python3 mcp/server.py --database demo < examples/mcp/analysis.jsonl` |
 | Reproduce the browser roadside join with MCP | [Run the configured transcript](../mcp/README.md#try-it-without-a-client-application) |

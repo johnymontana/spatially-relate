@@ -185,7 +185,10 @@ console.table((await graph.query(`
 
 Three buildings are in CX and one is in RX. Reversing the question changes
 the predicate. Use `contains` for a zone containing a building, or `covers`
-to include features lying entirely on the boundary.
+to include features lying entirely on the boundary. For the same coverage
+test with the building first, current source builds also accept `coveredBy`
+and write `COVERED_BY`. See [the predicate matrix](predicates.qmd) for exact
+and tolerant contact, coordinate examples and distance limits.
 
 ```js
 for (const predicate of ["contains", "covers"]) {

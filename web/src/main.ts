@@ -2547,6 +2547,12 @@ basemapFileEl.addEventListener("change", () => {
 
 function showSummary(summary: RunSummary): void {
   app.lastSummary = summary;
+  const info = summary.details;
+  el("summary-space").textContent = info?.frame
+    ? `Local frame ${info.frame} · x, y in metres`
+    : info?.sourceCrs
+      ? `Source ${info.sourceCrs} (${info.crsSource}) → WGS 84 longitude, latitude in degrees`
+      : "";
   summaryEl.textContent = JSON.stringify(summary, null, 2);
 }
 
@@ -2622,6 +2628,18 @@ async function handleFiles(files: File[]): Promise<void> {
     const bytes = new Uint8Array(await primary.arrayBuffer());
     if (mine !== generation) return;
     let optsJson: string | undefined;
+    if (format === "csv") {
+      const srid = el<HTMLInputElement>("csv-srid").value.trim();
+      const frame = el<HTMLInputElement>("csv-frame").value.trim();
+      const wkt = el<HTMLInputElement>("csv-wkt").value.trim();
+      if (srid && frame) throw Error("Choose an EPSG code or a local frame, one per file.");
+      if (srid && !/^[1-9][0-9]{0,8}$/.test(srid)) throw Error("Enter a positive numeric EPSG code.");
+      const options: Record<string, unknown> = {};
+      if (srid) options.srid = Number(srid);
+      if (frame) options.frame = frame;
+      if (wkt) options["wkt-column"] = wkt;
+      optsJson = JSON.stringify(options);
+    }
     if (format === "geopackage") {
       const choice = await chooseLayer(primary.name, bytes);
       if (!choice) {
@@ -2633,7 +2651,12 @@ async function handleFiles(files: File[]): Promise<void> {
     if (mine !== generation) return;
     setStatus(`importing ${primary.name}…`);
     const summary = await client.importFile(format, bytes, sidecars, primary.name, optsJson);
-    if (mine === generation) await landed(primary.name, summary);
+    if (mine === generation) {
+      if (format === "csv") {
+        for (const id of ["csv-srid", "csv-frame", "csv-wkt"]) el<HTMLInputElement>(id).value = "";
+      }
+      await landed(primary.name, summary);
+    }
   } catch (e) {
     fail("import", e);
   }
