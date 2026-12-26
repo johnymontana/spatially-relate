@@ -104,6 +104,16 @@ try {
   await results("4 rows · 7 nodes · 6 edges");
   await expect(lab.locator(".lab-labels")).toContainText("Farpoint");
 
+  await lab.locator("#counts").click();
+  await results("3 rows · 3 nodes · 3 edges");
+  const counts = await (await page.request.get(base + "fixtures/counts.json")).json();
+  for (const test of counts.tests) {
+    await query(test.query);
+    await expect(lab.locator("th")).toHaveText(Object.keys(test.rows[0]));
+    await expect(lab.locator("td")).toHaveText(test.rows.flatMap(row =>
+      Object.values(row).map(value => value == null ? "—" : String(value))));
+  }
+
   // Run the same experiments as notebooks 21–23 from the real Pages subpath.
   binaries.clear();
   await page.goto(base + "index.html");
@@ -201,7 +211,7 @@ try {
     .toEqual([cover, 480, 300]);
   assert.deepEqual(failures, [], stories.url() + " → " + cover);
   await stories.close();
-  console.log("Rendered JavaScript guide passed in Chrome with five databases, NVL overlays and three fieldwork experiments.");
+  console.log("Rendered JavaScript guide passed in Chrome with six databases, NVL overlays and three fieldwork experiments.");
 } finally {
   await browser?.close();
   site.httpServer.close();

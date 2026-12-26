@@ -1,0 +1,45 @@
+{
+  "params": {"poi": "Powell's City of Books"},
+  "tests": [
+    {
+      "query": "MATCH (p:Poi {key:$poi}) RETURN p.kind AS kind, p.phone AS phone",
+      "rows": [{"kind":"shop","phone":null}]
+    },
+    {
+      "query": "MATCH (p:Poi) RETURN count(*) AS pois, count(p.phone) AS phones, count(DISTINCT p.h3r8) AS coarse, count(DISTINCT p.h3r10) AS fine",
+      "rows": [{"pois":4,"phones":0,"coarse":2,"fine":4}]
+    },
+    {
+      "query": "MATCH (p:Poi {key:$poi}) RETURN p.h3r8 AS coarse, p.h3r10 AS fine",
+      "rows": [{"coarse":"8828f0004bfffff","fine":"8a28f0004a77fff"}]
+    },
+    {
+      "query": "MATCH (n:Junction) UNWIND labels(n) AS tag RETURN count(tag) AS memberships, count(DISTINCT n.key) AS junctions",
+      "rows": [{"memberships":18,"junctions":9}]
+    },
+    {
+      "query": "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) RETURN count(s) AS arcs, count(DISTINCT substring(s.key,0,size(s.key)-2)) AS pieces",
+      "rows": [{"arcs":20,"pieces":10}]
+    },
+    {
+      "query": "MATCH (a:Junction)-[s:SEGMENT]->(b:Junction) WHERE a.key IN ['c2','c6'] AND b.key IN ['c2','c6'] RETURN a.key AS origin, s.key AS arc, b.key AS dest ORDER BY arc",
+      "rows": [{"origin":"c2","arc":"seg-cross/0/f","dest":"c6"},{"origin":"c6","arc":"seg-cross/0/r","dest":"c2"}]
+    },
+    {
+      "query": "MATCH (a:Poi)-[r:NEAR]-(b:Poi) RETURN count(*) AS rows, count(DISTINCT r) AS links",
+      "rows": [{"rows":6,"links":3}]
+    },
+    {
+      "query": "MATCH (a:Poi)-[:NEAR]->(b:Poi) RETURN a.key AS origin, b.key AS dest ORDER BY origin, dest",
+      "rows": [{"origin":"Director Park","dest":"Pioneer Courthouse"},{"origin":"Director Park","dest":"Pioneer Square"},{"origin":"Pioneer Courthouse","dest":"Pioneer Square"}]
+    },
+    {
+      "query": "MATCH (a:Poi)-[r:RANKED]->(b:Poi) RETURN r.rank AS rank, count(*) AS links, count(DISTINCT a.key) AS origins ORDER BY rank",
+      "rows": [{"rank":1,"links":4,"origins":4},{"rank":2,"links":4,"origins":4}]
+    },
+    {
+      "query": "MATCH (a:Poi {key:$poi})-[r:RANKED]->(b:Poi) RETURN r.rank AS rank, b.key AS dest ORDER BY rank",
+      "rows": [{"rank":1,"dest":"Director Park"},{"rank":2,"dest":"Pioneer Square"}]
+    }
+  ]
+}

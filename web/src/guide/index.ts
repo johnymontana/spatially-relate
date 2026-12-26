@@ -11,6 +11,13 @@ WHERE b.floors >= 6
 RETURN b, r, z, b.floors AS floors
 ORDER BY floors DESC`,
   },
+  counts: {
+    question: "How many links are stored for three nearby pairs?",
+    hint: "Try removing the arrowhead. The same link appears in both directions. $poi is bound to Powell's City of Books.",
+    query: `MATCH (a:Poi)-[r:NEAR]->(b:Poi)
+RETURN a, r, b, round(r.distanceM) AS metres
+ORDER BY metres`,
+  },
   streets: {
     question: "Which one-way streets can drivers use?",
     hint: "Replace s.car with s.bike to compare access along the same one-way streets.",

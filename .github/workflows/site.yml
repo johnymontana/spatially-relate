@@ -74,6 +74,9 @@ jobs:
             'MATCH (s:StopTime) RETURN count(s) AS calls' |
             python3 -c 'import json, sys; assert json.load(sys.stdin)["calls"] > 0, "Select a GTFS_DATE covered by the TriMet feed"'
 
+      - name: Verify the standalone map without tile or DNS access
+        run: .venv/bin/python tests/check_offline_map.py
+
       - name: Build the app
         working-directory: web
         run: |
