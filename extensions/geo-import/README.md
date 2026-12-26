@@ -163,6 +163,9 @@ the space (`--bbox -122.70,45.50,-122.64,45.54`). Repeatable flags are given onc
 | `--flatten` | boolean | off | Lift one level of nested objects to `parent_child` properties |
 | `--strict` | boolean | off | Fail at the first feature that cannot be imported instead of skipping it |
 | `--allow-full-remote` | boolean | off | Read a remote `FILE` without `--bbox` (or one with no covering `bbox` column): all of it is downloaded. No effect on a local file |
+| `--validate` | boolean | off | Check 2D topology before simplification. Invalid features go to the [rejection report](../../docs/rejections.md) |
+| `--report-limit` | integer | 20 | Retain 1–100 structured rejection entries |
+| `--report-offset` | integer | 0 | Skip this many rejection entries in the report, independent of the input cursor |
 | `--json` | boolean | off | Print the run summary as one JSON object |
 
 ## Local frames

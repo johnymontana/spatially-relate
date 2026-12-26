@@ -26,6 +26,7 @@ use geo::BoundingRect;
 use relate_geo::crs::{Crs, Transformer};
 use relate_geo::grid;
 use relate_geo::model::{is_reserved_prop, Feature, StoredGeometry};
+use relate_geo::rejections::{self, Page, Reason, Rejections};
 use relate_geo::simplify::{enforce_vertex_cap_in, simplify_in};
 use relate_geo::Space;
 use relate_geo_child::{statements, Session};
@@ -34,7 +35,7 @@ use relate_geo_io::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 /// The request envelope: resolved flag values keyed by the manifest's
@@ -48,6 +49,12 @@ pub struct Envelope {
     pub label: String,
     #[serde(default)]
     pub layer: String,
+    #[serde(default)]
+    pub validate: bool,
+    #[serde(default)]
+    pub report_offset: i64,
+    #[serde(default = "rejections::default_limit")]
+    pub report_limit: i64,
     #[serde(default)]
     pub key: String,
     #[serde(default)]
@@ -120,6 +127,8 @@ fn default_max_vertices() -> i64 {
 /// The validated, lowered options.
 #[derive(Debug)]
 pub struct Opts {
+    pub validate: bool,
+    pub page: Page,
     /// A file, a directory, a glob, or a remote URL (`s3://…`,
     /// `https://…`).
     pub file: PathBuf,
@@ -297,6 +306,8 @@ impl Envelope {
             ..ReadOptions::default()
         };
         Ok(Opts {
+            validate: self.validate,
+            page: Page::new(self.report_offset, self.report_limit)?,
             file: PathBuf::from(file),
             label: self.label.clone(),
             key: opt(&self.key),
@@ -363,13 +374,10 @@ pub fn projection(opts: &Opts, schema: &Schema) -> Option<Vec<String>> {
     Some(cols)
 }
 
-/// One skipped feature: where in the stream of written rows it fell (for
-/// a run that stops early), and whether it had already been counted in
-/// the window.
+/// A retained warning and its position relative to writes.
 struct Skip {
     emitted_before: u64,
-    counted: bool,
-    reason: Option<String>,
+    reason: String,
 }
 
 /// Skip reasons kept verbatim (the run record keeps the first 20).
@@ -391,6 +399,9 @@ struct Pipeline<'a> {
     emitted: u64,
     outside_bbox: u64,
     skips: Vec<Skip>,
+    rejections: Rejections,
+    counted_skips: u64,
+    pending: BTreeMap<(u64, Reason), u64>,
     fatal: Option<String>,
     renamed: BTreeSet<String>,
     json_props: BTreeSet<String>,
@@ -403,18 +414,22 @@ struct Pipeline<'a> {
 }
 
 impl Pipeline<'_> {
-    fn skip(&mut self, counted: bool, reason: String) {
+    fn skip(&mut self, code: Reason, reason: String) {
         if self.opts.strict {
             self.fatal = Some(format!("{reason} (--strict)"));
             self.done = true;
             return;
         }
-        let reason = (self.skips.len() < KEPT_REASONS).then_some(reason);
-        self.skips.push(Skip {
-            emitted_before: self.emitted,
-            counted,
-            reason,
-        });
+        let counted = !matches!(code, Reason::Decode | Reason::Transform);
+        self.counted_skips += u64::from(counted);
+        self.rejections.record(self.pulled, code);
+        *self.pending.entry((self.emitted, code)).or_default() += 1;
+        if self.skips.len() < KEPT_REASONS {
+            self.skips.push(Skip {
+                emitted_before: self.emitted,
+                reason,
+            });
+        }
     }
 
     /// Give a repeated content-hash key its ordinal (`#2`, `#3`, …).
@@ -538,7 +553,7 @@ impl Iterator for Pipeline<'_> {
                 Ok(f) => f,
                 Err(e) if is_record_error(&e) => {
                     if in_window {
-                        self.skip(false, e.to_string());
+                        self.skip(Reason::Decode, e.to_string());
                     }
                     continue;
                 }
@@ -560,7 +575,7 @@ impl Iterator for Pipeline<'_> {
                 Err(e) => {
                     if in_window {
                         let reason = format!("{}: {e}", label(&f, self.pulled));
-                        self.skip(false, reason);
+                        self.skip(Reason::Transform, reason);
                     }
                     continue;
                 }
@@ -601,15 +616,29 @@ impl Iterator for Pipeline<'_> {
             }
             if let Err(e) = keyed {
                 let reason = format!("{}: {e}", label(&f, self.pulled));
-                self.skip(true, reason);
+                self.skip(Reason::Key, reason);
                 continue;
+            }
+            if self.opts.validate {
+                let space = if self.opts.frame.is_some() {
+                    Space::Planar
+                } else {
+                    Space::Geographic
+                };
+                if rejections::invalid(&geom, space) {
+                    self.skip(
+                        Reason::Topology,
+                        format!("feature #{}: invalid geometry", self.pulled),
+                    );
+                    continue;
+                }
             }
             match self.row(f, geom) {
                 Ok(row) => {
                     self.emitted += 1;
                     return Some(row);
                 }
-                Err(e) => self.skip(true, e),
+                Err(e) => self.skip(Reason::Encode, e),
             }
         }
     }
@@ -619,6 +648,8 @@ impl Iterator for Pipeline<'_> {
 struct Outcome {
     counted: u64,
     outside_bbox: u64,
+    rejections: Rejections,
+    counted_skips: u64,
     skips: Vec<Skip>,
     fatal: Option<String>,
     renamed: BTreeSet<String>,
@@ -634,6 +665,8 @@ impl Pipeline<'_> {
             counted: self.counted,
             outside_bbox: self.outside_bbox,
             skips: self.skips,
+            rejections: self.rejections,
+            counted_skips: self.counted_skips,
             fatal: self.fatal,
             renamed: self.renamed,
             json_props: self.json_props,
@@ -838,6 +871,9 @@ pub fn import_source<S: Session>(
             emitted: 0,
             outside_bbox: 0,
             skips: Vec::new(),
+            pending: BTreeMap::new(),
+            rejections: Rejections::new(opts.page, schema.layer.as_deref()),
+            counted_skips: 0,
             fatal: None,
             renamed: BTreeSet::new(),
             json_props: BTreeSet::new(),
@@ -847,12 +883,37 @@ pub fn import_source<S: Session>(
             extent: None,
             done: false,
         };
-        let report = session.write("features", &statement, &mut pipeline);
+        // Keep rollback counts for one bounded write at a time. An
+        // all-bad input has one pending counter per reason, not per row.
+        let mut report = relate_geo_child::WriteReport {
+            rows_sent: 0,
+            counts: Default::default(),
+            status: relate_geo_child::WriteStatus::Done,
+        };
+        while !pipeline.done {
+            let chunk = session
+                .write("features", &statement, pipeline.by_ref().take(1000))
+                .map_err(String::from)?;
+            report.rows_sent += chunk.rows_sent;
+            report.counts.add(&chunk.counts);
+            report.status = chunk.status;
+            if !chunk.complete() {
+                for (&(before, code), &n) in &pipeline.pending {
+                    if before >= report.rows_sent {
+                        pipeline.rejections.rollback(code, n);
+                        if !matches!(code, Reason::Decode | Reason::Transform) {
+                            pipeline.counted_skips -= n;
+                        }
+                    }
+                }
+                break;
+            }
+            pipeline.pending.clear();
+        }
         (report, pipeline.outcome())
     };
     let stats = source.stats();
     session.run().detail("reader", stats.to_json());
-    let report = report.map_err(String::from)?;
     if let Some(e) = outcome.fatal {
         return Err(source_err(opts, std::io::Error::other(e)));
     }
@@ -899,11 +960,18 @@ pub fn import_source<S: Session>(
     // continuation's to report.
     let complete = report.complete();
     let landed = |s: &Skip| complete || s.emitted_before < report.rows_sent;
-    let mut counted_skips = 0u64;
+    let mut kept = 0;
     for s in outcome.skips.iter().filter(|s| landed(s)) {
-        counted_skips += u64::from(s.counted);
-        session.run().skip(s.reason.clone().unwrap_or_default());
+        session.run().skip(&s.reason);
+        kept += 1;
     }
+    session
+        .run()
+        .skip_unlisted(outcome.rejections.total() - kept);
+    let counted_skips = outcome.counted_skips;
+    session
+        .run()
+        .detail("rejections", outcome.rejections.report(complete));
     if !complete {
         let next = offset + report.rows_sent + counted_skips;
         session.continue_from("offset", next as i64);
@@ -1120,6 +1188,9 @@ mod tests {
             counted: 0,
             emitted: 0,
             outside_bbox: 0,
+            pending: BTreeMap::new(),
+            rejections: Rejections::new(opts.page, None),
+            counted_skips: 0,
             skips: Vec::new(),
             fatal: None,
             renamed: BTreeSet::new(),
@@ -1164,8 +1235,8 @@ mod tests {
         );
         let out = p.outcome();
         assert_eq!(out.skips.len(), 1);
-        assert!(out.skips[0].counted);
-        let reason = out.skips[0].reason.as_deref().unwrap();
+        assert_eq!(out.counted_skips, 1);
+        let reason = &out.skips[0].reason;
         assert!(reason.contains("no 'parcel' property"), "{reason}");
     }
 
@@ -1285,10 +1356,10 @@ mod tests {
         let (keys, out) = run(json!({}));
         assert_eq!(keys, ["a", "b", "d"]);
         assert_eq!(out.skips.len(), 2);
-        assert!(!out.skips[0].counted, "a record that never decoded");
+        assert_eq!(out.rejections.report(true)["counts"]["record_decode"], 1);
         assert_eq!(out.skips[0].emitted_before, 1);
-        assert!(out.skips[1].counted, "a feature that passed the window");
-        assert!(out.skips[1].reason.as_deref().unwrap().contains("--srid"));
+        assert_eq!(out.counted_skips, 1, "a feature that passed the window");
+        assert!(out.skips[1].reason.contains("--srid"));
         assert_eq!(out.counted, 4);
 
         // Windowed: the first window ends before the bad record; the

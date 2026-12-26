@@ -45,6 +45,7 @@ pub mod network;
 pub mod overlay;
 pub mod predicate;
 pub mod profile;
+pub mod rejections;
 pub mod seam;
 pub mod simplify;
 pub mod space;

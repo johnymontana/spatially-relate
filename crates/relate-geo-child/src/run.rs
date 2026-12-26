@@ -255,6 +255,13 @@ impl Run {
         self.warn(reason);
     }
 
+    /// Add the tail of an already sampled rejection stream. Call after
+    /// recording the retained warnings with `skip`.
+    pub fn skip_unlisted(&mut self, n: u64) {
+        self.skipped += n;
+        self.warnings_dropped += n;
+    }
+
     /// Records skipped so far.
     pub fn skipped(&self) -> u64 {
         self.skipped

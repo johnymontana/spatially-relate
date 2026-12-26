@@ -12,6 +12,25 @@ export interface Progress {
   unit: "operations" | "bytes" | "rows" | "batches";
   total?: number;
 }
+export interface Rejection {
+  row: number;
+  layer: string;
+  code: "record_decode" | "crs_transform" | "missing_key" | "invalid_geometry" | "geometry_encoding";
+  field: "record" | "coordinates" | "key" | "geometry";
+  severity: "error";
+  hint: string;
+}
+export interface RejectionPage {
+  version: 1;
+  total: number;
+  counts: Partial<Record<Rejection["code"], number>>;
+  entries: Rejection[];
+  complete: boolean;
+  offset: number;
+  limit: number;
+  truncated: boolean;
+  nextOffset: number | null;
+}
 export interface Execution {
   operationId: number;
   command: string;
@@ -27,7 +46,10 @@ export interface Execution {
   rowUpperBound: number | null;
   unknown: string[];
   resume?: Record<string,number>;
-  windows?: {run:string; status:string; nextOffset:number|null}[];
+  windows?: {run:string; status:string; nextOffset:number|null; skipped:number; warningCount:number;
+    rowsSent:number; rejections?:RejectionPage["counts"]}[];
+  skipped?: number;
+  rejections?: RejectionPage;
   committed: Partial<Counts> & {rowsSent: number};
   files: {
     source?: string; name?: string; size?: number; rows?: number; phase?: string;

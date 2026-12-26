@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Page structured inspection and import rejections, optionally validate geometry and summarize rejected rows across browser windows.
 - Align geographic joins and full-geometry distance at ±180°. Support wrapping enrichment windows and cut crossing shapes on GeoJSON export.
 - Keep qualifying symmetric self-join pairs across filters, bounding boxes and source windows, even when only the larger key can start the match.
 
