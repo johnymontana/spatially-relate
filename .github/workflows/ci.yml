@@ -122,6 +122,7 @@ jobs:
         run: |
           .venv/bin/pip install -e "examples/py[geo]" matplotlib
           XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/refresh_history.py
+          XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/geometry/check.py
           XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/routing/inspect_shift.py
           .venv/bin/python examples/refresh/replay.py
           .venv/bin/python examples/refresh/test_lineage.py

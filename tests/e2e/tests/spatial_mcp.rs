@@ -126,6 +126,11 @@ fn read_only_analysis_and_routing_reject_host_and_path_overrides() {
         ),
         (15, "geo-describe", json!({"runs":-1})),
         (
+            17,
+            "geo-analyze",
+            json!({"operation":"difference","request":serde_json::from_str::<Value>(include_str!("../../../examples/geometry/difference.json")).unwrap()}),
+        ),
+        (
             16,
             "geo-enrich",
             json!({"from":"A","to":"B","from-limit":1,"distance-m":5}),
@@ -164,6 +169,10 @@ fn read_only_analysis_and_routing_reject_host_and_path_overrides() {
         .unwrap()
         .contains("cancelled"));
     assert_eq!(response(&all, 15)["isError"], true);
+    assert_eq!(
+        success(&all, 17)["details"]["result"]["results"][1]["parts"][0]["areaM2"],
+        80.
+    );
     assert_eq!(
         success(&all, 16)["details"]["matches"][0]["outcome"],
         "unique"

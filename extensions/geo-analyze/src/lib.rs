@@ -29,6 +29,9 @@ pub fn analyze(session: &mut impl Session, args: Envelope) -> Result<(), String>
         }
         "corridor" | "substring" | "project" | "overlay" | "overlay-windows"
         | "interior-metres" | "assess-crossing" => geometry::run(op, input)?,
+        "buffer" | "union" | "clip" | "difference" | "simplify" => {
+            relate_geo::derivatives::run(op, input).map_err(|e| format!("{op}: {e}"))?
+        }
         "feature-page" => {
             let page = relate_geo_child::columns::read(session, input)?;
             serde_json::to_value(page).map_err(|e| e.to_string())?
@@ -37,7 +40,7 @@ pub fn analyze(session: &mut impl Session, args: Envelope) -> Result<(), String>
             return Err(concat!(
                 "choose --operation corridor, substring, project, overlay, overlay-windows, ",
                 "interior-metres, assess-crossing, points, profile, zones, visibility, ",
-                "surface-from-height or feature-page"
+                "surface-from-height, buffer, union, clip, difference, simplify or feature-page"
             )
             .into());
         }

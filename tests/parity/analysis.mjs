@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 export function browserAnalysis(store, interiorMetres) {
   return async (operation, request) => {
     switch (operation) {
+      case "buffer": case "union": case "clip": case "difference": case "simplify":
+        return store.deriveGeometry(operation, request);
       case "corridor": return store.corridor(request.line, request.radiusM);
       case "substring": return store.substring(request.line, request.start, request.end, request.unit);
       case "project": return store.project(request.line, request.points, request.radiusM);
@@ -31,6 +33,19 @@ export async function analyses(run) {
   for (const operation of ["corridor", "substring", "project"]) {
     results[operation] = await run(operation, read("geometry/" + operation + ".json"));
   }
+  for (const op of ["buffer", "union", "clip", "difference", "simplify"]) {
+    results[op] = await run(op, read("geometry/" + op + ".json"));
+  }
+  const site = results.buffer.results.find(v => v.id === "site");
+  assert.ok(Math.abs(site.parts[0].areaM2 - Math.PI * 4) < 0.01);
+  assert.deepEqual(results.union.results[0].contributors, ["a", "b", "copy", "inner", "island"]);
+  const road = results.clip.results.find(v => v.id === "road");
+  assert.deepEqual(road.parts.map(p => [p.startM, p.endM, p.lengthM]), [[2,6,4],[8,12,4]]);
+  assert.equal(results.difference.results.find(v => v.id === "removed").emptyReason, "removed");
+  assert.equal(results.simplify.results.find(v => v.id === "road").parts[0].vertices, 2);
+  const yard = read("geometry/buffer.json").features.find(v => v.id === "yard");
+  results.setback = await run("buffer", { radiusM: -6, features: [yard] });
+  assert.equal(results.setback.results[0].emptyReason, "collapsed");
   assert.equal(results.substring.lengthM, 500);
   assert.deepEqual(results.project.map(p => p.status), ["ambiguous", "unique"]);
   const input = read("public/fixtures/terrain/overlay.json");

@@ -1,0 +1,51 @@
+{
+  "features": [
+    {
+      "id": "road",
+      "frame": "Lab",
+      "geom": "LINESTRING(-2 5,12 5)"
+    },
+    {
+      "id": "fence",
+      "frame": "Lab",
+      "geom": "LINESTRING(-1 0,6 0)"
+    },
+    {
+      "id": "touch",
+      "frame": "Lab",
+      "geom": "LINESTRING(-1 -1,0 0)"
+    },
+    {
+      "id": "boundary",
+      "frame": "Lab",
+      "geom": "POINT(0 0)"
+    },
+    {
+      "id": "in-hole",
+      "frame": "Lab",
+      "geom": "POINT(5 5)"
+    },
+    {
+      "id": "inside",
+      "frame": "Lab",
+      "geom": "POINT(1 2)"
+    },
+    {
+      "id": "outside",
+      "frame": "Lab",
+      "geom": "POINT(16 0)"
+    },
+    {
+      "id": "parcel",
+      "frame": "Lab",
+      "geom": "POLYGON((0 0,10 0,10 10,0 10,0 0))"
+    }
+  ],
+  "masks": [
+    {
+      "id": "field",
+      "frame": "Lab",
+      "geom": "POLYGON((0 0,10 0,10 10,0 10,0 0),(4 4,4 6,6 6,6 4,4 4))"
+    }
+  ]
+}

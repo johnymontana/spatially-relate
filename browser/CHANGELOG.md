@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add read-only `store.deriveGeometry` for metric buffers, polygon union, clipping, subtraction and display simplification.
+
 - Page structured inspection and import rejections, optionally validate geometry and summarize rejected rows across browser windows.
 - Add `coveredBy`, the exact inverse of `covers`, and export the `EnrichPredicate` type. The default edge runs from the covered feature to its container.
 - Align geographic joins and full-geometry distance at ±180°. Support wrapping enrichment windows and cut crossing shapes on GeoJSON export.

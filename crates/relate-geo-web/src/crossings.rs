@@ -26,3 +26,12 @@ pub fn assess_crossing(input: &str) -> Result<String, JsError> {
         &serde_json::from_str::<Crossing>(input)?.assess()?,
     )?)
 }
+
+#[wasm_bindgen(js_name = deriveGeometry)]
+pub fn derive_geometry(operation: &str, input: &str) -> Result<String, JsError> {
+    if input.len() > 32 * 1024 * 1024 {
+        return Err(JsError::new("geometry input exceeds 32 MiB"));
+    }
+    let result = relate_geo::derivatives::run(operation, serde_json::from_str(input)?)?;
+    Ok(serde_json::to_string(&result)?)
+}
