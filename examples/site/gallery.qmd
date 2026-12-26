@@ -7,6 +7,10 @@ Explore 23 executable Python notebooks. Each card names the store or sample it u
 Start with [first queries](notebooks/01-first-queries.qmd) or jump to the three
 [offline fieldwork notebooks](#fieldwork). You can also [try the examples in your browser](index.qmd#roadside).
 
+For a field inspection, [start with Roadside buildings](notebooks/21-roadside-buildings.qmd).
+Follow the change from four road associations to one visit, then test the return
+trip in [Route rehearsal](notebooks/22-route-rehearsal.qmd).
+
 :::: {.nb-gallery}
 
 ::: {.nb-card}

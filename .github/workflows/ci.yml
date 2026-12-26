@@ -117,9 +117,11 @@ jobs:
           .venv/bin/pip install -e "examples/py[geo]" matplotlib
           XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/refresh_history.py
           XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/routing/inspect_shift.py
+          .venv/bin/python examples/refresh/replay.py
           .venv/bin/python examples/predicates/coords.py
           XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/predicates/test_preview.py
           .venv/bin/python examples/tools/run_notebook.py examples/notebooks/02-*.qmd
+          .venv/bin/python examples/tools/run_notebook.py examples/notebooks/08-*.qmd
           .venv/bin/python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
       - uses: actions/upload-artifact@v4
         with:

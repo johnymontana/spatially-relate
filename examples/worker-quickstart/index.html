@@ -4,14 +4,51 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Within 100 metres · spatially-relate</title>
 <style>
-  body { font: 1.1rem/1.5 system-ui, sans-serif; max-width: 38rem; margin: 12vh auto; padding: 1em; color: #163744; }
+  body { font: 1.1rem/1.5 system-ui, sans-serif; max-width: 38rem; margin: 5vh auto; padding: 1em; color: #163744; }
   h1 { font-size: clamp(1.6rem, 5vw, 2.2rem); line-height: 1.15; }
   output { display: block; border-inline-start: .25rem solid #117260; padding: .75rem 1rem; background: #edf7f3; overflow-wrap: anywhere; }
+  details { margin-block: 2em; }
+  summary { font-size: 1.25rem; font-weight: 600; cursor: pointer; }
+  fieldset { border: 1px solid #94b3b0; padding: 1rem; min-width: 0; }
+  label { display: block; margin-block: .4rem; }
+  input { max-width: 100%; font-size: 1rem; }
+  input[type=number] { width: 7em; }
+  button { background: #12695d; color: white; border: none; border-radius: .4rem; padding: .55em; margin: .3rem 0; font: inherit; font-size: 1rem; cursor: pointer; }
+  button:disabled { color: #4e6264; background: #e5ebeb; cursor: default; }
+  #state { font-weight: bold; }
+  #events { overflow-wrap: anywhere; max-height: 17em; overflow: auto; padding-left: 1.6em; font-size: .92rem; }
 </style>
 <main>
   <h1>What’s within 100 metres of Pioneer Square?</h1>
   <p>A worker loads four places in memory and joins them by straight-line distance.</p>
   <output aria-live="polite">Loading the graph…</output>
+  <details>
+    <summary>Recover a partial CSV import</summary>
+    <p>Use six sample assets or select a file. Plan, stop after a window,
+      then resume. Changing an input discards the temporary graph and plan.</p>
+    <fieldset id="inputs">
+      <legend>Local data and per-call limits</legend>
+      <label>Optional CSV <input type="file" accept=".csv" id="file"></label>
+      <small>UTF-8, 1–500 rows, up to 1 MiB. Header <code>id,kind,lon,lat</code>.
+        Use unique IDs, simple words and WGS 84 coordinates.</small>
+      <label><input type="checkbox" id="east"> Use east box (−122.68, 45.51 to −122.66, 45.53)</label>
+      <label>Transfer bytes <input type="number" id="transfer" min="1" value="1048576" required></label>
+      <label>Decoded bytes <input type="number" id="decoded" min="1" value="2097152" required></label>
+      <label>Features <input type="number" id="features" min="1" value="2" required></label>
+    </fieldset>
+    <div>
+      <button id="plan">Plan</button>
+      <button id="run" disabled>Execute</button>
+      <button id="fault" disabled>Stop after one window</button>
+      <button id="queue" disabled>Cancel queued call</button>
+      <button id="cancel" disabled>Cancel active call</button>
+      <button id="close" disabled>Close</button>
+    </div>
+    <div id="state" role="status">No graph open.</div>
+    <ol id="events" aria-label="Window checks" tabindex="0"></ol>
+    <a hidden id="download" download="checked.geojson">Save verified GeoJSON</a>
+  </details>
 </main>
 <script type="module" src="./main.js"></script>
 </html>
+<script type="module" src="./recovery.js"></script>
