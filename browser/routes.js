@@ -59,11 +59,15 @@ export function routing(router) {
       const request = JSON.stringify({ stops, count, maxOverlap, budget });
       return JSON.parse(await router.alternativesJson(request, progress("alternatives", signal, onProgress)));
     },
-    async matchTrack(input, { candidates = 4, maxJumpM = 1000, ambiguityM = 3, radiusM, headings, signal, onProgress } = {}) {
+    async matchTrack(input, { candidates = 4, maxJumpM = 1000, ambiguityM = 3, radiusM, headings, timesS, accuracyM, maxGapS, maxSpeedMps, levels, segmentLevels, signal, onProgress } = {}) {
       signal?.throwIfAborted();
       const { frame, text } = await trackParts(input);
       signal?.throwIfAborted();
-      const request = JSON.stringify({ frame, candidates, maxJumpM, ambiguityM, radiusM, headings });
+      const request = JSON.stringify({ frame, candidates, maxJumpM, ambiguityM, radiusM, headings,
+        timesS, accuracyM, maxGapS, maxSpeedMps, levels, segmentLevels }, (_, value) => {
+        if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError("Expected finite track options");
+        return value;
+      });
       return JSON.parse(await router.matchTrackJson(text, request, progress("matching", signal, onProgress)));
     },
   });

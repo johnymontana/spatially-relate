@@ -333,3 +333,34 @@ test("directed turn rules, ordered stops, alternatives and closures use the same
   const renamed=await routeRequest(store,flags,"waypoints",{stops:["u","c"]});
   assert.equal(renamed.reason,"prohibited");
 });
+
+test("timed fixes split impossible journeys and respect measured levels", async t=>{
+  const store = await open(t);
+  const file = path=>readFileSync(new URL("../../examples/routing/"+path,import.meta.url),"utf8");
+  await store.query(file("parallel.cypher"));
+  const flags={"any-component":true,profile:"drive"};
+  const router=await store.router(flags);
+  t.after(()=>router.free());
+  const {track,...opts}=JSON.parse(file("timed.json"));
+  const timed=await router.matchTrack(track,opts);
+  assert.deepEqual(timed,await routeRequest(store,flags,"match-track",{track,...opts}));
+  assert.equal(timed.scoring.calibrated,false);
+  assert.doesNotMatch(JSON.stringify(timed),/105601|timesS/);
+  const [part]=timed.parts;
+  assert.deepEqual(part.gaps.map(g=>[g.index,g.reason]),[
+    [2,"no-transition-within-time"],[3,"time-gap"],[4,"low-accuracy"],[7,"no-level-candidate"]
+  ]);
+  assert.deepEqual(part.intervals.map(i=>[i.start,i.end,i.segments[0].key]),[[0,1,"upper"],[5,6,"ground"]]);
+  assert.equal(part.samples[0].prefixMarginM,null);
+  assert.equal(part.samples[4].prefixMarginM,0);
+  assert.equal(part.samples[4].reviewReason,"competing-candidates");
+  assert.equal(part.samples.at(-1).segmentKey,"ground");
+  const small=local([[10,4],[20,4]]);
+  const precise=await router.matchTrack(small,{accuracyM:[[0.2,0.2]]});
+  assert.deepEqual(precise.parts[0].gaps.map(g=>g.reason),["unsnapped","unsnapped"]);
+  for(const invalid of [{timesS:[[1,1]]},{timesS:[[2,1]]},{timesS:[[1]]},{timesS:[[1,2]],maxGapS:-1},
+    {timesS:[[1,2]],maxSpeedMps:0},{maxSpeedMps:12},{accuracyM:[[0,null]]},{levels:[[1,1]]},
+    {accuracyM:[[Infinity,3]]},{timesS:[[1,NaN]]}]) {
+    await assert.rejects(router.matchTrack(small,invalid),/timesS|accuracyM|maxGapS|levels|finite/);
+  }
+});

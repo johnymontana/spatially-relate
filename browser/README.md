@@ -347,3 +347,8 @@ archive, lockfile and compatible store snapshot, run `npm ci`, rebuild and
 invalidate the app's old service-worker caches.
 
 In a build from main, [deriveGeometry](https://github.com/johnymontana/spatially-relate/blob/main/docs/derivatives.md) returns read-only geometry results. This method is newer than the published 0.4.0 package.
+
+The checkout version of `router.matchTrack` also accepts per-part
+`timesS`, `accuracyM` and level hints. See the
+[time and accuracy example](https://github.com/johnymontana/spatially-relate/blob/main/docs/linear-routing.md#time-accuracy-and-levels)
+for gap reasons and the limits of the uncalibrated score.

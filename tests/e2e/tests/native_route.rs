@@ -355,3 +355,47 @@ fn legal_arrivals_maneuvers_penalties_and_persisted_steps() {
         4
     );
 }
+
+#[test]
+fn timed_match_has_the_same_breaks_and_level_choices_as_wasm() {
+    let Some(env) = Env::new() else { return };
+    env.install("geo-route");
+    let store = env.store("parallel");
+    env.query(
+        &store,
+        include_str!("../../../examples/routing/parallel.cypher"),
+    );
+    let response = env.run_checked(
+        "geo-route",
+        &store,
+        &[
+            "--mode",
+            "match-track",
+            "--any-component",
+            "--profile",
+            "drive",
+            "--request",
+            &example("timed.json"),
+        ],
+    );
+    assert_eq!(response["recorded"], false);
+    assert!(!response.to_string().contains("105601"));
+    let part = &response["details"]["result"]["parts"][0];
+    assert_eq!(
+        part["gaps"],
+        json!([
+            {"index":2,"reason":"no-transition-within-time"},
+            {"index":3,"reason":"time-gap"},
+            {"index":4,"reason":"low-accuracy"},
+            {"index":7,"reason":"no-level-candidate"}
+        ])
+    );
+    let intervals = part["intervals"].as_array().unwrap();
+    assert_eq!(intervals.len(), 2);
+    for (row, first, key) in [(&intervals[0], 0, "upper"), (&intervals[1], 5, "ground")] {
+        assert_eq!(row["start"], first);
+        assert_eq!(row["end"], first + 1);
+        assert_eq!(row["segments"][0]["key"], key);
+    }
+    assert_eq!(part["samples"][4]["prefixMarginM"], 0.);
+}

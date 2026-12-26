@@ -388,3 +388,11 @@ Run `python examples/routing/check_turns.py` for a separate path enumeration.
   starting junction. Use the GeoJSON `maneuvers` or path totals for that span.
   `distanceM` excludes penalties while distance-weighted `cost` includes them.
   Keep the previous database until the new import and controls pass.
+
+### Observation-aware track matching
+
+On a matching checkout, pass [aligned seconds, horizontal accuracy in
+metres and explicit level hints](../../docs/linear-routing.md#time-accuracy-and-levels)
+to `match-track`. Inspect `details.result.parts[].gaps` as well as the
+uncalibrated prefix margins. The command never bridges a gap. It does
+not extract a clock or level from GPX or other source properties.
