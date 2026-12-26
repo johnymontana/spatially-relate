@@ -1,10 +1,75 @@
 # Recipe: which junctions in the hazard zone have one way out?
 
-*The question: in a fire-prone town, which parts of the street network lose every way out
-when a single street is closed, and which of those are inside a mapped fire hazard zone?
-It shows a network and a set of polygons becoming relationships of the same nodes, after
-which the question is one query. It is also `osm-to-graph` on real data: a 631 MB regional
-extract, windowed by the package's own `--bbox`.*
+> **Planning illustration only. Never use these results for evacuation.**
+> On the 1 January 2026 OpenStreetMap drive network, 1,615 distinct junctions
+> in the original study area lose their path to the margin under at least
+> one single-piece closure. The affected road differs by junction. The
+> CAL FIRE zones describe land hazard, without current fire conditions,
+> congestion, road capacity, orders or verified safe destinations.
+
+## How much depends on the assumptions?
+
+The extract covers (−121.680, 39.700) to (−121.530, 39.830). The original
+box covers (−121.668, 39.710) to (−121.542, 39.820). The wider box moves
+each side halfway to the extract edge, to (−121.674, 39.705) and
+(−121.536, 39.825). Coordinates are longitude, latitude in degrees. Both
+tests keep a margin so that there are still exits to count. No new roads
+are fetched for the second test.
+
+| Study boundary | Car access | Junctions | Already disconnected | Distinct keys affected | Affected within original box | New keys within original box vs first row |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Original | Either direction permits both | 3,260 | 2 | 1,615 | 1,615 | 0 |
+| Original | Respect direction | 3,260 | 2 | 1,668 | 1,668 | 53 |
+| Wider | Either direction permits both | 3,350 | 2 | 1,669 | 1,620 | 5 |
+| Wider | Respect direction | 3,350 | 2 | 1,723 | 1,673 | 58 |
+
+The 53 additional junctions in the second row had an apparent alternative
+that required travelling against a restriction. Moving the exit line changes
+five classifications even among the original junctions. Comparing 1,669
+directly with 1,615 would also include 49 affected junctions in the new strip.
+No original affected keys dropped out in these runs. See the [recorded
+key differences and set digests](../../examples/tools/egress_scenarios.json).
+
+A possible error at the edge of a map looks like this.
+
+```text
+     west exit G ----- A ----- | ----- B ---- (road ends) ----- |    E
+                            original                          wider
+                            boundary                          boundary
+```
+
+Closing A–G looks harmless if B already counts as outside. In the wider
+box B is a dead end. A missing connection from B to E, an inbound-only
+street or a locked gate could all change the result. The
+[small regression graph](../../examples/tools/test_egress_sensitivity.py)
+tests each case, including an isolated junction and parallel roads.
+
+The eligible arcs have `car = true` after the
+[access overrides](../../extensions/osm-to-graph/README.md#access-rules).
+Private access normally excludes a road unless a more specific vehicle
+permission overrides it. Gates and bollards are absent. The first model
+takes either legal direction as permission to use both. The directed
+model only follows legal car arcs. Closing a physical piece removes both
+directions. A reverse search from the margin finds all starts with an
+exit. We exclude starts with no exit before the closure, then take the
+union of lost junction keys over closures. Only pieces on the initial
+search tree need testing, since removing any other piece leaves that
+tree intact. Neither model accounts for turn restrictions.
+
+After building the example, repeat the independent check with
+
+```sh
+python examples/tools/egress_sensitivity.py examples/data/one-way-out \
+  --check examples/tools/egress_scenarios.json
+python -m pytest -q examples/tools/test_egress_sensitivity.py
+```
+
+The build compares the baseline key set with the stored pocket members.
+A changed car graph or different results stop publication. Inspect
+`scenarios.json` in the story download directory, check the data versions
+and update the fixture, story, tests and table together after review.
+The key differences derive from © OpenStreetMap contributors under
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/).
 
 Recorded on 2026-11-23 with relate 1.2.0 and the 0.3.0 packages (release builds).
 `examples/tools/build_data.sh one-way-out` runs the same sequence and writes the app's
@@ -23,7 +88,7 @@ Hazard Severity Zones for the whole state.
 | Hazard zones, state responsibility area: CAL FIRE / Office of the State Fire Marshal, feature service `FHSZSRA_23_3` | The map adopted on 2024-04-01; the service's data was last edited 2025-06-27. One query for the zones that intersect the box: 19 polygons, 6,994,675 bytes | No licence is named on the item. It carries CAL FIRE's disclaimer of warranty and liability and says to contact `calfire.egis@fire.ca.gov` about terms of use; CAL FIRE's older FRAP service for the 2007 map states "There are no restrictions on distribution of the data by users" and asks that CAL FIRE be cited as the source and changes be marked. Here the zones are clipped to the box |
 | Hazard zones, local responsibility area: the same publisher, feature service `FHSALRA25_v1_All` (item title `FHSZLRA25_v1_All`) | The map dated 2025-03-24; data last edited 2025-09-10. One query: 1 polygon, 24,263 bytes | As above |
 
-Nothing downloaded or built is committed to the repository.
+The repository includes the comparison results. Source downloads and complete store packs stay outside version control.
 
 Needs, besides the packages: `ogr2ogr` (GDAL) to cut the zones to the box, and a Python
 with `relate-db` for `examples/tools/make_egress.py`.
@@ -284,7 +349,7 @@ Beverly Glen Avenue 329 m, Frontier Road 284 m, and nine more streets; 4,087 m i
   or people are behind a gate.
 - **What the network leaves out.** `osm-to-graph` does not read barriers, so a gated road
   counts as open. `--network drive` leaves out ways no car may use (a `track` by default,
-  anything `access=private`), so a forest track that would do on the day is not a way out
+  private access without an override), so a forest track that would do on the day is not a way out
   here, and a private through road is not one either. A one-way street counts as a way out
   in both directions.
 - **The edge of the extract.** A pocket is judged only inside the inner box; a road that

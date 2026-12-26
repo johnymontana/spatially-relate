@@ -120,8 +120,8 @@ export const STORES: StoreSpec[] = [
     blurb:
       "Paradise, California: the 3,517 junctions and 4,087 pieces of street a " +
       "car may use (OpenStreetMap, through osm-to-graph), CAL FIRE's fire " +
-      "hazard zones, and the 864 pockets of the network that one closed " +
-      "street cuts off.",
+      "hazard zones, and a single-road closure study. Planning illustration only. " +
+      "Do not use for evacuation.",
     center: [-121.605, 39.763],
     zoom: 11.45,
     kind: "curated",

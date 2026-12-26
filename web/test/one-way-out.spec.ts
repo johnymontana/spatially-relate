@@ -38,6 +38,9 @@ test("One way out: a town as a graph, the hazard zones, the pockets, and one str
   );
   const app = await page.evaluateHandle(() => (window as unknown as { __app: App }).__app);
   await expect(page.locator("#status")).toContainText("step 1 of 7");
+  await expect(page.locator("#tour-summary")).toContainText("Never use this for evacuation");
+  await expect(page.locator("#tour-steps")).toContainText("1,668");
+  await expect(page.locator("#tour-steps")).toContainText("1,673");
   const layer = (id: string) => app.evaluate((a, id) => a.layers().find((l) => l.id === id), id);
   const shot = async (name: string, wait = 1800) => {
     await page.waitForTimeout(wait);
