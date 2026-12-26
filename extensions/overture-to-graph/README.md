@@ -452,7 +452,8 @@ source order in the current window. The report covers committed chunks only.
 A reported pair retains its segment ID, available version, ordered connector
 IDs, increasing source fractions, outcome, written directions (+1 forward,
 −1 reverse) and up to 64 zero-based applied access-rule indices.
-The audit never grants access or enforces an unsupported turn.
+Check ruleCount and rulesTruncated on closed and written pieces before
+interpreting applied rules. The audit never grants access or enforces an unsupported turn.
 
 ```js
 const run = await store.run("overture-to-graph",
@@ -468,6 +469,7 @@ if (run.status !== "complete" || !audit || audit.truncated ||
 A closed piece is omitted by access policy. A missingReference is data loss.
 Degenerate spans cannot form a road. Compare total with pieces plus closedPieces,
 lostPieces and cuts.degenerate. Truncation affects entries only. Unsupported turn
-counts are by type (unspecified for untyped entries). An absent column cannot
+counts retain up to 64 named types per window. Extra types roll into other
+and untyped entries use unspecified. An absent column cannot
 prove absence of restrictions. Keep source paths private by exporting only the
 audit object. See the [synthetic fixture generator](../../fixtures/overture/make_audit.py).
