@@ -199,6 +199,25 @@ const importers = new Set(["geo-import", "overture-to-graph", "osm-to-graph", "g
 const canonical = value => JSON.stringify(value, (_, item) =>
   item && typeof item === "object" && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]])) : item);
+// Keep credentials and local upload folders out of operation diagnostics.
+// Plan identity still uses the original source in a private digest.
+function reference(value) {
+  if (typeof value!=="string") return value;
+  if (/^(?:https?|s3):\/\//i.test(value)) {
+    try {
+      const url=new URL(value);
+      url.search=url.hash=url.username=url.password="";
+      return url.href;
+    } catch {return "[invalid source]";}
+  }
+  return value.split(/[\\/]/).at(-1);
+}
+
+function safeError(error) {
+  if (/(?:https?|s3):\/\/\S*(?:[?#]|@)/i.test(String(error))) return Error("Private source failed");
+  return error;
+}
+
 async function digest(value) {
   const hash = await crypto.subtle.digest("SHA-256", value);
   return [...new Uint8Array(hash)].map(n => n.toString(16).padStart(2,"0")).join("");
@@ -262,6 +281,7 @@ export async function executeOperation(db, command, flags, input, options = {}, 
       case "index": report.indexes.push(value); break;
       case "file":
         if (tags.has(value.source)) value.etag = tags.get(value.source);
+        value.source=reference(value.source);
         report.files.push(value);
         report.rowUpperBound = (report.rowUpperBound ?? 0) + value.rows;
         report.projectedBytes += value.projectedBytes;
@@ -270,7 +290,7 @@ export async function executeOperation(db, command, flags, input, options = {}, 
         check("maxDecodedBytes", report.uncompressedBytes);
         break;
       case "whole":
-        report.files.push({source: value});
+        report.files.push({source: reference(value)});
         report.unknown.push("transferBytes", "decodedBytes", "rows");
         ready();
         break;
@@ -310,7 +330,7 @@ export async function executeOperation(db, command, flags, input, options = {}, 
         report.uploadBytes += size;
         check("maxTransferBytes", report.uploadBytes);
         check("maxDecodedBytes", report.uploadBytes);
-        if (planning || plan) report.files.push({name:file.webkitRelativePath || file.name, format:file.format, size, digest:await digest(await bytes(source))});
+        if (planning || plan) report.files.push({name:reference(file.webkitRelativePath || file.name), format:file.format, size, digest:await digest(await bytes(source))});
         guard();
       }
       report.unknown.push("decodedBytes", "rows");
@@ -362,7 +382,7 @@ export async function executeOperation(db, command, flags, input, options = {}, 
   } catch (err) {
     stopFetch.abort();
     if (stopped && !signal?.aborted) return report;
-    const error = signal?.aborted ? new DOMException("Spatial operation cancelled", "AbortError") : failure || err;
+    const error = signal?.aborted ? new DOMException("Spatial operation cancelled", "AbortError") : safeError(failure || err);
     if (error && typeof error === "object") error.execution = report;
     throw error;
   }

@@ -49,7 +49,7 @@ def manifest(package):
     return json.loads((ROOT / package / "package/extension.json").read_text(encoding="utf8"))
 
 
-def catalogue(sources, releases, allow_writes):
+def catalogue(sources, releases, allow_writes, grant=None):
     """Use the shipped flag types, exposing only selected capabilities."""
     tools = {}
 
@@ -115,6 +115,14 @@ def catalogue(sources, releases, allow_writes):
                  "network bbox no-simplify pois way-tag tags turn-restrictions max-ways offset")
         importer("gtfs-to-graph", "Plan a transit feed import.",
                  "date transfer-m walk-to walk-max-m time-expanded max-trips offset")
+    if grant:
+        alias, label = grant
+        add("geo-import", "Plan one configured source. Pass plan=false to write only this label.",
+            ["key", "plan", "max-features", "max-transfer-bytes", "max-decoded-bytes"],
+            ["source", "label"], writes=True, extra={
+                "source": {"type": "string", "enum": [alias]},
+                "label": {"type": "string", "enum": [label]},
+            })
     return tools
 
 
@@ -127,7 +135,7 @@ def validate(args, schema):
     for field, value in args.items():
         spec = schema["properties"].get(field)
         if not spec:
-            raise ValueError(f"Unknown argument {field}")
+            raise ValueError("Unknown argument")
         expected = {"string": str, "object": dict, "boolean": bool, "array": list, "integer": int}
         if type(value) is not expected[spec["type"]] or ("enum" in spec and value not in spec["enum"]):
             raise ValueError(f"Invalid argument {field}")
@@ -150,6 +158,8 @@ def command(config, name, arguments, directory):
     if "source" in args:
         source = args.pop("source")
         if source in config.releases:
+            if not args.get("bbox") and not args.get("polygon"):
+                raise ValueError("A pinned release requires --bbox or --polygon")
             argv.extend(["--release", config.releases[source]])
         else:
             argv.append(config.sources[source])
@@ -180,7 +190,7 @@ OUTPUT = threading.Lock()
 def invoke(config, name, args, directory, cancel, token):
     argv = command(config, name, args, directory)
     stop, events = directory / "cancel", directory / "progress"
-    env = dict(os.environ, RELATE_AGENT_MODE="0", RELATE_GEO_CANCEL_FILE=str(stop),
+    env = dict(os.environ, RELATE_AGENT_MODE="0", DO_NOT_TRACK="1", RELATE_TELEMETRY="0", RELATE_GEO_CANCEL_FILE=str(stop),
                RELATE_GEO_PROGRESS_FILE=str(events))
     last = {}
     offset = 0
@@ -211,8 +221,9 @@ def invoke(config, name, args, directory, cancel, token):
             if done:
                 break
     if child.returncode:
-        detail = stderr.decode(errors="replace").strip()[-4096:]
-        raise ValueError(f"{detail or 'Extension failed'}\n{json.dumps(last)}")
+        # Child errors can quote the operator's local path, request or rejected row.
+        detail = "Operation cancelled" if cancel.is_set() else "Extension failed"
+        raise ValueError(f"{detail} ({last.get('rowsSent', 0)} confirmed rows)")
     return json.loads(stdout)
 
 
@@ -234,12 +245,13 @@ def call(config, tools, rpc_id, params, cancel):
         result = {"content": [{"type": "text", "text": json.dumps(summary, separators=(",", ":"))}],
                   "structuredContent": summary, "isError": False}
     except (OSError, ValueError, RecursionError) as exc:
-        result = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+        message = "Local storage or process error" if isinstance(exc, OSError) else str(exc)
+        result = {"content": [{"type": "text", "text": message}], "isError": True}
     send(id=rpc_id, result=result)
 
 
 def serve(config):
-    tools = catalogue(config.sources, config.releases, config.allow_writes)
+    tools = catalogue(config.sources, config.releases, config.allow_writes, config.grant)
     pending = {}
     negotiated = initialized = False
     # Serialize calls per store. The reader remains free to cancel queued or active work.
@@ -301,7 +313,10 @@ def main():
                         help="Make a trusted local source available by alias")
     parser.add_argument("--release-source", action="append", default=[], metavar="NAME=YYYY-MM-DD.N",
                         help="Allow Overture network requests for this pinned public release")
-    parser.add_argument("--allow-writes", action="store_true", help="Enable local imports and enrichment")
+    writes = parser.add_mutually_exclusive_group()
+    writes.add_argument("--allow-import", metavar="SOURCE=LABEL",
+                        help="Allow geo-import writes only for one local alias and label")
+    writes.add_argument("--allow-writes", action="store_true", help="Enable local imports and enrichment")
     config = parser.parse_args()
     config.database = config.database.resolve()
     config.relate = os.environ.get("RELATE_BIN", "relate")
@@ -318,6 +333,12 @@ def main():
                 or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+", release)):
             parser.error("Each --release-source must name a distinct alias and a pinned Overture release")
         config.releases[name] = release
+    config.grant = None
+    if config.allow_import is not None:
+        alias, _, label = config.allow_import.partition("=")
+        if alias not in config.sources or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", label):
+            parser.error("--allow-import requires an existing local alias and a simple label")
+        config.grant = (alias, label)
     serve(config)
 
 

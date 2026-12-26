@@ -47,6 +47,27 @@ names, database overrides, raw query predicates and output files. Use the
 CLI directly for file exports. A track can contain GPX text or a GeoJSON
 object. A file reference such as `@trace.gpx` is a CLI-only input.
 
+## Limit an import to one source and label
+
+From the repository root, allocate a disposable graph and make a single
+local import writable. The checked-in transcript supplies a plan, then
+requests one write. Neither another source or label nor an enrichment
+write is available in this session.
+
+```sh
+demo=$(mktemp -d)
+DO_NOT_TRACK=1 RELATE_TELEMETRY=0 python3 mcp/server.py \
+  --database "$demo/graph" --source sections=examples/roadside/public/sections.geojson \
+  --allow-import sections=Section < examples/mcp/scoped.jsonl
+```
+
+Check that call 3 is a plan, call 4 has `recorded: true` and call 5
+is rejected. `--allow-import` and the broader `--allow-writes` are
+mutually exclusive. The fixed label still permits updating existing
+keys under that label. Choose a graph and a trusted file you control.
+Child processes disable host telemetry. No release alias is configured.
+See [retention and support exports](../docs/privacy.md).
+
 ## Try it without a client application
 
 The two transcripts below include the initialization handshake and use

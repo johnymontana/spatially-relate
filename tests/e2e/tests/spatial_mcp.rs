@@ -211,6 +211,22 @@ fn roadside_script_plans_imports_and_returns_one_geometry_per_building() {
     }
     assert_eq!(env.totals(&env.store("lab")).nodes, 0);
     let mut args = bindings.to_vec();
+    args.extend(["--allow-import", "sections=Section"]);
+    let wrong_label = exchange(&env, &script.replace("\"Section\"", "\"Building\""), &args);
+    assert_eq!(response(&wrong_label, 5)["isError"], true);
+    let wrong_source = exchange(
+        &env,
+        &script.replace("\"sections\"", "\"buildings\""),
+        &args,
+    );
+    assert_eq!(response(&wrong_source, 5)["isError"], true);
+    assert_eq!(env.totals(&env.store("lab")).nodes, 0);
+    let scoped = exchange(&env, script, &args);
+    assert_eq!(success(&scoped, 5)["recorded"], true);
+    for id in [6, 7] {
+        assert_eq!(response(&scoped, id)["isError"], true);
+    }
+    let mut args = bindings.to_vec();
     args.push("--allow-writes");
     let all = exchange(&env, script, &args);
     for id in [3, 4] {

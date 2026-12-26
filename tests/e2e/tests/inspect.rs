@@ -562,7 +562,9 @@ fn unreadable_records_are_counted() {
     // A file that is not there, and a format nobody reads.
     let out = env.run_raw(PKG, &store, &["/no/such/file.geojson"], &[]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("/no/such/file.geojson"));
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!error.contains("/no/such/file.geojson"));
+    assert!(error.contains("private-"), "{error}");
     let out = env.run_raw(PKG, &store, &[], &[]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("FILE"));

@@ -10,6 +10,7 @@
 pub mod columns;
 mod control;
 pub mod ident;
+pub mod privacy;
 pub mod request;
 pub mod run;
 pub mod session;

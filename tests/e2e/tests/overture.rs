@@ -553,12 +553,15 @@ fn divisions_are_polygons_in_a_hierarchy() {
     assert_eq!(phase(&summary, "part-of")["relationshipsCreated"], 6);
     assert_eq!(summary["details"]["areasRead"], 5);
     assert_eq!(summary["details"]["areasNotChosen"], 1);
+    let safe_source = summary["source"].as_str().unwrap();
+    assert!(safe_source.starts_with("private-"));
+    assert!(!summary["message"].as_str().unwrap().contains(&divisions()));
     assert_eq!(
         summary["message"].as_str().unwrap(),
         format!(
             "merged 6 divisions (2 created), 4 division areas (4 created), 1 stub parents \
              (1 created), 6 PART_OF relationships (6 created) from {}",
-            divisions()
+            safe_source
         )
     );
     assert_eq!(env.count(&store, "MATCH (d:Division) RETURN count(d)"), 7);

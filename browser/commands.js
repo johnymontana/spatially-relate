@@ -53,7 +53,8 @@ async function listOf(files) {
 
 function urlOf(input) {
   if (typeof input !== "string" && !(input instanceof URL)) return null;
-  const url = new URL(input);
+  let url;
+  try {url = new URL(input);} catch {throw Error("Invalid source URL");}
   if (!["http:", "https:", "s3:"].includes(url.protocol) || url.username || url.password) {
     throw new Error("Use a public HTTP(S) or S3 URL without credentials");
   }

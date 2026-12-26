@@ -731,7 +731,7 @@ where
         }
         Err(text) => {
             session.fail(&text);
-            eprintln!("{text}");
+            eprintln!("{}", crate::privacy::message(&text, &session.run.source));
             std::process::exit(1);
         }
     }
