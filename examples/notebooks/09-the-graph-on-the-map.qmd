@@ -15,7 +15,7 @@ part. The relationships are the part a map usually leaves out — and in a store
 
 This notebook draws both, using the `spatially_relate` helper package
 (`pip install -e examples/py`) on the `pdx` store (`sh examples/tools/build_data.sh pdx`).
-Dependencies: `relate-db`, `geopandas`, `pydeck`, and `anywidget` for the widget at the end.
+Dependencies: `relate-db`, `geopandas`, `networkx`, `matplotlib`, `pydeck`, and `anywidget` for the widget at the end.
 
 ```{python}
 import relate
@@ -25,7 +25,7 @@ conn = relate.connect("../data/pdx", read_only=True)
 sr.labels(conn)
 ```
 
-## A relationship is a geometry too
+## Draw a relationship without inventing a route
 
 `sr.relationships` returns every relationship of a type as a line. One with its own
 geometry (a street `SEGMENT`) is that line. One without is the straight line between its
@@ -80,7 +80,12 @@ point-in-polygon test runs.
 ## A flow map from one relationship type
 
 `NEXT_STOP` joins consecutive stops, one relationship per route and direction, carrying
-the day's trip count. Width by `trips` makes the service pattern visible:
+the service day's scheduled trip count for this ordered stop pair.
+Each chord has width **1 + 5 × trips / maximum trips** in screen pixels.
+The maximum across the table gets 6 px. Parallel services can overlap
+visually. They remain separate rows. The summary uses the full service
+day, while the time-expanded timetable in notebook 10 samples trips.
+These widths encode neither rider counts nor distances.
 
 ```{python}
 hops = sr.relationships(conn, "NEXT_STOP")
@@ -109,6 +114,100 @@ pdk.Deck(
     tooltip={"text": "route {routeKey}: {trips} trips"},
 )
 ```
+
+## Read one stop pair without a live kernel
+
+Use this static lookup and figure with the keyboard or a screen reader.
+The key encodes route, direction, origin stop and destination stop.
+The line joining the two stored points is a schematic chord. Compute
+a separate **walking** route between their linked street junctions.
+Add the two recorded access offsets. This gives a comparison for the
+same endpoints. It makes no claim about where the bus drove.
+
+```{python}
+import json
+import networkx as nx
+import pandas as pd
+from pyproj import Geod
+
+def lookup(key):
+    return conn.execute("""
+    MATCH (a:Stop)-[r:NEXT_STOP {key:$key}]->(b:Stop)
+    MATCH (a)-[wa:WALK]->(u:Junction)
+    MATCH (b)-[wb:WALK]->(v:Junction)
+    RETURN r.key AS id, type(r) AS relation, a.key AS origin, b.key AS destination,
+           r.trips AS trips, r.medianSeconds AS median_s,
+           u.key AS start, v.key AS finish, wa.distanceM + wb.distanceM AS access_m
+    ORDER BY access_m, start, finish LIMIT 1
+    """, {"key": key}).single()
+
+selected = "2/0/9301/7642"
+record = lookup(selected)
+assert record["relation"] == "NEXT_STOP" and record["trips"] > 0
+chosen = hops[hops.key == selected]
+assert len(chosen) == 1 and chosen.straight.item()
+line = chosen.geometry.item()
+assert chosen.source.item() == record["origin"] and chosen.target.item() == record["destination"]
+chord = Geod(ellps="WGS84").geometry_length(line)
+transit = conn.execute("""
+MATCH (r:GeoImportRun {tool:'gtfs-to-graph'}) RETURN r.key AS run, r.args AS args
+""").single()
+print("TriMet GTFS", json.loads(transit["args"])["date"], "· run", transit["run"])
+pd.DataFrame([record])[["id", "relation", "origin", "destination", "trips", "median_s"]]
+```
+
+```{python}
+network = sr.to_networkx(conn)
+walk = network.edge_subgraph([(a, b, k) for a, b, k, attrs in network.edges(data=True, keys=True)
+                              if attrs["foot"]])
+route = nx.shortest_path(walk, record["start"], record["finish"], weight="length")
+arcs = [(a, b, min(walk[a][b], key=lambda k: (walk[a][b][k]["length"], k)))
+        for a, b in zip(route, route[1:])]
+street = sum(walk.edges[e]["length"] for e in arcs)
+total = street + record["access_m"]
+assert total > chord and len(arcs) > 1
+print(selected, "·", len(arcs), "directed street pieces · first", arcs[0][2])
+pd.DataFrame({"measure": ["Chord", "Walking streets", "Two access links", "Total walk"],
+              "metres": [chord, street, record["access_m"], total]}).round(1)
+```
+
+```{python}
+#| fig-alt: "Stop 9301 to 7642. The dashed chord and solid walking path differ. A separate bar shows service volume and carries no route geometry."
+import geopandas as gpd
+import matplotlib.pyplot as plt
+
+fig, (map_ax, weight_ax) = plt.subplots(1, 2, figsize=(8, 4.8))
+segments = gpd.GeoSeries([walk.edges[e]["geometry"] for e in arcs], crs=4326).to_crs(32610)
+segments.plot(ax=map_ax, color="#087669", linewidth=3, label="Routed walk")
+sx, sy = chosen.to_crs(32610).geometry.item().xy
+map_ax.plot(sx, sy, "--o", color="#9b4215", linewidth=1.8, label="Chord")
+for i, (name, n) in enumerate([("origin", route[0]), ("destination", route[-1])]):
+    point = walk.nodes[n]
+    from pyproj import Transformer
+    x, y = Transformer.from_crs(4326, 32610, always_xy=True).transform(point["x"], point["y"])
+    map_ax.plot([sx[i], x], [sy[i], y], ":", color="black", label="Access" if not i else None)
+    map_ax.annotate(record[name], (sx[i], sy[i]), xytext=(9, 0), textcoords="offset points")
+map_ax.margins(x=0.35, y=0.15)
+map_ax.set_axis_off()
+map_ax.set_title(f"{chord:.0f} m direct · {total:.0f} m walk")
+map_ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0))
+bars = weight_ax.barh(["This pair", "Largest count"], [record["trips"], hops.trips.max()], color="#4b62a3")
+weight_ax.bar_label(bars, padding=4)
+weight_ax.set_xlim(0, 1.2 * hops.trips.max())
+weight_ax.set_xlabel("Scheduled trips in the selected service day")
+weight_ax.set_title("NEXT_STOP volume · no path")
+weight_ax.set_box_aspect(0.6)
+fig.suptitle(selected)
+fig.text(0.03, 0.01, "TriMet GTFS · Overture Maps Foundation · © OpenStreetMap contributors")
+fig.tight_layout(rect=(0, 0.09, 1, 1))
+plt.show()
+```
+
+The bar counts scheduled trips, independent of the number of vertices
+on the walk. Pass a different relationship ID to `lookup` in a running
+kernel to examine another pair with street access. A trip count cannot
+tell us passenger load or prove that service ran.
+
 
 ## One node, fanned out
 
@@ -157,6 +256,9 @@ len(cafes), len(member)
 ```{python}
 m
 ```
+
+The browser can highlight a selection on the map. Sending that selection
+to a new Python query requires a running notebook kernel.
 
 A click selects a feature, a click on an arc selects both its ends, shift-click adds, and
 a click on nothing clears. Arcs touching a selected node are drawn solid and the others

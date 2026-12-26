@@ -72,6 +72,79 @@ ring = h3.grid_disk(busy, 1)
 len(ring), int(counts[counts["cell"].isin(ring)]["places"].sum())
 ```
 
+## What changes near a boundary?
+
+Use the 600 s walking hull. For each resolution, approximate membership
+by asking whether the **cell centre** is inside. The exact reference is
+point within polygon, excluding the boundary. Neither test proves a
+walking route. Hold the input keys fixed and compare sets, including the
+points on the wrong side of this approximation.
+
+```{python}
+#| fig-alt: "Two maps of the same Portland walking hull show H3 centre approximations. Orange crosses are false positives and blue dots are false negatives."
+import pandas as pd
+import matplotlib.pyplot as plt
+
+boundary = sr.layer(conn, "Isochrone", where="n.band = 600").geometry.item()
+assert places.key.is_unique
+exact = set(places.loc[places.within(boundary), "key"])
+universe = set(places.key)
+
+def centre(cell):
+    lat, lon = h3.cell_to_latlng(cell)
+    return shapely.Point(lon, lat)
+
+def polygon(cell):
+    return shapely.Polygon([(lon, lat) for lat, lon in h3.cell_to_boundary(cell)])
+
+differences = {}
+fig, axes = plt.subplots(1, 2, figsize=(11, 5), sharex=True, sharey=True)
+report = []
+for res, ax in zip([8, 10], axes):
+    assigned = pd.Series([h3.latlng_to_cell(p.y, p.x, res) for p in places.geometry], index=places.key)
+    occupied = set(assigned)
+    accepted = {key for key in occupied if centre(key).within(boundary)}
+    inside = set(assigned[assigned.isin(accepted)].index)
+    extra, missed = inside - exact, exact - inside
+    differences[res] = {"extra": sorted(extra), "missed": sorted(missed)}
+    assert len(inside) == len(exact) + len(extra) - len(missed)
+    report.append([res, len(occupied), len(accepted), len(inside), len(universe-inside), len(extra), len(missed)])
+    gpd.GeoSeries([polygon(c) for c in accepted], crs=4326).plot(
+        ax=ax, color="#deede8", edgecolor="#82b8aa", linewidth=0.5)
+    ax.plot(*boundary.exterior.xy, color="#153449", label="Exact boundary")
+    for keys, marker, color, label in [(extra, "x", "#bd4c14", "Extra"), (missed, "o", "#285ab5", "Missed")]:
+        points = places[places.key.isin(keys)]
+        ax.scatter(points.geometry.x, points.geometry.y, marker=marker, color=color, s=12, label=label)
+    ax.set_title(f"H3 r{res} · {len(accepted)} accepted cells\n{len(inside)} in · {len(universe-inside)} out")
+    ax.legend(fontsize=8)
+    ax.set_axis_off()
+fig.text(0.1, 0.01, "Portland · Overture Maps Foundation · © OpenStreetMap contributors")
+plt.show()
+print(len(exact), "exact inside ·", len(universe-exact), "outside")
+pd.DataFrame(report, columns=["H3", "occupied", "accepted", "inside", "outside", "extra", "missed"])
+```
+
+```{python}
+# First disagreement keys. The full lists are available in differences.
+for res, groups in differences.items():
+    for reason, ids in groups.items():
+        print(res, reason, ids[:2])
+# Control: two points about 16 mm apart straddle a straight western boundary.
+x0, y0 = -122.6794, 45.5189
+edge = shapely.box(x0, y0-0.01, x0+0.01, y0+0.01)
+probes = [shapely.Point(x0+dx, y0) for dx in [-1e-7, 1e-7]]
+assert [p.within(edge) for p in probes] == [False, True]
+for res in (8, 10):
+    keys = {h3.latlng_to_cell(p.y, p.x, res) for p in probes}
+    assert len(keys) == 1
+    print("Resolution", res, "· exact [outside, inside] · shared centre inside?", centre(keys.pop()).within(edge))
+```
+
+A finer grid changes which cells meet the boundary. It cannot make a
+single cell distinguish both control points. Retain exact coordinates
+when the membership decision matters.
+
+
 ## The street network as a networkx graph
 
 `sr.to_networkx` reads `(:Junction)` nodes and `SEGMENT` relationships into a
@@ -110,6 +183,55 @@ nodes_gdf, edges_gdf = ox.convert.graph_to_gdfs(walk)
 edges_gdf[["name", "class", "length"]].head(3)
 ```
 
+## Verify a conversion with parallel streets
+
+Use a separate scratch graph. A and B have two parallel eastbound
+arcs. The one-way street continues to C. D is an isolated junction.
+Compare the stored IDs, the NetworkX multigraph and both OSMnx frames
+before any component filter.
+
+```{python}
+tiny = relate.connect(":memory:")
+tiny.execute("""
+CREATE (a:Junction {key:'A', loc:point({longitude:-122.68, latitude:45.52})}),
+       (b:Junction {key:'B', loc:point({longitude:-122.679, latitude:45.52})}),
+       (c:Junction {key:'C', loc:point({longitude:-122.678, latitude:45.52})}),
+       (d:Junction {key:'D', loc:point({longitude:-122.67, latitude:45.51})}),
+       (a)-[:SEGMENT {key:'direct', lengthM:78.0}]->(b),
+       (a)-[:SEGMENT {key:'bend', lengthM:92.0}]->(b),
+       (b)-[:SEGMENT {key:'east', lengthM:78.0}]->(c)
+""")
+expected = {(r["u"], r["v"], r["arc"]) for r in tiny.execute(
+    "MATCH (a)-[s:SEGMENT]->(b) RETURN a.key AS u, b.key AS v, s.key AS arc").fetchall()}
+net = sr.to_networkx(tiny)
+tiny.close()
+points, edges = ox.convert.graph_to_gdfs(net)
+restored = ox.convert.graph_from_gdfs(points, edges)
+assert set(net.edges(keys=True)) == set(edges.index) == set(restored.edges(keys=True)) == expected
+assert set(restored.nodes) == set(net.nodes) == set("ABCD")
+assert nx.shortest_path_length(restored, "A", "C", weight="length") == 156
+assert not nx.has_path(restored, "C", "A")
+core = ox.truncate.largest_component(restored, strongly=False)
+simple = ox.convert.to_digraph(core, weight="length")
+assert set(core) == set("ABC") and simple["A"]["B"]["length"] == 78
+print("Stored and recovered IDs", sorted(expected))
+print("OSMnx tables", len(points), "nodes and", len(edges), "arcs · reverse C → A unavailable")
+pd.DataFrame([[label, len(g), g.number_of_edges(), nx.number_weakly_connected_components(g),
+               nx.number_strongly_connected_components(g)] for label, g in
+              [("NetworkX", net), ("OSMnx round trip", restored), ("largest weak", core),
+               ("least length per pair", simple)]],
+             columns=["view", "nodes", "arcs", "weak", "strong"])
+```
+
+The weak component ignores direction, so C cannot reach A even though
+they are in the same component. Filtering removes D. Converting to a
+simple directed graph removes the longer parallel edge and its identity.
+The scratch costs are illustrative. With no stored lines the helper
+draws straight connectors. Do not infer their costs from the drawing.
+
+
+## Follow a walking route
+
 A shortest walk between two junctions the store already knows by key: the one the
 walk-shed was computed from (Pioneer Courthouse Square), and the one a named transit stop
 is attached to by its `WALK` relationship.
@@ -126,12 +248,15 @@ stop["stop"], stop["snap_m"]
 ```{python}
 # Keys are strings, which OSMnx would read as a sequence of nodes: pass lists.
 route = ox.routing.shortest_path(walk, [origin], [stop["key"]], weight="length")[0]
-metres = nx.path_weight(nx.DiGraph(walk), route, weight="length")
+chosen = [min(walk[u][v], key=lambda k: (walk[u][v][k]["length"], k)) for u, v in zip(route, route[1:])]
+metres = sum(walk[u][v][k]["length"] for u, v, k in zip(route, route[1:], chosen))
+assert abs(metres - nx.shortest_path_length(walk, origin, stop["key"], weight="length")) < 1e-6
 len(route), round(metres)
 ```
 
-(`nx.DiGraph(walk)` collapses parallel arcs to one, which is exact here unless two arcs
-join the same pair of junctions with different lengths.)
+For each pair the least length wins, with the edge key breaking ties.
+The sum agrees with a fresh shortest-path calculation on the multigraph.
+The snap distance to the stop remains separate.
 
 ```{python}
 fig, ax = ox.plot.plot_graph_route(
