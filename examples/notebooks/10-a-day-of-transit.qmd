@@ -8,39 +8,71 @@ execute:
   warning: false
 ---
 
-`gtfs-to-graph --time-expanded` puts the timetable itself in the graph: one `(:StopTime)`
-per scheduled call, `RIDE` to the vehicle's next call, `WAIT` to the next departure at the
-same stop. Routing over it is a plain shortest-path search, which is why `geo-route --mode
-transit` needs no special machinery.
-
-This notebook reads that timetable and draws it twice: as vehicles at a moment of the day,
-and as the graph it is, with time as height. Store: `pdx`. Dependencies: `relate-db`,
-`pandas`, `pydeck`, and the `spatially_relate` helper (`pip install -e examples/py`).
+This Portland example shows scheduled movements on one TriMet service day.
+**Read the coverage before interpreting a gap.** The browser build limits the
+number of trips with timed calls. The full-day trip inventory is larger
+when the limit is reached.
 
 ```{python}
+#| echo: false
 import relate
 import spatially_relate as sr
+from spatially_relate.timetable import read_coverage, describe
 
 conn = relate.connect("../data/pdx", read_only=True)
-day = sr.trips(conn)
-len(day), day.iloc[0]["route"], len(day.iloc[0]["path"])
+coverage = read_coverage(conn)
+caption = describe(coverage)
+print(caption)
 ```
 
-One row per trip: the stops it calls at, in order, and when it leaves each, in seconds
-since the service day's midnight (a late trip runs past 86,400).
+Build `pdx` with `sh examples/tools/build_data.sh pdx` from the checkout root.
+Install `relate-db`, `pandas`, `pydeck` and the helper with
+`pip install -e examples/py`. For all calls, follow the
+[full build instructions](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/README.md#timetable-coverage).
+To reproduce the caption, open `../data/pdx` with
+`relate.connect(..., read_only=True)` and call
+`spatially_relate.timetable.describe(read_coverage(conn))`.
+The counts compare distinct `Trip.key` and `StopTime.tripKey` values by route
+and use the latest GTFS run for the date, cap and completion status.
 
 ```{python}
+day = sr.trips(conn)
+if day.empty:
+    raise ValueError("No trips with two located timed calls. Check the feed date and --time-expanded.")
+print(f"{len(day):,} drawable trips with at least two located calls")
+print(day.iloc[0]["route"], len(day.iloc[0]["path"]))
+```
+
+## Reading the service clock
+
+The feed uses agency local time, **America/Los_Angeles** here. Each trip has
+an ordered list of stops and scheduled departure seconds from the start of
+the GTFS service day. Preserve hours above 23 when sorting or filtering.
+For example, 25:10 on the January 13 service day is 01:10 on January 14.
+On a daylight-saving transition use the GTFS reference of local noon minus
+12 hours for the service-day origin.
+
+```{python}
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 def clock(seconds):
     return f"{int(seconds // 3600):02d}:{int(seconds % 3600 // 60):02d}"
 
+late = 25 * 3600 + 10 * 60
+civil = datetime(2027, 1, 13, tzinfo=ZoneInfo("America/Los_Angeles")) + timedelta(seconds=late)
+assert clock(late) == "25:10" and civil.isoformat() == "2027-01-14T01:10:00-08:00"
+print(clock(late), civil.isoformat())
 first = min(t[0] for t in day["times"])
 last = max(t[-1] for t in day["times"])
-clock(first), clock(last)
+print("Stored trip departures span", clock(first), "to", clock(last))
 ```
 
 ## The service day at 08:20
 
-A trips layer draws each trip up to a moment, with a fading trail behind the vehicle.
+The fading trails interpolate straight lines between scheduled stop locations
+using departure times. They omit dwell detail and can cross blocks. These are
+scheduled estimates, with no GPS observations, ridership or real-time delays.
 
 ```{python}
 import pydeck as pdk
@@ -56,8 +88,8 @@ len(moving)
 ```
 
 ```{python}
-# Only the trips in motion at that moment go into the page: the whole day is
-# 58,900 calls, and a picture of 08:20 draws none of the others.
+print(caption)
+print(f"{len(moving):,} trips span 08:20. Trails interpolate between departures.")
 vehicles = pdk.Layer(
     "TripsLayer",
     data=moving[["path", "times", "color"]],
@@ -80,10 +112,11 @@ The browser app plays this under a clock you can scrub (its **Time** tab).
 
 ## The space-time cube
 
-Now the same graph, drawn literally. Give every call a height proportional to its time,
-and a trip becomes a line that climbs as it moves: that is a chain of `RIDE`
-relationships. A stop becomes a vertical column: the chain of `WAIT`s between successive
-departures there.
+Height here is time after 08:20. Each sloped segment interpolates
+between two stored departures along a trip. A vertical line spans that
+stop's first and last visible departures. It summarizes a time range.
+It does not certify that a rider can make every transfer. Only trips
+with two or more calls in this hour have a visible path.
 
 ```{python}
 window = (now, now + 3600)   # one hour from 08:20
@@ -119,6 +152,8 @@ len(columns)
 ```
 
 ```{python}
+print(caption)
+print(f"{len(cube):,} visible trips. Lines interpolate stored calls between 08:20 and 09:20.")
 rides = pdk.Layer(
     "PathLayer",
     data=cube[["path3d", "color"]],
@@ -143,13 +178,49 @@ pdk.Deck(
 )
 ```
 
-A journey through this picture is a path that only ever climbs: ride a slanted line, step
-up a column while you wait, ride another. Earliest arrival is the lowest point at which
-any such path reaches the destination's column.
+## What the router actually scans
 
-## The same thing as a query
+In the conceptual time-expanded graph, a `StopTime` is a call, a `RIDE`
+joins consecutive calls of one trip, and a `WAIT` links departures at a
+stop. A feasible journey moves forward through time. The CLI
+[`geo-route --mode transit`](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route#transit)
+uses a **connection scan**. It orders consecutive calls by departure
+and keeps the earliest arrival at each stop and the vehicles already
+boarded. A rider can stay aboard without paying a change penalty.
+Changing at the same stop uses its self-transfer minimum if supplied.
+A walking transfer uses its minimum seconds or a 5 km/h walk when only
+distance is known. A missing timed trip removes its connections, which
+can make the reported best arrival later or hide the journey entirely.
 
-The cube is not a metaphor. Two hops of it, from the store:
+### A feasible change and a missed departure
+
+Consider a rider arriving at B at 24:58 with a three-minute minimum
+change. The 25:00 departure is too early, the 25:02 one is feasible.
+This tiny control checks the service-second decision independently
+against local civil times. Removing the second call simulates sampling.
+
+```{python}
+arrival = 24 * 3600 + 58 * 60
+minimum = 180
+departures = [25 * 3600, 25 * 3600 + 2 * 60]
+
+def first_boardable(calls):
+    return next((d for d in sorted(calls) if d >= arrival + minimum), None)
+
+ready = datetime(2027, 1, 14, 0, 58) + timedelta(minutes=3)
+civil_departures = [datetime(2027, 1, 14, 1, minute) for minute in (0, 2)]
+assert [d >= ready for d in civil_departures] == [False, True]
+assert first_boardable(departures) == 90120
+assert first_boardable(departures[:1]) is None
+print("Ready", clock(arrival + minimum), "· missed", clock(departures[0]),
+      "· board", clock(first_boardable(departures)))
+```
+
+### Inspect a ride and a wait
+
+These two stored edges illustrate a ride and a wait between scheduled
+departures. A row alone cannot establish a feasible interchange.
+The scan also checks arrival time and transfer requirements.
 
 ```{python}
 conn.execute(
@@ -165,4 +236,4 @@ conn.execute(
 conn.close()
 ```
 
-Next: [11 — Network science on streets](11-network-science-on-streets.qmd).
+Continue to [11 — Network science on streets](11-network-science-on-streets.qmd).

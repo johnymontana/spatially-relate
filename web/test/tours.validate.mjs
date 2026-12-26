@@ -8,6 +8,7 @@
 // Run from web/: `npm run test:tours` (needs `npm ci` first).
 // Exits non-zero and lists every failing query on failure.
 
+import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -35,6 +36,7 @@ const outdir = mkdtempSync(join(tmpdir(), "tours-"));
 execFileSync(join(appRoot, "node_modules", ".bin", "esbuild"), [
   join(appRoot, "src", "tours.ts"),
   join(appRoot, "src", "store", "pack.ts"),
+  join(appRoot, "src", "store", "timetable.ts"),
   "--bundle",
   "--format=esm",
   `--outdir=${outdir}`,
@@ -43,6 +45,52 @@ const { TOURS } = await import(pathToFileURL(join(outdir, "tours.js")).href);
 const { ensurePart, namesInQuery, resolveParts } = await import(
   pathToFileURL(join(outdir, "store", "pack.js")).href
 );
+
+const { coverageText, routeNote } = await import(pathToFileURL(join(outdir, "store", "timetable.js")).href);
+const coverage = { state: "partial", date: "2027-01-13", cap: 1, calls: 10, trips: 2,
+  timedTrips: 1, routes: 2, timedRoutes: 1, byRoute: { "3": { trips: 1, timedTrips: 0 } } };
+assert.match(coverageText(coverage), /1\/2 trips.*1\/2 routes.*cannot rule out service/);
+assert.match(coverageText({ ...coverage, state: "empty" }), /Empty service day/);
+assert.match(coverageText({ ...coverage, state: "interrupted" }), /Incomplete import/);
+assert.match(routeNote(coverage, "3"), /no timed calls/);
+assert.match(coverageText(), /unknown/);
+
+// Execute the actual tour queries on a tiny service day. One ten-call
+// trip has nine segments, two departures from the same stop and a
+// terminal visit. A second path to the stop must not multiply events.
+{
+  const db = new relate.RelateDb();
+  const rows = q => {
+    const result = JSON.parse(db.execute(q, null));
+    assert.ok(!result.error, result.error);
+    return result.rows;
+  };
+  const steps = TOURS.find(t => t.id === "pdx-transit").steps;
+  rows("CREATE (:Trip {key:'day', routeKey:'2', directionId:0}), " +
+    "(s:Stop {key:'9301'}), (i:Isochrone {band:600, profile:'walk', weight:'time', unit:'s'}), " +
+    "(s)-[:WALK]->(:Junction)-[:REACHABLE]->(i), (s)-[:WALK]->(:Junction)-[:REACHABLE]->(i)");
+  const times = [28800, 28900, 29000, 29800, 30000, 31800, 31900, 32000, 32100, 32200];
+  for (const [i, time] of times.entries()) {
+    const key = [0, 4, 9].includes(i) ? "9301" : "S" + i;
+    rows(`MERGE (s:Stop {key:'${key}'}) CREATE (:StopTime {key:'day/${i}', tripKey:'day', routeKey:'2', departsS:${time}})-[:AT]->(s)`);
+    if (i) rows(`MATCH (a:StopTime {key:'day/${i - 1}'})-[:AT]->(s:Stop), (b:StopTime {key:'day/${i}'})-[:AT]->(t:Stop)
+      CREATE (a)-[:RIDE]->(b), (s)-[:NEXT_STOP {trips:1}]->(t)`);
+  }
+  assert.equal(rows(steps[0].query)[0].scheduledTrips, 1);
+  assert.equal(rows("MATCH ()-[n:NEXT_STOP]->() RETURN sum(n.trips) AS segments")[0].segments, 9);
+  const boarding = steps.find(step => step.query.includes("AS scheduledDepartures")).query;
+  assert.equal(rows(boarding)[0].scheduledDepartures, 2);
+  assert.equal(rows(steps[3].query)[0].storedCalls, 3);
+  for (const [trip, route, direction, time] of [
+    ["reverse", "2", 1, 28900], ["other", "3", 0, 28900], ["end", "2", 0, 32400], ["late", "2", 0, 90000],
+  ]) {
+    rows(`MATCH (s:Stop {key:'9301'}) CREATE (:Trip {key:'${trip}', routeKey:'${route}', directionId:${direction}}),
+      (s)<-[:AT]-(:StopTime {key:'${trip}/0', tripKey:'${trip}', routeKey:'${route}', departsS:${time}})-[:RIDE]->(:StopTime)`);
+  }
+  assert.equal(rows(boarding)[0].scheduledDepartures, 2);
+  assert.equal(rows(boarding.replace("28800", "90000").replace("32400", "93600"))[0].scheduledDepartures, 1);
+  db.free();
+}
 
 // The committed stores, each loaded from its pack by the shared loader
 // (src/store/pack.ts): the same statements the worker runs. Tours of a

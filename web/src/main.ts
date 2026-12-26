@@ -53,6 +53,7 @@ import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
 import { Morph, type MorphInput } from "./morph";
 import { Build } from "./build";
 import { Hexagons } from "./hexagons";
+import { coverageNotice } from "./store/timetable";
 import { TimeView } from "./time";
 import { Agent, loadWebLlm, modelChoices, type ChatModel, type Step } from "./agent";
 import { buildScale, legend, styleProps } from "./scale";
@@ -141,6 +142,7 @@ const map = createMap(el("map"));
 const layers = new StoreLayers(map);
 const sketch = new Sketch(map);
 const timeView = new TimeView({
+  coverage: () => manifest?.timetable,
   client,
   map,
   deck: () => deck,
@@ -456,6 +458,7 @@ async function selectStore(id: string): Promise<void> {
   currentStore = null;
   app.currentStore = null;
   manifest = null;
+  el("time-coverage").replaceChildren();
   loadedParts.clear();
   closeGraphView();
   closeInspector();
@@ -510,6 +513,9 @@ async function selectStore(id: string): Promise<void> {
       }
       localStorage.setItem(fingerprintKey, packFingerprint(found));
       manifest = found;
+      if (found.timetable || id === "pdx") {
+        el("time-coverage").append(coverageNotice(found.timetable));
+      }
       packBase = new URL(`stores/${id}/`, document.baseURI).href;
       // A reopened store: which parts did earlier visits load?
       if (opened.loaded) {
@@ -1112,6 +1118,7 @@ function showTour(tour: Tour): void {
   stepViewEl.hidden = true;
   tourTitleEl.textContent = tour.title;
   tourSummaryEl.textContent = tour.summary;
+  if (tour.id === "pdx-transit") tourSummaryEl.append(coverageNotice(manifest?.timetable));
   tourStepsEl.textContent = "";
   // The whole story is on the page: each step its heading, its prose
   // and its query. Scrolling it drives the view (`watchScroll`); a click
@@ -1216,7 +1223,7 @@ async function runTourStep(
   // (its own query often returns counts, which draw nothing).
   const drawn = s.highlight ? (await runQuery(s.highlight)).envelope : envelope;
   paintResults(drawn, !s.view);
-  renderEnvelope(envelope, elapsedMs);
+  renderEnvelope(envelope, elapsedMs, s.query);
   await runTool(s);
   setStatus(`${tour.title}: step ${step + 1} of ${tour.steps.length}`, "ready");
   return envelope;
@@ -1346,13 +1353,17 @@ function rowRef(row: Record<string, unknown>): Ref | null {
   return null;
 }
 
-function renderEnvelope(env: Envelope, elapsedMs?: number): void {
+function renderEnvelope(env: Envelope, elapsedMs?: number, query = consoleInput.value): void {
   if (env.error) {
     showError(consoleResultsEl, env.error);
     consoleStatsEl.textContent = "";
     return;
   }
   consoleResultsEl.textContent = "";
+  if ((manifest?.timetable || manifest?.store === "pdx") &&
+      /\b(?:StopTime|Trip|NEXT_STOP|RIDE|WAIT)\b/i.test(query)) {
+    consoleResultsEl.append(coverageNotice(manifest.timetable, query));
+  }
   const table = document.createElement("table");
   const head = document.createElement("tr");
   for (const c of env.columns) {

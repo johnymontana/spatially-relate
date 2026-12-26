@@ -54,24 +54,30 @@ RETURN count(DISTINCT s) AS stops, count(w) AS attached, round(max(w.distanceM))
 ## The timetable is a graph
 
 With `--time-expanded`, one scheduled call is a `StopTime` node, and `RIDE` chains the
-calls of a trip. The build stores a window of the day (the first 1,000 trips by id, ten
-routes), so this asks the store which stop near Pioneer Courthouse Square it has calls
-for, takes the first departure after 08:00 there, and follows the ride one stop:
+calls of a trip. Check coverage before ranking stops or interpreting a
+missing departure. The cap applies to trips ordered by ID.
+
+```{python}
+from spatially_relate.timetable import describe, read_coverage
+print(describe(read_coverage(conn)))
+```
+
+Find the first stored departure at or after 08:00 with an onward ride
+within 400 m of Pioneer Courthouse Square. Follow it one stop.
 
 ```{python}
 conn.execute("""
 MATCH (s:Stop)<-[:AT]-(st:StopTime)
 WHERE point.distance(s.loc, point({longitude: -122.6794, latitude: 45.5189})) < 400
   AND st.departsS >= 8 * 3600
-WITH s, st ORDER BY st.departsS LIMIT 1
 MATCH (st)-[r:RIDE]->(next:StopTime)-[:AT]->(dest:Stop)
 RETURN s.name AS from_stop, st.routeKey AS route, st.departsS AS departs_s,
-       dest.name AS next_stop, r.seconds AS ride_s
+       dest.name AS next_stop, r.seconds AS ride_s ORDER BY departs_s LIMIT 1
 """).to_df()
 ```
 
 Times are seconds since the service day's midnight. [Notebook 10](10-a-day-of-transit.qmd)
-draws the whole stored day.
+explains the sample, service clock and connection scan.
 
 ## Places × transit
 

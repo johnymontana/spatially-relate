@@ -52,6 +52,7 @@ export interface PackManifest {
   relationships: number;
   bytes: number;
   parts: PackPart[];
+  timetable?: import("./timetable").TimetableCoverage;
 }
 
 function ident(name: string): string {

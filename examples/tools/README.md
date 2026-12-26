@@ -166,3 +166,39 @@ $ relate query -d ../data/fixtures "MATCH (n) RETURN count(n) AS c"
 (`quarto render examples/site --execute` first) in the installed Chrome and saves a 480 px
 picture of its most telling output to `examples/site/thumbs/NN.jpg`, which the gallery page
 shows. The pictures are committed; run it again after a notebook's figures change.
+
+## Timetable coverage
+
+The Portland build selects **one TriMet service day** in America/Los_Angeles.
+The default cap of 1,000 trips takes a window in trip ID order. It can leave
+entire routes out of a clock, journey or call ranking. Loading more browser
+parts cannot reconstruct those calls. For the 2027-01-13 reference build,
+58,873 calls represent 1,000 of 6,157 trips and 10 of 81 route keys.
+
+`dump_pack.py` writes an optional `timetable` entry in `manifest.json`.
+Compare distinct `Trip.key` values against `StopTime.tripKey` for each
+`routeKey`. A timed trip here means at least one matching call. Playback
+needs two located calls. The latest GTFS run provides the date, cap, run
+key and status. The Portland builder supplies `--gtfs-feed` so the manifest
+also records the ZIP's SHA-256. Compare this digest when reproducing results
+because the feed URL changes in place.
+
+- **Complete** requires a completed import with a timed call for every trip.
+- **Partial** indicates an import window or trips without calls.
+- **Interrupted** indicates an unsuccessful import, skips, missing date or inconsistent trip keys.
+- **Empty** means a successful day with no scheduled trips. Check the date.
+
+To build every timed trip, use a separate checkout or save any example
+data first. The script rebuilds the example store and replaces its pack.
+Select a date covered by your cached `examples/data/downloads/trimet.zip`.
+
+```sh
+GTFS_DATE=20270113 MAX_TRIPS=0 sh examples/tools/build_data.sh pdx
+python3 -c 'import json; print(json.load(open("web/public/stores/pdx/manifest.json"))["timetable"])'
+```
+
+Verify `state` is `complete` and the dates and digest match before comparing
+journeys. A full service day can exceed a browser's memory budget. The
+[CLI recipe](../../docs/recipes/multimodal.md) shows how to query it on disk.
+Even complete timetables describe scheduled service. They cannot establish
+passenger counts, actual vehicle positions, cancellations or delays.

@@ -391,3 +391,25 @@ test("a link opens a story at a step, and embed mode shows only the story and th
   await expect(page.locator("#dock")).toBeHidden();
   await expect(page.locator("#step-next")).toBeVisible();
 });
+
+test("loading all parts retains the source warning and explains an untimed route", async ({ page }) => {
+  // Serve the small complete fixture pack with a source-level GTFS window.
+  await page.route("**/stores/fixtures/manifest.json", async route => {
+    const response = await route.fetch();
+    const manifest = await response.json();
+    manifest.timetable = {
+      state: "partial", date: "2027-01-13", cap: 1, trips: 2, timedTrips: 1,
+      routes: 2, timedRoutes: 1, calls: 10, runKey: "window", status: "window",
+      byRoute: { "3": { trips: 1, timedTrips: 0 } },
+    };
+    await route.fulfill({ response, json: manifest });
+  });
+  await loadApp(page);
+  await expect(page.locator("#load-all")).toBeHidden();
+  await page.locator('[data-tab="time"]').click();
+  await expect(page.locator("#time-coverage")).toContainText("1/2 trips and 1/2 routes");
+  await page.locator("#console-input").fill("MATCH (s:StopTime) WHERE s.routeKey = '3' RETURN s.key");
+  await page.locator("#console-run").click();
+  await expect(page.locator("#console-results .timetable-note")).toContainText("no timed calls");
+  await expect(page.locator("#console-results .timetable-note")).toContainText("cannot rule out service");
+});

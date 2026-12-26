@@ -366,3 +366,37 @@ def test_committed_fixture_pack_loads():
         assert b1["bbox"] == [-122.678, 45.518, -122.677, 45.519]
     finally:
         conn.close()
+
+
+def test_timetable_distinguishes_source_windows_and_failed_builds(tmp_path):
+    from spatially_relate.timetable import coverage, describe, read_coverage
+
+    args = json.dumps({"date": "20270113", "max-trips": 1})
+    run = dict(tool="gtfs-to-graph", status="complete", key="run", args=args)
+    trips = [dict(key="a", routeKey="1"), dict(key="b", routeKey="2")]
+    calls = [dict(key=f"a/{i}", tripKey="a", routeKey="1") for i in range(10)]
+    assert coverage([], [], []) is None
+    assert coverage([], [], [run])["state"] == "empty"
+    assert coverage(trips[:1], calls, [run])["state"] == "complete"
+    assert coverage(trips[:1], calls, [dict(run, status="capacity")])["state"] == "interrupted"
+    assert coverage(trips, calls, [run])["state"] == "partial"
+    assert coverage(trips, calls, [dict(run, status="failed")])["state"] == "interrupted"
+    assert coverage(trips[:1], calls, [dict(run, skipped=1)])["state"] == "interrupted"
+    bad = dict(run, status="failed", args='{"date":"bad"}')
+    assert coverage([], [], [bad])["state"] == "interrupted"
+    run["status"] = "window"
+    db = str(tmp_path / "pdx")
+    conn = relate.connect(db)
+    for label, rows in [("Trip", trips), ("StopTime", calls), ("GeoImportRun", [run])]:
+        conn.execute(f"UNWIND $rows AS row CREATE (n:{label}) SET n = row", {"rows": rows})
+    measured = read_coverage(conn)
+    conn.close()
+    archive = tmp_path / "feed.zip"
+    archive.write_bytes(b"test feed")
+    built = dump_pack.dump(db, str(tmp_path / "pack"), gtfs_feed=archive)["timetable"]
+    assert len(built.pop("feedSha256")) == 64
+    assert built == measured
+    assert built["state"] == "partial"
+    assert built["date"] == "2027-01-13" and built["cap"] == 1 and built["calls"] == 10
+    assert built["byRoute"]["2"] == {"trips": 1, "timedTrips": 0}
+    assert "1/2 trips and 1/2 route keys" in describe(built)
