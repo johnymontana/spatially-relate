@@ -194,7 +194,8 @@ Change one assumption and watch the result, then follow the analysis in
     <div class="fw-details">
       <h2 class="fw-question">When can the driver see the sign?</h2>
       <div class="fw-options" role="group" aria-label="Compare scenarios"></div>
-      <div role="status" aria-live="polite" aria-atomic="true">
+      <div class="fw-announcement visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div aria-hidden="true">
         <strong class="fw-result"></strong>
         <p class="fw-insight">Loading the local experiment…</p>
       </div>

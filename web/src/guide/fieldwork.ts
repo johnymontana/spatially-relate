@@ -198,6 +198,16 @@ function prepareVisit() {
   };
 }
 
+// A single live text mutation keeps the headline and explanation together.
+// Let the button state settle first and discard any superseded message.
+let announcement: number | undefined;
+function announce(message: string) {
+  clearTimeout(announcement);
+  announcement = window.setTimeout(() => {
+    find(".fw-announcement").textContent = message;
+  }, 200);
+}
+
 function display(data: Experiment, mode: number) {
   const view = data.kind === "roadside" ? roadside(data, mode)
     : data.kind === "detour" ? detour(data, mode) : sightline(data, mode);
@@ -208,6 +218,7 @@ function display(data: Experiment, mode: number) {
   find(".fw-result").textContent = view.result;
   find(".fw-insight").textContent = view.insight;
   [...options.children].forEach((option, i) => option.ariaPressed = String(i === mode));
+  announce(view.result + ". " + view.insight);
 }
 
 let worker: Worker | undefined;
@@ -228,6 +239,7 @@ function show(scene: Scene) {
   diagram.setAttribute("aria-label", question);
   find(".fw-result").textContent = find(".fw-caption").textContent = "";
   find(".fw-insight").textContent = "Running locally…";
+  announce("Running locally…");
   function ready(data: Experiment) {
     scenes[scene].options.forEach((text, mode) => {
       const button = document.createElement("button");
@@ -243,7 +255,9 @@ function show(scene: Scene) {
     active.terminate();
     worker = undefined;
     if ("error" in message) {
-      find(".fw-insight").textContent = "Unable to run the example. " + message.error;
+      const failure = "Unable to run the example. " + message.error;
+      find(".fw-insight").textContent = failure;
+      announce(failure);
       const retry = document.createElement("button");
       retry.textContent = "Try again";
       retry.onclick = () => show(scene);
