@@ -61,7 +61,7 @@ test("import through the bridge persists across reload", async ({ page }) => {
   await expect(page.locator("#console-results")).toContainText("4");
 });
 
-test("workspace ontology follows imports and joins, persists in OPFS and resets with the graph", async ({
+test("workspace ontology follows imports and joins, persists in OPFS and survives rejected sample resets", async ({
   page,
 }) => {
   await page.goto("/?store=workspace");
@@ -93,12 +93,15 @@ test("workspace ontology follows imports and joins, persists in OPFS and resets 
   await expect(page.locator("#status")).toContainText("ready", { timeout: 60_000 });
   expect(await ontology(page)).toEqual(enriched);
 
-  // Reset the OPFS database via the same worker operation used on pack changes.
+  // A stale sample action must never clear a newly selected project.
   const reopened = await clientOf(page);
-  await reopened.evaluate((store) => store.reset());
-  expect(await reopened.evaluate((store) => store.rows("MATCH (n) RETURN count(n) AS n")))
-    .toEqual([{ n: 0 }]);
-  expect(await ontology(page)).toEqual(initial);
+  for (const target of ["fixtures", "workspace"]) {
+    await expect(reopened.evaluate((store, id) => store.reset(id), target))
+      .rejects.toThrow("Reset requires the same open sample");
+  }
+  expect(await reopened.evaluate((store, query) => store.rows(query), COUNT_FEATURES))
+    .toEqual([{ c: 4 }]);
+  expect(await ontology(page)).toEqual(enriched);
 });
 
 test("GeoPackage selects a projected layer and preserves its keys and types", async ({ page }) => {

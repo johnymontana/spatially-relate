@@ -176,7 +176,7 @@ export class StoreClient {
     return this.call("load-parts", { store, base, parts });
   }
 
-  /** Wipe the open store. */
+  /** Clear a sample only if the same sample is still open. */
   reset(store: string): Promise<void> {
     return this.call("reset", {store});
   }
