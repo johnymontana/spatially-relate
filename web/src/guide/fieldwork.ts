@@ -9,7 +9,7 @@ const scenes = {
   },
   detour: {
     question: "Can the crew drive home?",
-    options: ["Open", "Close a–b", "GPS track"], notebook: "22-route-rehearsal",
+    options: ["Reset · open", "Close a–b", "GPS track"], notebook: "22-route-rehearsal",
   },
   sightline: {
     question: "When can the driver see the sign?",
@@ -124,9 +124,12 @@ function detour(data: Result<"detour">, mode: number) {
     svg, result: tracking ? `${Math.round(data.match.lengthM)} m matched`
       : closed ? `+${data.outbound.lengthM - direct.lengthM} m outbound` : `${data.routes.length} routes to b`,
     insight: tracking ? "A 600 m jump splits four fixes into two short stretches. The matcher leaves the gap open."
-      : closed && !data.canReturn ? "The detour reaches b via c. With the two-way road closed, there’s no driving route back to a."
-      : "Drive directly from a to b or take the one-way fork. Only the direct road brings the crew home.",
-    caption: tracking ? "Before the closure · Matched intervals in teal" : "Driving network · Arrows show permitted directions",
+      : closed ? `Both inspections (${data.keys.join(", ")}) remain reachable via c in ${data.outbound.lengthM} m. `
+        + `${data.closure} leaves no driving route back on leg ${data.back.leg} (b → a). Zero round trips.`
+      : `Nearby and reachable from a via staging point b · ${data.keys.join(", ")}. `
+        + `Both inspections allow a ${data.reset.lengthM} m round trip. Only the direct road brings the crew home.`,
+    caption: tracking ? "Before the closure · Matched intervals in teal"
+      : `${data.pack} · Building import ${data.sourceRun} · Footprint join ${data.joinRun}`,
   };
 }
 

@@ -103,6 +103,7 @@ jobs:
       - name: Execute the offline fieldwork notebooks with the installed extensions
         run: |
           .venv/bin/pip install -e "examples/py[geo]" matplotlib
+          XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/routing/inspect_shift.py
           .venv/bin/python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
       - uses: actions/upload-artifact@v4
         with:
