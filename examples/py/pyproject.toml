@@ -7,13 +7,15 @@ dependencies = ["relate-db>=1.7.0"]
 
 [project.optional-dependencies]
 # What the functions that return frames and graphs import.
+updates = ["osmium==4.4.0", "shapely>=2.1"]
+collections = ["shapely>=2.1", "pyproj>=3.6"]
 geo = ["geopandas", "shapely>=2", "pandas", "networkx"]
 exchange = ["pyarrow>=16", "shapely>=2", "pyproj>=3.6", "geopandas>=1", "pyogrio>=0.10"]
 # to_geoarrow: the engine's Arrow output as a pyarrow table.
 arrow = ["pyarrow", "shapely>=2"]
 # GraphMap: the map widget (its JavaScript loads from CDNs at run time).
 widget = ["anywidget", "traitlets", "geopandas", "shapely>=2"]
-test = ["pytest", "pyarrow>=16", "pyproj>=3.6", "anywidget", "geopandas", "shapely>=2", "pandas", "networkx"]
+test = ["pytest", "pyarrow>=16", "pyproj>=3.6", "anywidget", "geopandas", "shapely>=2.1", "pandas", "networkx"]
 
 [build-system]
 requires = ["setuptools>=68"]
