@@ -1,4 +1,4 @@
-import type { Execution, ExecutionOptions, ImportPlan, FeaturePage, ColumnRequest, EnrichReport, DerivationScope, DerivedFact } from "./operations.js";
+import type { RejectionPage, Execution, ExecutionOptions, ImportPlan, FeaturePage, ColumnRequest, EnrichReport, DerivationScope, DerivedFact } from "./operations.js";
 export * from "./operations.js";
 export * from "./coverage.js";
 import type { Crossings } from "./crossings.js";
@@ -51,14 +51,14 @@ export interface RunSummary extends Counts {
   nextOffset: number | null;
   continuation: string | null;
   elapsedMs: number;
-  details: Record<string, unknown> & { execution?: Execution };
+  details: Record<string, unknown> & { execution?: Execution; rejections?: RejectionPage };
   message: string;
   starters: string[];
   ontologyWarning?: string;
 }
 
 export type Inspection =
-  | { headline: string; lines: string[]; warnings: string[]; details: Record<string, unknown> }
+  | { headline: string; lines: string[]; warnings: string[]; details: Record<string, unknown> & { rejections?: RejectionPage } }
   | { format: "OSM PBF"; nodes: number; ways: number; relations: number }
   | { format: "GTFS"; stops: number; routes: number; trips: number;
       calendarStart: number | null; calendarEnd: number | null; skippedRecords: number };

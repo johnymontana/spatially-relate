@@ -214,3 +214,76 @@ test("checked source matrix and export fidelity", async t => {
   if (process.env.WRITE_SOURCE_MATRIX === "1" && native) writeFileSync(doc,next);
   else assert.equal(next,old,"Refresh the source matrix after checking new outcomes on both runtimes");
 });
+
+test("portable rejection pages match the committed rows and read-only preflight", async t => {
+  const {run, rows} = await engine(t);
+  const input = "geometry/rejections.csv";
+  const opts = {key:"name", "wkt-column":"shape", validate:true};
+  const page = async offset => (await run("geo-inspect", {...opts, full:true,
+    "report-limit":2, "report-offset":offset}, input)).details.rejections;
+  const first = await page(0);
+  assert.deepEqual(first.counts, {missing_key:1,record_decode:1,geometry_encoding:1,invalid_geometry:1});
+  assert.equal(first.total,4);
+  assert.deepEqual(first.entries.map(r => r.row), [2,4]);
+  const second = await page(first.nextOffset);
+  assert.equal(second.nextOffset,null);
+  assert.deepEqual(second.entries.map(r => r.row), [5,6]);
+  assert.deepEqual(await page(0), first);
+  assert.ok([...first.entries, ...second.entries].every(r => r.severity === "error" && r.field && r.hint));
+  assert.doesNotMatch(JSON.stringify([first,second]),/rejections\.csv|out of bounds|bowtie|POINT/);
+  const whole = await run("geo-import", {...opts, label:"Accepted"}, input);
+  assert.equal(whole.skipped,4);
+  assert.deepEqual(whole.details.rejections.entries,[...first.entries,...second.entries]);
+  assert.equal(whole.rowsSent,3);
+  const accepted = await rows("MATCH (n:Accepted) RETURN n.key AS id ORDER BY id");
+  assert.deepEqual(accepted.map(r => r.id), ["first","last","third"]);
+  const entries = [];
+  let offset = 0;
+  do {
+    const part = await run("geo-import", {...opts, label:"Windowed", limit:2, offset}, input);
+    const page = part.details.rejections;
+    assert.equal(page.total,part.skipped);
+    entries.push(...page.entries);
+    assert.ok(part.nextOffset == null || part.nextOffset > offset);
+    offset = part.nextOffset;
+  } while (offset != null);
+  assert.deepEqual(entries,whole.details.rejections.entries);
+  assert.deepEqual(await rows("MATCH (n:Windowed) RETURN n.key AS id ORDER BY id"),accepted);
+});
+
+test("windowSize keeps one operation-wide page including a trailing empty window", {skip:native}, async t => {
+  const {openSpatial} = await import("../index.js");
+  const graph = await openSpatial({
+    ontology:false,
+    relateWasm:readFileSync(new URL(import.meta.resolve("@relate/relate-wasm/relate_bg.wasm"))),
+    spatialWasm:readFileSync(new URL("../generated/relate_geo_web_bg.wasm", import.meta.url)),
+  });
+  t.after(() => graph.close());
+  const flags = {key:"name","wkt-column":"shape",validate:true,"report-limit":2,"report-offset":1};
+  const job = await graph.run("geo-import",flags,load("geometry/rejections.csv"),{windowSize:1});
+  const execution = job.details.execution;
+  assert.equal(execution.windows.at(-1).rowsSent,0);
+  assert.equal(execution.windows.reduce((n,w)=>n+w.skipped,0),4);
+  assert.equal(execution.skipped,4);
+  assert.deepEqual(execution.rejections.entries.map(r=>r.row),[4,5]);
+  assert.equal(execution.rejections.nextOffset,3);
+  assert.equal(execution.rejections.complete,true);
+  const {saveRejections} = await import("../../examples/conversions/rejections.mjs");
+  const lines = [];
+  let closed = false;
+  const stream = {write:line => lines.push(JSON.parse(line)), close:() => {closed = true;}};
+  assert.equal(await saveRejections(graph, load("geometry/rejections.csv"), stream, flags),4);
+  assert.deepEqual(lines.map(row => row.row),[2,4,5,6]);
+  assert.ok(closed);
+  let aborted = false;
+  await assert.rejects(saveRejections(graph, load("geometry/rejections.csv"),
+    {abort:() => {aborted = true;}},flags,AbortSignal.abort()), {name:"AbortError"});
+  assert.ok(aborted);
+  const bad = new File(["name,shape\n" + "x,POINT(unreadable)\n".repeat(10000)],"private.csv");
+  const many = await graph.run("geo-import",{...flags,"report-offset":9998},bad);
+  assert.equal(many.skipped,10000);
+  assert.equal(many.details.rejections.counts.record_decode,10000);
+  assert.deepEqual(many.details.rejections.entries.map(r=>r.row),[9999,10000]);
+  assert.equal(many.details.rejections.truncated,true);
+  assert.ok(many.warnings.length <= 21);
+});

@@ -30,6 +30,7 @@ use relate_geo::crs::{Crs, Transformer};
 use relate_geo::model::{
     is_reserved_prop, sorted_json, storable, stored_props, Feature, StoredGeometry,
 };
+use relate_geo::rejections::{self, Page, Reason, Rejections};
 use relate_geo::wkt_io;
 use relate_geo::Space;
 use relate_geo_child::run::shell_quote;
@@ -69,6 +70,14 @@ pub struct Envelope {
     pub file: Option<String>,
     #[serde(default)]
     pub layer: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub validate: bool,
+    #[serde(default)]
+    pub report_offset: i64,
+    #[serde(default = "rejections::default_limit")]
+    pub report_limit: i64,
     /// Read the coordinates as this EPSG code, as `geo-import --srid`
     /// would.
     #[serde(default)]
@@ -104,6 +113,9 @@ fn default_sample() -> i64 {
 /// The validated options.
 #[derive(Debug, Clone)]
 pub struct Opts {
+    pub key: Option<String>,
+    pub validate: bool,
+    pub page: Page,
     /// The path as it was given (a file, a directory, a glob, a URL).
     pub file: String,
     pub srid: Option<i64>,
@@ -158,6 +170,9 @@ impl Envelope {
             ..ReadOptions::default()
         };
         Ok(Opts {
+            key: opt(&self.key),
+            validate: self.validate,
+            page: Page::new(self.report_offset, self.report_limit)?,
             file: file.clone(),
             srid,
             frame,
@@ -950,6 +965,8 @@ pub fn analyse_source(
     }
 
     let mut scan = Scan::new(&schema);
+    let mut rejections = Rejections::new(opts.page, schema.layer.as_deref());
+    let mut row = 0u64;
     if opts.frame.is_some() {
         scan.space = Space::Planar;
     }
@@ -964,9 +981,11 @@ pub fn analyse_source(
                 // There is more than the sample: the count is a floor.
                 break;
             }
-            let feature = match item {
+            row += 1;
+            let mut feature = match item {
                 Ok(f) => f,
                 Err(e) if is_record_error(&e) => {
+                    rejections.record(row, Reason::Decode);
                     scan.bad_record(e.to_string());
                     continue;
                 }
@@ -975,6 +994,7 @@ pub fn analyse_source(
             let geometry = match transformer.to_wgs84(&feature.geometry) {
                 Ok(g) => g,
                 Err(e) => {
+                    rejections.record(row, Reason::Transform);
                     scan.reproject_failure(e.to_string());
                     continue;
                 }
@@ -994,7 +1014,32 @@ pub fn analyse_source(
                 Some(_) => None,
                 None => crs.used.epsg(),
             };
+            // Do not replace the input or change native-id statistics.
+            let key_error = opts.key.as_deref().is_some_and(|key| {
+                let original = std::mem::take(&mut feature.key);
+                let failed = feature.resolve_key(Some(key)).is_err();
+                feature.key = original;
+                failed
+            });
+            let rejection = if key_error {
+                Some(Reason::Key)
+            } else if opts.validate && rejections::invalid(&geometry, scan.space) {
+                Some(Reason::Topology)
+            } else if !measure
+                && opts.validate
+                && StoredGeometry::encode_in(&geometry, scan.space).is_err()
+            {
+                Some(Reason::Encode)
+            } else {
+                None
+            };
+            let previous = scan.unencodable;
             scan.observe(feature, &geometry, measure, source_srid);
+            if let Some(reason) = rejection {
+                rejections.record(row, reason);
+            } else if scan.unencodable > previous {
+                rejections.record(row, Reason::Encode);
+            }
         }
     }
     let stats = source.stats();
@@ -1002,15 +1047,18 @@ pub fn analyse_source(
         (Some(r), false) => rect_to_wgs84(&transformer, r),
         _ => None,
     };
-    Ok(compose(
-        opts,
-        &schema,
-        &files,
-        &crs,
-        &scan,
-        declared_extent,
-        &stats,
-    ))
+    let mut report = compose(opts, &schema, &files, &crs, &scan, declared_extent, &stats);
+    let complete = scan.complete && (opts.validate || scan.scanned <= opts.sample);
+    report
+        .details
+        .insert("rejections".into(), rejections.report(complete));
+    if rejections.total() > 0 {
+        report.lines.push(format!(
+            "{} rejections in the scan. See details.rejections with --json.",
+            rejections.total()
+        ));
+    }
+    Ok(report)
 }
 
 /// Where the format keeps its CRS, for the prose.
