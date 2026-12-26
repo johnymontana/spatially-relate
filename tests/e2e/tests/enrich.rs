@@ -815,3 +815,141 @@ fn filtered_self_join_owns_pairs_across_source_windows() {
         [("A", "M"), ("A", "Z"), ("M", "Z")].map(|(a, b)| (a.to_string(), b.to_string()))
     );
 }
+
+fn seam_setup(name: &str) -> Option<(Env, PathBuf)> {
+    let (env, store) = setup(name)?;
+    env.install("geo-import");
+    env.run_checked(
+        "geo-import",
+        &store,
+        &[
+            &e2e::fixture("antimeridian.csv"),
+            "--label",
+            "Site",
+            "--key",
+            "id",
+        ],
+    );
+    Some((env, store))
+}
+
+#[test]
+fn seam_topology_survives_geojson_cut_and_reimport() {
+    let Some((env, store)) = seam_setup("seam-topology") else {
+        return;
+    };
+    env.install("geo-export");
+    let out = env.path("seam.geojson");
+    let out = out.to_str().unwrap();
+    env.run_checked(
+        "geo-export",
+        &store,
+        &["--label", "Site", "--where", "n.key = 'zone'", "--out", out],
+    );
+    let export: Value = serde_json::from_slice(&std::fs::read(out).unwrap()).unwrap();
+    for (label, path) in [
+        ("Cut", e2e::fixture("antimeridian-cut.geojson")),
+        ("Back", out.to_string()),
+    ] {
+        env.run_checked(
+            "geo-import",
+            &store,
+            &[&path, "--label", label, "--key", "id"],
+        );
+    }
+    let points = "n.key IN ['east','west','zero','minus','plus']";
+    for target in ["Site", "Cut", "Back"] {
+        let flags = [
+            "--from",
+            "Site",
+            "--from-where",
+            points,
+            "--to",
+            target,
+            "--to-where",
+            "n.key = 'zone'",
+            "--predicate",
+            "within",
+        ];
+        let mut preview = flags.to_vec();
+        preview.push("--dry-run");
+        let result = env.run_checked("geo-enrich", &store, &preview);
+        let mut samples: Vec<_> = result["details"]["samplePairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p[0].as_str().unwrap())
+            .collect();
+        samples.sort();
+        assert_eq!(samples, ["east", "minus", "plus", "west"], "{target}");
+        preview.extend(["--bbox", "179,-1,-179,1"]);
+        assert_eq!(
+            env.run_checked("geo-enrich", &store, &preview)["details"]["pairs"],
+            4
+        );
+        assert_eq!(
+            env.run_checked("geo-enrich", &store, &flags)["relationshipsCreated"],
+            4
+        );
+        let covers = [
+            "--from",
+            target,
+            "--from-where",
+            "n.key = 'zone'",
+            "--to",
+            "Site",
+            "--to-where",
+            points,
+            "--predicate",
+            "covers",
+        ];
+        assert_eq!(
+            env.run_checked("geo-enrich", &store, &covers)["relationshipsCreated"],
+            4
+        );
+        assert_eq!(pairs(&env,&store,&format!("MATCH (a:Site)-[:WITHIN]->(b:{target})-[:COVERS]->(a) RETURN a.key AS a,b.key AS b ORDER BY a.key")),
+        samples.iter().map(|s|(s.to_string(),"zone".into())).collect::<Vec<_>>());
+    }
+    assert_eq!(export["features"][0]["geometry"]["type"], "MultiPolygon");
+}
+
+#[test]
+fn seam_distance_measures_the_short_way_in_either_direction() {
+    let Some((env, store)) = seam_setup("seam-distance") else {
+        return;
+    };
+    for (a, b) in [("pin", "track"), ("track", "pin")] {
+        let from = format!("n.key = '{a}'");
+        let to = format!("n.key = '{b}'");
+        let run = |radius: &str, dry: bool| {
+            let mut flags = vec![
+                "--from",
+                "Site",
+                "--from-where",
+                &from,
+                "--to-where",
+                &to,
+                "--directed",
+                "--predicate",
+                "dwithin",
+                "--distance-m",
+                radius,
+                "--geometry",
+                "--props",
+                "distanceM",
+            ];
+            if dry {
+                flags.push("--dry-run");
+            }
+            env.run_checked("geo-enrich", &store, &flags)
+        };
+        assert_eq!(run("10", true)["details"]["pairs"], 0);
+        assert_eq!(
+            run("100", true)["details"]["samplePairs"],
+            serde_json::json!([[a, b]])
+        );
+        assert_eq!(run("100", false)["relationshipsCreated"], 1);
+        let rows = env.query(&store,&format!("MATCH (:Site {{key:'{a}'}})-[r:NEAR]->(:Site {{key:'{b}'}}) RETURN r.distanceM AS m"));
+        assert!((rows[0]["m"].as_f64().unwrap() - 22.263898).abs() < 0.001);
+    }
+}

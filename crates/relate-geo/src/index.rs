@@ -45,16 +45,35 @@ pub struct SpatialIndex {
 impl SpatialIndex {
     /// Build from geometries; empty geometries are skipped.
     pub fn bulk_load(geoms: &[Geometry<f64>]) -> Self {
-        let entries = geoms
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, g)| {
-                g.bounding_rect().map(|r| Entry {
-                    bbox: rect_to_aabb(&r),
+        Self::bulk_load_in(geoms, Space::Planar)
+    }
+
+    /// Index prepared geographic shapes on both sides of a cut. Use
+    /// candidates_wrapping or candidates_near to deduplicate the hits.
+    pub fn bulk_load_in(geoms: &[Geometry], space: Space) -> Self {
+        let mut entries = Vec::with_capacity(geoms.len());
+        for (idx, g) in geoms.iter().enumerate() {
+            let Some(r) = g.bounding_rect() else { continue };
+            let mut add = |rect| {
+                entries.push(Entry {
+                    bbox: rect_to_aabb(&rect),
                     idx,
                 })
-            })
-            .collect::<Vec<_>>();
+            };
+            if space == Space::Geographic && (r.max().x >= 180. || r.min().x <= -180.) {
+                for part in split_antimeridian(r.min().x, r.min().y, r.max().x, r.max().y) {
+                    add(part);
+                }
+                // The two representations of the seam denote the same line.
+                for (edge, other) in [(180., -180.), (-180., 180.)] {
+                    if r.max().x == edge || r.min().x == edge {
+                        add(Rect::new((other, r.min().y), (other, r.max().y)));
+                    }
+                }
+            } else {
+                add(r);
+            }
+        }
         Self {
             tree: RTree::bulk_load(entries),
         }
@@ -113,9 +132,13 @@ impl SpatialIndex {
 /// two in-range boxes that cover it.
 pub fn split_antimeridian(west: f64, south: f64, east: f64, north: f64) -> Vec<Rect<f64>> {
     let wrap = |lon: f64| {
-        let mut l = (lon + 180.0).rem_euclid(360.0) - 180.0;
-        if l == -180.0 && lon > 0.0 {
-            l = 180.0;
+        // Avoid a round trip through +180 for inclusive bbox tests.
+        if (-180.0..=180.0).contains(&lon) {
+            return lon;
+        }
+        let mut l = lon.rem_euclid(360.0);
+        if l > 180.0 || (l == 180.0 && lon < 0.0) {
+            l -= 360.0;
         }
         l
     };

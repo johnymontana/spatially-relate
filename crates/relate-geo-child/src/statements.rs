@@ -111,6 +111,11 @@ pub(crate) fn num(v: f64) -> String {
 /// Cartesian there); otherwise it is longitude and latitude. Index-backed
 /// where the label has a `POINT INDEX`.
 pub fn loc_in_bbox(var: &str, [min_x, min_y, max_x, max_y]: [f64; 4], cartesian: bool) -> String {
+    if !cartesian && min_x > max_x {
+        let east = loc_in_bbox(var, [min_x, min_y, 180., max_y], false);
+        let west = loc_in_bbox(var, [-180., min_y, max_x, max_y], false);
+        return format!("({east} OR {west})");
+    }
     let (x, y) = if cartesian {
         ("x", "y")
     } else {

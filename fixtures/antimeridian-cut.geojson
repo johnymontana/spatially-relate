@@ -1,0 +1,4 @@
+{"type":"Feature","id":"zone","properties":{"id":"zone"},"geometry":{"type":"MultiPolygon","coordinates":[
+  [[[179,-1],[180,-1],[180,1],[179,1],[179,-1]]],
+  [[[-180,-1],[-179,-1],[-179,1],[-180,1],[-180,-1]]]
+]}}

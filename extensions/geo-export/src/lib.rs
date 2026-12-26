@@ -475,7 +475,11 @@ impl<W: Write> Sink<W> {
 
     fn write(&mut self, f: &Exported) -> io::Result<()> {
         match self {
-            Self::GeoJson(w) => w.write(f.key.as_deref(), &f.geometry, &f.props),
+            Self::GeoJson(w) => w.write(
+                f.key.as_deref(),
+                &relate_geo::seam::for_geojson(&f.geometry),
+                &f.props,
+            ),
             Self::Csv(w) => w.write(f.key.as_deref(), &f.geometry, &f.props),
         }
     }
