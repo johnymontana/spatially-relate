@@ -1,4 +1,5 @@
 // The field graph is disposable. Only verified source bytes and explicit user records persist.
+import {validate,confirmReceipt} from "./evidence.mjs";
 import {verify,hash,requireValid as guard} from "./verify.mjs";
 
 export function budget(part,estimate,catalog,state,journalBytes=0) {
@@ -201,6 +202,12 @@ export class Vault {
     await this.owner.claim(scope(p));
     const {state,estimate}=await this.inspect(p);
     guard(estimate.ok && !state.active,"Restore needs space and an empty project slot. Review and remove the graph first.");
+    const records=Object.entries(payload.journal.events??{});
+    guard(records.length<=512 && size(payload.journal)<=1024**2 &&
+      records.every(([id,e])=>validate(e).project===p.project && e.event===id),
+      "Invalid journal");
+    const accepted=Object.entries(payload.journal.acks??{}).map(([event,digest])=>({event,digest}));
+    await confirmReceipt(payload.journal,{format:1,accepted});
     const slots=payload.editions.map(e=>({file:e.file,bytes:encoder.encode(e.data).buffer}));
     for (const slot of [...slots].reverse()) await this.verifySlot(p,slot);
     await record("observations",scope(p),old=>{

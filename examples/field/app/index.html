@@ -44,5 +44,34 @@
 </div>
 <label>Restore verified backup<input id="restore" type="file" accept=".json"></label>
 </details>
+<details id="capture"><summary>Inspection journal</summary>
+<p id="mode">Manual entry. No location permission required.</p>
+<p id="journalInfo" role="status"></p>
+<form id="entry">
+<div class="fields">
+<label>Task ID<input id="task" value="C-01" required maxlength="48" pattern="[A-Z][A-Z0-9\-]*"></label>
+<label>Building<select id="asset"></select></label>
+<label>Action<select id="kind"><option value="inspection">Visit</option><option value="closure">Lane closure</option><option value="correction">Correction or relink</option><option value="tombstone">Deletion marker</option></select></label>
+<label>Earlier observation<select id="parent"><option value="">New record</option></select></label>
+<label>East from A (m)<input id="east" type="number" value="1000" step="any" required></label>
+<label>North from A (m)<input id="north" type="number" value="0" step="any" required></label>
+<label>Accuracy (m)<input id="accuracy" type="number" min="0" step="any"></label>
+<label>Level<input id="level" type="number" step="1"></label>
+<label>Bearing (° clockwise)<input id="bearing" type="number" min="0" max="359.999" step="any"></label>
+<label>Transform<input id="transform" maxlength="32" value="survey-1" required></label>
+<label>Device time (blank uses now)<input id="sensor" type="datetime-local" step="1"></label>
+<label>Optional note<input id="note" maxlength="256" autocomplete="off"></label>
+</div>
+<p>Manual exercise coordinates use A as the origin. The gate is 1000 m east at level 0. Enter only what you observed. A candidate never confirms an asset.</p>
+<div class="buttons"><button type="button" id="assess">Review fix</button><button type="submit" id="save">Save locally</button></div>
+<p id="decision" aria-live="polite"></p>
+<button type="button" id="walk">Replay noisy walk</button><p id="transitions" aria-live="polite"></p>
+<details><summary>How to read gaps in the route</summary><p>Outside coverage means the project cannot answer. An uncertain or unsnapped position needs review. Disconnected roads have no connecting path. A prohibited movement is excluded by policy. Unreachable means there is no legal path under this scenario. Not computed means the check has not run.</p></details>
+</form>
+<h2>Saved observations</h2><ol id="history"></ol>
+<div class="buttons"><button id="counts">Export counts</button><button id="outbox">Export private pending events</button></div>
+<label>Apply receipt from trusted recipient<input id="receipt" type="file" accept=".json"></label>
+<p id="result" role="status"></p>
+</details>
 <footer>Fictional features and distances · For training only</footer>
 </main></body></html>

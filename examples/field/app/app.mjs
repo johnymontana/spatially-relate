@@ -1,12 +1,13 @@
+import {journal} from "./journal.mjs";
 import {Vault,journalKey} from "./vault.mjs";
 import {schema,local,requireValid} from "./verify.mjs";
 const el=id=>document.getElementById(id);
 const show=(id,message)=>{el(id).textContent=message;};
 const status=text=>show("status",text);
-let vault,catalog,parts,project,worker,count=0,closed=false;
+let journalUI,vault,catalog,parts,project,worker,count=0,closed=false;
 const queue=new Map();
 const lock=flag=>{
-  for (const id of ["project","close","check","restore"]) el(id).disabled=flag;
+  for (const id of ["project","close","check","restore","save","receipt","outbox","counts"]) el(id).disabled=flag;
   for (const button of document.querySelectorAll("#actions button:not(#pause)")) button.disabled=flag;
 };
 
@@ -50,9 +51,11 @@ function select(refresh=true) {
   el("line").setAttribute("d","");
   show("road","Direct road");
   status("Check this edition before leaving coverage.");
+  journalUI?.refresh(project);
   if (vault && refresh) inventory().catch(()=>show("writer","Read-only. Storage unavailable."));
   show("details",[project.source,project.date,project.crs,project.coverage,
-    project.marginM+" m road margin",project.fields.Asset+" assets",
+    "Age "+Math.floor((Date.now()-Date.parse(project.date))/86400000)+" days",
+    "Boundary "+project.extentM.join(", ")+" m in "+project.projection,project.marginM+" m road margin",project.fields.Asset+" assets",
     "Expires "+project.expires.slice(0,10),catalog.bytes.toLocaleString()+" payload bytes",
     project.terms,catalog.attribution].join(" · "));
 }
@@ -113,8 +116,10 @@ async function start() {
   parts=schema(catalog);
   for (const p of catalog.projects) el("project").add(new Option(p.title+" · "+p.project+" v"+p.revision,p.file));
   vault=new Vault(catalog,parts,(selected,bytes)=>ask("open",{project:selected,bytes}));
+  journalUI=journal({vault,selected:()=>project,download,submit:job=>{task=task.then(job);},inventory,lock});
   if (vault.channel) vault.channel.onmessage=event=>{
     if (event.data.key===journalKey(project)) {
+      journalUI.refresh(project);
       show("writer","Snapshot stale. Refresh and recheck before use.");
       el("close").disabled=true;
     }
@@ -230,6 +235,7 @@ function manage(action,file) {
         select(false);
       }
       await inventory();
+      await journalUI.refresh(project);
       if (message) show("writer",message+" "+el("writer").textContent);
       if (state?.active && !state.stage) await check(state.active);
     } catch (err) {

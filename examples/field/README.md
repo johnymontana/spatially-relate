@@ -74,3 +74,6 @@ objects can use substantially more than their serialized input.
 
 [Build and check the disconnected viewer](OFFLINE.md) using the same
 six editions or the larger regional variant.
+
+[Rehearse the inspection and file handoff](INSPECTION.md) with a
+manual check-in, an interrupted trip and a changed footprint.

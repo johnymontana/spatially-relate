@@ -18,3 +18,8 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px soli
 #route{font-size:1.2rem}#status{font-weight:600}#base,footer{font-size:.9rem}
 #base{margin-left:10px}footer{padding:24px 0}
 @media(max-width:760px){.work{grid-template-columns:1fr}main,header{padding:14px}header span{display:none}.top label{width:100%}.facts{padding:18px}}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:12px}
+.fields label,.fields select,.fields input{min-width:0}#history{overflow-wrap:anywhere;padding-left:1.5rem}
+#capture,#manager{padding:16px;background:white;border:1px solid #b5c8c0;border-radius:10px}
+#capture summary,#manager summary{font-weight:600}#capture p,#manager p{margin:.8rem 0}
+#capture .buttons,#manager .buttons{margin:1rem 0}#decision,#result{font-weight:600}
