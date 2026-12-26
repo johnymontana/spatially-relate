@@ -8,6 +8,7 @@ import {join} from "node:path";
 export async function inspect(page,round,folder) {
   const manager=page.locator("#manager"),capture=page.locator("#capture");
   for (const section of [manager,capture]) if (!(await section.evaluate(el=>el.open))) await section.locator(":scope > summary").click();
+  await page.check("#assisted");
   await page.selectOption("#project","warehouse1.json");
   await page.click("#claim");
   await expect(page.locator("#journalInfo")).toContainText("writer ready",{timeout:20000});

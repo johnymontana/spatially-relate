@@ -1,0 +1,10 @@
+{
+  "name": "Spatially-relate inspection exercise",
+  "short_name": "Inspection",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f8f3",
+  "theme_color": "#154b3d",
+  "icons": [{"src":"./icon.svg","sizes":"any","type":"image/svg+xml"}]
+}

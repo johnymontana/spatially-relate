@@ -23,3 +23,5 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px soli
 #capture,#manager{padding:16px;background:white;border:1px solid #b5c8c0;border-radius:10px}
 #range ul{max-height:12rem;overflow:auto}#capture summary,#manager summary{font-weight:600}#capture p,#manager p{margin:.8rem 0}
 #capture .buttons,#manager .buttons{margin:1rem 0}#decision,#result{font-weight:600}
+
+.consent{display:flex;align-items:center;gap:12px}.consent input{flex-shrink:0;width:24px}input:focus-visible{outline:3px solid #b04917;outline-offset:3px}

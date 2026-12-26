@@ -9,7 +9,11 @@ record. Stop the exercise if a saved ID cannot be recovered.
 ## Leave coverage
 
 1. Open **Hall 3 · warehouse v1**. Check coverage, dates and the
-   100 m context margin. In **Offline projects and backups** activate
+   100 m context margin. In **Offline projects and backups**, check
+   device capabilities. Request persistence. If it returns false, opt
+   in to assisted training only with a separate backup. This choice
+   lasts until reload. Unknown persistence requires read-only use.
+   Activate
    the edition. Check the writer status. Disconnect and reload. If
    necessary acquire the writer again.
 2. Verify visits `long` and `shared` at gate B. Both sections intersect

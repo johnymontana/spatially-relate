@@ -50,7 +50,7 @@ if (action==="build") {
     const raw=read(at(file));
     parts.push({file,bytes:raw.length,sha256:await hash(raw),required});
   };
-  for (const file of ["index.html","icon.svg","style.css"]) {
+  for (const file of ["index.html","icon.svg","style.css","manifest.webmanifest"]) {
     copyFileSync(join(app,file),at(file));
     await record(file);
   }

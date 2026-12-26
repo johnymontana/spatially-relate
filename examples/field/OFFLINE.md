@@ -245,3 +245,5 @@ bytes sent to the UI and `retained` measures the worker page cache just
 before reopening. These exclude shell provisioning, shared WASM,
 messages and rendered objects. Compare the same build on the same
 device before changing an allowance.
+
+Use the [runtime and recovery checklist](DEVICES.md) before training on a new device.
