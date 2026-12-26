@@ -124,9 +124,17 @@ try {
   await expect(field.locator("svg")).toContainText("189 m");
   await choose("Route rehearsal");
   await outcome("2 routes to b");
+  const insight = field.locator(".fw-insight");
+  const original = await insight.innerText();
+  assert.match(original, /long, shared.*2000 m round trip/);
+  await expect(field.locator(".fw-caption")).toHaveText(/Lab-1 · Building import \S+ · Footprint join \S+/);
   await choose("Close a–b");
   await outcome("+600 m outbound");
   await expect(field.locator(".fw-insight")).toContainText("no driving route back");
+  await expect(insight).toHaveText(/long, shared.*1600 m.*C-01.*leg 1.*Zero round trips/);
+  await choose("Reset · open");
+  await outcome("2 routes to b");
+  await expect(insight).toHaveText(original);
   await choose("GPS track");
   await outcome("150 m matched");
   await choose("Line of sight");

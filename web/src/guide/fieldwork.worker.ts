@@ -15,37 +15,45 @@ function checked(run: RunSummary) {
   if (run.status !== "complete" || run.skipped) throw Error(run.message);
 }
 
+async function prepareRoadside(store: Awaited<ReturnType<typeof openSpatial>>, base: string) {
+  const limits = { maxTransferBytes: 8 * 1024 ** 2, maxFeatures: 10000 };
+  let sourceRun = "";
+  let uploadBytes = 0;
+  for (const [name, command, flags] of [
+    ["sections.geojson", "geo-import", { label: "Section", key: "section" }],
+    ["buildings.parquet", "overture-to-graph", { theme: "buildings" }],
+  ] as const) {
+    const file = new File([await (await sample(base, "roadside/" + name)).blob()], name);
+    const plan = await store.plan(command, flags, file, { limits });
+    const options = { limits, plan };
+    // Keep each upload paired with its command-specific flags.
+    const result = command === "geo-import"
+      ? await store.run("geo-import", flags, file, options)
+      : await store.run("overture-to-graph", flags, file, options);
+    checked(result);
+    if (command === "overture-to-graph") sourceRun = result.run;
+    uploadBytes += plan.uploadBytes;
+  }
+  const radius = 100;
+  async function join(type: string, geometry: boolean) {
+    const result = await store.run("geo-enrich", {
+      from: "Section", to: "Building", predicate: "dwithin", geometry,
+      "distance-m": radius, type, props: ["distanceM"],
+    });
+    checked(result);
+    const page = await store.featurePage({ label: "Building", join: { from: "Section", type } });
+    if (page.next) throw Error("Unexpected second page of buildings");
+    return { page, run: result.run };
+  }
+  const { page: walls, run: joinRun } = await join("NEAR", true);
+  return { radius, walls, join, uploadBytes, sourceRun, joinRun };
+}
+
 async function roadside(base: string) {
   const store = await openSpatial({ relateWasm, spatialWasm });
   try {
-    const limits = { maxTransferBytes: 8 * 1024 ** 2, maxFeatures: 10000 };
-    let uploadBytes = 0;
-    for (const [name, command, flags] of [
-      ["sections.geojson", "geo-import", { label: "Section", key: "section" }],
-      ["buildings.parquet", "overture-to-graph", { theme: "buildings" }],
-    ] as const) {
-      const file = new File([await (await sample(base, "roadside/" + name)).blob()], name);
-      const plan = await store.plan(command, flags, file, { limits });
-      const options = { limits, plan };
-      // Keep each upload paired with its command-specific flags.
-      const result = command === "geo-import"
-        ? await store.run("geo-import", flags, file, options)
-        : await store.run("overture-to-graph", flags, file, options);
-      checked(result);
-      uploadBytes += plan.uploadBytes;
-    }
-    const radius = 100;
-    async function join(type: string, geometry: boolean) {
-      checked(await store.run("geo-enrich", {
-        from: "Section", to: "Building", predicate: "dwithin", geometry,
-        "distance-m": radius, type, props: ["distanceM"],
-      }));
-      const page = await store.featurePage({ label: "Building", join: { from: "Section", type } });
-      if (page.next) throw Error("Unexpected second page of buildings");
-      return page;
-    }
-    const walls = await join("NEAR", true);
-    const points = await join("NEAR_POINT", false);
+    const { walls, join, radius, uploadBytes } = await prepareRoadside(store, base);
+    const { page: points } = await join("NEAR_POINT", false);
     const sections = await store.featurePage({ label: "Section" });
     const { rows } = await store.query("MATCH (n) WHERE n.loc IS NOT NULL RETURN n.key AS key, n.loc AS loc");
     const centres: Record<string, RoutePoint> = {};
@@ -70,18 +78,37 @@ async function roadside(base: string) {
 async function detour(base: string) {
   const store = await openSpatial({ relateWasm, spatialWasm });
   try {
-    await store.query(await (await sample(base, "routing/network.cypher")).text());
+    const { sourceRun, joinRun } = await prepareRoadside(store, base);
+    const statement = async (name: string) =>
+      store.query(await (await sample(base, "routing/" + name + ".cypher")).text());
+    await statement("network");
+    await statement("staging");
+    const { rows } = await statement("inspections");
+    const keys = rows.map(row => String(row.building));
+    const stage = String(rows[0]?.stage);
+    if (keys.join(",") !== "long,shared" || !rows.every(row => row.stage === "b")) {
+      throw Error("Expected two inspections staged at b");
+    }
+    const shift = await (await sample(base, "routing/shift.json")).json();
+    const roundTrip = ["a", stage, "a"];
     const { track, maxJumpM } = await (await sample(base, "routing/match-track.json")).json();
     const router = await store.router({ profile: "drive", "snap-mode": "edge" });
     try {
-      const choices = await router.alternatives(["a", "b"], { count: 3, maxOverlap: 0.8, budget: 32 });
+      const choices = await router.alternatives(["a", stage], { count: 3, maxOverlap: 0.8, budget: 32 });
       if (!choices.ok || choices.routes.length !== 2) throw Error("Expected two routes through the fork");
       const match = await router.matchTrack(track, { maxJumpM });
-      router.close(500, 0);
-      const outbound = router.waypoints(["a", "b"]);
-      const back = router.waypoints(["b", "a"]);
+      const baseline = router.waypoints(roundTrip);
+      if (!baseline.ok) throw Error(baseline.reason);
+      router.close(shift.at[0], shift.at[1]);
+      const outbound = router.waypoints(["a", stage]);
+      const back = router.waypoints(roundTrip);
       if (!outbound.ok) throw Error(outbound.reason);
-      return { kind: "detour", routes: choices.routes, outbound, canReturn: back.ok, match, maxJumpM } as const;
+      if (back.ok || back.leg !== 1 || back.reason !== "unreachable") throw Error("Expected a blocked return");
+      router.reopen();
+      const reset = router.waypoints(roundTrip);
+      if (!reset.ok || reset.lengthM !== baseline.lengthM) throw Error("Reset failed");
+      return { kind: "detour", routes: choices.routes, outbound, back, reset, match, maxJumpM,
+        keys, sourceRun, joinRun, closure: String(shift.closure), pack: String(shift.pack) } as const;
     } finally {
       router.free();
     }

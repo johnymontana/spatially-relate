@@ -98,9 +98,12 @@ jobs:
           test -s web/public/stores/fixtures/manifest.json
       - name: Verify the two-command quick start, embedded reader and read-only MCP transcript
         run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_runtime.py --smoke
+      - name: Rebuild the border graph offline and verify every pair
+        run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_borders.py
       - name: Execute the offline fieldwork notebooks with the installed extensions
         run: |
           .venv/bin/pip install -e "examples/py[geo]" matplotlib
+          XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/routing/inspect_shift.py
           .venv/bin/python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
       - uses: actions/upload-artifact@v4
         with:

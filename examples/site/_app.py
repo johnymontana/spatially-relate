@@ -34,6 +34,9 @@ try:
         ("roadside/public/sections.geojson", "roadside/sections.geojson"),
         ("roadside/public/buildings.parquet", "roadside/buildings.parquet"),
         ("routing/network.cypher", "routing/network.cypher"),
+        ("routing/staging.cypher", "routing/staging.cypher"),
+        ("routing/inspections.cypher", "routing/inspections.cypher"),
+        ("routing/shift.json", "routing/shift.json"),
         ("routing/match-track.json", "routing/match-track.json"),
         ("terrain/native/visibility.json", "terrain/visibility.json"),
     ):
