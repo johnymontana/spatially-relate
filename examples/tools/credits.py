@@ -117,7 +117,7 @@ LAYERS = {
     "borders": {"Country TOUCHES": "natural"},
     "districts": {"Tract Plan TOUCHES KEPT_GROWN KEPT_NUMBERED": "census"},
     "conflation": {
-        "OsmPoi": "oregon",
+        "OsmPoi Junction SEGMENT": "oregon",
         "Place": "places",
         "CANDIDATE SAME_AS REVIEW": "oregon places",
     },
@@ -153,7 +153,11 @@ LAYERS = {
 def credits(store, layers):
     rules = {label: ids.split() for names, ids in LAYERS[store].items() for label in names.split()}
     rules["GeoImportRun"] = sorted({k for ids in rules.values() for k in ids})
-    mapping = {label: rules[label] for label in sorted(set(layers))}
+    requested = set(layers)
+    missing = sorted(requested - rules.keys())
+    if missing:
+        raise KeyError(f"{store} has no attribution for {', '.join(missing)}")
+    mapping = {label: rules[label] for label in sorted(requested)}
     sources = {
         k: dict(zip(("provider", "source", "revision", "terms"), SOURCES[k]))
         for k in sorted({k for group in mapping.values() for k in group})
@@ -244,6 +248,7 @@ if __name__ == "__main__":
     )
     assert registry == set(LAYERS), registry.symmetric_difference(LAYERS)
     outputs = {ROOT / "docs/attribution.md": inventory()}
+    checked = 0
     for store in LAYERS:
         try:
             credits(store, ["Unattributed"])
@@ -261,10 +266,11 @@ if __name__ == "__main__":
             for k in (p["labels"] if p["kind"] == "node" else [p["type"]])
         ]
         manifest["credits"] = credits(store, labels)
+        checked += 1
         if str(path.relative_to(ROOT)) in listed and "revision" not in manifest:
             outputs[path] = json.dumps(manifest, indent=1, sort_keys=True) + "\n"
     for path, text in outputs.items():
         if sys.argv[1:] == ["--refresh"]:
             path.write_text(text)
         assert path.read_text() == text, path
-    print("Checked", len(LAYERS), "stores and", len(media), "artwork files")
+    print("Checked", len(LAYERS), "registered stores,", checked, "local manifests and", len(media), "artwork files")

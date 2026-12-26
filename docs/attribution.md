@@ -34,7 +34,7 @@ Relationships and rendered products inherit review of all contributing endpoints
 | warehouse | Charger Dock Frame Room Shelf StopTime Waypoint AT LANE NEAREST_NODE NEAR_CHARGER RIDE TOUCHES WITHIN | fixture |
 | borders | Country TOUCHES | natural |
 | districts | Tract Plan TOUCHES KEPT_GROWN KEPT_NUMBERED | census |
-| conflation | OsmPoi | oregon |
+| conflation | OsmPoi Junction SEGMENT | oregon |
 | conflation | Place | places |
 | conflation | CANDIDATE SAME_AS REVIEW | oregon places |
 | one-way-out | Junction SEGMENT NO_TURN ONLY_TURN | norcal |
