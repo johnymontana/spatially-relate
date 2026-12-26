@@ -1,5 +1,10 @@
 # Geometry pages and text exports on a repeated join
 
+See the [Chromium worker sweep](../examples/performance/pages/README.md)
+and [raw and compressed asset sizes, transfer, rendering and memory](../examples/performance/pages-results.md)
+for a browser control with the same street grid. Byte counts and time to a usable
+map answer different questions.
+
 The [benchmark](../browser/scripts/benchmark-columns.mjs) builds a small in-memory
 WGS 84 street grid using the browser package on Node. Each building sits
 between two road sections. A 40 m geometry join associates each polygon
