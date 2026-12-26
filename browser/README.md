@@ -11,6 +11,10 @@ spatial WebAssembly module. Its only runtime dependency is
 
 **Install from npm**
 
+The `/local` and `/analysis` entry points, OSM XML import and extended
+routing options require 0.5.0 or later. See the [changelog](CHANGELOG.md)
+for upgrade notes.
+
 ```sh
 npm install --save-exact @johnymontana/spatially-relate@0.4.0
 ```
@@ -24,7 +28,7 @@ optional WASM module.
 The [native command and MCP guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/regional-workflows.md)
 maps `geo-analyze` to typed store and raster methods. Use `store.plan`,
 `limits`, `signal` and `onProgress` for import controls. Native launch flags
-stay outside `store.run`. The three read-only `geo-route` modes also accept
+stay outside `store.run`. The four read-only `geo-route` request modes also accept
 a JSON string in `request`. For interactive routing, keep a router open
 to reuse its network.
 
@@ -74,11 +78,11 @@ command. Query the shipped manifest definitions at runtime with
 | --- | --- | --- |
 | [geo-inspect](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-inspect) | File, files or URL | Feature schema, extent, sample and warnings. PBF and GTFS uploads return headline counts. |
 | [geo-import](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-import) | GeoJSON, CSV, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX | Features with stable keys, points, WKT, bounds and measures. Supports WGS 84 and named local frames. |
-| [overture-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/overture-to-graph) | Local extract, URL or public release | Places, buildings and parts, Base layers, transportation and divisions. Select fields, provenance and directed intervals. |
-| [osm-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) | One `.osm.pbf` file | Junctions and directed arcs, optional POIs, selected way tags and turn restrictions. Use the matching checkout build and `turns: true` for supported via-node rules on ordered paths. |
+| [overture-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/overture-to-graph) | Local extract, URL or public release | Places, buildings and parts, Base layers, transportation and divisions. Select fields, provenance and directed intervals. Set `audit-limit` to review omitted Transportation pieces and unsupported turns. |
+| [osm-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) | One `.osm.pbf` file or a current-state OSM 0.6 XML extract up to 8 MiB | Junctions and directed arcs, optional POIs, selected way tags and turn restrictions. Use `turns: true` for supported via-node rules on ordered paths. |
 | [gtfs-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/gtfs-to-graph) | Zip or array of unzipped feed tables | Service-day network, optional time-expanded timetable and walking links. |
 | [geo-enrich](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich) | Stored layers | Spatial joins, proximity, nearest neighbors, H3, Delaunay or Voronoi. Review cross-source matches or replace a complete derived partition. |
-| [geo-route](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route) | Stored network, plus CSV file or text for `pairs` | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility` or `transit`. Read-only `waypoints`, `alternatives`, `match-track` and [`access` on the matching checkout](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/entrances.md) accept inline JSON in `request` and return `details.result`. Only pairs, isochrone and transit support GeoJSON object output. |
+| [geo-route](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route) | Stored network, plus CSV file or text for `pairs` | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility` or `transit`. Read-only `waypoints`, `alternatives`, `match-track` and [`access`](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/entrances.md) accept inline JSON in `request` and return `details.result`. Only pairs, isochrone and transit support GeoJSON object output. |
 | [geo-export](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-export) | Stored features or relationships | GeoJSON, GeoJSON Lines or CSV with WKT as a string in `out`. |
 | [geo-describe](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-describe) | Current database | Layer counts, extents, relationships, field coverage and run history in `details`. |
 
@@ -172,8 +176,8 @@ CSV reader for WKT rows.
 For interactive work, `const router = await graph.router({ profile: "walk" })`
 loads a snapshot of the current network. Its `path`, `isochrone`, `close`
 (temporarily close a street), `reopen` and `describe` methods return JSON
-strings, as does `closures()`. Parse each once or, in the development
-build, use `decodedRouter(router)` for those six calls. `waypoints` returns
+strings, as does `closures()`. Parse each once or use
+`decodedRouter(router)` for those six calls. `waypoints` returns
 an object synchronously. Await `alternatives` and `matchTrack` to get
 objects. Inspect failed legs, stopping reasons and gaps. Call
 `router.free()` after pending searches finish. Reload after network
@@ -292,8 +296,8 @@ See the [offline install checklist](https://johnymontana.github.io/spatially-rel
 
 ## Geometry without a store
 
-Available in the source build after 0.4.0. Run `npm run release:check` in
-`browser/` for a tested tarball and the per-build `sizes.json` report.
+Run `npm run release:check` in `browser/` for a tested tarball and the
+per-build `sizes.json` report.
 Use the full entry point for commands, files, GeoParquet, graph queries and
 persistence. Use `/local` for small collections of already decoded geometry.
 It loads no database, raster module, network reader or map service.
@@ -432,8 +436,9 @@ project. The output under `dist/browser-v<version>/` includes the tarball,
 SHA256SUMS, runtime requirements and sizes.json. To compare with a previous
 report, run `node scripts/artifact.mjs <version> /path/to/previous/sizes.json`
 inside `browser/` after building. The report counts bytes for packaged
-JavaScript, Relate, the spatial bridge and the optional raster module
-separately, using gzip and Brotli quality 6. It measures distribution size.
+JavaScript, Relate, the spatial bridge, local geometry and raster modules
+separately, using gzip and Brotli quality 6. It also records time to the
+first join result in fresh full and local workers.
 Measure peak memory on your own data and devices.
 
 The [Browser package dry run](https://github.com/johnymontana/spatially-relate/actions/workflows/browser-release.yml)
@@ -452,15 +457,17 @@ npm install --save-exact ./johnymontana-spatially-relate-0.4.0.tgz @relate/relat
 
 Keep the archive available at that relative path and commit the lockfile.
 Serve each WASM asset as `application/wasm` from the application origin.
-For offline use cache the app, its workers, both runtime assets and any
-optional raster module together. For an upgrade, test the new archive and
+For offline use, cache the app, its workers and their WASM assets as a set.
+For an upgrade, test the new archive and
 runtime pair against a copy of the store. To roll back, restore the previous
 archive, lockfile and compatible store snapshot, run `npm ci`, rebuild and
 invalidate the app's old service-worker caches.
 
-In a build from main, [deriveGeometry](https://github.com/johnymontana/spatially-relate/blob/main/docs/derivatives.md) returns read-only geometry results. This method is newer than the published 0.4.0 package.
+### Read-only geometry and track matching
 
-The checkout version of `router.matchTrack` also accepts per-part
+[deriveGeometry](https://github.com/johnymontana/spatially-relate/blob/main/docs/derivatives.md) returns read-only geometry results.
+
+`router.matchTrack` accepts per-part
 `timesS`, `accuracyM` and level hints. See the
 [time and accuracy example](https://github.com/johnymontana/spatially-relate/blob/main/docs/linear-routing.md#time-accuracy-and-levels)
 for gap reasons and the limits of the uncalibrated score.
@@ -496,7 +503,7 @@ from RMS and maxima. Signed residuals are observed minus reference in pixels
 (du,dv) and frame units (dx,dy). Limit 10,000 controls. Account separately for
 survey uncertainty, roof overhangs and your acceptance threshold.
 
-The [terrain worker](../examples/terrain/worker.ts) samples across two synthetic
+The [terrain worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/terrain/worker.ts) samples across two synthetic
 Terrarium tiles. Supply unmodified row-major RGB or RGBA bytes, never filtered,
 gamma-corrected or premultiplied. Red × 256 + green + blue / 256 − 32768 gives
 metres. Nonopaque pixels, noData heights and missing tiles (return null) are
@@ -514,7 +521,7 @@ stationM values also round-trip exactly across the JSON boundary.
 ### Reviewing directed routes offline
 
 Import the pure functions from `@johnymontana/spatially-relate/analysis`.
-The [typed review example](example/review.ts) runs in Node 24 and in the
+The [typed review example](https://github.com/johnymontana/spatially-relate/blob/main/browser/example/review.ts) runs in Node 24 and in the
 packed browser worker. These functions never open a store.
 
 - Use `measureAxis(horizontal, driven)` for one connected component at a time.

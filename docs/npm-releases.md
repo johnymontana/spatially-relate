@@ -1,7 +1,7 @@
 # Releasing @johnymontana/spatially-relate
 
 The [browser package](../browser/README.md) ships as a public ES module with
-TypeScript declarations, the spatial bridge and optional raster WebAssembly.
+TypeScript declarations, the spatial bridge and optional local geometry and raster WebAssembly modules.
 The npm version tracks the JavaScript API. The compatibility notes record
 the underlying spatial and Relate versions. Publishing does not bump native
 extension versions or publish the private Vite app.
@@ -37,7 +37,7 @@ extension versions or publish the private Vite app.
    for workflow approval. **Merging the PR requests publication.** A push to
    `main` that introduces a new version heading is the trigger. Ordinary edits under
    Unreleased do not publish.
-4. CI builds both WASM modules and tests the packed TypeScript consumer in
+4. CI builds all three spatial WASM modules and tests the packed TypeScript consumer in
    Chrome. After CI passes,
    including the native extension checks, the publishing job sends that same
    tarball to npm. The final job creates `browser-vX.Y.Z` at the tested
