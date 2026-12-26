@@ -1,5 +1,7 @@
 # geo-import
 
+[Checked format outcomes, geometry losses and conversion examples](../../docs/source-matrix.md)
+
 Use [`--plan --json`](../../docs/native-imports.md) for a read-only preflight.
 Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
 on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).

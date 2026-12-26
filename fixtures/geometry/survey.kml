@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+  <Placemark><name>K-01</name><description>Entrance</description>
+    <Point><altitudeMode>absolute</altitudeMode><coordinates>1,0,12.5</coordinates></Point>
+  </Placemark>
+  <Placemark><name>K-02</name><description>Exit</description>
+    <Point><coordinates>2,0,7</coordinates></Point>
+  </Placemark>
+</Document></kml>
