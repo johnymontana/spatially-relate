@@ -83,6 +83,7 @@ release tag before relying on a feature in an installed package.
 | [0063](ADR/0063.md) | Interoperability | Keep field sample provenance and gaps through offline preparation | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/observations.py) · [Evidence](ADR/0063.md#evidence) |
 | [0064](ADR/0064.md) | Browser | Provision a separate local-only field viewer under a versioned service worker | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/sw.js) · [Evidence](ADR/0064.md#evidence) |
 | [0065](ADR/0065.md) | Browser | Activate verified field editions with one writer and a separate observation journal | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/vault.mjs) · [Evidence](ADR/0065.md#evidence) |
+| [0066](ADR/0066.md) | Browser | Keep local inspection evidence immutable and reconcile a bounded file outbox | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/evidence.mjs) · [Evidence](ADR/0066.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

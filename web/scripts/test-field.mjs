@@ -1,3 +1,4 @@
+import {inspect} from "./test-journal.mjs";
 import {exerciseStorage} from "./test-vault.mjs";
 import {chromium,expect} from "@playwright/test";
 import assert from "node:assert/strict";
@@ -43,6 +44,7 @@ async function session(round) {
     if (/^https?:/.test(req.url()) && !req.url().startsWith(url)) external.push(req.url());
   });
   const page=ctx.pages()[0];
+  if (round===1) await ctx.grantPermissions([],{origin:new URL(url).origin});
   page.on("pageerror",e=>errors.push(e.message));
   page.on("console",message=>{if (message.type()==="error") console.error(message.text().slice(0,250));});
   try {
@@ -74,10 +76,12 @@ async function session(round) {
     }
     if (round===1) {
       await exerciseStorage(ctx,page,url);
+      await inspect(page,round,profile);
       await page.reload();
       await page.click("#check");
       await expect(status).toContainText("Ready offline",{timeout:30000});
     }
+    if (round===2) await inspect(page,round,profile);
     if (round===restarts) {
       await page.evaluate(async()=>{
         for (const key of await caches.keys()) if (key.startsWith("spatial-field:")) {
