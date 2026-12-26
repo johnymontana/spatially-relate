@@ -12,6 +12,7 @@ import { build, preview } from "vite";
 import { readdirSync as listAssets } from "node:fs";
 import { testRaster } from "./test-raster.mjs";
 import { testModules } from "./test-modules.mjs";
+import { testLocal } from "./test-local.mjs";
 
 const pkg = fileURLToPath(new URL("../../browser/", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "spatial-consumer-"));
@@ -71,11 +72,12 @@ try {
     "--noEmit", "--strict", "--module", "esnext", "--target", "esnext",
     "--moduleResolution", "bundler", "--lib", "esnext,webworker", "consumer.ts", "route-worker.ts"],
     { cwd: root, stdio: "inherit" });
-  const config = { root, configFile: false, logLevel: "warn", worker: { format: "es" } };
-  await build(config);
+  // Vite may mutate nested environment options during a build. Isolate every consumer.
+  const config = () => ({ root, configFile: false, logLevel: "warn", worker: { format: "es" } });
+  await build(config());
   assert.ok(!listAssets(join(root, "dist/assets")).some(f => f.includes("relate_geo_raster")),
     "Vector-only applications must not include raster WASM");
-  server = await preview({ ...config, preview: { host: "127.0.0.1", port: 0 } });
+  server = await preview({ ...config(), preview: { host: "127.0.0.1", port: 0 } });
   browser = await chromium.launch(process.env.CHROME_BIN
     ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
   const page = await browser.newPage();
@@ -106,8 +108,14 @@ try {
   console.log("Packed ESM and TypeScript consumer passed in Chromium (nine commands, OPFS, memory and ontologies).");
   // The raster-only build must have just the original single-worker entry.
   writeFileSync(join(root, "main.js"), main);
-  await testRaster(config, page, server.resolvedUrls.local[0]);
-  await testModules(config, page, pkg);
+  await testRaster(config(), page, server.resolvedUrls.local[0]);
+  const full = await testModules(config(), page, pkg);
+  const local = await testLocal(config(), page, pkg);
+  assert.equal(local.pair.from, full.pair.from);
+  assert.equal(local.pair.to, full.pair.to);
+  assert.ok(Math.abs(local.pair.distanceM - full.pair.distanceM) < 1e-5);
+  console.log("First join in a new worker with URL assets", { full, local });
+  if (process.argv[3]) writeFileSync(process.argv[3], JSON.stringify({ full, local }));
 } finally {
   await browser?.close();
   await server?.close();

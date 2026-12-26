@@ -290,6 +290,115 @@ For a local archive, install with
 engine and bundler dependencies in the target machine's npm cache.
 See the [offline install checklist](https://johnymontana.github.io/spatially-relate/javascript.html#offline-install).
 
+## Geometry without a store
+
+Available in the source build after 0.4.0. Run `npm run release:check` in
+`browser/` for a tested tarball and the per-build `sizes.json` report.
+Use the full entry point for commands, files, GeoParquet, graph queries and
+persistence. Use `/local` for small collections of already decoded geometry.
+It loads no database, raster module, network reader or map service.
+
+```ts
+import { openLocal } from "@johnymontana/spatially-relate/local";
+
+const geo = await openLocal();
+const frame = "yard";
+const parent = { id: "hall", frame, geom: "POLYGON((0 0,20 0,20 20,0 20,0 0))" };
+const route = { id: "road", frame, geom: "LINESTRING(-5 -2,25 -2,-5 -2)" };
+const visits = geo.proximity({ route, targets: [parent], radiusM: 2, toleranceM: 1e-7 });
+const footprint = geo.partition({ parent, parts: [
+  { id: "wing", frame, priority: 2, geom: "POLYGON((0 0,10 0,10 20,0 20,0 0))" }
+] });
+```
+
+Copy the [dedicated worker](https://github.com/johnymontana/spatially-relate/blob/main/browser/example/local.worker.ts)
+next to your Vite entry point and send a job. The first initialization in
+a worker selects the asset. For a portable worker supply a blob URL, bytes
+or a compiled WebAssembly.Module as `localWasm`. The raw asset is exported
+as `@johnymontana/spatially-relate/local.wasm`. Revoke caller-owned blob
+URLs after the worker has finished.
+
+```ts
+const worker = new Worker(new URL("./local.worker.ts", import.meta.url), { type: "module" });
+worker.onmessage = ({ data }) => {
+  console.log(data);
+  worker.terminate();
+};
+worker.postMessage({});
+```
+
+- `geo.join({ left, right, radiusM })` takes two GeoJSON FeatureCollections
+  with unique string Feature IDs on each side. It returns all qualifying
+  `{ from, to, distanceM }` pairs in key order. Geometry is Point, LineString,
+  MultiLineString, Polygon or MultiPolygon. Only XY is measured. The default
+  frame is WGS84 in longitude, latitude order. Pass a shared metric `frame`
+  for planar XY. Supply the same rounded coordinates as the graph for parity.
+  Tests compare the full geometry distance kernel within 0.00001 m. Cost is
+  proportional to the Cartesian product and the geometry work per pair.
+- `proximity` and `partition` need valid WKT in a named local metre frame.
+  A visit is a closed interval at distance at most the radius, including
+  endpoint contact, tangencies and zero-distance interiors. This measures
+  proximity independently of visibility. The route is an ordered LineString
+  or MultiLineString. Stations accumulate across components without gap
+  length. Components, per-target occurrences and source edge indices are
+  zero-based. Fractions run from 0 to 1 along each directed edge. Reversal
+  maps [a,b] to [length-b,length-a]. Thresholds use 54 bisection steps with
+  double precision. Gaps up to `toleranceM` (default 0) merge within a
+  component. Exact distance ties favor the smaller route XY then target XY.
+- `partition` clips polygonal parts to one polygonal parent, preserving holes.
+  Higher signed integer priority wins, then smaller ID. A face may have
+  several disconnected pieces. Its WKT, square metres, owner, other claims
+  and a flag for tied top priority remain available. Unclaimed faces belong
+  to the parent. Global overlap counts multiply claimed area once. Per-part
+  overlap counts intersections with earlier claims. Zero-area contacts are
+  orphans. Keep provenance and heights keyed by ID in the caller. Recompute
+  only a changed parent. Invalid topology fails without a repair pass.
+- Each synchronous call accepts `maxVertices` (100,000 per input side and
+  per subdivision step), `maxCandidates` (100,000 pairs, face tests or
+  edge and wall checks) and `maxBytes` (8 MiB serialized output). Hard
+  ceilings are 1,000,000 vertices, 2,000,000 candidates, 32 MiB output and
+  8 MiB input. Errors return no partial result. Check a supplied AbortSignal
+  before work and terminate the dedicated worker to interrupt WASM.
+  Native Rust callers use `relate_geo_local::query(operation, &json)` with
+  a top-level `frame`, `left` and `right` arrays of `{id, frame, geom}` WKT
+  records plus the same limit and distance fields. Put one route or parent
+  on the left and targets or prioritized parts on the right.
+
+The release check installs the tarball into a clean Vite project. It measures
+time to the first pair in fresh workers with URL assets on loopback, including
+startup and data preparation. Timings depend on the host and browser caches.
+The local worker must emit only its own WASM, below 600,000 gzip bytes and
+one quarter of the full spatial raw size. The report lists the separate
+engine, spatial and local sizes and savings before portable base64 encoding.
+
+### Repeated placement checks
+
+The same subpath exports `exclusionIndex(features, { frame, tileSizeM: 50 })`.
+Supply validated closed metric Polygon or MultiPolygon coordinates with
+holes, or directed LineStrings with explicit `leftM` and `rightM`. Each
+segment has a flat-ended strip. Supply reviewed polygons for shaped joins
+or end caps. Include a unique string `id`, `frame`, `source`, `kind`,
+numeric `priority` and optional `level` and closed `height: [min, max]`.
+
+Call `index.query([{ frame, start: [0, 1], end: [2, 1], radiusM: 0.1 }])`
+for a swept disc. Omit the end for a disc, or both end and radius for a point.
+Boundary contact blocks. Comparable vertical evidence can prove separation.
+Unknown or conflicting evidence blocks with an ambiguity flag. The highest
+priority then smallest ID wins. Pass `{ debug: true }` as the second argument
+for visited cells. Transfer the returned `blocked.buffer` for compact flags.
+Both building and querying accept an AbortSignal.
+
+Query cost scales with covered cells, their references and the vertices
+tested after deduplication. Inspect `cells`, `estimatedBytes`, `tests` and
+`peakBytes`. The accounting includes index entries, batch results, candidate
+sets and retained debug keys and excludes caller data and runtime overhead.
+Defaults are 32 MiB, 100,000 cells and 1,000,000 vertex tests per batch.
+An 8 km straight road spans about 161 cells along its axis at 50 m. Split
+long diagonal strips at tile boundaries to avoid indexing their whole
+bounding box. On budget refusal split the batch or build smaller regional
+indexes with a halo for widths and query radii, retaining stable IDs. Treat
+a refused check as unresolved.
+
 ## Development
 
 Use Node.js 22 (the CI version), stable Rust 1.99+, Clang/LLVM, `wasm-pack` and the

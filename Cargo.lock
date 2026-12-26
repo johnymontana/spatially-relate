@@ -1836,6 +1836,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "relate-geo-local"
+version = "0.4.0"
+dependencies = [
+ "geo",
+ "relate-geo",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "relate-geo-raster"
 version = "0.4.0"
 dependencies = [

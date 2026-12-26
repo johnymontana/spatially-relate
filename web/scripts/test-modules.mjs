@@ -35,7 +35,7 @@ export async function testModules(config, page, pkg) {
     import {RangeCache} from "@johnymontana/spatially-relate";
     const cache=new RangeCache();
     const urls={relateWasm:"/engine.wasm",spatialWasm:"/bridge.wasm",rasterWasm:"/grid.wasm"};
-    window.go=mode=>job(mode==="engine"?{relateWasm:urls.relateWasm}:urls,
+    window.go=mode=>mode==="pair"?job({relateWasm:urls.relateWasm,spatialWasm:urls.spatialWasm},{byUrl:true}):job(mode==="engine"?{relateWasm:urls.relateWasm}:urls,
       {byUrl:mode==="url",...(mode==="import"?{port:cache.connect(),source:location.origin+"/local.parquet"}:{})});
   `,
   );
@@ -77,6 +77,14 @@ export async function testModules(config, page, pkg) {
     assert.equal(first.visibility[0].state, "visible");
     assert.deepEqual(await run(), first);
     assert.deepEqual(requests.slice(2).sort(), ["/bridge.wasm", "/grid.wasm"]);
+    const started = performance.now();
+    const [pair] = await run("pair");
+    const timing = {
+      coldMs: performance.now() - started,
+      assets: requests.slice(4),
+      pair: { from: pair.a, to: pair.b, distanceM: pair.m },
+    };
+    assert.deepEqual(timing.assets.sort(), ["/bridge.wasm", "/engine.wasm"]);
     assert.deepEqual(await run("url"), first);
     const bytes = readFileSync(join(pkg, "../fixtures/overture/buildings.parquet"));
     const at = bytes.length - bytes.readUInt32LE(bytes.length - 8) - 8;
@@ -99,6 +107,7 @@ export async function testModules(config, page, pkg) {
       warm = await run("import");
     assert.equal(cold.nodes, warm.nodes);
     assert.ok(cold.nodes > 0 && !cold.reused && warm.reused > 0);
+    return timing;
   } finally {
     await host.close();
   }

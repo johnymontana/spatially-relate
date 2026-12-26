@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add the optional local geometry worker, proximity intervals, footprint partitioning and reusable exclusion tiles.
+- Support bounded OSM XML extracts and an opt-in Transportation audit.
+
 - Add the optional analysis subpath for directed visits, profiles, observations, itineraries and reviewed revision transfers.
 
 - Report operation-wide window totals, share validated ranges and compiled modules across workers, and preview private GPX and GeoJSON parts before opening a graph.

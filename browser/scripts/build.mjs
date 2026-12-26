@@ -3,12 +3,13 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pkg } from "./bridge.mjs";
-import { buildRaster } from "./raster.mjs";
+import { buildKernel } from "./raster.mjs";
 
 const dir = fileURLToPath(new URL("../generated/", import.meta.url));
 const extensions = fileURLToPath(new URL("../../extensions/", import.meta.url));
 mkdirSync(dir, { recursive: true });
-buildRaster(dir);
+buildKernel(dir, "raster");
+buildKernel(dir, "local");
 for (const name of readdirSync(pkg)) {
   if (name.startsWith("relate_geo_web") || name === "snippets") {
     cpSync(join(pkg, name), join(dir, name), { recursive: true });

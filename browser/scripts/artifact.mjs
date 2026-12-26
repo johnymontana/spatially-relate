@@ -27,7 +27,7 @@ mkdirSync(out,{recursive:true});
 const [packed] = JSON.parse(execFileSync("npm",["pack","--ignore-scripts","--pack-destination",out,"--json"]));
 const archive = join(out,packed.filename);
 const entries = new Set(packed.files.map(f=>f.path));
-for (const name of [".","./bridge","./ontology","./raster","./spatial.wasm","./raster.wasm"]) {
+for (const name of [".","./bridge","./ontology","./local","./local.wasm","./analysis","./raster","./spatial.wasm","./raster.wasm"]) {
   const item = pkg.exports[name];
   for (const path of typeof item === "string" ? [item] : [item.default,item.types]) {
     assert.ok(entries.has(path.slice(2)),path+" missing from package");
@@ -38,17 +38,22 @@ const sizes = data => ({raw:data.length,gzip:gzipSync(data).length,brotli:brotli
 const report = {version,runtime,spatialVersion:spatial,archive:packed.size,integrity:packed.integrity,
   js:sizes(Buffer.concat([...entries].filter(p=>p.endsWith(".js")).sort().map(p=>readFileSync(p)))),
   spatial:sizes(readFileSync(pkg.exports["./spatial.wasm"])),
+  local:sizes(readFileSync(pkg.exports["./local.wasm"])),
   raster:sizes(readFileSync(pkg.exports["./raster.wasm"])),
   relate:sizes(readFileSync(new URL(import.meta.resolve("@relate/relate-wasm/relate_bg.wasm"))))};
+assert.ok(report.local.gzip < 600000 && report.local.raw < report.spatial.raw / 4, "local geometry size budget");
+report.localSavings = { gzip: report.spatial.gzip-report.local.gzip, raw: report.spatial.raw-report.local.raw };
 if (process.argv[3] && existsSync(process.argv[3])) {
   const previous = read(process.argv[3]);
   report.previous = previous.version;
   report.delta = {archive:report.archive-previous.archive};
-  for (const key of ["js","spatial","raster","relate"]) if (previous[key])
+  for (const key of ["js","spatial","local","raster","relate"]) if (previous[key])
     report.delta[key] = Object.fromEntries(Object.keys(report[key]).map(k=>[k,report[key][k]-previous[key][k]]));
 }
 console.log(report);
-execFileSync(process.execPath,["../web/scripts/test-package.mjs",archive],{stdio:"inherit"});
+const timings = join(out,"workers.json");
+execFileSync(process.execPath,["../web/scripts/test-package.mjs",archive,timings],{stdio:"inherit"});
+report.workers = read(timings);
 const save = (name,text) => writeFileSync(join(out,name),text+"\n");
 save("sizes.json",JSON.stringify(report,null,2));
 save("compatibility.md",pkg.name+" "+version+" includes spatial modules "+spatial+" and requires @relate/relate-wasm "+runtime+
