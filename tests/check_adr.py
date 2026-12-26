@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "docs/adr"
@@ -22,12 +23,38 @@ def query(statement):
     return [json.loads(line) for line in output.splitlines()]
 
 
-def check():
+def decision_index(rows):
+    lines = [
+        "| ID | Area | Decision | Review | Availability | Links |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in sorted(rows, key=lambda r: r["note"]["name"]):
+        note = row["note"]
+        name = note["name"]
+        review = note["status"]
+        if review == "proposed":
+            review += " · maintainer review pending"
+        source = note["governs"][0]
+        lines.append(
+            f'| [{name}](ADR/{name}.md) | {note["area"].title()} | {note["title"]} | {review} | '
+            f'{note["availability"]} | [Source](../../{source}) · [Evidence](ADR/{name}.md#evidence) |'
+        )
+    return "\n".join(lines)
+
+
+def check(refresh=False):
     notes = {p.stem: p for p in (VAULT / "ADR").glob("*.md") if p.name != "index.md"}
     index = (VAULT / "README.md").read_text()
     rows = query("MATCH (a:ADR) RETURN properties(a) AS note")
     assert notes and len(rows) == len(notes), "Expected one ADR node per Markdown note"
     assert {r["note"]["name"] for r in rows} == notes.keys(), "Node IDs differ from filenames"
+    before, rest = index.split("## Decision index\n\n", 1)
+    _, after = rest.split("\n\n", 1)
+    expected = before + "## Decision index\n\n" + decision_index(rows) + "\n\n" + after
+    if refresh:
+        (VAULT / "README.md").write_text(expected)
+        index = expected
+    assert index == expected, "Stale ADR index. Run python3 tests/check_adr.py --refresh and review the diff"
     assert sorted(re.findall(r"^\| \[(\d+)\]\(ADR/\1\.md\)", index, re.M)) == sorted(notes), "Check the decision index"
 
     declared = []
@@ -71,4 +98,4 @@ def check():
 
 
 if __name__ == "__main__":
-    check()
+    check(refresh=sys.argv[1:] == ["--refresh"])

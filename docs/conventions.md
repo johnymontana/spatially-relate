@@ -14,6 +14,8 @@ for coordinate precision, extent limits and examples. In current builds
 direction of `covers`. Boundary-only membership qualifies. Tolerant
 polygon adjacency does not expand coverage.
 
+See [contract 0.4 compatibility and rollback](../examples/site/compatibility.qmd) before changing a reader.
+
 ## Node properties
 
 A node follows the convention when it has a `key` and a `loc`. Importers write the full set

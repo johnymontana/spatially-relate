@@ -4,64 +4,74 @@ This [Relate Markdown vault](https://relatedb.ai/docs/guides/storage/obsidian-va
 
 The notes follow the [freestyle-biathlon format](https://github.com/johnymontana/freestyle-biathlon/tree/main/docs/adr). Each file in [ADR/](ADR/) is a decision. The [ontology](ontology.yaml) defines the properties and typed links between them.
 
+## Review and release
+
+The [0.4 compatibility guide](../../examples/site/compatibility.qmd)
+records migration, deprecation and rollback steps. Compare the
+[legacy edge replay](../../examples/refresh/migrate_edges.py) and
+[offline parity tests](../../tests/parity/README.md) before changing
+a stored contract. Each evidence link opens the implementation rationale
+and relevant checks. Availability describes the checkout. Check the
+release tag before relying on a feature in an installed package.
+
 ## Decision index
 
-| ID | Area | Decision |
-| --- | --- | --- |
-| [0001](ADR/0001.md) | Session | Every run measures and stops at a session byte budget |
-| [0002](ADR/0002.md) | Extensions | The reference host is the released relate binary |
-| [0003](ADR/0003.md) | Session | A store-capacity guard replaces the byte budget |
-| [0004](ADR/0004.md) | Routing | One SEGMENT per traversable direction, with per-mode flags |
-| [0005](ADR/0005.md) | Routing | Computed routes are RoutePath; Route stays with GTFS |
-| [0006](ADR/0006.md) | Routing | Overture connectors are :Connector:Junction |
-| [0007](ADR/0007.md) | Import | ring is allowed for remote reads, behind the remote feature |
-| [0008](ADR/0008.md) | Convention | The convention change ships as 0.2.0, before the first tag |
-| [0009](ADR/0009.md) | Extensions | Raw --where fragments stay, and are validated |
-| [0010](ADR/0010.md) | Import | Remote reads use a synchronous HTTP range reader, not object_store |
-| [0011](ADR/0011.md) | Routing | osm-to-graph --network defaults to all |
-| [0012](ADR/0012.md) | Routing | Overture access rules for other vehicle classes are counted, not applied |
-| [0013](ADR/0013.md) | Import | overture-to-graph has no default vertex cap |
-| [0014](ADR/0014.md) | Browser | The browser reads remote GeoParquet over fetch, and decodes zstd through zstd-sys's wasm shim |
-| [0015](ADR/0015.md) | Browser | geo-enrich, geo-route and geo-describe run in the browser bridge |
-| [0016](ADR/0016.md) | Browser | Curated browser stores ship as packs, loaded part by part |
-| [0017](ADR/0017.md) | Examples | A Python helper reads the convention with Cypher of its own |
-| [0018](ADR/0018.md) | Browser | The agent runs on a model inside the browser tab |
-| [0019](ADR/0019.md) | Convention | Features may live in a local coordinate frame |
-| [0020](ADR/0020.md) | Examples | Examples may call a hosted model with the reader's own key |
-| [0021](ADR/0021.md) | Extensions | Ship spatial commands in a standalone Cargo workspace |
-| [0022](ADR/0022.md) | Convention | Pair a representative point with one WKT geometry |
-| [0023](ADR/0023.md) | Import | Bundle SQLite for native GeoPackage reads |
-| [0024](ADR/0024.md) | Import | Keep feature identity stable across retries and windows |
-| [0025](ADR/0025.md) | Session | Build summaries and run records from the same write counts |
-| [0026](ADR/0026.md) | Enrichment | Preserve the direction of spatial predicates in self-joins |
-| [0027](ADR/0027.md) | Routing | Measure street routes between snapped junctions |
-| [0028](ADR/0028.md) | Transit | Aggregate a service day and make the timetable optional |
-| [0029](ADR/0029.md) | Browser | Serve stories and personal imports from one static app |
-| [0030](ADR/0030.md) | Browser | Give one tab ownership of the browser stores |
-| [0031](ADR/0031.md) | Browser | Keep basemap and place search separate from graph data |
-| [0032](ADR/0032.md) | Browser | Limit the data held for multi-pass Overture imports |
-| [0033](ADR/0033.md) | Browser | Read self-contained GeoPackage uploads with SQLite in WebAssembly |
-| [0034](ADR/0034.md) | Browser | Expose the nine shared spatial commands as an npm package |
-| [0035](ADR/0035.md) | Browser | Describe each spatial store with a managed Relate ontology |
-| [0036](ADR/0036.md) | Import | Import selected Overture layers and join building parts by GERS ID |
-| [0037](ADR/0037.md) | Routing | Preserve source road evidence separately from routing decisions |
-| [0038](ADR/0038.md) | Extensions | Account for directed features and physical road coverage separately |
-| [0039](ADR/0039.md) | Routing | Measure local and geographic lines by horizontal distance |
-| [0040](ADR/0040.md) | Routing | Offer query-local positions on directed roads |
-| [0041](ADR/0041.md) | Enrichment | Separate route encounters from crossing evidence |
-| [0042](ADR/0042.md) | Browser | Load raster analysis separately and bound tile reads |
-| [0043](ADR/0043.md) | Browser | Plan and control reads per browser operation |
-| [0044](ADR/0044.md) | Enrichment | Publish derived geographic assertions by complete partition |
-| [0045](ADR/0045.md) | Convention | Ship the expanded graph convention and browser archive as 0.4.0 |
-| [0046](ADR/0046.md) | Extensions | Share spatial queries across native commands, MCP and browser workers |
-| [0047](ADR/0047.md) | Browser | Publish the tested browser archive to npm and GitHub |
-| [0048](ADR/0048.md) | Enrichment | Use the stored longitude interval for geographic joins |
-| [0049](ADR/0049.md) | Examples | Load notebook maps on demand with local widget assets |
-| [0050](ADR/0050.md) | Enrichment | Expose the exact inverse of covers as coveredBy |
-| [0051](ADR/0051.md) | Extensions | Bound rejection reports independently of import windows |
-| [0052](ADR/0052.md) | Examples | Retain source changes outside the working graph |
-| [0053](ADR/0053.md) | Geometry | Compute bounded geometry derivatives without changing stored features |
-| [0054](ADR/0054.md) | Examples | Export a warehouse graph for simulation only |
+| ID | Area | Decision | Review | Availability | Links |
+| --- | --- | --- | --- | --- | --- |
+| [0001](ADR/0001.md) | Session | Every run measures and stops at a session byte budget | superseded | historical | [Source](../../relate-spatial-t3-implementation-plan.md) · [Evidence](ADR/0001.md#evidence) |
+| [0002](ADR/0002.md) | Extensions | The reference host is the released relate binary | accepted | implemented | [Source](../../Cargo.toml) · [Evidence](ADR/0002.md#evidence) |
+| [0003](ADR/0003.md) | Session | A store-capacity guard replaces the byte budget | accepted | implemented | [Source](../../crates/relate-geo-child/src/session.rs) · [Evidence](ADR/0003.md#evidence) |
+| [0004](ADR/0004.md) | Routing | One SEGMENT per traversable direction, with per-mode flags | accepted | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0004.md#evidence) |
+| [0005](ADR/0005.md) | Routing | Computed routes are RoutePath; Route stays with GTFS | accepted | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0005.md#evidence) |
+| [0006](ADR/0006.md) | Routing | Overture connectors are :Connector:Junction | accepted | implemented | [Source](../../extensions/overture-to-graph/src/theme/transportation.rs) · [Evidence](ADR/0006.md#evidence) |
+| [0007](ADR/0007.md) | Import | ring is allowed for remote reads, behind the remote feature | accepted | implemented | [Source](../../Cargo.toml) · [Evidence](ADR/0007.md#evidence) |
+| [0008](ADR/0008.md) | Convention | The convention change ships as 0.2.0, before the first tag | accepted | implemented | [Source](../../Cargo.toml) · [Evidence](ADR/0008.md#evidence) |
+| [0009](ADR/0009.md) | Extensions | Raw --where fragments stay, and are validated | accepted | implemented | [Source](../../crates/relate-geo-child/src/ident.rs) · [Evidence](ADR/0009.md#evidence) |
+| [0010](ADR/0010.md) | Import | Remote reads use a synchronous HTTP range reader, not object_store | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-io/src/remote.rs) · [Evidence](ADR/0010.md#evidence) |
+| [0011](ADR/0011.md) | Routing | osm-to-graph --network defaults to all | proposed · maintainer review pending | implemented | [Source](../../extensions/osm-to-graph/src/lib.rs) · [Evidence](ADR/0011.md#evidence) |
+| [0012](ADR/0012.md) | Routing | Overture access rules for other vehicle classes are counted, not applied | proposed · maintainer review pending | implemented | [Source](../../extensions/overture-to-graph/src/network.rs) · [Evidence](ADR/0012.md#evidence) |
+| [0013](ADR/0013.md) | Import | overture-to-graph has no default vertex cap | proposed · maintainer review pending | implemented | [Source](../../extensions/overture-to-graph/package/extension.json) · [Evidence](ADR/0013.md#evidence) |
+| [0014](ADR/0014.md) | Browser | The browser reads remote GeoParquet over fetch, and decodes zstd through zstd-sys's wasm shim | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-web/src/remote.rs) · [Evidence](ADR/0014.md#evidence) |
+| [0015](ADR/0015.md) | Browser | geo-enrich, geo-route and geo-describe run in the browser bridge | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-web/src/lib.rs) · [Evidence](ADR/0015.md#evidence) |
+| [0016](ADR/0016.md) | Browser | Curated browser stores ship as packs, loaded part by part | proposed · maintainer review pending | implemented | [Source](../../examples/tools/dump_pack.py) · [Evidence](ADR/0016.md#evidence) |
+| [0017](ADR/0017.md) | Examples | A Python helper reads the convention with Cypher of its own | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/__init__.py) · [Evidence](ADR/0017.md#evidence) |
+| [0018](ADR/0018.md) | Browser | The agent runs on a model inside the browser tab | proposed · maintainer review pending | implemented | [Source](../../web/src/agent.ts) · [Evidence](ADR/0018.md#evidence) |
+| [0019](ADR/0019.md) | Convention | Features may live in a local coordinate frame | proposed · maintainer review pending | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0019.md#evidence) |
+| [0020](ADR/0020.md) | Examples | Examples may call a hosted model with the reader's own key | proposed · maintainer review pending | implemented | [Source](../../examples/bench/harness.py) · [Evidence](ADR/0020.md#evidence) |
+| [0021](ADR/0021.md) | Extensions | Ship spatial commands in a standalone Cargo workspace | accepted | implemented | [Source](../../Cargo.toml) · [Evidence](ADR/0021.md#evidence) |
+| [0022](ADR/0022.md) | Convention | Pair a representative point with one WKT geometry | accepted | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0022.md#evidence) |
+| [0023](ADR/0023.md) | Import | Bundle SQLite for native GeoPackage reads | proposed · maintainer review pending | implemented | [Source](../../Cargo.toml) · [Evidence](ADR/0023.md#evidence) |
+| [0024](ADR/0024.md) | Import | Keep feature identity stable across retries and windows | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/model.rs) · [Evidence](ADR/0024.md#evidence) |
+| [0025](ADR/0025.md) | Session | Build summaries and run records from the same write counts | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-child/src/run.rs) · [Evidence](ADR/0025.md#evidence) |
+| [0026](ADR/0026.md) | Enrichment | Preserve the direction of spatial predicates in self-joins | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-enrich/src/lib.rs) · [Evidence](ADR/0026.md#evidence) |
+| [0027](ADR/0027.md) | Routing | Measure street routes between snapped junctions | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/network.rs) · [Evidence](ADR/0027.md#evidence) |
+| [0028](ADR/0028.md) | Transit | Aggregate a service day and make the timetable optional | proposed · maintainer review pending | implemented | [Source](../../extensions/gtfs-to-graph/src/lib.rs) · [Evidence](ADR/0028.md#evidence) |
+| [0029](ADR/0029.md) | Browser | Serve stories and personal imports from one static app | accepted | implemented | [Source](../../web/vite.config.ts) · [Evidence](ADR/0029.md#evidence) |
+| [0030](ADR/0030.md) | Browser | Give one tab ownership of the browser stores | proposed · maintainer review pending | implemented | [Source](../../web/src/store/lock.ts) · [Evidence](ADR/0030.md#evidence) |
+| [0031](ADR/0031.md) | Browser | Keep basemap and place search separate from graph data | proposed · maintainer review pending | implemented | [Source](../../web/src/map.ts) · [Evidence](ADR/0031.md#evidence) |
+| [0032](ADR/0032.md) | Browser | Limit the data held for multi-pass Overture imports | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-web/src/overture.rs) · [Evidence](ADR/0032.md#evidence) |
+| [0033](ADR/0033.md) | Browser | Read self-contained GeoPackage uploads with SQLite in WebAssembly | proposed · maintainer review pending | implemented | [Source](../../Cargo.toml) · [Evidence](ADR/0033.md#evidence) |
+| [0034](ADR/0034.md) | Browser | Expose the nine shared spatial commands as an npm package | proposed · maintainer review pending | implemented | [Source](../../browser/index.js) · [Evidence](ADR/0034.md#evidence) |
+| [0035](ADR/0035.md) | Browser | Describe each spatial store with a managed Relate ontology | proposed · maintainer review pending | implemented | [Source](../../browser/ontology/index.js) · [Evidence](ADR/0035.md#evidence) |
+| [0036](ADR/0036.md) | Import | Import selected Overture layers and join building parts by GERS ID | proposed · maintainer review pending | implemented | [Source](../../extensions/overture-to-graph/src/theme/features.rs) · [Evidence](ADR/0036.md#evidence) |
+| [0037](ADR/0037.md) | Routing | Preserve source road evidence separately from routing decisions | proposed · maintainer review pending | implemented | [Source](../../extensions/overture-to-graph/src/network.rs) · [Evidence](ADR/0037.md#evidence) |
+| [0038](ADR/0038.md) | Extensions | Account for directed features and physical road coverage separately | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-describe/src/lib.rs) · [Evidence](ADR/0038.md#evidence) |
+| [0039](ADR/0039.md) | Routing | Measure local and geographic lines by horizontal distance | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/linear.rs) · [Evidence](ADR/0039.md#evidence) |
+| [0040](ADR/0040.md) | Routing | Offer query-local positions on directed roads | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/network/positions.rs) · [Evidence](ADR/0040.md#evidence) |
+| [0041](ADR/0041.md) | Enrichment | Separate route encounters from crossing evidence | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/overlay.rs) · [Evidence](ADR/0041.md#evidence) |
+| [0042](ADR/0042.md) | Browser | Load raster analysis separately and bound tile reads | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/lib.rs) · [Evidence](ADR/0042.md#evidence) |
+| [0043](ADR/0043.md) | Browser | Plan and control reads per browser operation | proposed · maintainer review pending | implemented | [Source](../../browser/execution.js) · [Evidence](ADR/0043.md#evidence) |
+| [0044](ADR/0044.md) | Enrichment | Publish derived geographic assertions by complete partition | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-enrich/src/reconcile.rs) · [Evidence](ADR/0044.md#evidence) |
+| [0045](ADR/0045.md) | Convention | Ship the expanded graph convention and browser archive as 0.4.0 | proposed · maintainer review pending | implemented | [Source](../../Cargo.toml) · [Evidence](ADR/0045.md#evidence) |
+| [0046](ADR/0046.md) | Extensions | Share spatial queries across native commands, MCP and browser workers | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/build.rs) · [Evidence](ADR/0046.md#evidence) |
+| [0047](ADR/0047.md) | Browser | Publish the tested browser archive to npm and GitHub | proposed · maintainer review pending | implemented | [Source](../../.github/workflows/ci.yml) · [Evidence](ADR/0047.md#evidence) |
+| [0048](ADR/0048.md) | Enrichment | Use the stored longitude interval for geographic joins | proposed · maintainer review pending | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0048.md#evidence) |
+| [0049](ADR/0049.md) | Examples | Load notebook maps on demand with local widget assets | proposed · maintainer review pending | implemented | [Source](../../examples/site/_maps.py) · [Evidence](ADR/0049.md#evidence) |
+| [0050](ADR/0050.md) | Enrichment | Expose the exact inverse of covers as coveredBy | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/predicate.rs) · [Evidence](ADR/0050.md#evidence) |
+| [0051](ADR/0051.md) | Extensions | Bound rejection reports independently of import windows | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/rejections.rs) · [Evidence](ADR/0051.md#evidence) |
+| [0052](ADR/0052.md) | Examples | Retain source changes outside the working graph | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/history.py) · [Evidence](ADR/0052.md#evidence) |
+| [0053](ADR/0053.md) | Geometry | Compute bounded geometry derivatives without changing stored features | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/derivatives/mod.rs) · [Evidence](ADR/0053.md#evidence) |
+| [0054](ADR/0054.md) | Examples | Export a warehouse graph for simulation only | proposed · maintainer review pending | implemented | [Source](../../examples/tools/warehouse_handoff.py) · [Evidence](ADR/0054.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
@@ -107,7 +117,7 @@ relate query --database docs/adr --snapshot-format markdown --read-only --mode j
 Write an ADR before merging a change to the convention, a hard rule in [AGENTS.md](../../AGENTS.md), a dependency outside pure Rust, a new network or filesystem capability, or a default that changes stored data or route semantics. A fix that restores documented behavior needs no ADR.
 
 1. Read the related decisions and inspect the current code. Close writable vault sessions before editing the Markdown.
-2. Use the next four-digit ID above the highest file in [ADR/](ADR/). Keep the filename, quoted `name`, heading and index in sync. Never reuse an ID.
+2. Use the next four-digit ID above the highest file in [ADR/](ADR/). Keep the filename, quoted `name`, heading and index in sync. Never reuse an ID. Regenerate the index with `python3 tests/check_adr.py --refresh` and review the diff.
 3. Create `ADR/NNNN.md` from the template below. Choose an existing area where possible. List the repository paths the decision governs and link the evidence for each one.
 4. Add only relevant typed links. Include ordinary relative links to the same records for readers on GitHub. Add a row to the index and run the checks below.
 

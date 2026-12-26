@@ -4,6 +4,8 @@ description: "Compare the native extensions, npm, notebooks, map and read-only c
 toc: true
 ---
 
+See [contract 0.4 and rollback](compatibility.qmd) for stored data upgrades and proposal status.
+
 ## Choose a starting point
 
 | Goal | Start here | Where the data lives and what needs a connection |
