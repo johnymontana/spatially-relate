@@ -49,7 +49,15 @@ type Shape = Polyline | { type: "Point"; coordinates: RoutePoint };
 interface Travel {
   cost: number; unit: "m" | "s" | "custom"; lengthM: number; geometry: Shape;
 }
+export interface Maneuver {
+  incoming: string | null; outgoing: string; via: string | null; at: RoutePoint;
+  startFraction: number; roadName: string | null; turnCost: number; travelCost: number;
+  unit: "s" | "m" | "custom";
+  kind: "depart" | "left" | "right" | "continue" | "u-turn" | "unknown" |
+    "enter-roundabout" | "leave-roundabout" | "follow-roundabout";
+}
 export interface RouteLeg extends Travel {
+  maneuvers?: Maneuver[]; travelCost?: number; turnCost?: number;
   index: number; offsetM: number; endM: number;
   from: RoutePin; to: RoutePin; segments: RouteSegment[]; junctions: string[];
 }
@@ -58,7 +66,7 @@ export interface Journey extends Travel {
 }
 export interface FailedLeg {
   ok: false; leg: number; stop: number | null;
-  reason: "too-few-stops" | "invalid-stop" | "unknown-junction" | "unsnapped" | "unreachable";
+  reason: "too-few-stops" | "invalid-stop" | "unknown-junction" | "unsnapped" | "unreachable" | "prohibited";
 }
 interface SearchControl {
   signal?: AbortSignal;
@@ -104,7 +112,10 @@ export interface RouteDiagnostics {
   coverage: "unknown" | "sampled" | "complete" | "clipped";
   coverageSource: "caller";
   outcome: string;
-  turnRestrictions: "ignored" | "not-evaluated";
+  turnRestrictions: "ignored" | "not-evaluated" | "stored-via-node";
+  turnCoverage?: {applied: number; exempt: number; unresolved: number; penalties: number;
+    complete: false; unsupported: string[]};
+  prohibited?: number;
   accessIncluded: false;
   approachM: number | null;
   approximateHull?: boolean;

@@ -137,7 +137,7 @@ the fraction of the arc traversed. Use `"prorate-custom": true` **only** for
 custom weights that scale the same way. A fixed toll is unsuitable.
 `approachM` is separate from cost. The component, profile, snapshot closures
 and maximum snap distance apply to every search. As with ordinary routing,
-stored turn restrictions are currently unenforced.
+track matching cannot enforce turn rules. For ordered travel use [opt-in turn enforcement](../extensions/geo-route/README.md#apply-stored-turns-and-costs).
 
 A stop is resolved once. Indexed legs retain ordered geometry, directed
 source spans, actual junction keys and offsets along the complete route.

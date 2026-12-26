@@ -98,7 +98,7 @@ export interface SpatialStore extends LineOperations, Crossings {
   getOntology(): Promise<Record<string, unknown> | null>;
   refreshOntology(options?: { exact?: boolean }): Promise<Record<string, unknown>>;
   layers(input: Bytes): Promise<{ name: string; label: string }[]>;
-  router(flags?: Pick<CommandFlags["geo-route"], "node-label" | "edge-type" | "coverage" | "network-revision" | "weight" | "profile" | "max-snap-m" | "any-component" | "speed-mps" | "prorate-custom"> & { "snap-mode"?: "junction" | "edge" }): Promise<Router>;
+  router(flags?: Pick<CommandFlags["geo-route"], "node-label" | "edge-type" | "turns" | "turn-penalties" | "coverage" | "network-revision" | "weight" | "profile" | "max-snap-m" | "any-component" | "speed-mps" | "prorate-custom"> & { "snap-mode"?: "junction" | "edge" }): Promise<Router>;
   close(): Promise<void>;
 }
 

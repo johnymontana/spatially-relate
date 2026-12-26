@@ -148,7 +148,7 @@ intact. If a footprint changes, refresh the spatial links.
 Use indexed point distance for a one-off radius filter on points. Store a
 spatial join when repeated questions follow relationships such as assignments
 and road directions. Spatial SQL suits set-based overlays and aggregation.
-Use a specialist router when you need turn restrictions or live traffic.
+Use a specialist router when you need conditional turns, via-way restrictions or live traffic.
 
 ## Which zone has the tallest building?
 
@@ -342,7 +342,7 @@ Read the [full convention](docs/conventions.md) before writing your own Cypher. 
 
 ### Limits to keep in mind
 
-OSM imports skip multipolygon and boundary relations. Routing currently ignores stored turn restrictions. Transit optimizes earliest arrival and can require substantial memory for a full timetable. Remote reads require anonymous access. Datum grid shifts are unavailable, and GeoParquet and FlatGeobuf support is read-only.
+OSM imports skip multipolygon and boundary relations. Routing ignores turn restrictions by default. The checkout supports [opt-in via-node rules](extensions/geo-route/README.md#apply-stored-turns-and-costs) on ordered paths. Transit optimizes earliest arrival and can require substantial memory for a full timetable. Remote reads require anonymous access. Datum grid shifts are unavailable, and GeoParquet and FlatGeobuf support is read-only.
 
 ## Architecture
 

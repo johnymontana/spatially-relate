@@ -26,6 +26,22 @@ pub fn arcs(
     flag: &str,
     weight_prop: Option<&str>,
 ) -> Result<String, relate_geo::Error> {
+    arcs_with_turns(node_label, edge_type, flag, weight_prop, false)
+}
+
+/// Only request additional arc metadata when the caller will consume it.
+pub fn arcs_with_turns(
+    node_label: &str,
+    edge_type: &str,
+    flag: &str,
+    weight_prop: Option<&str>,
+    turns: bool,
+) -> Result<String, relate_geo::Error> {
+    let extras = if turns {
+        ", r.sourceKey AS sourceKey, r.name AS roadName, coalesce(r.junction,r.osm_junction) AS junctionKind"
+    } else {
+        ""
+    };
     let (n, e, f) = (ident(node_label)?, ident(edge_type)?, ident(flag)?);
     let w = match weight_prop {
         Some(p) => format!(", r.{} AS w", ident(p)?),
@@ -36,9 +52,17 @@ pub fn arcs(
          WHERE id(r) > $after \
            AND (r.{f} = true OR (r.`foot` IS NULL AND r.`bike` IS NULL AND r.`car` IS NULL)) \
          RETURN id(r) AS id, a.key AS a, b.key AS b, r.key AS key, r.lengthM AS lengthM, \
-                r.class AS class, r.maxspeedKph AS maxspeedKph, r.geom AS geom{w} \
+                r.class AS class, r.maxspeedKph AS maxspeedKph, r.geom AS geom{extras}{w} \
          ORDER BY id(r) LIMIT $limit"
     ))
+}
+
+/// Directional via-node restrictions are a separate relation family.
+pub fn turns(node_label: &str) -> Result<String, relate_geo::Error> {
+    let n = ident(node_label)?;
+    Ok(format!("MATCH (a:{n})-[r:NO_TURN|ONLY_TURN]->(b:{n}) WHERE id(r) > $after \
+        RETURN id(r) AS id, type(r) AS rule, a.key AS a, b.key AS b, r.via AS via, \
+        r.fromWay AS fromWay, r.toWay AS toWay, r.exceptModes AS exceptModes ORDER BY id(r) LIMIT $limit"))
 }
 
 /// How many arcs of `edge_type` join `node_label` nodes at all, and how
@@ -69,6 +93,12 @@ pub fn merge_route_step(node_label: &str) -> Result<String, relate_geo::Error> {
          MATCH (p:`RoutePath` {{key: row.path}}) MATCH (j:{n} {{key: row.node}}) \
          MERGE (p)-[s:`ROUTE_STEP` {{seq: row.seq}}]->(j)"
     ))
+}
+
+/// The same identity as normal steps, with optional outgoing maneuver details.
+pub fn merge_maneuver(node_label: &str) -> Result<String, relate_geo::Error> {
+    Ok(format!("{} SET s.incoming = row.incoming, s.outgoing = row.outgoing, s.kind = row.kind, \
+        s.roadName = row.roadName, s.travelCost = row.travelCost, s.turnCost = row.turnCost, s.unit = row.unit",merge_route_step(node_label)?))
 }
 
 /// Remove the steps of the paths in `$keys` before they are rewritten: a

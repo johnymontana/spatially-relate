@@ -163,8 +163,12 @@ fn flush(
         return Ok(false);
     }
     if write_steps && !b.steps.is_empty() {
-        let stmt =
-            statements::route::merge_route_step(&opts.node_label).map_err(|e| e.to_string())?;
+        let stmt = (if opts.turns {
+            statements::route::merge_maneuver(&opts.node_label)
+        } else {
+            statements::route::merge_route_step(&opts.node_label)
+        })
+        .map_err(|e| e.to_string())?;
         let report = session
             .write("steps", &stmt, b.steps.into_iter())
             .map_err(String::from)?;
@@ -194,7 +198,9 @@ pub fn run(
     let heuristic = opts.costing.metres_per_unit().map(|m| net.heuristic(m));
     session.run().detail(
         "search",
-        if heuristic.is_some() {
+        if opts.turns {
+            "turn-dijkstra"
+        } else if heuristic.is_some() {
             "astar"
         } else {
             "dijkstra"
@@ -206,6 +212,7 @@ pub fn run(
     let mut features = Vec::new();
     let mut computed = 0u64;
     let mut unreachable = 0u64;
+    let mut prohibited = 0u64;
     // Positions outside a framed network's extent: one warning for all.
     let mut outside: Vec<String> = Vec::new();
     let (mut outside_extent, mut missing, mut unsnapped) = (0u64, 0u64, 0u64);
@@ -275,6 +282,11 @@ pub fn run(
         } else {
             path_key(&origin, &dest, opts)
         };
+        let key = if opts.turns {
+            format!("route-turns/{}", json!([opts.revision, key]))
+        } else {
+            key
+        };
         if !seen.insert(key.clone()) {
             let kind = if opts.edge_snap {
                 "positions"
@@ -286,7 +298,11 @@ pub fn run(
             ));
             continue;
         }
-        let Some(path) = net.leg(a.position, b.position, heuristic.as_ref(), &[]) else {
+        let route = relate_geo::network::positions::route(net, &[a, b], heuristic.as_ref(), &[]);
+        let Ok(mut legs) = route else {
+            if opts.turns && net.leg(a.position, b.position, None, &[]).is_some() {
+                prohibited += 1
+            }
             unreachable += 1;
             batch.gone.push(key);
             session.run().skip(format!(
@@ -295,6 +311,7 @@ pub fn run(
             ));
             continue;
         };
+        let path = legs.pop().unwrap();
         let c = match compute(net, &path, &key, &a, &b, opts) {
             Ok(c) => c,
             Err(why) => {
@@ -330,6 +347,7 @@ pub fn run(
     }
     if let Some(d) = session.run().details_mut().get_mut("diagnostics") {
         d["outsideExtent"] = json!(outside_extent);
+        d["prohibited"] = json!(prohibited);
         d["unsnapped"] = json!(unsnapped);
         d["unknownJunctions"] = json!(missing);
         if missing > 0 {
@@ -434,13 +452,60 @@ fn compute(
             }
         }
     }
+    let instructions = crate::turns::maneuvers(net, path, &mut None, opts.costing.unit());
+    if opts.turns {
+        let travel = path.spans.iter().map(|s| s.cost(net)).sum::<f64>();
+        let penalty = instructions
+            .iter()
+            .map(|m| m["turnCost"].as_f64().unwrap())
+            .sum::<f64>();
+        props.insert("travelCost".into(), json!(travel));
+        props.insert("turnCost".into(), json!(penalty));
+        props.insert("turns".into(), json!(true));
+        props.insert("networkRevision".into(), json!(opts.revision));
+        if opts.costing.unit() == "m" {
+            props.insert("distanceM".into(), json!(travel));
+        }
+    }
+    let shift = usize::from(matches!(a.position, Position::Interior(..)));
     let steps = path
         .nodes
         .iter()
         .enumerate()
-        .map(|(seq, node)| json!({"path": key, "seq": seq as i64, "node": net.key(*node)}))
+        .map(|(seq, node)| {
+            let mut row = json!({"path": key, "seq": seq as i64, "node": net.key(*node)});
+            if opts.turns {
+                if let Some(m) = instructions.get(seq + shift) {
+                    for k in [
+                        "incoming",
+                        "outgoing",
+                        "roadName",
+                        "kind",
+                        "travelCost",
+                        "turnCost",
+                        "unit",
+                    ] {
+                        row[k] = m[k].clone();
+                    }
+                } else {
+                    row["kind"] = json!("arrive");
+                    row["incoming"] = instructions
+                        .last()
+                        .map(|m| m["outgoing"].clone())
+                        .unwrap_or_default();
+                }
+            }
+            row
+        })
         .collect();
     let mut out_props = props.clone();
+    if opts.turns {
+        let mut maneuvers = instructions;
+        if let Some(first) = maneuvers.first_mut() {
+            first["at"] = json!([a.at.x, a.at.y]);
+        }
+        out_props.insert("maneuvers".into(), json!(maneuvers));
+    }
     if let Some(m) = stored.length_m {
         out_props.insert("lengthM".into(), json!(m));
     }

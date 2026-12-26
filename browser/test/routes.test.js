@@ -273,3 +273,63 @@ test("route reports distinguish clipped coverage, directional failure and snap o
   assert.equal(far.diagnostics.unsnapped,1);
   await assert.rejects(store.router({...flags, coverage:"entire"}),/coverage/);
 });
+
+test("directed turn rules, ordered stops, alternatives and closures use the same transitions", async t=>{
+  const store=await open(t);
+  await store.query(readFileSync(new URL("../../examples/routing/turns.cypher",import.meta.url),"utf8"));
+  const flags={profile:"drive", turns:true, "snap-mode":"edge"};
+  const router=await store.router(flags);
+  t.after(()=>router.free());
+  const info=JSON.parse(router.describe()).diagnostics;
+  assert.equal(info.turnRestrictions,"stored-via-node");
+  assert.equal(info.turnCoverage.applied,2);
+  const stops=["a","b","b","c"];
+  const drive=router.waypoints(stops);
+  assert.deepEqual(drive,await routeRequest(store,flags,"waypoints",{stops}));
+  assert.equal(drive.cost,27);
+  assert.equal(drive.legs[2].maneuvers[0].roadName,"River Road");
+  assert.equal(JSON.parse(router.path(0,0,20,0)).properties.cost,27);
+  const choices=await router.alternatives(stops);
+  assert.deepEqual(choices.routes.map(r=>r.cost),[27,40,47]);
+  for(const item of choices.routes) for(const leg of item.legs) {
+    assert.ok(Math.abs(leg.travelCost+leg.turnCost-leg.cost) < 1e-9);
+    assert.equal(leg.maneuvers.some(m=>m.incoming==="ab" && m.outgoing==="bc"),false);
+  }
+  assert.deepEqual(router.waypoints(["u","c"]).legs[0].maneuvers.map(m=>m.kind),
+    ["depart","enter-roundabout","leave-roundabout"]);
+  assert.equal(router.waypoints(["c","b","c"]).legs[1].maneuvers[0].kind,"u-turn");
+  for (const profile of ["walk","bike"])
+    assert.equal((await routeRequest(store,{...flags,profile},"waypoints",{stops})).cost,20);
+  router.close(10,7);
+  assert.equal(router.waypoints([[4,0],"b",[16,0]]).reason,"prohibited");
+  assert.equal(router.waypoints(["u","c"]).reason,"prohibited");
+  router.reopen();
+  assert.equal(router.waypoints(["u","c"]).cost,40);
+  assert.throws(()=>router.isochrone(0,0,[20]),/does not support/);
+  await assert.rejects(router.matchTrack(local([[0,0],[2,0]])),/does not support/);
+  const rule={from:"eb",via:"b",to:"bc",profile:"drive",unit:"m",cost:3};
+  const penalized=change=>({...flags,"turn-penalties":JSON.stringify([{...rule,...change}])});
+  for(const bad of [{profile:"bike"},{unit:"s"},{cost:-2},{via:"u"},{to:"absent"}])
+    await assert.rejects(store.router(penalized(bad)),/penalt|turn cost/);
+  for(const [cost,expected] of [[0,27],[3,30],[20,40]]) {
+    const answer=await routeRequest(store,penalized({cost}),"waypoints",{stops});
+    assert.equal(answer.cost,expected);
+    assert.equal(answer.legs.flatMap(l=>l.maneuvers).reduce((t,m)=>t+m.turnCost+m.travelCost,0),expected);
+  }
+  const batch=await store.run("geo-route",{...penalized({}),mode:"pairs",steps:true,
+    "network-revision":"lab-1",out:"trip.geojson"},"fromKey,toKey\na,c\n");
+  assert.equal(batch.out.features[0].properties.maneuvers[2].turnCost,3);
+  const {rows}=await store.query("MATCH (p:RoutePath)-[s:ROUTE_STEP]->(j:Junction) WHERE j.key='b' RETURN p.cost AS total, s.incoming AS incoming, s.turnCost AS turn");
+  assert.deepEqual(rows,[{total:30,incoming:"eb",turn:3}]);
+  // A rule whose only permitted exit is absent must not open up a shortcut.
+  await store.query("MATCH ()-[r:ONLY_TURN]->() SET r.toWay='missing'");
+  const clipped=await store.router(flags);
+  t.after(()=>clipped.free());
+  assert.equal(JSON.parse(clipped.describe()).diagnostics.turnCoverage.unresolved,1);
+  assert.equal(clipped.waypoints(["u","c"]).reason,"prohibited");
+  assert.equal(clipped.waypoints(["b","c"]).cost,10);
+  // A matching-looking key prefix alone is not a way ID.
+  await store.query("MATCH ()-[r:SEGMENT {key:'bd'}]->() SET r.key='missing/0/f'");
+  const renamed=await routeRequest(store,flags,"waypoints",{stops:["u","c"]});
+  assert.equal(renamed.reason,"prohibited");
+});

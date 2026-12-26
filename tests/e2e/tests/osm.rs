@@ -473,6 +473,27 @@ fn turn_restrictions_are_opt_in_and_typed() {
         .unwrap()
         .contains("2 turn restrictions (2 created)"));
 
+    env.install("geo-route");
+    let trip = env.run_checked(
+        "geo-route",
+        &store,
+        &[
+            "--mode",
+            "waypoints",
+            "--request",
+            r#"{"stops":["n1","n3","n4"]}"#,
+            "--profile",
+            "drive",
+            "--turns",
+        ],
+    );
+    let policy = &trip["details"]["diagnostics"]["turnCoverage"];
+    assert_eq!(policy["complete"], false);
+    assert_eq!(
+        policy["applied"].as_u64().unwrap() + policy["unresolved"].as_u64().unwrap(),
+        2
+    );
+    assert_eq!(trip["details"]["result"]["ok"], true);
     // The from- and to-way keys are the arcs' sourceKey.
     assert_eq!(
         env.count(
@@ -484,6 +505,31 @@ fn turn_restrictions_are_opt_in_and_typed() {
         ),
         1
     );
+    // Simulate a clipped exit in this imported store. The turn still has
+    // its original members, although the permitted directed arc is gone.
+    env.query(
+        &store,
+        "MATCH (:Junction {key:'n3'})-[s:SEGMENT]->(:Junction {key:'n4'}) DELETE s",
+    );
+    let clipped = env.run_checked(
+        "geo-route",
+        &store,
+        &[
+            "--mode",
+            "waypoints",
+            "--request",
+            r#"{"stops":["n1","n3","n4"]}"#,
+            "--profile",
+            "drive",
+            "--turns",
+            "--coverage",
+            "clipped",
+        ],
+    );
+    let d = &clipped["details"]["diagnostics"];
+    assert!(d["turnCoverage"]["unresolved"].as_u64().unwrap() >= 1);
+    assert_eq!(d["coverage"], "clipped");
+    assert_eq!(clipped["details"]["result"]["ok"], false);
 }
 
 #[test]

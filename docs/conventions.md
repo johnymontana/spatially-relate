@@ -262,10 +262,16 @@ and `car` all false, so they are in the graph and no profile routes over them.
 
 Turn restrictions (`osm-to-graph --turn-restrictions`, experimental) are stored as
 `(from:Junction)-[:NO_TURN|ONLY_TURN {key, via, fromWay, toWay, kind}]->(to:Junction)` with
-key `r<relation id>`. `geo-route` does not honour them yet.
+key `r<relation id>`. New imports retain semicolon-separated vehicle exceptions in
+`exceptModes`. [ADR 0056](adr/ADR/0056.md) describes opt-in via-node routing.
+`geo-route --turns` uses a separate `route-turns/` path key built from the
+revision and default key as a JSON pair. `RoutePath` reports `travelCost`,
+`turnCost`, `networkRevision` and `turns`. `ROUTE_STEP` can also record
+`incoming`, `outgoing`, `kind`, `roadName`, `unit`, `travelCost` and `turnCost`.
+Missing exception metadata does not establish complete coverage.
 
-Plain Cypher follows from that: `(a)-[:SEGMENT {car: true}]->(b)` is a legal drive, and
-`(a)-[:SEGMENT {foot: true}]->(b)` a legal walk.
+A `SEGMENT` with `car: true` permits that driving direction on this model.
+A `foot: true` segment permits walking. An arc alone cannot authorize a turn.
 
 **Profiles.** `walk`, `bike` and `drive` filter on `foot`, `bike` and `car`. Travel time is
 `lengthM` over the profile's speed: 5 km/h on foot (2.5 on steps), about 16 km/h by bike,

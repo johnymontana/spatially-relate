@@ -184,6 +184,9 @@ impl Router {
     /// `[lon, lat, cost, …]` list — the search itself, for drawing it.
     #[wasm_bindgen(js_name = isochrone)]
     pub fn isochrone(&self, lon: f64, lat: f64, limits: Vec<f64>) -> Result<String, JsError> {
+        if self.opts.turns {
+            return Err(JsError::new("isochrone does not support --turns"));
+        }
         let mut limits: Vec<f64> = limits
             .into_iter()
             .filter(|l| l.is_finite() && *l > 0.0)
@@ -243,7 +246,7 @@ impl Router {
         to_lon: f64,
         to_lat: f64,
     ) -> Result<String, JsError> {
-        if self.opts.edge_snap {
+        if self.opts.edge_snap || self.opts.turns {
             return self.edge_path(from_lon, from_lat, to_lon, to_lat);
         }
         let a = self.snap(from_lon, from_lat)?;
