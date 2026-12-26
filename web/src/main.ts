@@ -53,6 +53,7 @@ import { DeckLayers, expansionLayers, rgb, type Spoke } from "./deck";
 import { Morph, type MorphInput } from "./morph";
 import { Build } from "./build";
 import { Hexagons } from "./hexagons";
+import { Coverage, packFingerprint } from "./store/coverage";
 import { coverageNotice } from "./store/timetable";
 import { compareBuildings, drawBands } from "./walkshed";
 import { TimeView } from "./time";
@@ -281,7 +282,9 @@ function setProgress(part: string, done: number, total: number): void {
   loadLabelEl.textContent = `${part.slice(2)} · ${done.toLocaleString()} / ${total.toLocaleString()} rows`;
 }
 
-client.onProgress = (part, done, total) => setProgress(part, done, total);
+client.onProgress = (part, done, total, store) => {
+  if (store === storeSelectEl.value && coverage?.loading.has(part)) setProgress(part, done, total);
+};
 
 // --- Local frames ------------------------------------------------------------
 
@@ -366,7 +369,7 @@ const SMALL_PACK_BYTES = 1_500_000;
  * and which of its parts this session knows the store to hold. */
 let manifest: PackManifest | null = null;
 let packBase = "";
-const loadedParts = new Set<string>();
+let loadedParts = new Set<string>();
 
 const loadAllEl = el<HTMLButtonElement>("load-all");
 
@@ -387,65 +390,123 @@ async function fetchManifest(id: string): Promise<PackManifest | null> {
   return found;
 }
 
-function megabytes(bytes: number): string {
-  return `${(bytes / 1e6).toFixed(bytes < 1e6 ? 2 : 1)} MB`;
+const packInfo = el<HTMLButtonElement>("pack-info");
+const inspector = el<HTMLDialogElement>("pack-inspector");
+let coverage: Coverage | null = null;
+let queue: Promise<void> = Promise.resolve();
+
+function coverageKey(c: Coverage) {
+  return "spatially-relate:load-state:" + c.pack.store;
 }
 
-/** The top bar's store line: how much is in the store, and how much of
- * its pack that is. */
-function updateStoreMeta(nodes: number): void {
-  let text = `${nodes.toLocaleString()} nodes`;
-  loadAllEl.hidden = true;
-  if (manifest) {
-    const rest = manifest.parts.filter((p) => !loadedParts.has(p.id));
-    if (rest.length > 0) {
-      text += ` · ${manifest.parts.length - rest.length} of ${manifest.parts.length} parts loaded`;
-      loadAllEl.hidden = false;
-      loadAllEl.textContent = `Load the rest (${megabytes(rest.reduce((n, p) => n + p.bytes, 0))})`;
-    }
+function rememberCoverage(c: Coverage) {
+  localStorage.setItem(coverageKey(c), JSON.stringify({
+    revision: packFingerprint(c.pack), failed: [...c.failed], modified: c.modified,
+  }));
+}
+
+function showCoverage() {
+  packInfo.hidden = !coverage;
+  if (!coverage) return;
+  packInfo.textContent = "Coverage " + coverage.loaded.size + "/" + coverage.pack.parts.length;
+  storeMetaEl.textContent = coverage.nodes.toLocaleString() + " nodes";
+  const rest = coverage.rest;
+  loadAllEl.hidden = !rest.length;
+  loadAllEl.disabled = !currentStore || coverage.loading.size > 0;
+  loadAllEl.textContent = "Load remaining " + rest.length + " parts";
+  if (inspector.open) coverage.draw(el("pack-summary"));
+}
+
+packInfo.onclick = () => {
+  inspector.showModal();
+  showCoverage();
+};
+
+function updateStoreMeta(nodes: number) {
+  storeMetaEl.textContent = nodes.toLocaleString() + " nodes";
+  if (coverage) coverage.nodes = nodes;
+  showCoverage();
+}
+
+/** Count actual rows on reopen, failure and after a full load. Preserve
+ * partial batches in totals without crediting an incomplete part. */
+async function reconcile(c: Coverage) {
+  const [nodes, rels] = await Promise.all([client.rows(INVENTORY_NODES), client.rows(INVENTORY_RELS)]);
+  if (coverage !== c) return;
+  c.nodes = nodes.reduce((n, row) => n + Number(row.n), 0);
+  c.relationships = rels.reduce((n, row) => n + Number(row.n), 0);
+  // After a console edit, reloading an intentionally removed part could
+  // duplicate or erase local changes. Keep the user's selection and mark it.
+  if (!c.modified) c.loaded.clear();
+  for (const id of partsHeld(c.pack, nodes as never, rels as never)) {
+    if (!c.failed.has(id)) c.loaded.add(id);
   }
-  storeMetaEl.textContent = text;
+  showCoverage();
 }
 
-/** Load whatever of `names` — labels, relationship types, part ids — the
- * pack has and the store does not hold yet (a relationship part brings
- * its endpoints' node parts). Returns how many parts it loaded. */
+/** Serialize overlapping requests so two UI actions cannot append the
+ * same part. The active snapshot owns both the queue and the counters. */
 async function ensureLoaded(names: Iterable<string>, store = currentStore): Promise<number> {
-  if (!manifest || !store) return 0;
-  const parts = resolveParts(manifest, names).filter((p) => !loadedParts.has(p.id));
-  if (parts.length === 0) return 0;
-  const mine = generation;
-  const what = parts.length > 4 ? `${parts.length} parts` : parts.map((p) => p.id.slice(2)).join(", ");
-  setStatus(`loading ${what} (${megabytes(parts.reduce((n, p) => n + p.bytes, 0))})…`);
-  try {
-    const result = await client.loadParts(store, packBase, parts);
-    if (mine !== generation) return 0;
-    for (const p of parts) loadedParts.add(p.id);
-    updateStoreMeta(result.nodes);
-    return result.loaded.length;
-  } finally {
-    loadRowEl.hidden = true;
-  }
+  const c = coverage;
+  if (!c || !store) return 0;
+  const requested = resolveParts(c.pack, names);
+  const task = queue.then(async () => {
+    if (coverage !== c) return 0;
+    const parts = requested.filter(p => !c.loaded.has(p.id));
+    if (!parts.length) return 0;
+    let added = 0;
+    for (const p of parts) c.loading.add(p.id);
+    showCoverage();
+    try {
+      for (const p of parts) {
+        if (coverage !== c) return 0;
+        setStatus("Loading " + p.id + "…");
+        try {
+          const result = await client.loadParts(store, packBase, [p]);
+          if (coverage !== c) return 0;
+          if (c.failed.delete(p.id)) rememberCoverage(c);
+          c.loaded.add(p.id);
+          c.nodes = result.nodes;
+          c.relationships = result.relationships;
+          added += result.loaded.length;
+        } catch (error) {
+          if (coverage !== c) return 0;
+          c.failed.add(p.id);
+          rememberCoverage(c);
+          await reconcile(c);
+          throw new Error("Could not load " + p.id + ". Check the connection and retry. " + String(error));
+        } finally {
+          c.loading.delete(p.id);
+        }
+        showCoverage();
+      }
+      if (!c.rest.length) await reconcile(c);
+      return added;
+    } finally {
+      c.loading.clear();
+      if (coverage === c) {
+        loadRowEl.hidden = true;
+        showCoverage();
+      }
+    }
+  });
+  queue = task.then(() => {}, () => {});
+  return task;
 }
 
 loadAllEl.addEventListener("click", async () => {
-  if (!manifest) return;
+  const c = coverage;
+  if (!c || !currentStore) return;
   loadAllEl.disabled = true;
   try {
-    await ensureLoaded(manifest.parts.map((p) => p.id));
-    setStatus(`${currentStore}: everything is loaded`, "ready");
+    await ensureLoaded(c.pack.parts.map(p => p.id));
+    if (coverage === c) setStatus(c.scope, "ready");
   } catch (e) {
-    fail("loading the store", e);
+    if (coverage === c) fail("loading the store", e);
   } finally {
-    loadAllEl.disabled = false;
+    if (coverage === c) showCoverage();
   }
 });
-
-/** The pack a store was last loaded from, so a rebuilt pack replaces
- * what an earlier one left in the browser. */
-function packFingerprint(m: PackManifest): string {
-  return `${m.format}:${m.nodes}:${m.relationships}:${m.bytes}`;
-}
 
 async function selectStore(id: string): Promise<void> {
   const spec = storeById(id);
@@ -459,8 +520,15 @@ async function selectStore(id: string): Promise<void> {
   currentStore = null;
   app.currentStore = null;
   manifest = null;
+  coverage = null;
+  queue = Promise.resolve();
+  packInfo.hidden = true;
+  inspector.close();
+  loadRowEl.hidden = true;
+  consoleResultsEl.replaceChildren();
+  consoleStatsEl.textContent = "";
   el("time-coverage").replaceChildren();
-  loadedParts.clear();
+  loadedParts = new Set();
   closeGraphView();
   closeInspector();
   closeMorph();
@@ -511,32 +579,36 @@ async function selectStore(id: string): Promise<void> {
       if (opened.loaded && localStorage.getItem(fingerprintKey) !== packFingerprint(found)) {
         setStatus(`the ${id} pack changed — reloading it…`);
         await client.reset();
+        if (mine !== generation) return;
       }
       localStorage.setItem(fingerprintKey, packFingerprint(found));
       manifest = found;
+      coverage = new Coverage(found);
+      const saved = localStorage.getItem(coverageKey(coverage));
+      if (saved) {
+        const state = JSON.parse(saved);
+        if (state.revision === packFingerprint(found)) {
+          coverage.modified = opened.loaded && state.modified;
+          for (const name of state.failed) coverage.failed.add(name);
+        }
+      }
+      loadedParts = coverage.loaded;
+      showCoverage();
       if (found.timetable || id === "pdx") {
         el("time-coverage").append(coverageNotice(found.timetable));
       }
       packBase = new URL(`stores/${id}/`, document.baseURI).href;
       // A reopened store: which parts did earlier visits load?
-      if (opened.loaded) {
-        const held = partsHeld(
-          found,
-          (await client.rows(INVENTORY_NODES)) as never,
-          (await client.rows(INVENTORY_RELS)) as never,
-        );
-        if (mine !== generation) return;
-        for (const part of held) loadedParts.add(part);
-      }
+      if (opened.loaded) await reconcile(coverage);
+      if (mine !== generation) return;
       const initial =
         found.bytes <= SMALL_PACK_BYTES || !spec.initial
           ? found.parts.map((p) => p.id)
           : spec.initial;
+      coverage.required = new Set(resolveParts(found, initial).map(p => p.id));
       const loaded = await ensureLoaded(initial, id);
       if (mine !== generation) return;
-      // Whatever was asked for is in the store now, loaded or found there.
-      for (const p of resolveParts(found, initial)) loadedParts.add(p.id);
-      nodes = Number((await client.rows("MATCH (n) RETURN count(n) AS n"))[0]?.n ?? 0);
+      nodes = coverage.nodes;
       how =
         loaded > 0
           ? `${id}: loaded ${loaded} parts (${nodes.toLocaleString()} nodes)`
@@ -552,8 +624,9 @@ async function selectStore(id: string): Promise<void> {
     if (mine !== generation) return;
     // The tests' handle says the store is open once its layers are listed.
     app.currentStore = id;
-    setStatus(`ready — ${how}`, "ready");
+    setStatus(`ready — ${how}` + (coverage?.rest.length ? " · partial pack" : ""), "ready");
   } catch (e) {
+    if (mine !== generation) return;
     loadRowEl.hidden = true;
     fail(`opening ${id}`, e);
   }
@@ -1046,8 +1119,21 @@ containmentEl.addEventListener("toggle", () => {
 /** Run a statement against the open store, first loading the pack parts
  * its labels and relationship types name. */
 async function runQuery(cypher: string, readOnly = false): Promise<QueryResult> {
-  await ensureLoaded(namesInQuery(cypher));
-  return client.query(cypher, undefined, readOnly);
+  const mine = generation;
+  const names = namesInQuery(cypher);
+  if (coverage) coverage.required = new Set(resolveParts(coverage.pack, names).map(p => p.id));
+  await ensureLoaded(names);
+  if (mine !== generation || !currentStore) throw new Error("Store changed");
+  const scope = coverage?.scope;
+  const result = await client.query(cypher, undefined, readOnly);
+  if (mine !== generation) throw new Error("Store changed");
+  if (coverage && Object.values(result.envelope.stats ?? {}).some(n => n !== 0)) {
+    coverage.modified = true;
+    rememberCoverage(coverage);
+    await reconcile(coverage);
+    if (mine !== generation) throw new Error("Store changed");
+  }
+  return { ...result, scope };
 }
 
 // --- Query results on the map ------------------------------------------------
@@ -1225,42 +1311,58 @@ async function runTourStep(
   // The reader's own scroll already has the step where they want it.
   if (!fromScroll) scrollToStep(step);
   app.tourStep = step;
-  await directView(s);
-  const { envelope, elapsedMs } = await runQuery(s.query);
-  const active = () => activeTour === tour && activeStep === step && currentStore === tour.store;
-  if (!active()) return null;
-  // What goes on the map: the highlight's rows when the step has one
-  // (its own query often returns counts, which draw nothing).
-  const drawn = s.highlight ? (await runQuery(s.highlight)).envelope : envelope;
-  if (!active()) return null;
-  paintResults(drawn, !s.view);
-  renderEnvelope(envelope, elapsedMs, s.query);
-  const panel = tourStepsEl.children[step]?.querySelector<HTMLElement>(".walk-audit");
-  if (panel && manifest && !envelope.error) {
-    if (s.walkshed === "junctions") drawBands(panel, manifest, loadedParts, envelope.rows);
-    if (s.walkshed === "buildings") {
-      compareBuildings(panel, manifest.walkshed, envelope.rows, layers.features("n:Building"), {
-        active,
-        draw(features, focus) {
-          setResults(map, { type: "FeatureCollection", features });
-          app.resultCount = features.length;
-          if (focus) fitToFeatures(map, features, 18);
-          else if (s.view) map.easeTo({center:s.view.center, zoom:s.view.zoom});
-        },
-        clearRoute: () => build.clear(),
-        async route(from, to) {
-          el<HTMLSelectElement>("reach-profile").value = "walk";
-          el<HTMLSelectElement>("reach-weight").value = "time";
-          map.fitBounds([from, to], { padding: 60, maxZoom: 16 });
-          await build.routeBetween(from, to);
-          return build.routed?.properties?.cost;
-        },
-      });
+  const mine = generation;
+  const active = () => mine === generation && activeTour === tour && activeStep === step && currentStore === tour.store;
+  try {
+    await directView(s);
+    if (!active()) return null;
+    const { envelope, elapsedMs, scope } = await runQuery(s.query);
+    if (!active()) return null;
+    // What goes on the map: the highlight's rows when the step has one
+    // (its own query often returns counts, which draw nothing).
+    const drawn = s.highlight ? (await runQuery(s.highlight)).envelope : envelope;
+    if (!active()) return null;
+    paintResults(drawn, !s.view);
+    if (coverage) {
+      const names = [...namesInQuery(s.query + "\n" + (s.highlight ?? "")), ...(s.show ?? [])];
+      coverage.required = new Set(resolveParts(coverage.pack, names).map(p => p.id));
     }
+    renderEnvelope(envelope, elapsedMs, s.query, scope);
+    const panel = tourStepsEl.children[step]?.querySelector<HTMLElement>(".walk-audit");
+    if (panel && manifest && !envelope.error) {
+      if (s.walkshed === "junctions") drawBands(panel, manifest, loadedParts, envelope.rows);
+      if (s.walkshed === "buildings") {
+        compareBuildings(panel, manifest.walkshed, envelope.rows, layers.features("n:Building"), {
+          active,
+          draw(features, focus) {
+            setResults(map, { type: "FeatureCollection", features });
+            app.resultCount = features.length;
+            if (focus) fitToFeatures(map, features, 18);
+            else if (s.view) map.easeTo({center:s.view.center, zoom:s.view.zoom});
+          },
+          clearRoute: () => build.clear(),
+          async route(from, to) {
+            el<HTMLSelectElement>("reach-profile").value = "walk";
+            el<HTMLSelectElement>("reach-weight").value = "time";
+            map.fitBounds([from, to], { padding: 60, maxZoom: 16 });
+            await build.routeBetween(from, to);
+            return build.routed?.properties?.cost;
+          },
+        });
+      }
+    }
+    await runTool(s);
+    setStatus(`${tour.title}: step ${step + 1} of ${tour.steps.length}`, "ready");
+    return envelope;
+  } catch (error) {
+    if (active()) {
+      paintResults(null);
+      consoleStatsEl.textContent = "";
+      showError(consoleResultsEl, String(error));
+      fail("running the story", error);
+    }
+    return null;
   }
-  await runTool(s);
-  setStatus(`${tour.title}: step ${step + 1} of ${tour.steps.length}`, "ready");
-  return envelope;
 }
 
 /** A step's view directives: close the previous step's tool, move the
@@ -1387,13 +1489,19 @@ function rowRef(row: Record<string, unknown>): Ref | null {
   return null;
 }
 
-function renderEnvelope(env: Envelope, elapsedMs?: number, query = consoleInput.value): void {
+function renderEnvelope(env: Envelope, elapsedMs?: number, query = consoleInput.value, scope = coverage?.scope): void {
   if (env.error) {
     showError(consoleResultsEl, env.error);
     consoleStatsEl.textContent = "";
     return;
   }
   consoleResultsEl.textContent = "";
+  if (scope) {
+    const note = document.createElement("div");
+    note.className = "query-scope";
+    note.textContent = "At query time · " + scope;
+    consoleResultsEl.append(note);
+  }
   if ((manifest?.timetable || manifest?.store === "pdx") &&
       /\b(?:StopTime|Trip|NEXT_STOP|RIDE|WAIT)\b/i.test(query)) {
     consoleResultsEl.append(coverageNotice(manifest.timetable, query));
@@ -1440,16 +1548,24 @@ function renderEnvelope(env: Envelope, elapsedMs?: number, query = consoleInput.
 /** Run the console's query; `fit` moves the map to what it draws (a
  * shared view keeps the camera the link carries). */
 async function runConsole(fit = true, readOnly = false): Promise<void> {
+  const mine = generation;
+  const cypher = consoleInput.value;
   try {
-    const loaded = await ensureLoaded(namesInQuery(consoleInput.value));
-    const { envelope, elapsedMs } = await client.query(consoleInput.value, undefined, readOnly);
+    const before = loadedParts.size;
+    const { envelope, elapsedMs, scope } = await runQuery(cypher, readOnly);
+    if (mine !== generation) return;
     paintResults(envelope, fit);
-    renderEnvelope(envelope, elapsedMs);
+    renderEnvelope(envelope, elapsedMs, cypher, scope);
+    const loaded = loadedParts.size - before;
     if (loaded > 0) setStatus(`loaded ${loaded} parts for this query`, "ready");
     // A write may have changed what the store can draw.
     const wrote = Object.values(envelope.stats ?? {}).some((n) => n !== 0);
     if (wrote && !envelope.error) await refreshLayers(false, true);
   } catch (e) {
+    if (mine !== generation) return;
+    paintResults(null);
+    consoleStatsEl.textContent = "";
+    fail("running the query", e);
     showError(consoleResultsEl, e instanceof Error ? e.message : String(e));
   }
 }

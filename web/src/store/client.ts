@@ -21,11 +21,13 @@ export interface LoadResult {
   nodes: number;
   /** The parts that actually loaded (the rest were there already). */
   loaded: string[];
+  relationships: number;
 }
 
 export interface QueryResult {
   envelope: Envelope;
   elapsedMs: number;
+  scope?: string;
 }
 
 /** What a store can put on the map. */
@@ -118,7 +120,7 @@ interface Pending {
 
 export class StoreClient {
   /** Called as pack parts load: `done` of `total` rows, in `part`. */
-  onProgress: ((part: string, done: number, total: number) => void) | null = null;
+  onProgress: ((part: string, done: number, total: number, store: string) => void) | null = null;
 
   private worker: Worker;
   private nextId = 1;
@@ -131,7 +133,7 @@ export class StoreClient {
     this.worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === "progress") {
-        this.onProgress?.(m.part, m.done, m.total);
+        this.onProgress?.(m.part, m.done, m.total, m.store);
         return;
       }
       const p = this.pending.get(m.id);

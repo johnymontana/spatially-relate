@@ -24,6 +24,8 @@ export interface PackPart {
   count: number;
   file: string;
   bytes: number;
+  decodedBytes?: number;
+  sha256?: string;
   /** Every property name its rows carry. */
   properties?: string[];
   /** Properties to rebuild as points: name → CRS. */
@@ -47,6 +49,7 @@ export interface PackPart {
 
 export interface PackManifest {
   format: number;
+  revision?: string;
   store: string;
   nodes: number;
   relationships: number;
@@ -289,6 +292,10 @@ export async function ensurePart(
     run(db, statement, { rows });
     done += rows.length;
     onRows?.(done);
+  }
+  const stored = Number(run(db, countStatement(part))[0]?.n ?? 0);
+  if (done !== part.count || stored !== part.count) {
+    throw new Error(part.id + " expected " + part.count + " rows, read " + done + ", stored " + stored);
   }
   return done;
 }

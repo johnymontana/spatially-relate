@@ -56,12 +56,25 @@ The store registry is `src/registry.ts`.
 - **Parts load on demand.** Opening a store loads what `registry.ts` names
   as its first view (a small pack loads whole). After that a part loads
   when something names it: a story step's query, a layer switched on, a
-  statement in the console. The top bar shows how many parts are loaded and
-  offers the rest. Downtown Portland is 157,000 nodes and 304,000
-  relationships in a 23 MB pack; it opens on six parts in about nine
-  seconds and reopens from OPFS in about four.
-- A query with no label and no relationship type (`MATCH (n) RETURN
-  count(n)`) sees only what is loaded.
+  statement in the console. For example, Portland initially opens six of
+  26 parts in the reviewed snapshot.
+- Open **Coverage** to see the local counts against the published graph,
+  the required layers inferred from the latest query, download state and
+  the source selection. The inspector shows the remaining payload and a
+  rough memory allowance for two copies of the decoded input. This is a
+  planning estimate. Actual memory includes the database, indexes and map.
+- Try `MATCH (n) RETURN count(n)`. A broad query sees only local rows.
+  The result keeps its scope at execution time. Choose **Load remaining
+  parts**, wait for **Pack counts verified** and run it again. The worker
+  checks row counts per part and reconciles node and relationship totals.
+  This verifies counts only. Even after loading all 157,352 nodes and
+  303,800 relationships, Portland's timetable is still sampled.
+- After a failed download, reconnect and retry. If the initial view could
+  not open, reload the page. OPFS retains committed batches. The worker
+  resumes node parts by key and restarts incomplete relationship parts.
+  Reopening requires a readable manifest. A changed snapshot replaces
+  the curated store, including local edits to it. Keep personal data in
+  the separate workspace.
 - The **workspace** (`My data`) is the OPFS database `spatial-web-import`.
   It starts empty and holds whatever is imported into it.
 

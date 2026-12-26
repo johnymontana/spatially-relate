@@ -177,6 +177,9 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None, pd
         "parts": parts,
     }
 
+    # Include part content. Equal byte lengths and row counts do not imply
+    # the same graph, even when just one coordinate has moved.
+    manifest["revision"] = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     if walkshed:
         manifest["walkshed"] = walkshed
     if timetable:
@@ -349,6 +352,8 @@ def _write_part(out_dir, stem, rows, entry, plain):
         _ident(piece, "label or relationship type")
     text = "".join(json.dumps(r, separators=(",", ":"), ensure_ascii=False) + "\n" for r in rows)
     data = text.encode("utf-8")
+    entry["decodedBytes"] = len(data)
+    entry["sha256"] = hashlib.sha256(data).hexdigest()
     if plain:
         name = stem + ".jsonl"
     else:

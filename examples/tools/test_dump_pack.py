@@ -400,3 +400,19 @@ def test_timetable_distinguishes_source_windows_and_failed_builds(tmp_path):
     assert built["date"] == "2027-01-13" and built["cap"] == 1 and built["calls"] == 10
     assert built["byRoute"]["2"] == {"trips": 1, "timedTrips": 0}
     assert "1/2 trips and 1/2 route keys" in describe(built)
+
+
+def test_equal_size_edit_changes_snapshot(tmp_path):
+    path = str(tmp_path / "store")
+    build_sample_store(path)
+    before = dump_pack.dump(path, str(tmp_path / "before"), plain=True)
+    conn = relate.connect(path)
+    try:
+        conn.execute("MATCH (b:Building) SET b.floors = 43")
+    finally:
+        conn.close()
+    after = dump_pack.dump(path, str(tmp_path / "after"), plain=True)
+    assert before["bytes"] == after["bytes"]
+    assert before["revision"] != after["revision"]
+    assert all(p["decodedBytes"] == p["bytes"] for p in after["parts"])
+    assert all(len(p["sha256"]) == 64 for p in after["parts"])
