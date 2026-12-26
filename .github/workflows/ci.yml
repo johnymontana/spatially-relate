@@ -338,6 +338,12 @@ jobs:
           node ontology.mjs
           node sources.mjs
           node ../../web/scripts/test-worker-quickstart.mjs
+      - name: Check text and column worker transfers and Cache Storage reopen
+        working-directory: examples/performance
+        run: |
+          npm ci --ignore-scripts --no-audit
+          node ../../web/scripts/profile-pages.mjs "$RUNNER_TEMP/pages.jsonl" --smoke
+          python3 page_report.py pages-linux.jsonl | diff - pages-results.md
       - name: Require actionable errors for an equal-count wrong pair
         working-directory: web
         run: |
