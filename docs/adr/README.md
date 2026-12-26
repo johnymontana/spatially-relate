@@ -85,6 +85,7 @@ release tag before relying on a feature in an installed package.
 | [0065](ADR/0065.md) | Browser | Activate verified field editions with one writer and a separate observation journal | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/vault.mjs) · [Evidence](ADR/0065.md#evidence) |
 | [0066](ADR/0066.md) | Browser | Keep local inspection evidence immutable and reconcile a bounded file outbox | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/evidence.mjs) · [Evidence](ADR/0066.md#evidence) |
 | [0067](ADR/0067.md) | Interoperability | Mask private run references and constrain local MCP import grants | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-child/src/privacy.rs) · [Evidence](ADR/0067.md#evidence) |
+| [0068](ADR/0068.md) | Interoperability | Evaluate one compact training geofence behind a trusted gateway | proposed · maintainer review pending | implemented | [Source](../../examples/field/sensor/rule.c) · [Evidence](ADR/0068.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

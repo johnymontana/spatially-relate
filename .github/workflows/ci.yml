@@ -108,6 +108,7 @@ jobs:
           .venv/bin/python -c 'import json,sys; assert [json.loads(line)["row"] for line in open(sys.argv[1])] == [2,4,5,6]' "$RUNNER_TEMP/skips.jsonl"
           .venv/bin/python examples/conversions/review_repair.py --repair "$RUNNER_TEMP/proposal.json"
           .venv/bin/pip install -e "examples/py[exchange,collections,updates]"
+          .venv/bin/python examples/field/sensor/replay.py
           .venv/bin/python examples/field/gis.py "$RUNNER_TEMP/field-gis"
           .venv/bin/python examples/interop/gis/replay.py "$RUNNER_TEMP/gis-review"
           .venv/bin/python examples/interop/collections/replay.py "$RUNNER_TEMP/collections"
