@@ -483,7 +483,7 @@ mod tests {
     fn fetched_from_disk(
         dir: &Path,
         clip: Option<Rect<f64>>,
-        wanted: Option<&'static [&'static str]>,
+        wanted: Option<&[&str]>,
         budget: &mut Budget,
         polygon: Option<geo::Geometry<f64>>,
     ) -> Remote {
