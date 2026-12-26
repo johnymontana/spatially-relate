@@ -125,6 +125,18 @@ In Network, look for two successful `application/wasm` responses. A missing
 check the deployment prefix and fallback rules. See [bundling](#bundle)
 for explicit URLs and the optional raster module.
 
+### Resume a committed window
+
+In the same page open **Recover a partial CSV import**. Choose **Plan**,
+then **Stop after one window**. Two assets remain despite the error.
+Inspect the SHA-256, committed count and next offset 2. **Resume** checks all
+six IDs and properties, exports GeoJSON and verifies it in a second store.
+Save the result before **Close**. Try cancelling the queued call immediately
+after planning, or changing the file or bounding box. Changing inputs
+discards this disposable store. The
+[worker walkthrough](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart#recover-a-partial-csv-import)
+includes budget failures and the exact CSV format.
+
 ### Offline installation and contributor archives {#offline-install}
 
 On a connected machine matching the target platform, prefetch the complete
