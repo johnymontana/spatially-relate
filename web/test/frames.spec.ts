@@ -382,9 +382,9 @@ test("a story scrolls: bringing a step to the reading line runs it", async ({ pa
   await expect(page.locator("#tour-steps li.active .step-body p")).toContainText(
     "geo-import --frame warehouse stored these rooms",
   );
-  // Let the app's own scroll (to step 1) settle, then scroll like a reader:
-  // the fourth step's heading to a third of the way down the pane.
-  await page.waitForTimeout(1100);
+  // A reader can scroll immediately after explicit navigation. No timer
+  // should discard this move to the fourth heading at the reading line.
+  await expect(page.locator("#status")).toContainText("step 1 of 10");
   await page.evaluate(() => {
     const pane = document.querySelector<HTMLElement>('.pane[data-pane="stories"]')!;
     const li = document.querySelectorAll<HTMLElement>("#tour-steps li")[3];

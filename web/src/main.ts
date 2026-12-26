@@ -1238,9 +1238,10 @@ function showTour(tour: Tour): void {
 // --- A story scrolls: the prose on one side, the view answering on the other ----
 
 const storiesPaneEl = document.querySelector<HTMLElement>('.pane[data-pane="stories"]')!;
-/** Until when scrolling is the app's own (bringing a step into view),
- * and must not be read as the reader's. */
-let scrollLockUntil = 0;
+// Scroll events are delivered asynchronously, sometimes after expensive
+// geometry work. Ignore the actual position set by navigation, independent
+// of elapsed time. A reader can scroll immediately after selecting a step.
+let navigationTop: number | null = null;
 let scrollTimer = 0;
 
 /** The step whose heading is nearest the reading line, a third of the
@@ -1263,13 +1264,15 @@ function stepAtReadingLine(): number {
 }
 
 storiesPaneEl.addEventListener("scroll", () => {
-  if (!activeTour || tourViewEl.hidden || performance.now() < scrollLockUntil) return;
   window.clearTimeout(scrollTimer);
+  if (!activeTour || tourViewEl.hidden || storiesPaneEl.scrollTop === navigationTop) return;
+  navigationTop = null;
+  const tour = activeTour;
   // Wait for the scroll to rest: a step loads layers and moves the camera.
   scrollTimer = window.setTimeout(() => {
-    const tour = activeTour;
+    if (tour !== activeTour || tourViewEl.hidden || navigationTop !== null) return;
     const step = stepAtReadingLine();
-    if (!tour || step < 0 || step === activeStep || performance.now() < scrollLockUntil) return;
+    if (step < 0 || step === activeStep) return;
     void runTourStep(tour.id, step, true);
   }, 260);
 });
@@ -1278,10 +1281,11 @@ storiesPaneEl.addEventListener("scroll", () => {
 function scrollToStep(step: number): void {
   const li = tourStepsEl.children[step] as HTMLElement | undefined;
   if (!li) return;
-  scrollLockUntil = performance.now() + 900;
+  window.clearTimeout(scrollTimer);
   const pane = storiesPaneEl.getBoundingClientRect();
   const top = li.getBoundingClientRect().top - pane.top + storiesPaneEl.scrollTop;
-  storiesPaneEl.scrollTo({ top: Math.max(0, top - pane.height * 0.2), behavior: "smooth" });
+  storiesPaneEl.scrollTo({ top: Math.max(0, top - pane.height * 0.2), behavior: "instant" });
+  navigationTop = storiesPaneEl.scrollTop;
 }
 
 /** Run one tour step: show its prose and query, and execute the query —
