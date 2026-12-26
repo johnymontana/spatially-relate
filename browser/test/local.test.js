@@ -27,6 +27,8 @@ test("disjoint partition preserves a courtyard, outside area, ties and orphans",
   assert.deepEqual(result, geo.partition({ parent, parts: parts.toReversed() }));
   assert.throws(() => geo.partition({ parent, parts, maxVertices: 4 }), /limit/);
   assert.throws(() => geo.partition({ parent, parts, maxBytes: 10 }), /limit/);
+  assert.throws(() => geo.partition({ parent, parts: [{ ...parts[0], priority: undefined }] }), /priority/);
+  assert.throws(() => geo.partition({ parent, parts: [{ ...parts[0], frame: "other" }] }), /frame/);
   assert.throws(() => geo.partition({ parent, parts: [shape("bad", "POLYGON((0 0,2 2,2 0,0 2,0 0))")] }));
   assert.throws(() => geo.partition({ parent, parts, signal: AbortSignal.abort() }), { name: "AbortError" });
 });
@@ -215,5 +217,40 @@ test("disconnected faces, winding, and zero-distance interior ties", async () =>
         maxBytes: 40,
       }),
     /limit/,
+  );
+});
+
+test("tile queries across an 8 km road retain bounded debug output", () => {
+  const frame = "track";
+  const road = {
+    frame,
+    id: "road",
+    source: "survey",
+    kind: "road",
+    priority: 1,
+    leftM: 3,
+    rightM: 2,
+    geometry: {
+      type: "LineString",
+      coordinates: [
+        [0, 0],
+        [8000, 0],
+      ],
+    },
+  };
+  const index = exclusionIndex([road], { frame, maxBytes: 1000000 });
+  const batch = Array.from({ length: 2000 }, (_, i) => ({ frame, start: [4 * i, 4], radiusM: 1 }));
+  const { blocked, tests, peakBytes } = index.query(batch);
+  assert.equal(index.cells, 322);
+  assert.equal(tests, 10000);
+  assert.ok(peakBytes < 1000000);
+  assert.ok(blocked.every((x) => x === 1));
+  assert.throws(
+    () =>
+      index.query(
+        batch.map((q) => ({ ...q, end: [8000, 4] })),
+        { debug: true },
+      ),
+    /budget/,
   );
 });

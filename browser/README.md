@@ -355,7 +355,7 @@ worker.postMessage({});
   only a changed parent. Invalid topology fails without a repair pass.
 - Each synchronous call accepts `maxVertices` (100,000 per input side and
   per subdivision step), `maxCandidates` (100,000 pairs, face tests or
-  edge and wall checks) and `maxBytes` (8 MiB serialized output). Hard
+  edge, wall or interior checks) and `maxBytes` (8 MiB serialized output). Hard
   ceilings are 1,000,000 vertices, 2,000,000 candidates, 32 MiB output and
   8 MiB input. Errors return no partial result. Check a supplied AbortSignal
   before work and terminate the dedicated worker to interrupt WASM.
@@ -393,7 +393,10 @@ tested after deduplication. Inspect `cells`, `estimatedBytes`, `tests` and
 `peakBytes`. The accounting includes index entries, batch results, candidate
 sets and retained debug keys and excludes caller data and runtime overhead.
 Defaults are 32 MiB, 100,000 cells and 1,000,000 vertex tests per batch.
-An 8 km straight road spans about 161 cells along its axis at 50 m. Split
+The 8 km straight synthetic road in the Node tests spans 161 columns and
+two rows at 50 m with 3 m left and 2 m right widths. The index estimate
+is 57,340 bytes. A batch of 2,000 touching discs uses 10,000 vertex tests
+and peaks at an estimated 569,596 bytes without debug keys. Split
 long diagonal strips at tile boundaries to avoid indexing their whole
 bounding box. On budget refusal split the batch or build smaller regional
 indexes with a halo for widths and query radii, retaining stable IDs. Treat

@@ -159,9 +159,15 @@ pub(super) fn run(
                     .collect();
                 if matches!(item.geom, Geometry::Polygon(_) | Geometry::MultiPolygon(_)) {
                     cuts.sort_by(f64::total_cmp);
+                    cuts.dedup();
                     for pair in cuts.windows(2) {
+                        // Classifying each gap also scans the boundary. A
+                        // comb-shaped polygon can have many cuts on one edge.
+                        budget = budget
+                            .checked_sub(walls.len())
+                            .ok_or("interior candidate limit")?;
                         let (a, b) = (pair[0], pair[1]);
-                        if a < b && item.geom.contains(&Point(at(g, (a + b) / 2.))) {
+                        if item.geom.contains(&Point(at(g, (a + b) / 2.))) {
                             let t = if (g.start.x, g.start.y) <= (g.end.x, g.end.y) {
                                 a
                             } else {

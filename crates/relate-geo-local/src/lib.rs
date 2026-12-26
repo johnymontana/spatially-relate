@@ -18,8 +18,7 @@ struct Feature {
     id: String,
     frame: String,
     geom: String,
-    #[serde(default)]
-    priority: i32,
+    priority: Option<i32>,
 }
 struct Item {
     id: String,
@@ -79,7 +78,7 @@ fn read(features: Vec<Feature>, frame: &str, limit: usize) -> Result<Vec<Item>> 
         rows.push(Item {
             id: f.id,
             geom,
-            priority: f.priority,
+            priority: f.priority.unwrap_or_default(),
         });
     }
     rows.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.id.cmp(&b.id)));
@@ -217,6 +216,9 @@ pub fn query(operation: &str, request: &str) -> Result<String> {
     {
         return Err("invalid frame, radius or budget".into());
     }
+    if operation == "partition" && q.right.iter().any(|f| f.priority.is_none()) {
+        return Err("partition requires an explicit integer priority on each part".into());
+    }
     let left = read(q.left, &q.frame, vertices)?;
     let right = read(q.right, &q.frame, vertices)?;
     if left.len().saturating_mul(right.len()) > budget {
@@ -275,7 +277,7 @@ pub fn local_query(
 mod tests {
     use super::*;
     fn feature(id: &str, geom: &str) -> Value {
-        json!({"id":id,"geom":geom,"frame":"yard"})
+        json!({"id":id,"geom":geom,"frame":"yard","priority":1})
     }
     fn run(op: &str, left: Value, right: Vec<Value>, radius: f64) -> Value {
         let request =
