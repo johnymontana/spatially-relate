@@ -121,7 +121,7 @@ async function load(db, command, opts, input) {
     const list = await listOf(files);
     const name = input.name || "uploads";
     if (command === "gtfs-to-graph") return bridge.importGtfsFiles(db, list, name, opts);
-    if (command === "osm-to-graph") throw new Error("Supply one OSM PBF file per run");
+    if (command === "osm-to-graph") throw new Error("Supply one OSM PBF or XML file per run");
     if (inspect && list.some(([path]) => /(^|\/)stops\.txt$/i.test(path))) {
       return bridge.inspectGtfsFiles(list);
     }
@@ -131,7 +131,7 @@ async function load(db, command, opts, input) {
   const format = command === "gtfs-to-graph" ? "gtfs"
     : command === "osm-to-graph" ? "osm" : formatOf(name, input.format);
   if (command === "geo-import" && ["gtfs", "osm", "osm.pbf", "pbf"].includes(format)) {
-    throw new Error("Use gtfs-to-graph for GTFS and osm-to-graph for OSM PBF");
+    throw new Error("Use gtfs-to-graph for GTFS and osm-to-graph for OSM PBF or XML");
   }
   const sidecars = input.sidecars ? await listOf(input.sidecars) : undefined;
   return inspect

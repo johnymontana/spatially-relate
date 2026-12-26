@@ -15,8 +15,13 @@
 #![deny(unused_must_use)]
 
 pub mod build;
+#[cfg(not(test))]
+mod encoding;
+#[cfg(test)]
+use fixture::encoding;
 pub mod pbf;
 pub mod pipeline;
+pub mod xml;
 
 #[cfg(test)]
 #[allow(dead_code)]
@@ -82,7 +87,7 @@ impl Envelope {
         let file = self
             .file
             .as_ref()
-            .ok_or("the FILE positional is required (an .osm.pbf extract)")?;
+            .ok_or("the FILE positional is required (an .osm.pbf or .osm extract)")?;
         let file = PathBuf::from(file);
         if !file.is_file() {
             return Err(format!("not a file: {}", file.display()));
@@ -275,6 +280,7 @@ pub fn import_plan<S: Session>(
     }
     run.detail("waysSelected", outcome.ways_selected);
     run.detail("waysWritten", outcome.ways_written);
+    run.detail("waysCut", outcome.ways_cut);
     run.detail("nodesIndexed", outcome.nodes_indexed);
     run.detail("junctionsInFile", outcome.junctions_in_file);
     run.detail("nodeTableBytes", outcome.table_bytes);

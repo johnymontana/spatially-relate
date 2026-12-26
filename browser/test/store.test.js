@@ -351,3 +351,17 @@ test("full geometry refuses ambiguous geographic extents and keeps local metres"
   assert.deepEqual((await run(graph, "geo-enrich", local)).details.samplePairs, [["a", "b"]]);
   await assert.rejects(graph.run("geo-enrich", { ...local, bbox: "179,-1,-179,1" }), /minX/);
 });
+
+test("OSM XML and PBF yield identical directed quay arcs and flag missing references",async t=>{
+  const run=async input=>{
+    const s=await open(t,{ontology:false});
+    const result=await s.run("osm-to-graph",{"way-tag":["name"]},input);
+    const data=await s.query("MATCH (a:Junction)-[r:SEGMENT]->(b:Junction) RETURN a.key AS a, b.key AS b, r.key AS k, properties(r) AS p ORDER BY k");
+    return {rows:data.rows,cut:result.details.waysCut};
+  };
+  const xml=file("osm/quay.osm");
+  const baseline=await run(file("osm/quay.osm.pbf"));
+  assert.ok(baseline.rows.length>=5);
+  assert.deepEqual(await run(xml),baseline);
+  assert.equal((await run(new File([(await xml.text()).replace('ref="2"','ref="999"')],"cut.osm"))).cut,1);
+});

@@ -4,7 +4,7 @@ Use [`--plan --json`](../../docs/native-imports.md) for a read-only preflight.
 Apply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
 on the actual import. See [progress and cancellation](../../docs/native-imports.md#observe-and-cancel-a-native-operation).
 
-Imports an OpenStreetMap PBF extract as the street network of
+Imports an OpenStreetMap PBF or small current-state XML extract as the street network of
 [`docs/conventions.md`](../../docs/conventions.md#network): junction nodes joined by one
 `SEGMENT` relationship **per direction of travel**, each saying whether feet, bicycles and
 cars may use it. `geo-route` routes on it; `overture-to-graph` writes the same shapes.
@@ -18,7 +18,7 @@ relate run osm-to-graph city.osm.pbf --network drive --pois --bbox -122.70,45.50
 
 | Flag | Kind | Default | Meaning |
 | --- | --- | --- | --- |
-| `FILE` | positional | required | The `.osm.pbf` extract |
+| `FILE` | positional | required | The `.osm.pbf` or `.osm` extract |
 | `--network` | string | `all` | Which ways to import: `all`, `drive`, `walk` or `bike`. See [Which ways](#which-ways-are-imported) |
 | `--bbox` | string | none | `minLon,minLat,maxLon,maxLat`. A way is imported if any of its nodes is inside (it is kept whole); a place if it is inside |
 | `--no-simplify` | boolean | off | Make every node of a way a junction. See [Simplification](#simplification) |
@@ -245,3 +245,24 @@ A malformed measurement keeps its raw string and contributes to
 `details.invalidWayMeasurements`. The report includes up to twenty diagnostics
 identifying the affected ways. The importer makes no material estimates and
 does not use these tags to alter access or infer a junction at a crossing.
+
+### Local XML extracts
+
+```sh
+relate run osm-to-graph fixtures/osm/quay.osm --network drive --way-tag name -d quay.db
+```
+
+```js
+const result = await store.run("osm-to-graph", {network:"drive", "way-tag":["name"]}, file)
+if (result.details.waysCut) throw Error("Review incomplete node references")
+```
+
+Use UTF-8 OSM 0.6 with positive unique IDs per entity type. Native paths use
+the .osm or .xml suffix. Browser uploads recognize XML by content. Each extract
+is limited to 8 MiB before parsing, independently of caller budgets. Use PBF
+for larger regions. Changesets, histories, deleted features and DTDs are rejected.
+The decoder converts entities to in-memory PBF and uses the same ordered
+reference, access, junction, way window and restriction logic. Missing nodes
+split affected ways. Review warnings and waysCut before relying on connectivity.
+The paired synthetic quay fixtures include a one-way road split by a side
+street and a roundabout whose first reference lies away from the approach.

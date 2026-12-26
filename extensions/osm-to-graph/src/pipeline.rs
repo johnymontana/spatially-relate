@@ -390,7 +390,7 @@ fn flush(
 pub fn run(plan: &Plan, sink: &mut dyn Sink) -> Result<Outcome, String> {
     let mut pbf = match &plan.input {
         Input::Path(path) => Pbf::open(path)?,
-        Input::Bytes(bytes) => Pbf::from_bytes(bytes.clone()),
+        Input::Bytes(bytes) => Pbf::from_bytes(crate::xml::normalize(bytes.clone())?),
     };
     let mut out = Outcome::default();
 

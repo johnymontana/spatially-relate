@@ -79,6 +79,23 @@ impl Pbf {
         if !path.is_file() {
             return Err(format!("not a file: {}", path.display()));
         }
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("osm") || e.eq_ignore_ascii_case("xml"))
+        {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| {
+                    f.take(crate::xml::MAX_BYTES as u64 + 1)
+                        .read_to_end(&mut bytes)
+                })
+                .map_err(|e| format!("cannot read OSM XML: {e}"))?;
+            if bytes.len() > crate::xml::MAX_BYTES {
+                return Err("OSM XML exceeds 8 MiB".into());
+            }
+            return Ok(Self::from_bytes(crate::xml::normalize(bytes)?));
+        }
         Ok(Self {
             store: Store::Path(path.to_path_buf()),
             index: None,
