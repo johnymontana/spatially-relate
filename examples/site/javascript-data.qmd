@@ -588,6 +588,10 @@ RETURN d, r, parent
 
 ## Load only the area you need {#remote}
 
+**Offline option** · Run the [locked source checks](#source-checks) instead
+of the network calls below. They exercise local GeoJSON and both Overture
+themes, including a deliberately malformed place.
+
 For a viewport-based importer, pass a public URL to the reader. A bounding
 box is required for remote inspection. This example uses the same
 small file as [the local import](#import).
@@ -649,6 +653,59 @@ Cross-origin hosts need CORS and range reads require the server to honour
 credentials. For private data, let the user pick a local file or pass the
 bytes your app has already obtained.
 :::
+
+### Verify a local copy and diagnose loading failures {#source-checks}
+
+Use a checkout that includes
+[these synthetic files](https://github.com/johnymontana/spatially-relate/tree/e90a325344c2c4d7e424b2910b79547f4c4a8671/fixtures).
+Follow the [cache instructions](javascript.qmd#offline-install) to install
+dependencies, then run the following from the checkout root.
+
+```sh
+cd examples/worker-quickstart
+node sources.mjs
+```
+
+The [script](https://github.com/johnymontana/spatially-relate/blob/main/examples/worker-quickstart/sources.mjs)
+checks SHA-256 against `SHA256SUMS` before opening the store, disables live
+fetches and asserts these whole-file results. The fixtures model the schemas.
+A current public release or a different viewport will have different keys.
+
+| Input in fixtures | Expected stored keys | Inspect |
+|---|---|---|
+| downtown-buildings.geojson | b1–b4 | Four buildings without a viewport filter |
+| overture/buildings.parquet | bldg-00–05 | Six synthetic building IDs |
+| overture/places, both parts | place-00–09 | One additional malformed place-bad skipped with a WKB warning |
+| adversarial/utm10n-esri-prj, four parts | 101–105 | UTM zone 10N, keyed on site_id |
+
+For live data, plan first. Record the resolved `plan.release`, files,
+selection and expected keys with the export. Check the resolved ID against
+the release you intend to use. Reuse the plan for the identical call.
+If that release expires, restore a permitted, checksummed local snapshot or
+plan a new edition in a clean store. Never resume across editions.
+
+| Where it stopped | Signal and next action |
+|---|---|
+| Worker bootstrap | A 200 HTML fallback can hide a bad path. The [worker](javascript.qmd#install) checks both assets for `application/wasm`. Serve the binaries under the configured base. |
+| Network | For a blocked fetch inspect the actual GET and preflight. Allow the app origin, Range and If-Range where required. Expose Content-Range and ETag. Check a large object for 206 and the requested byte interval. A proxy returning 200 for a partial read triggers “ignored Range”. Fix the proxy or supply a local extract. |
+| Version check | A strong quoted ETag permits guarded range reuse on eligible public URLs. Weak or hidden validators cannot establish that identity. “Source changed” or “filters changed” means discard the plan, compare the edition and file digests, then replan. |
+| Decode | Pass a named File or `{ name, bytes }`. A string names a remote source. Check extensions and match the .shp, .shx, .dbf and .prj stems. The example requires all four before opening this survey. Missing projection can otherwise yield skipped coordinates. For a GeoPackage, checkpoint WAL, switch to DELETE mode on a copy, then inspect layers and select the right table. |
+| Memory or storage | Check the limit name, `execution.committed`, run status and free storage. Preserve the last verified cursor on a capacity stop. Make room or use a smaller extract and start a new plan if input changes. |
+
+The script also reproduces a missing projection, changed filters, replaced
+bytes, exhausted transfer budget and a proxy ignoring Range. Check the four
+run records after those failures. CI separately injects a bad WASM MIME type
+into both Vite modes.
+
+Planning can read footers, indexes or even a complete small object. Execution
+reopens metadata and has its own budget. Add the two operations' network
+bytes when accounting for a download allowance. A row limit can still mean
+copying an entire local upload into JavaScript and WASM, decompressing a
+row group or holding a SQLite database alongside graph and export buffers.
+A transfer cap cannot guarantee peak memory. Clip or preconvert upstream to
+regional files with spatially grouped rows and a covering bbox if even one
+selection exceeds the device budget. See the
+[budget fields and retry rules](https://github.com/johnymontana/spatially-relate/blob/main/docs/browser-imports.md).
 
 ## Measure woodland and sample a height grid {#terrain}
 

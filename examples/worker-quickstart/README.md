@@ -59,3 +59,17 @@ Test this before travelling. An npm cache miss requires another connected
 prefetch for the target. A spatial tarball alone does not include the
 engine, Vite or platform-specific dependencies. This example serves local
 files. It does not install a service worker or a persistent store.
+
+## Check discovery and data sources
+
+Run `node ontology.mjs` to compare sampled and exact discovery and recover
+from a simulated metadata write failure. The script checks both kiosk names,
+one run record and 33 relationships before and after the retry.
+
+For the optional `node sources.mjs` exercise, keep this directory in the
+checkout alongside `../../fixtures/`. Bring the eight files listed in
+[SHA256SUMS](SHA256SUMS) with their relative paths when working offline.
+They are synthetic inputs from commit `e90a325344c2c4d7e424b2910b79547f4c4a8671`.
+Expect four downtown buildings, five survey points, ten places, six Overture
+buildings and a warning for place-bad. The example rejects changed sources
+and simulates an ignored range request without contacting an external host.

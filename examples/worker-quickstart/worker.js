@@ -3,8 +3,19 @@ import spatialWasm from "@johnymontana/spatially-relate/spatial.wasm?url";
 import relateWasm from "@relate/relate-wasm/relate_bg.wasm?url";
 import places from "./places.csv?raw";
 
+async function moduleResponse(url) {
+  const response = await fetch(url);
+  const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (!response.ok || mime !== "application/wasm") {
+    throw Error(url + " returned " + response.status + " " + (mime || "without MIME") +
+      ". Check the deployment prefix and serve application/wasm.");
+  }
+  return response;
+}
+
 async function nearby() {
-  const graph = await openSpatial({ spatialWasm, relateWasm });
+  const [spatial, engine] = await Promise.all([spatialWasm, relateWasm].map(moduleResponse));
+  const graph = await openSpatial({ spatialWasm: spatial, relateWasm: engine });
   try {
     await graph.run("geo-import", { label: "Place", key: "name" }, new File([places], "places.csv"));
     await graph.run("geo-enrich", { from: "Place", predicate: "dwithin", "distance-m": 100 });
