@@ -57,9 +57,10 @@ test("the Borders story: a globe, borders as a graph, a chain of borders, the mo
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "test-results/borders-chain.png" });
 
-  // Countries with no border at all.
+  // The polar outline is present on the globe but was outside the join.
   const alone = await app.evaluate((a) => a.runTourStep("borders", 4));
-  expect(alone!.rows.length).toBe(21);
+  expect(alone!.rows.length).toBe(20);
+  expect(alone!.rows.map(row => row.country)).not.toContain("Antarctica");
 
   // Flat again, and the border graph laid out by its connections.
   const crossings = await app.evaluate((a) => a.runTourStep("borders", 5));

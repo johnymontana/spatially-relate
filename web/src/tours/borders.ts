@@ -36,7 +36,7 @@ export const bordersTour: Tour = {
     {
       title: "A border is a relationship",
       prose:
-        "geo-enrich --predicate touches compared every pair of outlines and " +
+        "geo-enrich compared 176 outlines, excluding Antarctica on both sides because it wraps the pole. It " +
         "wrote a TOUCHES relationship for each pair that shares a boundary, " +
         "with sharedBoundaryM: the length of the line they share, measured " +
         "on these generalised outlines. Drawn centre to centre, each link " +
@@ -83,16 +83,15 @@ export const bordersTour: Tour = {
       hide: ["r:TOUCHES"],
     },
     {
-      title: "Countries with no border at all",
+      title: "Countries with no recorded border",
       prose:
-        "A node with no TOUCHES relationship is a country that shares no " +
-        "land boundary at this scale: islands, and a few the generalised " +
-        "outlines separate. The absence of a relationship is as queryable " +
-        "as its presence.",
+        "A country tested without a match has no recorded " +
+        "land boundary at this scale. Some are islands. Generalisation can " +
+        "also leave gaps. Antarctica was outside the join and is excluded here.",
       query:
-        "MATCH (c:Country) WHERE NOT (c)-[:TOUCHES]-() " +
+        "MATCH (c:Country) WHERE c.key <> 'ATA' AND NOT (c)-[:TOUCHES]-() " +
         "RETURN c.name AS country, c.continent AS continent ORDER BY continent, country",
-      highlight: "MATCH (c:Country) WHERE NOT (c)-[:TOUCHES]-() RETURN c",
+      highlight: "MATCH (c:Country) WHERE c.key <> 'ATA' AND NOT (c)-[:TOUCHES]-() RETURN c",
       view: { center: [120, 0], zoom: 1.5 },
       globe: true,
     },
