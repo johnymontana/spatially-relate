@@ -298,3 +298,23 @@ test("Time: reach by transit depends on when you leave, and a journey is its leg
     await app.query("MATCH (n) DETACH DELETE n");
   });
 });
+
+test("CSV coordinates reject an unknown CRS and show the transformed axes", async ({page}) => {
+  await page.goto("/?store=workspace");
+  await expect(page.locator("#status")).toContainText("ready", {timeout:60_000});
+  await page.evaluate(() => window.__app.showTab("data"));
+  await page.getByText("CSV coordinates for the next upload").click();
+  const file = resolve(dirname(fixture), "predicates/mercator.csv");
+  await page.locator("#csv-wkt").fill("shape");
+  await page.locator("#csv-srid").fill("99999");
+  await page.locator("#file-input").setInputFiles(file);
+  await expect(page.locator("#status")).toContainText("unsupported CRS");
+  await page.locator("#csv-srid").fill("3857");
+  await page.locator("#file-input").setInputFiles(file);
+  await expect(page.locator("#summary-space")).toContainText(
+    "EPSG:3857 (flag) → WGS 84 longitude, latitude in degrees");
+  await expect(page.locator("#csv-srid")).toHaveValue("");
+  const client = await clientOf(page);
+  expect(await client.evaluate(store => store.rows("MATCH (n:Feature) RETURN n.geom AS wkt")))
+    .toEqual([{wkt:"POINT(1 0)"}]);
+});

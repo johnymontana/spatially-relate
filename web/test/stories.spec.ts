@@ -240,6 +240,10 @@ test("Build: a dry run draws the pairs it found before anything is written", asy
   });
   expect(state.drawn).toBe(6);
   expect(state.rels).toBe(before);
+  await expect(page.locator("#enrich-info")).toContainText("WGS 84 longitude, latitude in degrees");
+  await page.locator("#enrich-predicate").selectOption("coveredBy");
+  await page.locator("#enrich-preview").click();
+  await expect(page.locator("#enrich-info")).toContainText("COVERED_BY");
 });
 
 test("a layer is coloured by a property with a legend, and stands up by another", async ({

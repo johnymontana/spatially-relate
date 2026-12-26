@@ -28,7 +28,7 @@ ANSWER_TYPES = ("integer", "number", "string", "set", "list", "time")
 # build gives its walk-shed joins. Everything else in the store was written
 # by an importer (overture-to-graph, gtfs-to-graph, geo-import).
 ENRICH_RELATIONSHIPS = (
-    "TOUCHES", "INTERSECTS", "OVERLAPS", "CROSSES", "WITHIN", "CONTAINS", "COVERS", "EQUALS",
+    "TOUCHES", "INTERSECTS", "OVERLAPS", "CROSSES", "WITHIN", "CONTAINS", "COVERS", "COVERED_BY", "EQUALS",
     "NEAR", "IN_CELL", "ADJACENT", "IN_WALKSHED",
 )  # fmt: skip
 ROUTE_RELATIONSHIPS = (

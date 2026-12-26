@@ -56,7 +56,7 @@ jobs:
           python3 -m venv .venv
           # Notebook 20 uses PyG's SelectOutput, which still calls torch.jit.script.
           .venv/bin/pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
-          .venv/bin/pip install "relate-db==${RELATE_VERSION#v}" jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard duckdb matplotlib scikit-learn pydeck anywidget anthropic defusedxml rasterio torch_geometric==2.7.0
+          .venv/bin/pip install "relate-db==${RELATE_VERSION#v}" jupyter geopandas shapely pandas pyarrow h3 networkx osmnx folium contextily lonboard==0.17.0 duckdb matplotlib scikit-learn pydeck anywidget==0.11.0 beautifulsoup4 psutil anthropic defusedxml rasterio torch_geometric==2.7.0
           .venv/bin/pip install -e examples/py
 
       - name: GDAL (two story stores cut their sources with ogr2ogr)
@@ -93,7 +93,9 @@ jobs:
 
       - name: Check the interactive guide under the Pages path
         working-directory: web
-        run: node scripts/test-guide.mjs
+        run: |
+          node scripts/test-guide.mjs
+          node scripts/test-notebook-maps.mjs
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
