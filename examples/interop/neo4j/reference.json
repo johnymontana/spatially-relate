@@ -1,0 +1,6 @@
+{
+  "inside":[{"id":"007"}],
+  "nearby":[{"asset":"007","hub":"9007199254740993","metres":39}],
+  "traversal":[{"region":"civic-demo/Region/007","asset":"civic-demo/Asset/007","name":"École","task":"civic-demo/SERVED_BY/WK1","shift":"AM","hub":"Dépôt","revision":"2027-01"}],
+  "directed":[{"a":"007","b":"9007199254740993","shift":"AM"},{"a":"008","b":"9007199254740993","shift":"PM"}]
+}

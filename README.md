@@ -21,7 +21,7 @@ Replaying a join can leave old edges in place, even when it finds zero pairs.
 
 This project maintains the spatial tools, examples and notebook helper.
 [Upstream Relate](https://github.com/relatedb/relate) maintains the engine and host.
-The examples run on Relate's Cypher implementation. A Neo4j server is unnecessary.
+The examples run on Relate's Cypher implementation. See the [offline Neo4j Spatial migration](docs/recipes/neo4j-spatial.md) for a worked example with existing source IDs and directed links.
 See the [compatibility matrix](examples/site/runtime.qmd) for tested combinations,
 optional integrations and support boundaries.
 

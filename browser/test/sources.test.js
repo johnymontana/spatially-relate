@@ -36,8 +36,8 @@ async function engine(t) {
       async reload(flags, name, out) {
         return graph.run("geo-import", flags, new File([out],name));
       },
-      async rows(query) {
-        const result = await graph.query(query);
+      async rows(query, params={}) {
+        const result = await graph.query(query,params);
         assert.ok(!result.error, result.error);
         return result.rows;
       },
@@ -63,8 +63,9 @@ async function engine(t) {
       const args = Object.entries(flags).flatMap(([k,v]) => ["--" + k,v]);
       return JSON.parse(cli("run","geo-import",path,...args,"--json"));
     },
-    async rows(query) {
-      const raw = cli("query", "--mode", "jsonl", query).trim();
+    async rows(query, params={}) {
+      const args = Object.entries(params).flatMap(([k,v])=>["--param",k+"="+JSON.stringify(v)]);
+      const raw = cli("query", "--mode", "jsonl", ...args, query).trim();
       return raw ? raw.split("\n").map(line => JSON.parse(line)) : [];
     },
   };
@@ -286,4 +287,21 @@ test("windowSize keeps one operation-wide page including a trailing empty window
   assert.deepEqual(many.details.rejections.entries.map(r=>r.row),[9999,10000]);
   assert.equal(many.details.rejections.truncated,true);
   assert.ok(many.warnings.length <= 21);
+});
+
+test("migrate Neo4j Spatial export with namespaced IDs, lineage and direction",async t=>{
+  const {prepare,migrate}=await import("../../examples/interop/neo4j/migrate.mjs");
+  const read=name=>JSON.parse(readFileSync(join(root,"examples/interop/neo4j",name+".json"),"utf8"));
+  const data=read("export"),expected=read("reference");
+  assert.throws(()=>prepare({...data,srid:3857}),/4326/);
+  assert.throws(()=>prepare({...data,axis:"latitude,longitude"}),/longitude,latitude/);
+  assert.throws(()=>prepare({...data,features:[...data.features,data.features[1]]}),/Duplicate/);
+  assert.throws(()=>prepare({...data,links:[...data.links,data.links[1]]}),/Duplicate/);
+  assert.throws(()=>prepare({...data,links:[{from:"008",to:"007"}]}),/endpoint/);
+  const host=await engine(t);
+  for (let i=0;i<2;i++) assert.deepEqual(await migrate(data,host),expected);
+  assert.deepEqual(await host.rows("MATCH (:Hub)-[r:SERVED_BY]->(:Asset) RETURN count(r) AS n"),[{n:0}]);
+  const [region]=await host.rows("MATCH (r:Region) RETURN r.srid AS srid,r.geom AS geom");
+  assert.equal(region.srid,4326);
+  assert.match(region.geom,/^POLYGON/);
 });
