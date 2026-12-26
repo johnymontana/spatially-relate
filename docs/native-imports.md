@@ -121,3 +121,8 @@ record a failed `GeoImportRun`. A read-only command never does.
 The [MCP server](../mcp/README.md) manages these paths per call. The
 [browser API](browser-imports.md) accepts `signal`, `onProgress` and
 `limits` through its execution options.
+
+## Service collections
+
+Use the [offline service collection replay](../examples/interop/collections/README.md)
+to validate projected OGC Features and ArcGIS pages before starting a replacement.
