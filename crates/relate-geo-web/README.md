@@ -1,5 +1,11 @@
 # relate-geo-web
 
+**Contributor interface.** For applications, start with
+[`@johnymontana/spatially-relate`](../../browser/README.md) and its
+[versioned guide](https://johnymontana.github.io/spatially-relate/javascript.html).
+The generated low-level bindings expose Rust lifetimes and serialization
+details. The examples below are for maintainers who manage these directly.
+
 The spatially-relate pipelines compiled to WebAssembly for the browser:
 inspect, import and export over uploads held in memory, plus enrichment,
 routing and description of what the store holds, with every

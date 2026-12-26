@@ -34,6 +34,8 @@ function prepare(bump) {
     assert.ok(["patch", "minor", "major"].includes(bump), "Expected patch, minor or major");
     execFileSync("npm", ["version", bump, "--no-git-tag-version", "--ignore-scripts"]);
     next = JSON.parse(read("package.json")).version;
+    const guide = "../examples/site/runtime.qmd";
+    writeFileSync(guide, read(guide).replace(`npm package ${version}`, `npm package ${next}`));
     // Keep the local archive examples in sync with npm pack.
     for (const path of ["README.md", "../examples/roadside/package.json", "../examples/site/javascript.qmd"]) {
       const filename = (v) => `johnymontana-spatially-relate-${v}.tgz`;

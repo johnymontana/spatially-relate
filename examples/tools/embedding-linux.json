@@ -1,0 +1,36 @@
+{
+  "platform": "x86_64",
+  "os": "Linux",
+  "python": "3.12.14",
+  "relateDb": "1.7.0",
+  "repetitions": 30,
+  "ids": [
+    "Pioneer Courthouse"
+  ],
+  "pageKeys": [
+    "Director Park",
+    "Pioneer Courthouse",
+    "Pioneer Square",
+    "Powell's City of Books"
+  ],
+  "queryProcess": {
+    "firstMs": 8.6373,
+    "medianMs": 5.0676,
+    "maxMs": 12.9278
+  },
+  "extensionPage": {
+    "firstMs": 18.0219,
+    "medianMs": 8.1715,
+    "maxMs": 15.2393
+  },
+  "reopen": {
+    "firstMs": 3.5482,
+    "medianMs": 1.2238,
+    "maxMs": 3.2161
+  },
+  "reused": {
+    "firstMs": 0.3113,
+    "medianMs": 0.0216,
+    "maxMs": 0.1173
+  }
+}

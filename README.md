@@ -1,17 +1,26 @@
 # ![spatially-relate](examples/site/images/banner.svg)
 
-Developer tooling for building spatial knowledge graphs entirely in the browser or on device, based on Neo4j’s [Relate](https://relate.run) embedded graph database.
+Build spatial knowledge graphs with [Relate](https://relatedb.ai/), an embedded graph database. Run the spatial extensions through the native CLI or use the JavaScript package in a browser.
 
 Import places from CSV, building footprints from GeoJSON or streets from OpenStreetMap.
 Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
-with `WITHIN`. Each time you query the graph, Cypher follows the stored relationships
-without repeating the spatial calculations.
+with `WITHIN`. Cypher can follow stored relationships without recomputing the join.
+You can also measure point distances at query time. Rebuild derived links after changing their source geometry.
 
 [![CI](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml)
 [![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)
 [![Spatial extensions 0.4.0](https://img.shields.io/badge/spatial_extensions-0.4.0-164562)](#packages)
 
 [Documentation](https://johnymontana.github.io/spatially-relate/) · [**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Native analysis and MCP](#native-analysis-and-mcp) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
+
+[Choose a runtime](https://johnymontana.github.io/spatially-relate/runtime.html) ·
+[Read a prepared graph without starting commands](examples/tools/read_prepared.py)
+
+This project maintains the spatial tools, examples and notebook helper.
+[Upstream Relate](https://github.com/relatedb/relate) maintains the engine and host.
+The examples run on Relate's Cypher implementation. A Neo4j server is unnecessary.
+See the [compatibility matrix](examples/site/runtime.qmd) for tested combinations,
+optional integrations and support boundaries.
 
 ## Quick start
 
