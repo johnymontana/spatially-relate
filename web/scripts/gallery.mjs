@@ -37,7 +37,8 @@ async function up() {
 
 await up();
 mkdirSync(join(root, "public", "gallery"), { recursive: true });
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch(process.env.CHROME_BIN
+  ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
 // Half scale: the page lays out at 1280 wide and the picture is 480.
 const page = await browser.newPage({
   viewport: { width: 1280, height: 760 },
