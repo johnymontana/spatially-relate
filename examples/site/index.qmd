@@ -20,7 +20,7 @@ You can also measure point distances at query time. Rebuild derived links after 
 :::
 
 ::: {.spatial-actions}
-[Get started](#quick-start) [Choose a runtime](runtime.qmd) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
+[Get started](#quick-start) [Find a task](tasks.qmd) [Choose a runtime](runtime.qmd) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
 :::
 
 ## Quick start {#quick-start}

@@ -1,3 +1,4 @@
+import { attachSheet, openSheet } from "./compact";
 /** The page: the store switcher and replay loader, the stories, the
  * layer panel, imports through the bridge, the inspector, the graph view
  * and the Cypher console. All store work happens in the dedicated worker
@@ -338,7 +339,9 @@ const tabEls = Array.from(document.querySelectorAll<HTMLButtonElement>(".tabs bu
 const paneEls = Array.from(document.querySelectorAll<HTMLElement>(".pane"));
 
 function showTab(name: string): void {
+  openSheet(name);
   for (const tab of tabEls) {
+    tab.tabIndex = tab.dataset.tab === name ? 0 : -1;
     tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
   }
   for (const pane of paneEls) pane.hidden = pane.dataset.pane !== name;
@@ -346,6 +349,13 @@ function showTab(name: string): void {
 for (const tab of tabEls) {
   tab.addEventListener("click", () => showTab(tab.dataset.tab!));
 }
+
+attachSheet(() => map.resize(), () => {
+  const visible = layers.visibleFeatures();
+  const spec = currentStore && storeById(currentStore);
+  if (visible.length) fitToFeatures(map, visible, fitZoom());
+  else if (spec) map.jumpTo({center: spec.center, zoom: spec.zoom});
+});
 
 // --- The store switcher and the pack loader ----------------------------------
 //
@@ -1493,6 +1503,16 @@ function rowRef(row: Record<string, unknown>): Ref | null {
   return null;
 }
 
+function accessibleRow(row: HTMLTableRowElement, ref: Ref) {
+  row.tabIndex = 0;
+  row.setAttribute("aria-label", "Inspect " + ref.label + " " + ref.key);
+  row.addEventListener("keydown", e => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    row.dispatchEvent(new MouseEvent("click", {shiftKey: e.shiftKey}));
+  });
+}
+
 function renderEnvelope(env: Envelope, elapsedMs?: number, query = consoleInput.value, scope = coverage?.scope): void {
   if (env.error) {
     showError(consoleResultsEl, env.error);
@@ -1525,9 +1545,13 @@ function renderEnvelope(env: Envelope, elapsedMs?: number, query = consoleInput.
     if (ref) {
       tr.dataset.ref = `${ref.label}\u0000${ref.key}`;
       tr.classList.toggle("selected", selection.has(ref.label, ref.key));
+      accessibleRow(tr, ref);
       tr.addEventListener("click", (e) => {
         if (e.shiftKey) selection.toggle(ref);
-        else selection.set([ref]);
+        else {
+          selection.set([ref]);
+          inspectFrom(tr, ref);
+        }
       });
     }
     for (const c of env.columns) {
@@ -1595,7 +1619,21 @@ el("dock-toggle").addEventListener("click", () => {
 
 const INSPECTOR_EMPTY = "click a feature on the map to inspect it";
 
+let returnTo: HTMLElement | null = null;
+let inspection = 0;
+function inspectFrom(row: HTMLElement, ref: Ref) {
+  returnTo = row;
+  openInspector(ref.label, ref.key).catch((err: unknown) => fail("inspect", err));
+  document.getElementById("inspector-close")?.focus({preventScroll: true});
+}
+inspectorEl.onkeydown = e => {
+  if (e.key === "Escape") closeInspector();
+};
+
 function closeInspector(): void {
+  inspection++;
+  if (inspectorEl.contains(document.activeElement)) returnTo?.focus({preventScroll: true});
+  returnTo = null;
   setSelection(map, []);
   deck?.clear("expand:");
   inspectorEl.textContent = "";
@@ -1606,6 +1644,8 @@ function closeInspector(): void {
 }
 
 function inspectorShell(title: string): void {
+  inspection++;
+  inspectorEl.scrollTop = 0;
   inspectorEl.textContent = "";
   const head = document.createElement("div");
   head.className = "inspector-head";
@@ -1615,6 +1655,7 @@ function inspectorShell(title: string): void {
   const close = document.createElement("button");
   close.id = "inspector-close";
   close.title = "close the inspector";
+  close.setAttribute("aria-label", close.title);
   close.textContent = "✕";
   close.addEventListener("click", closeInspector);
   head.append(name, close);
@@ -1641,7 +1682,9 @@ async function openInspector(label: string, key: string): Promise<void> {
   const drawn = layers.features(`n:${label}`).find((f) => f.properties?.key === key);
   setSelection(map, drawn ? [drawn] : []);
   inspectorShell(`:${label}`);
+  const request = inspection;
   const { envelope } = await client.query(nodeByKey(label), { key });
+  if (request !== inspection) return;
   if (envelope.error) {
     showError(inspectorEl, envelope.error);
     return;
@@ -1681,8 +1724,9 @@ async function showNeighbours(
   key: string,
   at: [number, number] | null,
 ): Promise<void> {
+  const request = inspection;
   const rows = await client.rows(neighbours(label), { key, limit: NEIGHBOUR_CAP });
-  if (rows.length === 0) return;
+  if (request !== inspection || rows.length === 0) return;
   const heading = document.createElement("h5");
   heading.textContent =
     rows.length === NEIGHBOUR_CAP ? `Relationships (first ${NEIGHBOUR_CAP})` : "Relationships";
@@ -2149,13 +2193,14 @@ function renderHits(needle: string): void {
     const tr = document.createElement("tr");
     tr.dataset.ref = `${hit.label}\u0000${hit.key}`;
     tr.classList.toggle("selected", selection.has(hit.label, hit.key));
+    accessibleRow(tr, hit);
     tr.addEventListener("click", (e) => {
       const ref = { label: hit.label, key: hit.key };
       if (e.shiftKey) selection.toggle(ref);
       else {
         selection.set([ref]);
         if (hit.at) map.easeTo({ center: hit.at });
-        openInspector(hit.label, hit.key).catch((err: unknown) => fail("inspect", err));
+        inspectFrom(tr, ref);
       }
     });
     const score = document.createElement("td");
