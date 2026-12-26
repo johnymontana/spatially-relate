@@ -80,6 +80,8 @@ release tag before relying on a feature in an installed package.
 | [0060](ADR/0060.md) | Interoperability | Publish immutable GeoParquet snapshots with a directed relationship table | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/exchange.py) · [Evidence](ADR/0060.md#evidence) |
 | [0061](ADR/0061.md) | Interoperability | Verify municipal collection pages before publishing a GeoJSON snapshot | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/collections.py) · [Evidence](ADR/0061.md#evidence) |
 | [0062](ADR/0062.md) | Interoperability | Stage bounded source revisions and review regional invalidations | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/updates.py) · [Evidence](ADR/0062.md#evidence) |
+| [0063](ADR/0063.md) | Interoperability | Keep field sample provenance and gaps through offline preparation | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/observations.py) · [Evidence](ADR/0063.md#evidence) |
+| [0064](ADR/0064.md) | Browser | Provision a separate local-only field viewer under a versioned service worker | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/sw.js) · [Evidence](ADR/0064.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inspection route · Spatially-relate</title>
+<link rel="stylesheet" href="./style.css"><link rel="icon" href="./icon.svg">
+<script type="module" src="./app.js"></script>
+</head><body>
+<header><img src="./icon.svg" width="42" height="42" alt=""><strong>Spatially-relate</strong><span>Field exercise</span></header>
+<main>
+<section class="top"><div><h1>Inspection route</h1><p id="status" role="status">Checking local files…</p></div>
+<label>Project edition<select id="project" disabled></select></label></section>
+<details><summary>Coverage, storage and attribution</summary><p id="details"></p></details>
+<button id="install" hidden>Install for offline use</button>
+<div class="work">
+<section class="map">
+<svg viewBox="0 0 600 368" role="img" aria-label="Route diagram. The direct road connects depot A with gate B. One-way detour via C.">
+<g id="drawing">
+<path d="M60 293 300 64 540 293" class="track"/>
+<path d="M60 293H540" class="track"/>
+<path id="line" d="M60 293H540"/>
+<path d="m173 173 16-3-3 16m224-16 16 3-3-16" fill="none" stroke="#143e36" stroke-width="4"/>
+<g class="stops"><circle cx="60" cy="293" r="11"/><circle cx="300" cy="64" r="11"/><circle cx="540" cy="293" r="11"/></g>
+<text x="32" y="332">A · Depot</text><text x="438" y="332">B · Gate</text>
+<text x="300" y="34" text-anchor="middle">C · Bypass</text>
+<text id="road" x="300" y="267" text-anchor="middle">Direct road</text>
+</g></svg>
+<button id="pan">Pan diagram</button><span id="base">Schematic · no basemap</span>
+</section>
+<section class="facts"><h2>Visit list</h2><p id="visits">Choose an edition and run the checks.</p>
+<h2>Drive from A to B</h2><p id="route" aria-live="polite">Not computed</p>
+<div class="buttons"><button id="check" disabled>Check readiness</button><button id="close" disabled>Close direct road</button></div></section></div>
+<footer>Fictional features and distances · For training only</footer>
+</main></body></html>

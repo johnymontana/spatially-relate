@@ -1,0 +1,113 @@
+import {chromium,expect} from "@playwright/test";
+import assert from "node:assert/strict";
+import {mkdtempSync,rmSync,readFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createServer} from "node:http";
+import {schema,verify} from "../../examples/field/app/verify.mjs";
+
+const root=process.argv[2],restarts=Number(process.argv[3]??2);
+const profile=mkdtempSync(join(tmpdir(),"field-test-"));
+const catalog=JSON.parse(readFileSync(join(root,"catalog.json")));
+const files=schema(catalog);
+for (const mutate of [m=>m.format++,m=>m.projects[0].marginM--,
+  m=>m.parts.splice(0,1),m=>m.operations.query.push("absent")]) {
+  const copy=structuredClone(catalog);
+  mutate(copy);
+  assert.throws(()=>schema(copy));
+}
+const changed=readFileSync(join(root,"warehouse1.json"));
+changed[100]^=1;
+await assert.rejects(verify(changed,files.get("warehouse1.json")),/Invalid/);
+const external=[],errors=[],requests=[],records=[];
+const types={js:"application/javascript",wasm:"application/wasm",html:"text/html",css:"text/css",
+  json:"application/json",svg:"image/svg+xml"};
+const server=createServer((req,res)=>{
+  const file=req.url==="/crew/"?"index.html":req.url.slice(6);
+  if (!req.url.startsWith("/crew/") || !/^[a-z0-9_-]+\.[a-z0-9]+$/.test(file)) {
+    res.writeHead(404);res.end();return;
+  }
+  requests.push(file);
+  res.writeHead(200,{"content-type":types[file.split(".").at(-1)]??"application/octet-stream"});
+  res.end(readFileSync(join(root,file)));
+});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+const url="http://127.0.0.1:"+server.address().port+"/crew/";
+const options=process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:"chrome"};
+async function session(round) {
+  const start=performance.now();
+  const ctx=await chromium.launchPersistentContext(profile,{...options,offline:round>0,
+    viewport:{width:390,height:844}});
+  ctx.on("request",req=>{
+    if (/^https?:/.test(req.url()) && !req.url().startsWith(url)) external.push(req.url());
+  });
+  const page=ctx.pages()[0];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("console",message=>{if (message.type()==="error") console.error(message.text().slice(0,250));});
+  try {
+    await page.goto(url,{timeout:20000});
+    const status=page.locator("#status");
+    if (!round) {
+      await expect(status).toContainText("Review storage");
+      await page.click("#install");
+      await expect(status).toContainText("Installed",{timeout:40000});
+    }
+    await expect(page.locator("#base")).toContainText("synthetic grid");
+    const list=catalog.projects.map(p=>p.file);
+    const selection=round?[round%2===0 && list.includes("region1.json")?"region1.json":"warehouse1.json"]:list;
+    for (const file of selection) {
+      await page.selectOption("#project",file);
+      await page.click("#check");
+      await expect(status).toContainText("Ready offline",{timeout:30000});
+      await expect(page.locator("#visits")).toHaveText(new RegExp(file.includes("1.")?"^long · shared":"^shared"));
+      await expect(page.locator("#route")).toContainText("1000 m");
+      records.push({round,file,ms:Math.round(performance.now()-start)});
+      await page.click("#pan");
+      await page.click("#close");
+      await expect(page.locator("#route")).toContainText("1600 m");
+      await expect(page.locator("#route")).toContainText("leg 1 is unreachable");
+      await page.click("#close");
+      await expect(page.locator("#route")).toContainText("1000 m");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      console.log(records.at(-1));
+    }
+    if (round===1) {
+      await page.reload();
+      await page.click("#check");
+      await expect(status).toContainText("Ready offline",{timeout:30000});
+    }
+    if (round===restarts) {
+      await page.evaluate(async()=>{
+        for (const key of await caches.keys()) if (key.startsWith("spatial-field:")) {
+          const cache=await caches.open(key);
+          await cache.delete("./grid.pmtiles");
+          await cache.delete("./island1.json");
+        }
+      });
+      await page.reload();
+      await expect(page.locator("#base")).toContainText("Grid unavailable");
+      await page.selectOption("#project","island1.json");
+      await page.click("#check");
+      await expect(status).toContainText("missing files from the verified package: island1.json");
+      await page.selectOption("#project","warehouse1.json");
+      await page.click("#check");
+      await expect(status).toContainText("Ready offline",{timeout:30000});
+    }
+  } catch(e) {
+    console.error((await page.locator("body").textContent()).slice(0,800));
+    throw e;
+  } finally {await ctx.close();}
+}
+try {
+  await session(0);
+  await new Promise(resolve=>server.close(resolve));
+  const before=requests.length;
+  for (let i=1;i<=restarts;i++) await session(i);
+  assert.equal(before,requests.length);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
+  console.log("Offline process restarts",restarts,"external requests",external.length);
+} finally {
+  if (server.listening) server.close();
+  rmSync(profile,{recursive:true,force:true});
+}

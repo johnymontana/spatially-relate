@@ -71,3 +71,6 @@ are independent controls. Reserve 4 KiB of input per small pack or
 512 KiB per generated 10,000-asset pack and budget runtime, graph,
 cache, journal and staging memory separately. Python and browser
 objects can use substantially more than their serialized input.
+
+[Build and check the disconnected viewer](OFFLINE.md) using the same
+six editions or the larger regional variant.
