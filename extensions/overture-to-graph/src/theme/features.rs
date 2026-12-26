@@ -557,6 +557,7 @@ mod tests {
             subtypes: vec!["road".into()],
             selection: Default::default(),
             intervals: false,
+            audit_limit: 0,
             segment_nodes: false,
             simplify_m: 0.0,
             max_vertices: 0,

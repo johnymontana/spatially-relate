@@ -498,3 +498,31 @@ test("bounded track preview preserves part identity, trims privately and rejects
     await assert.rejects(read(bad),e=>!String(e).includes("secret"));
   await assert.rejects(read(xml,{signal:AbortSignal.abort("secret")}),{name:"AbortError"});
 });
+
+test("bounded transportation diagnostics separate closures, losses, directions and unsupported turns",async t=>{
+  const s=await open(t);
+  const files=["segment","connector"].map(type=>{
+    const path=type==="segment"?"audit.parquet":"transportation/type=connector/part-00000.parquet";
+    return new File([readFileSync(new URL("../../fixtures/overture/"+path,import.meta.url))],
+      "transportation/type="+type+"/data.parquet");
+  });
+  const load=async limit=>(await s.run("overture-to-graph",{theme:"transportation","audit-limit":limit},files)).details;
+  const plain=await load(0);
+  assert.equal(plain.pieceAudit,undefined);
+  const details=await load(100);
+  const {entries,total,truncated,unsupportedTurns}=details.pieceAudit;
+  assert.equal(total,details.pieces+details.closedPieces+details.lostPieces+details.cuts.degenerate);
+  assert.equal(truncated,false);
+  assert.equal(unsupportedTurns.no_left_turn,1);
+  assert.equal(entries[0].version,3);
+  assert.equal(entries[0].outcome,"closed");
+  assert.deepEqual(entries[0].rules,[0]);
+  assert.deepEqual(entries[0].directions,[]);
+  assert.equal(entries.at(-1).outcome,"missingReference");
+  assert.ok(entries[1].directions.includes(1));
+  const small=(await load(1)).pieceAudit;
+  assert.deepEqual(small.entries,entries.slice(0,1));
+  assert.equal(small.truncated,true);
+  assert.equal(small.total,total);
+  assert.equal(details.pieces,plain.pieces);
+});

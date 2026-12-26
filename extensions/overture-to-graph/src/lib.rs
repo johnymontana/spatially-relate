@@ -63,6 +63,8 @@ pub struct Envelope {
     #[serde(default)]
     pub intervals: bool,
     #[serde(default)]
+    pub audit_limit: i64,
+    #[serde(default)]
     pub parts: String,
     #[serde(default)]
     pub polygon: String,
@@ -199,6 +201,7 @@ pub struct Opts {
     pub theme: Theme,
     pub selection: Selection,
     pub intervals: bool,
+    pub audit_limit: usize,
     /// The positional, exactly as given.
     pub path: Option<PathBuf>,
     pub segments: Option<PathBuf>,
@@ -284,6 +287,13 @@ impl Envelope {
         }
         for path in &self.field {
             theme::features::validate_field(theme, path)?;
+        }
+        if !(0..=1000).contains(&self.audit_limit)
+            || self.audit_limit != 0 && theme != Theme::Transportation
+        {
+            return Err(
+                "--audit-limit requires transportation and a value between 0 and 1000".into(),
+            );
         }
         if self.intervals && theme != Theme::Transportation {
             return Err("--intervals requires --theme transportation".into());
@@ -437,6 +447,7 @@ impl Envelope {
         Ok(Opts {
             theme,
             intervals: self.intervals,
+            audit_limit: self.audit_limit as usize,
             selection: Selection {
                 types,
                 fields: self.field.clone(),

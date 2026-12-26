@@ -442,3 +442,32 @@ remaining conditions in the consuming application. All observations survive
 overlaps, in original list order. For a single display value prefer the first
 matching unconditional observation and treat conflicting values as ambiguous.
 The existing scalar selection and access rules still govern routing.
+
+### Auditing omitted pieces
+
+Use `--audit-limit 100` with Transportation or the equivalent browser flag.
+The default zero avoids projecting version and prohibited_transitions for
+this report. A positive limit up to 1,000 selects the first connector pairs in
+source order in the current window. The report covers committed chunks only.
+A reported pair retains its segment ID, available version, ordered connector
+IDs, increasing source fractions, outcome, written directions (+1 forward,
+−1 reverse) and up to 64 zero-based applied access-rule indices.
+The audit never grants access or enforces an unsupported turn.
+
+```js
+const run = await store.run("overture-to-graph",
+  {theme:"transportation", "audit-limit":100, intervals:true}, files)
+const audit = run.details.pieceAudit
+if (run.status !== "complete" || !audit || audit.truncated ||
+    run.details.missingConnectorRefs || run.details.lostPieces ||
+    !audit.turnColumn || Object.keys(audit.unsupportedTurns).length) {
+  throw Error("Review network coverage before activation")
+}
+```
+
+A closed piece is omitted by access policy. A missingReference is data loss.
+Degenerate spans cannot form a road. Compare total with pieces plus closedPieces,
+lostPieces and cuts.degenerate. Truncation affects entries only. Unsupported turn
+counts are by type (unspecified for untyped entries). An absent column cannot
+prove absence of restrictions. Keep source paths private by exporting only the
+audit object. See the [synthetic fixture generator](../../fixtures/overture/make_audit.py).

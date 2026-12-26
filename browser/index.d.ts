@@ -36,6 +36,11 @@ export interface Counts {
   propertiesSet: number;
   labelsAdded: number;
 }
+export interface PieceAudit {
+  total:number; truncated:boolean; unsupportedTurns:Record<string,number>; turnColumn:boolean|null;
+  entries:{segment:string;version:number|null;from:string;to:string;start:number;end:number;
+    outcome:"missingReference"|"degenerate"|"closed"|"written";directions?:(1|-1)[];rules?:number[]}[];
+}
 export interface RunSummary extends Counts {
   tool: Command;
   toolVersion: string;
@@ -51,7 +56,7 @@ export interface RunSummary extends Counts {
   nextOffset: number | null;
   continuation: string | null;
   elapsedMs: number;
-  details: Record<string, unknown> & { execution?: Execution; rejections?: RejectionPage };
+  details: Record<string, unknown> & { execution?: Execution; pieceAudit?: PieceAudit; rejections?: RejectionPage };
   message: string;
   starters: string[];
   ontologyWarning?: string;

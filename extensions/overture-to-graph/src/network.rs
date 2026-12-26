@@ -444,6 +444,17 @@ pub fn directions(
     b: f64,
     tally: &mut RuleTally,
 ) -> Directions {
+    traced_directions(class, restrictions, a, b, tally, |_| {})
+}
+
+pub(crate) fn traced_directions(
+    class: &str,
+    restrictions: Option<&Value>,
+    a: f64,
+    b: f64,
+    tally: &mut RuleTally,
+    mut applied: impl FnMut(usize),
+) -> Directions {
     let mut who = class_access(class);
     let no_rules = Vec::new();
     let rules = restrictions.and_then(Value::as_array).unwrap_or(&no_rules);
@@ -455,7 +466,7 @@ pub fn directions(
     // (rule, effect, modes) for every rule that applies to this piece.
     let mut general: Vec<(Effect, Option<Access>)> = Vec::new();
     let mut headed: Vec<(bool, Effect, Option<Access>)> = Vec::new();
-    for rule in rules {
+    for (index, rule) in rules.iter().enumerate() {
         let kind = rule.get("access_type").and_then(Value::as_str);
         let when = rule.get("when").filter(|w| !w.is_null());
         let Some(covered) = overlap(rule.get("between"), a, b) else {
@@ -520,9 +531,11 @@ pub fn directions(
             Some(_) => {
                 tally.applied -= 1;
                 tally.malformed += 1;
+                continue;
             }
             None => general.push((effect, named)),
         }
+        applied(index);
     }
 
     for (effect, named) in general {
