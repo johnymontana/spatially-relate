@@ -9,6 +9,7 @@ export async function exerciseStorage(ctx,page,url) {
   const open=async p=>{
     await p.goto(url);
     await p.locator("#manager summary").click();
+    await p.check("#assisted");
     await expect(p.locator("#inventory")).toContainText("pending");
   };
   await open(page);

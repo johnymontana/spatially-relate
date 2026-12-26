@@ -1,3 +1,4 @@
+import {capabilities} from "./capabilities.mjs";
 import {journal} from "./journal.mjs";
 import {Vault,journalKey} from "./vault.mjs";
 import {schema,local,requireValid} from "./verify.mjs";
@@ -194,6 +195,21 @@ let pan=false;
 el("pan").onclick=()=>{
   pan=!pan;
   el("drawing").setAttribute("transform",pan?"translate(18 0)":"translate(0 0)");
+};
+el("probe").onclick=async()=>{
+  try {
+    const rows=await capabilities();
+    show("probeInfo",rows.map(([name,value])=>name+" · "+value).join(" / ")+
+      ". Run Check readiness for actual worker, WASM, IDs and routing. Device recovery remains unverified.");
+  } catch {show("probeInfo","Unknown capabilities. Use read-only mode.");}
+};
+el("assisted").checked=false;
+el("assisted").onchange=async()=>{
+  if (!el("assisted").checked && vault) {
+    await vault.owner.close();
+    await journalUI.refresh(project);
+    show("writer","Writer released. Check storage before recording.");
+  }
 };
 async function start() {
   catalog=JSON.parse(new TextDecoder().decode(await local("catalog.json")));

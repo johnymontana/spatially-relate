@@ -24,7 +24,7 @@ changed[100]^=1;
 await assert.rejects(verify(changed,files.get("warehouse1.json")),/Invalid/);
 const external=[],errors=[],requests=[],records=[];
 const types={js:"application/javascript",wasm:"application/wasm",html:"text/html",css:"text/css",
-  json:"application/json",svg:"image/svg+xml"};
+  json:"application/json",webmanifest:"application/manifest+json",svg:"image/svg+xml"};
 const server=createServer((req,res)=>{
   const file=req.url==="/crew/"?"index.html":req.url.slice(6);
   if (!req.url.startsWith("/crew/") || !/^[a-z0-9_-]+\.[a-z0-9]+$/.test(file)) {
@@ -47,7 +47,11 @@ async function session(round) {
   ctx.on("request",req=>{
     if (/^https?:/.test(req.url()) && !req.url().startsWith(url)) external.push(req.url());
   });
-  const page=ctx.pages()[0];
+  const [page,...restored]=ctx.pages();
+  // Persistent Chromium can restore its last session alongside a new tab.
+  // Keep exactly one tab before running the workload in this throwaway profile.
+  await Promise.all(restored.map(tab=>tab.close()));
+  assert.equal(ctx.pages().length,1);
   if (round===1) await ctx.grantPermissions([],{origin:new URL(url).origin});
   page.on("pageerror",e=>errors.push(e.message));
   page.on("console",message=>{if (message.type()==="error") console.error(message.text().slice(0,250));});
@@ -81,6 +85,7 @@ async function session(round) {
       await expect(page.locator("#route")).toContainText("1000 m");
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       console.log(records.at(-1));
+      if (monitor) assert.equal(ctx.pages().length,1);
       if (monitor) await sample({ctx,page,round,file,ms:records.at(-1).ms,tier,
         project:catalog.projects.find(p=>p.file===file),parts:files,monitor});
     }
@@ -116,6 +121,21 @@ async function session(round) {
       await page.selectOption("#tier","full");
     }
     if (round===1) {
+      await page.locator("#manager > summary").click();
+      await page.click("#probe");
+      await expect(page.locator("#probeInfo")).toContainText("Offline controller · true");
+      await expect(page.locator("#probeInfo")).toContainText("Camera");
+      await page.evaluate(()=>Object.defineProperty(navigator.storage,"persisted",{configurable:true,value:undefined}));
+      await page.click("#claim");
+      await expect(page.locator("#writer")).toContainText("Persistence status unavailable");
+      await page.evaluate(()=>Object.defineProperty(navigator.storage,"persisted",{configurable:true,value:async()=>false}));
+      await page.click("#activate");
+      await expect(page.locator("#writer")).toContainText("independent backup");
+      await page.setViewportSize({width:844,height:390});
+      await page.locator("#check").focus();
+      await page.keyboard.press("Enter");
+      await expect(status).toContainText("Ready offline",{timeout:30000});
+      await page.setViewportSize({width:390,height:844});
       await exerciseStorage(ctx,page,url);
       await inspect(page,round,profile);
       await page.reload();

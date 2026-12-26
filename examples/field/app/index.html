@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="./manifest.webmanifest">
 <title>Inspection route · Spatially-relate</title>
 <link rel="stylesheet" href="./style.css"><link rel="icon" href="./icon.svg">
 <script type="module" src="./app.js"></script>
@@ -39,6 +40,10 @@
 <h2>Drive from A to B</h2><p id="route" aria-live="polite">Not computed</p>
 <div class="buttons"><button id="check" disabled>Check readiness</button><button id="close" disabled>Close direct road</button></div></section></div>
 <details id="manager"><summary>Offline projects and backups</summary>
+<button id="probe">Check device capabilities</button>
+<p id="probeInfo" role="status">Run the local check before leaving. It does not request camera or location access.</p>
+<p>Disconnected recording is unverified on physical devices. If persistence is denied, use a separate record and back up after every save. Private sessions may discard files on close.</p>
+<label class="consent"><input type="checkbox" id="assisted" autocomplete="off"> Allow assisted training this session with an independent backup if persistence is denied</label>
 <p id="inventory">Checking storage…</p>
 <p id="writer" role="status"></p>
 <p>Browser storage can be evicted, especially in private sessions. Keep a protected backup even if persistence is granted. Removing a project keeps its observations.</p>

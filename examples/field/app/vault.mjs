@@ -1,4 +1,5 @@
 // The field graph is disposable. Only verified source bytes and explicit user records persist.
+import {admitWrite} from "./capabilities.mjs";
 import {validate,confirmReceipt} from "./evidence.mjs";
 import {verify,hash,requireValid as guard} from "./verify.mjs";
 
@@ -28,6 +29,7 @@ function database(name) {
 
 // Resolve only on transaction completion. Compare the revision in the write transaction.
 export async function record(name,key,update) {
+  if (update) await admitWrite();
   const db=await database(name);
   try {
     return await new Promise((resolve,reject)=>{
@@ -60,8 +62,7 @@ export function ownership() {
   return {
     holds:key=>key===held,
     async claim(key) {
-      guard(isSecureContext && navigator.locks && globalThis.indexedDB && navigator.storage?.estimate,
-        "Read-only. Web Locks, IndexedDB and secure storage are required.");
+      await admitWrite();
       if (held===key) return;
       await this.close();
       await new Promise((resolve,reject)=>{
