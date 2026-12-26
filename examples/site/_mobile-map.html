@@ -1,0 +1,10 @@
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const link = document.querySelector('#navbarCollapse a[href*="app/"]');
+  const brand = document.querySelector(".navbar-brand-container");
+  if (!link || !brand) return;
+  const shortcut = link.cloneNode(true);
+  shortcut.className = "mobile-map";
+  brand.after(shortcut);
+});
+</script>
