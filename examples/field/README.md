@@ -77,3 +77,5 @@ six editions or the larger regional variant.
 
 [Rehearse the inspection and file handoff](INSPECTION.md) with a
 manual check-in, an interrupted trip and a changed footprint.
+
+Try the [bounded sensor and gateway replay](sensor/README.md) for the Hall 3 geofence.
