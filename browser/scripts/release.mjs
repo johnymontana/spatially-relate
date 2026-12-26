@@ -36,10 +36,19 @@ function prepare(bump) {
     next = JSON.parse(read("package.json")).version;
     const guide = "../examples/site/runtime.qmd";
     writeFileSync(guide, read(guide).replace(`npm package ${version}`, `npm package ${next}`));
+    // Keep the primary installation instructions aligned. The stand-alone
+    // worker lockfile stays on a published build until the new one is live.
+    for (const path of ["README.md", "../README.md", "../examples/site/index.qmd", "../examples/site/javascript.qmd"]) {
+      const command = (v) => `npm install --save-exact ${name}@${v}`;
+      const source = read(path);
+      assert.ok(source.includes(command(version)), "Check npm install command in " + path);
+      writeFileSync(path, source.replaceAll(command(version), command(next)));
+    }
     // Keep the local archive examples in sync with npm pack.
     for (const path of ["README.md", "../examples/roadside/package.json", "../examples/site/javascript.qmd"]) {
       const filename = (v) => `johnymontana-spatially-relate-${v}.tgz`;
-      writeFileSync(path, read(path).replaceAll(filename(version), filename(next)));
+      writeFileSync(path, read(path).replaceAll(filename(version), filename(next))
+        .replaceAll(`browser-v${version}`, `browser-v${next}`).replaceAll(`a ${version} checkout`, `a ${next} checkout`));
     }
   }
   const date = new Date().toISOString().slice(0, 10);

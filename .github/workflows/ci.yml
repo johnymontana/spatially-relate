@@ -282,6 +282,13 @@ jobs:
           path: dist/browser-v${{ steps.release.outputs.version }}/
           if-no-files-found: error
           overwrite: true
+      - name: Run the locked public worker example under its deployment prefix
+        run: |
+          cd examples/worker-quickstart
+          npm ci --no-audit --no-fund
+          npm ci --offline --no-audit --no-fund
+          npm run build
+          node ../../web/scripts/test-worker-quickstart.mjs
       - name: Check every guided query and build the production app
         working-directory: web
         run: |

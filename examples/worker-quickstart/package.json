@@ -1,0 +1,17 @@
+{
+  "name": "spatially-relate-worker-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@johnymontana/spatially-relate": "0.4.0",
+    "@relate/relate-wasm": "1.7.0"
+  },
+  "devDependencies": {
+    "vite": "6.4.6"
+  }
+}

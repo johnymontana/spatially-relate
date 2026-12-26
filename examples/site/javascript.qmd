@@ -105,7 +105,34 @@ The page requests no remote tiles.
 
 ## Install the package {#install}
 
-The browser package is distributed as a versioned npm archive. Check
+Install the published npm package with Node.js 22.12+ and npm.
+
+```sh
+npm install --save-exact @johnymontana/spatially-relate@0.4.0
+```
+
+### Run a module worker
+
+Copy the [standalone Vite directory](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart)
+including its lockfile. Run `npm ci`, then `npm run dev`. Open the printed
+URL ending in `/field/`. The included CSV yields **Pioneer Courthouse**.
+After stopping the server, run `npm run build` and `npm run preview` to
+check the production paths. No Rust checkout is needed.
+
+In Network, look for two successful `application/wasm` responses. A missing
+`relate_bg` file prevents the database from starting. A missing
+`relate_geo_web_bg` file prevents spatial operations. If either returns HTML,
+check the deployment prefix and fallback rules. See [bundling](#bundle)
+for explicit URLs and the optional raster module.
+
+### Offline installation and contributor archives {#offline-install}
+
+On a connected machine matching the target platform, prefetch the complete
+example with `npm ci --cache ./npm-cache --no-audit --no-fund`. Transfer the
+example, lockfile and cache together. Reinstall with
+`npm ci --offline --cache ./npm-cache --no-audit --no-fund` and build locally.
+
+For a release archive, check
 [GitHub Releases](https://github.com/johnymontana/spatially-relate/releases)
 for `browser-v0.4.0`. If available, download the archive, `SHA256SUMS` and
 `compatibility.md` from that release. From your application directory,
@@ -118,7 +145,7 @@ npm install ./johnymontana-spatially-relate-0.4.0.tgz
 
 The [release workflow](https://github.com/johnymontana/spatially-relate/blob/main/.github/workflows/browser-release.yml)
 checks a clean installation and records compressed sizes in `sizes.json`.
-Publishing the GitHub release requires a separate maintainer action.
+The registry install above is the default for applications.
 If the archive is unavailable, build it from a 0.4.0 checkout using
 Node.js 22, Rust 1.99+, Clang/LLVM and `wasm-pack`.
 

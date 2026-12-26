@@ -24,6 +24,9 @@ def require(condition, problem):
 def check():
     page = read("examples/site/runtime.qmd")
     npm = json.loads(read("browser/package.json"))
+    command = f"npm install --save-exact {npm['name']}@{npm['version']}"
+    for entry in ("README.md", "browser/README.md", "examples/site/index.qmd", "examples/site/javascript.qmd"):
+        require(command in read(entry), "Check pinned install command: " + entry)
     engine = npm["dependencies"]["@relate/relate-wasm"]
     native = re.search(r'^version = "([^"]+)"', read("Cargo.toml"), re.M)[1]
     py = read("examples/py/pyproject.toml")

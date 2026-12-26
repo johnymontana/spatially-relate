@@ -27,6 +27,10 @@ test("only a new release on main emits the version and its notes", (t) => {
     mkdirSync(resolve(cwd, path, ".."), { recursive: true });
     write(path, "johnymontana-spatially-relate-0.4.0.tgz");
   }
+  const entryPoints = ["README.md", "../README.md", "../examples/site/index.qmd", "../examples/site/javascript.qmd"];
+  for (const path of entryPoints) {
+    write(path, "npm install --save-exact @johnymontana/spatially-relate@0.4.0\njohnymontana-spatially-relate-0.4.0.tgz");
+  }
   write("../examples/site/runtime.qmd", "npm package 0.4.0 and Python helper 0.3.0");
   write("CHANGELOG.md", "# Changes\n\n## Unreleased\n\n- First release\n");
   run("git", "init", "-q");
@@ -54,7 +58,8 @@ test("only a new release on main emits the version and its notes", (t) => {
   release("check");
   assert.equal(read(env.GITHUB_OUTPUT), "version=0.4.1\n");
   assert.equal(read("../dist/browser-v0.4.1/notes.md"), "- Fix\n");
-  assert.equal(read("README.md"), "johnymontana-spatially-relate-0.4.1.tgz");
+  for (const path of entryPoints) assert.ok(read(path).includes("spatially-relate@0.4.1"));
+  assert.ok(read("README.md").includes("johnymontana-spatially-relate-0.4.1.tgz"));
   assert.equal(read("../examples/site/runtime.qmd"), "npm package 0.4.1 and Python helper 0.3.0");
   assert.ok(read("CHANGELOG.md").includes("- First release"));
 });
