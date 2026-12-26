@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "reference": [
+    "w1/0/f",
+    "w1/1/f",
+    "w1/2/f",
+    "w1/3/f",
+    "w1/4/f"
+  ],
+  "missing": "w1/2/",
+  "network": "ladder.osm.pbf",
+  "sha256": {
+    "fixes.csv": "a1ca87860632627e15a6c13f06581a3a237960ac89ce995b680d79c1a1a1e2bc",
+    "ladder.osm.pbf": "bfbae65b9a4d1b6a44381e6ffad4260a5eb5ef71834363e728bc3fc88f63f520"
+  }
+}

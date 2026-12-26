@@ -138,7 +138,7 @@ A vector index over place names and categories combined with walk-shed membershi
 
 [16]{.nb-number} [Moving things](notebooks/16-moving-things.qmd) [a scratch copy of `pdx`]{.nb-store}
 
-A synthetic position log imported, snapped to the streets, rebuilt as a path and scored against the true one; where the walker was, by traversal
+Compare three methods for noisy tracks. Measure wrong edges, competing candidates and gaps on fictional parallel roads.
 :::
 
 ::: {.nb-card}

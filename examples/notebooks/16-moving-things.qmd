@@ -17,7 +17,7 @@ This notebook takes one walk through downtown Portland, imports its fixes with
 `geo-import`, snaps them with `geo-route --mode snap`, rebuilds a path with
 `geo-route --mode pairs`, and then asks the graph where the walker was.
 
-**The trajectory is synthetic.** Nothing is downloaded. A walk is routed on the stored
+**The walk and public maps are synthetic.** Nothing is downloaded. A walk is routed on the stored
 network, sampled every five seconds at walking pace, and given seeded Gaussian noise (a
 standard deviation of 6 m east and 6 m north) to stand in for a phone's GPS. That has one advantage over a real log: the true path
 is known, so the snapping can be scored. Real urban GPS is worse than this and is not
@@ -271,18 +271,95 @@ Neither statement mentions a coordinate. The list is as approximate as the snap:
 stops attached to junctions the fixes landed on, so a stop across the street can appear
 and one passed between two fixes can be missed.
 
-## What is not here
-
-- A real log, or a live feed. The trace is synthetic, with one walker.
-- Map matching. Each fix is snapped alone, and paths are shortest paths between anchors.
-- Time on the network. `geo-route` returns a path's length and cost; it does not place
-  the fixes' timestamps along the rebuilt path.
-- Anything left in the example store. The fixes and their relationships are in the
-  scratch copy, removed below.
-
 ```{python}
 conn.close()
 shutil.rmtree(work)
 ```
+
+## Parallel streets and a missing block
+
+What happens when a noisy fix lies closer to the opposite carriageway?
+On this **invented** ladder, traffic on the lower road moves east and
+traffic on the upper one moves west. The known trip stays on all five
+lower blocks, in order. Eleven fixes are spaced five seconds apart.
+Two have deliberately large lateral errors. We then remove the middle
+eastbound block for every method while keeping that reference fixed.
+
+All methods use the same fixes, drive profile, 24 m search radius and
+street graph for each run.
+
+* **Snap** takes the junction chosen for each fix by `geo-route`.
+  Count an edge only if exactly one directed arc joins the two different
+  anchors. The snap itself gives no connecting path.
+* **Rebuild** routes between those anchors using `waypoints`. Equal or
+  absent anchors, failed legs and routes over 190 m stay unmatched.
+* **matchTrack** uses the CLI's `match-track` sequence matcher with
+  four candidates, a 3 m ambiguity threshold and a 190 m jump limit.
+  Keep competing paths visible and leave failed transitions empty.
+
+```{python}
+import sys
+import json
+sys.path.insert(0, "../trace")
+from corridor import HERE, evaluate
+
+reference = set(json.loads((HERE / "case.json").read_text())["reference"])
+full = evaluate(config=PACKAGES)
+broken = evaluate(missing=True, config=PACKAGES)
+print("Gaps by destination sample", broken[-1])
+assert broken[3]["matchTrack"]["absent"] == [4, 5]
+pd.concat({"intact": full[0], "block missing": broken[0]}).round(3)
+```
+
+Score movements with a WGS84 geodesic chord of at least 10 m to limit
+drift at stops. All fixes still enter matching. Wrong rate divides
+directed piece traversals outside the reviewed corridor by all returned
+traversals on these intervals. Repeated pieces count each time.
+Coverage divides intervals with a path by all qualifying intervals.
+Unmatched metres sum the chords without a path, out of 550.2 m here.
+`found` counts distinct reference edges recovered out of five.
+The corridor test can miss a timing or ordering error on a correct road.
+
+```{python}
+#| fig-alt: "Broken ladder network. Orange cross streets are incorrect. Red rings indicate gaps and purple triangles mark competing transitions. No line crosses the missing eastbound block."
+import matplotlib.pyplot as plt
+
+_, roads, positions, layers, competing, gaps = broken
+fig, axes = plt.subplots(3, 1, figsize=(10, 5), sharex=True)
+for ax, (method, info) in zip(axes, layers.items()):
+    roads.plot(ax=ax, color="#9da9b7", linewidth=1.3)
+    roads[roads.key.isin(set(info["keys"]) & reference)].plot(ax=ax, color="#127974", linewidth=2.5)
+    if info["wrong"]:
+        roads[roads.key.isin(info["wrong"])].plot(ax=ax, color="#d86700", linewidth=3)
+    ax.scatter(*positions.T, s=9, color="#192b43", zorder=4)
+    ax.scatter(*positions[np.asarray(info["absent"], dtype=int)+1].T, s=78, facecolors="none",
+               edgecolors="#ce2040", linewidths=1.5, zorder=5)
+    if method == "matchTrack":
+        ax.scatter(*positions[np.array(competing)+1].T, marker="^", color="#7733aa", s=42, zorder=6)
+    ax.set(xlim=(-0.0001,0.0051), ylim=(-0.0002,0.00038))
+    ax.set_title(method, loc="left", fontsize=10)
+    ax.set_axis_off()
+fig.tight_layout()
+print("Competing intervals start at", list(map(int, competing)))
+```
+
+Teal marks recovered corridor pieces and orange marks other directed
+pieces. A red ring marks the arrival fix of an unresolved movement.
+Purple triangles flag competing transitions. The lines show the called
+streets, including complete pieces for partial traversals.
+
+The upper street looks close but travels the wrong way. With the block
+missing, the matcher cannot join fixes 4–5 or 5–6 plausibly. Those
+gaps represent about 109 m. Do not draw a straight connector to fill
+them. The matcher still assigns a short crossing spur incorrectly.
+
+## Comparing a local recording
+
+Synthetic movement tests known edges but cannot establish field accuracy.
+For a local evaluation, agree on a reference independently before running
+the methods. Document map age, sampling interval, positional accuracy,
+ambiguous stops and gaps. Avoid inferring lane choice from a road-level
+annotation. Use the [private replay guide](https://github.com/johnymontana/spatially-relate/tree/main/examples/trace)
+and keep any field records, measurements and maps outside the site.
 
 The [gallery](../site/gallery.qmd) lists every notebook.
