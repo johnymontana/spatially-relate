@@ -98,7 +98,7 @@ function select(refresh=true) {
     "Age "+Math.floor((Date.now()-Date.parse(project.date))/86400000)+" days",
     "Boundary "+project.extentM.join(", ")+" m in "+project.projection,project.marginM+" m road margin",project.fields.Asset+" assets",
     "Expires "+project.expires.slice(0,10),catalog.bytes.toLocaleString()+" payload bytes",
-    project.terms,catalog.attribution].join(" · "));
+    "Survey layers "+Object.keys(project.fields).join(", "),project.terms,catalog.attribution].join(" · "));
 }
 
 async function check(active) {
@@ -217,6 +217,7 @@ async function start() {
   for (const p of catalog.projects) el("project").add(new Option(p.title+" · "+p.project+" v"+p.revision,p.file));
   vault=new Vault(catalog,parts,async(selected,bytes)=>{
     invalidate();
+    status("Verifying stored edition…");
     admit(selected);
     return ask("open",{project:selected,bytes:reduced()?await local(selected.coreFile,parts.get(selected.coreFile)):bytes});
   });
@@ -344,6 +345,7 @@ function manage(action,file) {
       if (message) show("writer",message+" "+el("writer").textContent);
       if (state?.active && !state.stage) await check(state.active);
     } catch (err) {
+      if (!ready) status("Storage operation incomplete. Check this edition again.");
       show("writer",err instanceof SyntaxError?"Invalid backup.":err.message);
     } finally {
       lock(false);

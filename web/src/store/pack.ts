@@ -55,6 +55,11 @@ export interface PackManifest {
   relationships: number;
   bytes: number;
   parts: PackPart[];
+  credits?: {
+    review: string;
+    layers: Record<string, string[]>;
+    sources: Record<string, {provider: string; source: string; revision: string; terms: string}>;
+  };
   timetable?: import("./timetable").TimetableCoverage;
   walkshed?: import("../walkshed").Walkshed;
 }

@@ -33,7 +33,7 @@ for (const name of [".","./bridge","./ontology","./raster","./spatial.wasm","./r
     assert.ok(entries.has(path.slice(2)),path+" missing from package");
   }
 }
-for (const file of ["CHANGELOG.md","generated/flags.d.ts","generated/commands.js","operations.d.ts"]) assert.ok(entries.has(file),file);
+for (const file of ["LICENSE","NOTICE","CHANGELOG.md","generated/flags.d.ts","generated/commands.js","operations.d.ts"]) assert.ok(entries.has(file),file);
 const sizes = data => ({raw:data.length,gzip:gzipSync(data).length,brotli:brotliCompressSync(data,{ params: { [constants.BROTLI_PARAM_QUALITY]: 6 } }).length});
 const report = {version,runtime,spatialVersion:spatial,archive:packed.size,integrity:packed.integrity,
   js:sizes(Buffer.concat([...entries].filter(p=>p.endsWith(".js")).sort().map(p=>readFileSync(p)))),

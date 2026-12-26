@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from rehearse import PLATFORMS, require
+from rehearse import PLATFORMS, ROOT, require
 
 
 def verify(root, name, version, commit):
@@ -22,6 +22,10 @@ def verify(root, name, version, commit):
         digest = hashlib.sha256((root / filename).read_bytes()).hexdigest()
         require(digest == data["sha256"], f"digest mismatch for {filename}")
         checksums.append(f"{digest}  {filename}\n")
+    for source in (ROOT / "LICENSE", ROOT / "browser/NOTICE"):
+        data = source.read_bytes()
+        (root / source.name).write_bytes(data)
+        checksums.append(f"{hashlib.sha256(data).hexdigest()}  {source.name}\n")
     (root / "SHA256SUMS").write_text("".join(checksums), encoding="ascii")
 
 

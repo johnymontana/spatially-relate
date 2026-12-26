@@ -552,6 +552,8 @@ async function selectStore(id: string): Promise<void> {
   el<HTMLButtonElement>("storage").disabled = true;
   storeSelectEl.value = id;
   storeBlurbEl.textContent = spec.blurb;
+  el("credits").hidden = true;
+  el("credit-list").replaceChildren();
   storeMetaEl.textContent = "";
   loadAllEl.hidden = true;
   consoleRunEl.disabled = true;
@@ -621,6 +623,21 @@ async function selectStore(id: string): Promise<void> {
       }
       localStorage.setItem(fingerprintKey, packFingerprint(found));
       manifest = found;
+      const credits = found.credits;
+      const list = el("credit-list");
+      el("credits").hidden = false;
+      list.textContent = credits?.review ?? "Credits missing from this build. Check source rights before reuse.";
+      if (credits) {
+        for (const [key, record] of Object.entries(credits.sources)) {
+          const p = document.createElement("p");
+          const layers = Object.keys(credits.layers).filter(k => credits.layers[k].includes(key));
+          p.textContent = [record.provider, record.revision, layers.join(", "), record.terms, record.source].join(" · ");
+          list.append(p);
+        }
+      }
+      const base = document.createElement("p");
+      base.textContent = "Online basemap and glyphs · Protomaps · © OpenStreetMap contributors, ODbL 1.0 · Verify tile and font terms separately.";
+      list.append(base);
       coverage = new Coverage(found);
       const saved = localStorage.getItem(coverageKey(coverage));
       if (saved) {

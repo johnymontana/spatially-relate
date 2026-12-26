@@ -1,5 +1,27 @@
 {
  "bytes": 299323,
+ "credits": {
+  "layers": {
+   "Country": [
+    "natural"
+   ],
+   "GeoImportRun": [
+    "natural"
+   ],
+   "TOUCHES": [
+    "natural"
+   ]
+  },
+  "review": "Default source references. Check overrides and actual input hashes before redistribution.",
+  "sources": {
+   "natural": {
+    "provider": "Made with Natural Earth",
+    "revision": "v5.1.2 110m",
+    "source": "https://www.naturalearthdata.com/about/terms-of-use/",
+    "terms": "Public domain. May cache, transform and redistribute. Retain credit."
+   }
+  }
+ },
  "format": 1,
  "nodes": 179,
  "parts": [

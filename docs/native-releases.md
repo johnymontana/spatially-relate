@@ -22,7 +22,11 @@ expects a single matching package prefix and platform suffix. Put exactly
 two regular files at the root of a gzip-compressed USTAR archive,
 `extension.json` and the executable named after the package. A wrapping
 directory, a directory entry or extended metadata breaks the host's
-closed unpack format.
+closed unpack format. Relate 1.7 rejects added license files. Run the
+unpacked executable directly with `--license` to read the embedded
+software terms and notice without a database. Promotion verifies that
+output and provides the same `LICENSE` and `NOTICE` beside the archives
+in `SHA256SUMS`. See [source and redistribution checks](attribution.md).
 
 ## Rehearse before promotion
 

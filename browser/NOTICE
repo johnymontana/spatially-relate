@@ -1,0 +1,14 @@
+Spatially-relate
+https://github.com/johnymontana/spatially-relate
+
+The spatial extension software and JavaScript library declare Apache-2.0.
+Retain the accompanying LICENSE and this notice. Indicate changes to
+modified files. The Relate runtime is a separate project distributed under
+its own terms at https://github.com/relatedb/relate.
+
+Third-party dependencies retain their own licensing and attribution
+requirements. Review the matching Cargo.lock and package-lock.json for
+the build, including notices for statically linked dependencies, before
+redistributing a binary. This notice is not a grant for example data,
+imagery, downloaded tiles, fonts, model weights, traces or screenshots.
+For sources and review status see docs/attribution.md in this revision.

@@ -83,7 +83,7 @@ class DumpError(ValueError):
     """A store this dumper cannot faithfully represent as a pack."""
 
 
-def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None, pdx_walkshed=False):
+def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None, pdx_walkshed=False, curated=False):
     """Dump the store at ``store_dir`` into the pack directory ``out_dir``
     (replaced if it exists).
 
@@ -119,6 +119,13 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None, pd
             for chunk in iter(lambda: feed.read(1024 * 1024), b""):
                 digest.update(chunk)
         timetable["feedSha256"] = digest.hexdigest()
+
+    attribution = None
+    if curated:
+        from credits import credits
+        labels = {label for group in node_parts for label in group}
+        labels.update(kind for kind, _, _ in rel_parts)
+        attribution = credits(os.path.basename(os.path.normpath(store_dir)), labels)
 
     if os.path.isdir(out_dir):
         shutil.rmtree(out_dir)
@@ -176,6 +183,9 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None, pd
         "bytes": sum(p["bytes"] for p in parts),
         "parts": parts,
     }
+
+    if attribution:
+        manifest["credits"] = attribution
 
     # Include part content. Equal byte lengths and row counts do not imply
     # the same graph, even when just one coordinate has moved.
@@ -407,6 +417,7 @@ def main(argv=None):
         help="replace a path prefix in the dumped GeoImportRun records"
         " (args, source, message); repeatable",
     )
+    parser.add_argument("--curated", action="store_true", help="require known sources for every example layer")
     parser.add_argument("--gtfs-feed", help="record the source ZIP digest with timetable coverage")
     parser.add_argument("--pdx-walkshed", action="store_true", help="verify Portland containment with Shapely")
     args = parser.parse_args(argv)
@@ -421,7 +432,7 @@ def main(argv=None):
     if not os.path.isdir(args.store):
         parser.error("not a directory store: {}".format(args.store))
     manifest = dump(args.store, args.out, rewrite_paths=rewrites, plain=args.plain, gtfs_feed=args.gtfs_feed,
-                    pdx_walkshed=args.pdx_walkshed)
+                    pdx_walkshed=args.pdx_walkshed, curated=args.curated)
     print(
         "{}: {} nodes, {} relationships -> {} ({} parts, {:.1f} MB)".format(
             args.store,

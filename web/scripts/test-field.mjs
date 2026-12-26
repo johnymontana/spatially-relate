@@ -68,6 +68,11 @@ async function session(round) {
       await page.locator("#limits").evaluate(el=>el.open=true);
       await page.selectOption("#tier",tier);
     }
+    if (round===1) {
+      await expect(page.locator("#details")).toContainText("Survey layers");
+      const notice=await page.evaluate(async()=>(await fetch("./notice.txt")).text());
+      assert.match(notice,/Apache-2.0/);
+    }
     const list=catalog.projects.map(p=>p.file);
     const selection=round?[round%2===0 && list.includes("region1.json")?"region1.json":"warehouse1.json"]:list;
     for (const file of selection) {

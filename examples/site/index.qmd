@@ -316,3 +316,5 @@ quarto render examples/site
 ```
 
 :::::
+
+Before sharing a project, check the [software notices, map credits and example data terms](https://github.com/johnymontana/spatially-relate/blob/main/docs/attribution.md).

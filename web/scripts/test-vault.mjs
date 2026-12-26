@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 
 export async function exerciseStorage(ctx,page,url) {
   const ready=async (p,name)=>{
+    // The same edition may still be displayed while a migration is running.
+    await expect(p.locator("#activate")).toBeEnabled({timeout:30000});
     await expect(p.locator("#status")).toContainText("verified "+name,{timeout:30000});
-    await expect(p.locator("#activate")).toBeEnabled();
   };
   const open=async p=>{
     await p.goto(url);

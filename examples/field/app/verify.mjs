@@ -22,7 +22,7 @@ export function schema(m) {
       part.bytes<=96*1024**2 && typeof part.required==="boolean","Invalid asset");
     index.set(part.file,part);
   }
-  for (const file of ["index.html","app.js","worker.js","relate.wasm","spatial.wasm","style.css","icon.svg","license.txt","manifest.webmanifest"]) {
+  for (const file of ["index.html","app.js","worker.js","relate.wasm","spatial.wasm","style.css","icon.svg","license.txt","notice.txt","manifest.webmanifest"]) {
     requireValid(index.get(file)?.required,"Missing dependency "+file);
   }
   for (const operation of ["query","route","map"]) {

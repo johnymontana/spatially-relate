@@ -17,7 +17,8 @@ Replaying a join can leave old edges in place, even when it finds zero pairs.
 [Documentation](https://johnymontana.github.io/spatially-relate/) · [**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Native analysis and MCP](#native-analysis-and-mcp) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
 
 [Choose a runtime](https://johnymontana.github.io/spatially-relate/runtime.html) ·
-[Read a prepared graph without starting commands](examples/tools/read_prepared.py)
+[Read a prepared graph without starting commands](examples/tools/read_prepared.py) ·
+[Software license](LICENSE) · [Example data and artwork rights](docs/attribution.md)
 
 This project maintains the spatial tools, examples and notebook helper.
 [Upstream Relate](https://github.com/relatedb/relate) maintains the engine and host.

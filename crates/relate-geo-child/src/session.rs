@@ -713,6 +713,17 @@ where
     E: DeserializeOwned,
     F: FnOnce(&mut RealSession, E) -> Result<(), String>,
 {
+    // Relate 1.7 accepts exactly the manifest and executable in its archive.
+    // Make the notices available even when the binary travels by itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args_os().skip(1).eq(["--license"]) {
+        print!(
+            "{}{}",
+            include_str!("../../../LICENSE"),
+            include_str!("../../../browser/NOTICE")
+        );
+        return;
+    }
     let (mut session, envelope) = match McpSession::start_stdio::<E>(name, version, manifest) {
         Ok(started) => started,
         Err(e) => {

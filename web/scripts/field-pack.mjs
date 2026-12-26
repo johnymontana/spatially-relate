@@ -55,7 +55,7 @@ if (action==="build") {
     await record(file);
   }
   for (const [source,dest] of [["browser/generated/relate_geo_web_bg.wasm","spatial.wasm"],
-    ["browser/node_modules/@relate/relate-wasm/relate_bg.wasm","relate.wasm"],["browser/LICENSE","license.txt"]]) {
+    ["browser/node_modules/@relate/relate-wasm/relate_bg.wasm","relate.wasm"],["browser/LICENSE","license.txt"],["browser/NOTICE","notice.txt"]]) {
     copyFileSync(join(root,source),at(dest));
     await record(dest);
   }
@@ -71,6 +71,9 @@ if (action==="build") {
     const bytes=read(join(src,file));
     if (await hash(bytes)!==sha256) throw Error("Source digest mismatch");
     const {project,revision,title,source,date,crs,projection,extentM,marginM,coverage,layers,expected}=JSON.parse(bytes);
+    const allowed=["Junction","Building","Section","Asset","Rail","Buoy","Coast"];
+    if (Object.keys(layers).some(name=>!allowed.includes(name)) || source!=="original fictional survey")
+      throw Error("Unattributed layer or source");
     const fields=Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,v.length]));
     const stem=file.slice(0,-5);
     const coreFile=stem+"-visits.json",pages=[];
@@ -92,7 +95,7 @@ if (action==="build") {
   const core=["worker.js","relate.wasm","spatial.wasm"];
   const m={format:1,host:"1.7.0",engine:"0.4.0",parts,projects,bytes:parts.reduce((n,p)=>n+p.bytes,0),
     operations:{query:core,route:core,map:["app.js","style.css"],grid:["grid.pmtiles"]},
-    attribution:"Fictional survey and grid. Spatially-relate and Relate WASM under Apache-2.0.",
+    attribution:"Spatially-relate fictional survey, grid and icon. System fonts. Spatially-relate and Relate WASM declare Apache-2.0. Confirm data rights before redistribution.",
     embedded:["spatial ontology in worker.js","system fonts","SVG symbols in app.js"]};
   schema(m);
   write(at("catalog.json"),JSON.stringify(m,null,2)+"\n");
