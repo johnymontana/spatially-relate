@@ -211,6 +211,14 @@ The examples run in your browser on synthetic data. The first scene loads just t
 terrain module. Preparing the visit CSV or selecting either of the other
 scenes loads the graph engine.
 
+## Count the businesses in a walking area
+
+[Follow one Portland query](notebooks/07-cross-domain-pdx.qmd) from
+a 15-minute walking area to tax parcels, county boundaries and coffee
+shops. Check the source editions and see how two paths can double a
+parcel's assessed value. [Test an entrance across a barrier](notebooks/13-routing-lab.qmd)
+before treating area membership as proof of access.
+
 ## Follow the fieldwork
 
 | Experiment | What to look for in the notebook |

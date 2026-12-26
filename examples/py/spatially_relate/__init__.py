@@ -571,11 +571,11 @@ def isochrones(
     ``cost``, ``unit``, ``profile``, ``weight``, ``nodes``, ``areaM2``,
     ``originSnapM`` …). A run that succeeds writes nothing to the store.
 
-    A run that fails is another matter: with geo-route 0.3.0, a failed run
-    (an origin farther from the network than ``max_snap_m``, say) raises
-    here and also leaves a ``(:GeoImportRun {status: 'failed'})`` in the
-    store, ``--no-write`` or not. Work on a copy of a store that has to
-    stay exactly as it is.
+    With geo-route 0.4.0, failed no-write requests also leave the graph
+    unchanged and raise RuntimeError. Version 0.3.0 could leave a failed
+    GeoImportRun. The host may update the manifest. Use a copy when file
+    identity matters. To persist bands call run without no_write, adding
+    reachable=True to materialize smallest-band junction links.
 
     ``origin`` is a node key, or an ``(x, y)`` pair to snap (longitude and
     latitude; a frame's metres on a framed network). ``bands`` are in the
@@ -607,8 +607,8 @@ def routes(
     ``geo-route --mode pairs --no-write`` and returned as a GeoDataFrame:
     one line per pair that has a path (``cost``, ``unit``, ``lengthM``,
     ``originKey``, ``destKey``, ``originSnapM``, ``destSnapM`` …). A run
-    that succeeds writes nothing to the store; a run that fails records
-    itself there, as :func:`isochrones` explains.
+    with geo-route 0.4.0 leaves the graph unchanged even on failure. See
+    :func:`isochrones` for earlier behavior and host manifest changes.
 
     ``pairs`` is a sequence of ``(from, to)``. Both ends of every pair are
     node keys, or both are ``(x, y)`` positions to snap: the package reads

@@ -8,23 +8,148 @@ execute:
   warning: false
 ---
 
-The `pdx` store holds three sources in one graph, windowed to downtown Portland
-(`sh examples/tools/build_data.sh pdx`): four Overture themes (places, buildings, streets,
-divisions), one TriMet service day, and Metro RLIS tax parcels. Putting them in one store
-is the point. A Cypher statement runs against one store, so a parcel, the walk-shed it is
-in, the stops near it and the county above it can only meet in a query if they live
-together.
+**How many coffee shops and tax parcels share the 15-minute walking
+area around Pioneer Courthouse Square?** A planner needs distinct
+business locations and parcels by county. A shop and a parcel in the
+same area need not occupy the same building. The answer below uses
+hull membership. It does not establish access to an entrance.
 
-Dependencies: `relate-db`, `pandas`, `geopandas`, `matplotlib`, and the `spatially_relate`
-helper (`pip install -e examples/py`).
+```text
+Place (coffee_shop) ── IN_WALKSHED ──▶ Isochrone (walk, 900 s)
+                                               ▲
+                                               │ IN_WALKSHED
+              Division (county) ◀── WITHIN ── Parcel (TLID)
+```
+
+Build `pdx` with `sh examples/tools/build_data.sh pdx`. The downtown
+window combines Overture places, streets, buildings and divisions,
+Metro RLIS taxlots and a regional TriMet service day. Install
+`pip install -e 'examples/py[geo]' matplotlib` and open the store
+read-only.
 
 ```{python}
+import json
+from hashlib import sha256
+from pathlib import Path
+
+import pandas as pd
 import relate
 import spatially_relate as sr
+from spatially_relate.timetable import describe, read_coverage
 
 conn = relate.connect("../data/pdx", read_only=True)
-sr.labels(conn)
+area = conn.execute("""
+MATCH (i:Isochrone {band:900.0, profile:'walk', weight:'time'})
+RETURN i.key AS key
+""").single()["key"]
+params = {"area": area}
+answer = conn.execute("""
+MATCH (i:Isochrone {key:$area})<-[:IN_WALKSHED]-(p:Parcel)
+MATCH (p)-[:WITHIN]->(c:Division {subtype:'county'})
+WITH DISTINCT i, p, c
+WITH i, c, count(p) AS parcels, sum(p.ASSESSVAL) AS assessed,
+     count(p.ASSESSVAL) AS valued
+MATCH (i)<-[:IN_WALKSHED]-(s:Place {category:'coffee_shop'})
+RETURN c.name AS county, parcels, valued, round(assessed/1e9, 2) AS assessed_USD_bn,
+       count(DISTINCT s.key) AS shops_in_band ORDER BY county
+""", params).to_df()
+answer
 ```
+
+The parcel columns are per county. The coffee count is for the entire
+band, repeated for each county. Never add that column across counties.
+`valued` counts only parcels with an assessment. Each distinct parcel
+contributes once, even when two parcels have equal assessed values.
+No transit call is needed to calculate these totals.
+
+## Audit the denominator
+
+Read each arrow in its stored direction. The keyed shop rows come from
+Overture. The parcel key is the imported TLID. A county is an Overture
+division, joined to the parcel using its reprojected geometry.
+
+```{python}
+shops = conn.execute("""
+MATCH (s:Place {category:'coffee_shop'})-[:IN_WALKSHED]->(i:Isochrone {key:$area})
+RETURN s.key AS shop, s.name AS name, i.key AS area ORDER BY shop
+""", params).to_df()
+lots = conn.execute("""
+MATCH (i:Isochrone {key:$area})<-[:IN_WALKSHED]-(p:Parcel)
+RETURN p.key AS parcel, p.sourceSrid AS source_crs, i.key AS area ORDER BY parcel
+""", params).to_df()
+county = conn.execute("""
+MATCH (i:Isochrone {key:$area})<-[:IN_WALKSHED]-(p:Parcel)
+MATCH (p)-[:WITHIN]->(c:Division {subtype:'county'})
+RETURN p.key AS parcel, c.key AS division, c.name AS county ORDER BY parcel, division
+""", params).to_df()
+assert len(shops) > 1 and len(county) > 1
+assert set(county.parcel) <= set(lots.parcel)
+assert answer.set_index("county").parcels.to_dict() == county.groupby("county").parcel.nunique().to_dict()
+assert answer.shops_in_band.eq(shops.shop.nunique()).all()
+print("Band", area)
+print("One shop", shops.shop.iat[0], shops.name.iat[0])
+print("One parcel", county.parcel.iat[0], "→", county.division.iat[0], county.county.iat[0])
+pd.DataFrame([(name, len(rows), rows[key].nunique()) for name, rows, key in [
+    ("Shop → band", shops, "shop"), ("Parcel → band", lots, "parcel"),
+    ("Parcel → band and county", county, "parcel")]],
+    columns=["hop", "rows", "distinct source keys"])
+```
+
+Limit the demonstration to two shops and one parcel. The direct
+traversal returns the **same parcel twice**. Group before crossing
+branches as in the first query. Counting all combinations would
+multiply each parcel's value by the number of matching shops.
+
+```{python}
+duplicate = conn.execute("""
+MATCH (s:Place)-[:IN_WALKSHED]->(i:Isochrone {key:$area})<-[:IN_WALKSHED]-(p:Parcel)
+WHERE s.key IN $shops AND p.key = $parcel
+RETURN s.key AS shop, p.key AS parcel, p.ASSESSVAL AS assessed_USD ORDER BY shop
+""", {**params, "shops": shops.shop.unique()[:2].tolist(), "parcel": county.parcel.iat[0]}).to_df()
+assert len(duplicate) == 2 and duplicate.parcel.nunique() == 1 and duplicate.shop.nunique() == 2
+print(len(county) * len(shops), "unaggregated paths implied by the two branches")
+duplicate
+```
+
+## Which editions does this answer use?
+
+Use completed imports from the **open store**. The RLIS filename alone
+does not establish a publication date. Where the build retains the
+download, show a content digest for the local copy. A digest of a
+separately replaced download cannot certify the bytes originally used.
+A run key identifies a graph operation, not a provider release.
+
+```{python}
+imports = conn.execute("""
+MATCH (r:GeoImportRun {status:'complete'})
+WHERE r.tool IN ['overture-to-graph','geo-import','gtfs-to-graph']
+RETURN r.key AS run, r.tool AS tool, r.args AS args ORDER BY run
+""").fetchall()
+coverage = read_coverage(conn)
+coverage_note = describe(coverage)
+editions = []
+for row in imports:
+    flags = json.loads(row["args"])
+    label = flags.get("theme") or flags.get("label") or "TriMet"
+    revision = flags.get("release") or ("service " + str(coverage["date"]) if label == "TriMet"
+                                        else "RLIS edition unavailable")
+    editions.append([label, revision, row["run"]])
+for name in ("taxlots_public.zip", "trimet.zip"):
+    path = Path("../data/downloads") / name
+    if path.is_file():
+        digest = sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024*1024), b""):
+                digest.update(chunk)
+        print(name, "local SHA-256", digest.hexdigest())
+    else:
+        print(name, "original archive unavailable")
+print(coverage_note)
+pd.DataFrame(editions, columns=["source", "release or service day", "import run"])
+```
+
+
+## Read the rest of the graph
 
 The relationships are where the sources meet. Each row below is a pair of labels joined
 by a relationship type, and several of them cross from one source to another:
@@ -58,8 +183,7 @@ calls of a trip. Check coverage before ranking stops or interpreting a
 missing departure. The cap applies to trips ordered by ID.
 
 ```{python}
-from spatially_relate.timetable import describe, read_coverage
-print(describe(read_coverage(conn)))
+print(coverage_note)
 ```
 
 Find the first stored departure at or after 08:00 with an onward ride
@@ -72,7 +196,7 @@ WHERE point.distance(s.loc, point({longitude: -122.6794, latitude: 45.5189})) < 
   AND st.departsS >= 8 * 3600
 MATCH (st)-[r:RIDE]->(next:StopTime)-[:AT]->(dest:Stop)
 RETURN s.name AS from_stop, st.routeKey AS route, st.departsS AS departs_s,
-       dest.name AS next_stop, r.seconds AS ride_s ORDER BY departs_s LIMIT 1
+       dest.name AS next_stop, r.seconds AS ride_s ORDER BY departs_s, route, from_stop, next_stop LIMIT 1
 """).to_df()
 ```
 
@@ -85,35 +209,18 @@ Everything is WGS 84, so `point.distance` is in metres across sources. Take the 
 near the square with the most stored calls: what kinds of place are within 250 m of it?
 
 ```{python}
+print(coverage_note)
 near = conn.execute("""
 MATCH (s:Stop)<-[:AT]-(:StopTime)
 WHERE point.distance(s.loc, point({longitude: -122.6794, latitude: 45.5189})) < 400
-WITH s, count(*) AS calls ORDER BY calls DESC LIMIT 1
+WITH s, count(*) AS calls ORDER BY calls DESC, s.key LIMIT 1
 MATCH (p:Place) WHERE point.distance(p.loc, s.loc) < 250 AND p.category IS NOT NULL
 RETURN s.name AS stop, p.category AS category, count(*) AS n ORDER BY n DESC LIMIT 8
 """).to_df()
 near
 ```
 
-## Parcels × walk-shed × county
-
-The RLIS taxlots were reprojected from EPSG:2913 on import (each parcel keeps the source
-CRS in `sourceSrid`). `geo-enrich` then wrote which parcels and which places are inside
-the fifteen-minute walk-shed (`IN_WALKSHED`) and which county each parcel is in
-(`WITHIN`). So one statement reaches from the walk-shed to assessed value, to the county,
-to the coffee shops in the same band, and tests no geometry:
-
-```{python}
-conn.execute("""
-MATCH (i:Isochrone {band: 900.0})
-MATCH (i)<-[:IN_WALKSHED]-(p:Parcel)-[:WITHIN]->(c:Division {subtype: 'county'})
-WITH i, c, count(p) AS parcels, round(sum(p.ASSESSVAL) / 1e9, 2) AS assessed_billions
-MATCH (i)<-[:IN_WALKSHED]-(shop:Place {category: 'coffee_shop'})
-RETURN c.name AS county, parcels, assessed_billions, count(shop) AS coffee_shops
-""").to_df()
-```
-
-## Divisions: containment as traversal
+## Traverse the division hierarchy
 
 Overture divisions carry their hierarchy as `PART_OF` relationships. A named square
 climbs to its country without touching geometry:

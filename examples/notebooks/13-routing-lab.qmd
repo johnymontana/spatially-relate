@@ -249,7 +249,9 @@ stored:
 ```{python}
 conn.close()
 conn = relate.connect(STORE, read_only=True)
-run_records() - runs_before, conn.execute("MATCH (i:Isochrone) RETURN count(i) AS n").single()["n"]
+assert run_records() == runs_before
+assert conn.execute("MATCH (i:Isochrone) RETURN count(i) AS n").single()["n"] == 2
+conn.close()
 ```
 
 A run that fails leaves nothing either. Ask for a walk-shed around a point nowhere near
@@ -260,21 +262,157 @@ try:
     sr.isochrones(STORE, (-100.0, 10.0), [300], config_home=PACKAGES)
 except RuntimeError as error:
     print(str(error).splitlines()[0])
-run_records() - runs_before
+else:
+    raise AssertionError("Expected origin snap to fail")
+assert run_records() == runs_before
 ```
 
-The package refused, and the count has not moved: a run that was to write nothing
-records nothing, however it ends. (A `geo-route` run that *does* write records its failure
-as a `GeoImportRun` with status `failed`, so the store says what was attempted.)
+With geo-route 0.4.0 the failed no-write call left the graph unchanged.
+Version 0.3.0 could record a failure on this path. Check the installed
+version before testing a store you need to preserve.
 
-To keep an answer on purpose, drop `--no-write`: `sr.run("geo-route", store,
-mode="isochrone", …)` writes the bands as `(:Isochrone)` nodes with their `REACHABLE`
-relationships, and `geo-enrich` can then join anything to them
-([notebook 09](09-the-graph-on-the-map.qmd) draws what that looks like).
+## Which request persists the links?
+
+Use a new, synthetic store so that there are no pre-existing bands.
+A wall separates A from an inward-facing door. A walking connection
+exists only from C. The frame is Yard in local metres. The path is
+bidirectional, and graph lengths are rounded to whole metres.
 
 ```{python}
-conn.close()
+from pathlib import Path
+from shapely.geometry import Point
+
+yard = tempfile.TemporaryDirectory()
+db = str(Path(yard.name) / "yard")
+# Square perimeter with the door reached only from the far side at C.
+nodes = {"A": (0, 0), "B": (100, 0), "C": (100, 100), "D": (0, 100), "door": (50, 50)}
+edges = [("A","B",100), ("A","D",100), ("B","C",100), ("D","C",100), ("C","door",71)]
+writer = relate.connect(db)
+writer.execute("CREATE (:Frame {key:'Yard', unit:'m'})")
+for key, (x, y) in nodes.items():
+    writer.execute("CREATE (:Junction {key:$key, frame:'Yard', loc:point({x:$x, y:$y})})",
+                   {"key": key, "x": float(x), "y": float(y)})
+for source, target, length in edges:
+    for a, b in [(source, target), (target, source)]:
+        writer.execute("""
+        MATCH (a:Junction {key:$a}), (b:Junction {key:$b})
+        CREATE (a)-[:SEGMENT {key:$edge, lengthM:$length, foot:true}]->(b)
+        """, {"a": a, "b": b, "edge": a+"-"+b, "length": float(length)})
+writer.close()
+
+def inspect_yard():
+    reader = relate.connect(db, read_only=True)
+    try:
+        return tuple(reader.execute("MATCH " + pattern + " RETURN count(*) AS n").single()["n"]
+                     for pattern in ["(:Isochrone)", "()-[:REACHABLE]->()", "(:GeoImportRun)"])
+    finally:
+        reader.close()
+
+options = dict(config_home=PACKAGES, weight="distance", profile="walk")
+distances = [110, 210]
+steps = [("New graph", *inspect_yard())]
+shapes = sr.isochrones(db, "A", distances, **options)
+assert shapes.attrs["run"]["status"] == "dry-run" and not shapes.attrs["run"]["recorded"]
+steps.append(("No write", *inspect_yard()))
+try:
+    sr.isochrones(db, (1000,1000), distances, max_snap_m=5, **options)
+except RuntimeError as error:
+    print("Snap refused", str(error).splitlines()[0])
+else:
+    raise AssertionError("An out-of-range origin should fail")
+steps.append(("Failed no write", *inspect_yard()))
+for keep in [False, True]:
+    status = sr.run("geo-route", db, mode="isochrone", origin="A", bands=distances,
+                    reachable=keep, **options)
+    assert status["recorded"] and status["status"] == "complete"
+    steps.append(("Bands + links" if keep else "Bands only", *inspect_yard()))
+assert [step[1:] for step in steps] == [(0,0,0)] * 3 + [(2,0,1), (2,4,2)]
+pd.DataFrame(steps, columns=["After", "Isochrone", "REACHABLE", "GeoImportRun"])
+```
+
+`sr.isochrones` invokes the read-only form. The two `sr.run` calls
+use the same command with writes enabled. Equivalent CLI invocations
+from the repository root, with `DB` set to a fresh copy of the synthetic
+network and `XDG_CONFIG_HOME` set to the absolute build config path,
+are shown below. Use an unused output path.
+
+```sh
+relate run geo-route -d "$DB" --mode isochrone --origin A --profile walk --weight distance --bands 110 --bands 210 --no-write --out yard.geojson
+relate run geo-route -d "$DB" --mode isochrone --origin A --profile walk --weight distance --bands 110 --bands 210
+relate run geo-route -d "$DB" --mode isochrone --origin A --profile walk --weight distance --bands 110 --bands 210 --reachable
+```
+
+The local output uses Yard metres. Keep it out of WGS 84 map viewers.
+Rerunning the same origin, profile, weight and bands reuses two band
+nodes. Only the last call writes links. Each reached junction points
+to its **smallest qualifying band**.
+
+```{python}
+reader = relate.connect(db, read_only=True)
+links = reader.execute("""
+MATCH (j:Junction)-[:REACHABLE]->(i:Isochrone)
+RETURN j.key AS junction, i.band AS threshold_m ORDER BY junction
+""").to_df()
+reader.close()
+assert links.values.tolist() == [["A",110], ["B",110], ["C",210], ["D",110]]
+links
+```
+
+## Can anyone reach the door in 210 metres?
+
+Check the door and a loading point 42 m along the southern street.
+The default snap chooses a junction. Edge snapping allows partial
+travel on A–B in pairs mode. The access offset is separate from
+the optimized cost. Both modes reach the actual door only via C.
+
+```{python}
+requests = [((0,0),(50,50)), ((0,0),(42,0))]
+junction = sr.routes(db, requests, **options)
+edge = sr.routes(db, requests, snap_mode="edge", **options)
+outer = shapes.loc[shapes.band == 210].geometry.item()
+assert outer.contains(Point(nodes["door"])) and "door" not in set(links.junction)
+assert list(junction.cost) == [271, 0] and list(edge.cost) == [271, 42]
+assert junction.destSnapM.iat[1] == 42 and edge.destSnapM.iat[1] == 0
+assert edge.destSegmentKey.iat[1] == "A-B" and edge.destFraction.iat[1] == 0.42
+assert inspect_yard() == (2,4,2)
+pd.DataFrame({
+    "location": ["Door", "Loading point"],
+    "inside 210 m hull": [outer.contains(Point(end)) for _, end in requests],
+    "junction cost (m)": junction.cost, "offset (m)": junction.destSnapM,
+    "edge cost (m)": edge.cost, "edge offset (m)": edge.destSnapM,
+})
+```
+
+```{python}
+#| fig-alt: "The door is inside the square hull. Walking from A must follow the perimeter to C and return through the only entrance. A wall blocks direct access."
+fig, ax = plt.subplots(figsize=(6.5,5.2))
+ax.fill(*outer.exterior.xy, color="#d5ede5", label="210 m hull")
+for a,b,_ in edges:
+    ax.plot(*zip(nodes[a], nodes[b]), color="#758995", linewidth=2)
+ax.plot(*junction.geometry.iat[0].xy, color="#175785", linewidth=4, label="271 m route")
+ax.plot([5, 72], [33,33], color="#aa4716", linewidth=5, label="Wall")
+for label, (x,y) in nodes.items():
+    ax.scatter(x,y, color="#153449", s=45, zorder=4)
+    ax.annotate(label, (x,y), xytext=(5,5), textcoords="offset points")
+ax.scatter(42,0, marker="s", s=70, color="#aa4716", zorder=4, label="Loading point")
+ax.set(xlabel="East (m)", ylabel="North (m)", xlim=(-10,116), ylim=(-10,116), aspect="equal")
+ax.legend(loc="upper left", bbox_to_anchor=(1,1))
+plt.show()
+yard.cleanup()
+```
+
+The point at 42 m lies on the hull boundary, so strict containment
+excludes it. The reachable door lies inside the hull, yet exceeds
+the budget by 61 m. Road geometry alone does not grant a turn through
+a wall. The graph encodes that constraint by omitting the shortcut.
+The door link is priced at 71 m, rounded from 70.71 m of drawn line,
+so `cost` and plotted length differ slightly.
+
+For a graph traversal against the stored results see
+[notebook 09](09-the-graph-on-the-map.qmd).
+
+```{python}
 shutil.rmtree(os.path.dirname(STORE))
 ```
 
-Next: [14 — Arrow all the way](14-arrow-all-the-way.qmd).
+Next · [14 — Arrow all the way](14-arrow-all-the-way.qmd).
