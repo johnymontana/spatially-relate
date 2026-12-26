@@ -31,6 +31,7 @@ import {
 } from "./transit";
 
 export interface TimeContext {
+  coverage: () => import("./store/timetable").TimetableCoverage | undefined;
   client: StoreClient;
   map: maplibregl.Map;
   deck: () => DeckLayers | null;
@@ -385,9 +386,16 @@ export class TimeView {
     let words =
       `From ${name(this.origin)} at ${this.shown(this.now)}: ` +
       `${(this.arrivals.size - 1).toLocaleString()} stops within ${budget / 60} min.`;
+    const coverage = this.ctx.coverage();
+    if (coverage && coverage.state !== "complete") {
+      words += " Based on " + coverage.timedTrips.toLocaleString() + " of " +
+        coverage.trips.toLocaleString() + " scheduled trips.";
+    }
     const legs = this.dest ? journey(this.arrivals, this.dest) : null;
     if (this.dest && !legs) {
-      words += ` ${name(this.dest)} is not reached in that time.`;
+      words += coverage && coverage.state !== "complete"
+        ? ` No journey to ${name(this.dest)} in the available calls. Other services may be missing.`
+        : ` ${name(this.dest)} is not reached in that time.`;
     }
     const path: Array<[number, number, number]> = [];
     if (legs) {
@@ -454,10 +462,12 @@ export class TimeView {
   private async load(): Promise<void> {
     try {
       this.ctx.status("reading the timetable…");
-      await this.ctx.ensureLoaded(["StopTime", "Stop", "AT"]);
+      await this.ctx.ensureLoaded(["StopTime", "Stop", "AT", "TRANSFER"]);
       const table = await this.ctx.client.trips();
       if (table.trips.length === 0) {
         this.ctx.status(
+          this.ctx.coverage()?.state === "empty" ? "No scheduled trips for this service day. Choose a date covered by the feed." :
+          this.ctx.coverage() ? "No playable trips in this build. Check the timetable coverage." :
           "this store has no timetable: import a GTFS feed with time-expanded on " +
             "(gtfs-to-graph --time-expanded)",
           "error",
@@ -481,10 +491,11 @@ export class TimeView {
           : option.dataset.day;
       }
       el("time-controls").hidden = false;
-      const calls = table.trips.reduce((n, t) => n + t.times.length, 0);
+      const calls = table.calls;
       el("time-info").textContent =
         `${table.trips.length.toLocaleString()} trips, ${calls.toLocaleString()} calls, ` +
-        `${this.shown(table.first)} to ${this.shown(table.last)}.`;
+        `${this.shown(table.first)} to ${this.shown(table.last)}.` +
+        (this.ctx.coverage() ? " Positions interpolate between scheduled calls in agency time." : "");
       this.draw();
       this.ctx.status("timetable read: press play", "ready");
     } catch (e) {

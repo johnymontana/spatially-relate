@@ -259,11 +259,15 @@ build_borders() {
 # written uncompressed: its parts diff.
 dump_store() {
   node "$ROOT/examples/tools/install_ontology.mjs" "$DATA/$1"
-  plain=""
-  case "$1" in fixtures|warehouse|borders) plain="--plain" ;; esac
+  store_id=$1
+  set --
+  case "$store_id" in
+    fixtures|warehouse|borders) set -- --plain ;;
+    pdx) set -- --gtfs-feed "$DOWNLOADS/trimet.zip" ;;
+  esac
   mkdir -p "$ROOT/web/public/stores"
-  "$PYTHON" "$ROOT/examples/tools/dump_pack.py" "$DATA/$1" \
-    "$ROOT/web/public/stores/$1" $plain \
+  "$PYTHON" "$ROOT/examples/tools/dump_pack.py" "$DATA/$store_id" \
+    "$ROOT/web/public/stores/$store_id" "$@" \
     --rewrite-path "$ROOT=."
 }
 

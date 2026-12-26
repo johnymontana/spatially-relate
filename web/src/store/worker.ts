@@ -397,8 +397,10 @@ function trips() {
   let first = Infinity;
   let last = -Infinity;
   const out = [];
+  let calls = 0;
   for (const [key, trip] of byTrip) {
     if (trip.calls.length < 2) continue;
+    calls += trip.calls.length;
     trip.calls.sort((a, b) => a[0] - b[0]);
     // A call that dwells (it arrives before it leaves) is two moments at
     // one place: the vehicle stands there between them instead of
@@ -437,6 +439,7 @@ function trips() {
   }
   return {
     trips: out,
+    calls,
     places,
     transfers,
     first: Number.isFinite(first) ? first : 0,

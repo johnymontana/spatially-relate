@@ -45,8 +45,7 @@ export const STORES: StoreSpec[] = [
     title: "PDX knowledge graph",
     blurb:
       "Downtown Portland in one store: Overture places, buildings, divisions " +
-      "and streets, one TriMet service day, and cadastral parcels — " +
-      "cross-domain traversal is one Cypher query.",
+      "and streets, tax parcels and a TriMet service day with a limited timetable.",
     center: [-122.67, 45.52],
     zoom: 13,
     kind: "curated",

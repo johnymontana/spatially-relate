@@ -58,6 +58,8 @@ export interface Trip {
 
 export interface Timetable {
   trips: Trip[];
+  /** Located calls on drawable trips, before inserting dwell timestamps. */
+  calls: number;
   /** Where each stop the timetable calls at is, and its name. */
   places: Record<string, { at: [number, number]; name: string }>;
   /** Walkable interchanges: `[from, to, seconds]`. */

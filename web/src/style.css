@@ -1219,3 +1219,15 @@ body.embed #panel {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+.timetable-note {
+  margin: 0.5rem 0;
+  padding: 0.45rem 0.65rem;
+  border-left: 3px solid var(--result);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 0.83rem;
+  line-height: 1.45;
+  white-space: normal;
+}
+.timetable-note a { color: var(--accent); text-decoration: underline; }

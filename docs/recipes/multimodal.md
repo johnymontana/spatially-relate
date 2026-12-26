@@ -117,3 +117,35 @@ RETURN n.routeKey AS route, sum(n.trips) AS departures ORDER BY departures DESC 
   not yet search street walking legs to and from the first and last stop.
 - Re-importing a different `--date` into the same store adds to what is there. Use a fresh
   store per service day.
+
+## Count trips, traversals and departures separately
+
+This recipe imports the full service day. The Portland browser example
+limits timed trips by default. [Check coverage](../../examples/tools/README.md#timetable-coverage)
+before interpreting a blank result. Keep each service day in a separate store
+because the convention keys trips by trip ID.
+
+```cypher
+MATCH (t:Trip)
+RETURN t.routeKey AS route, count(DISTINCT t.key) AS scheduledTrips
+ORDER BY scheduledTrips DESC
+```
+
+A ten-stop trip contributes one trip and nine consecutive traversals.
+Summing `NEXT_STOP.trips` measures those traversals. For scheduled
+departures at one stop use distinct call keys with an onward ride.
+For example, the Portland tour uses 08:00 inclusive through 09:00
+exclusive, route 2, direction 0, on the pack's service day.
+
+```cypher
+MATCH (:Stop {key:'9301'})<-[:AT]-(c:StopTime)-[:RIDE]->(:StopTime)
+WHERE c.routeKey = '2' AND c.departsS >= 28800 AND c.departsS < 32400
+MATCH (t:Trip {key:c.tripKey}) WHERE t.directionId = 0
+RETURN count(DISTINCT c.key) AS scheduledDepartures
+```
+
+A terminal call contributes no departure. A loop can call twice at the
+same stop. If a walking join precedes this query, deduplicate the stop
+before expanding its calls. Use 90,000 seconds for 25:00 on this service
+day. The counts describe the schedule and make no claim about pickup
+permissions, passenger demand or actual service.

@@ -49,6 +49,7 @@ import argparse
 import collections
 import datetime
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -57,6 +58,10 @@ import shutil
 import sys
 
 import relate
+
+# The script also runs with just examples/tools/requirements.txt installed.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "py"))
+from spatially_relate.timetable import coverage
 
 #: The pack format this dumper writes; the app refuses any other.
 FORMAT = 1
@@ -78,7 +83,7 @@ class DumpError(ValueError):
     """A store this dumper cannot faithfully represent as a pack."""
 
 
-def dump(store_dir, out_dir, rewrite_paths=None, plain=False):
+def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None):
     """Dump the store at ``store_dir`` into the pack directory ``out_dir``
     (replaced if it exists).
 
@@ -94,6 +99,17 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False):
         rel_parts = _read_relationships(conn, anchors)
     finally:
         conn.close()
+
+    def nodes(label):
+        return (row for labels, part in node_parts.items() if label in labels for row in part.rows)
+
+    timetable = coverage(nodes("Trip"), nodes("StopTime"), nodes("GeoImportRun"))
+    if timetable and gtfs_feed:
+        digest = hashlib.sha256()
+        with open(gtfs_feed, "rb") as feed:
+            for chunk in iter(lambda: feed.read(1024 * 1024), b""):
+                digest.update(chunk)
+        timetable["feedSha256"] = digest.hexdigest()
 
     if os.path.isdir(out_dir):
         shutil.rmtree(out_dir)
@@ -151,6 +167,9 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False):
         "bytes": sum(p["bytes"] for p in parts),
         "parts": parts,
     }
+
+    if timetable:
+        manifest["timetable"] = timetable
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
         f.write("\n")
@@ -372,6 +391,7 @@ def main(argv=None):
         help="replace a path prefix in the dumped GeoImportRun records"
         " (args, source, message); repeatable",
     )
+    parser.add_argument("--gtfs-feed", help="record the source ZIP digest with timetable coverage")
     args = parser.parse_args(argv)
 
     rewrites = []
@@ -383,7 +403,7 @@ def main(argv=None):
 
     if not os.path.isdir(args.store):
         parser.error("not a directory store: {}".format(args.store))
-    manifest = dump(args.store, args.out, rewrite_paths=rewrites, plain=args.plain)
+    manifest = dump(args.store, args.out, rewrite_paths=rewrites, plain=args.plain, gtfs_feed=args.gtfs_feed)
     print(
         "{}: {} nodes, {} relationships -> {} ({} parts, {:.1f} MB)".format(
             args.store,
