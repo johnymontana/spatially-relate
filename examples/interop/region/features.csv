@@ -1,0 +1,16 @@
+layer,id,x,y,revision,private_note
+Asset,001,500099,5000040,1,suppress
+Asset,002,500100,5000050,1,suppress
+Asset,003,500180,5000070,1,suppress
+Asset,004,500900,5000070,1,suppress
+Hub,001,500105,5000040,1,suppress
+Hub,002,500095,5000050,2,suppress
+Hub,003,500199,5000070,3,suppress
+Hub,004,500900,5000070,1,suppress
+Junction,a,500020,5000090,1,suppress
+Junction,b,500020,5000125,1,suppress
+Junction,c,500080,5000125,1,suppress
+Junction,d,500080,5000090,1,suppress
+Junction,e,500120,5000090,1,suppress
+Junction,f,500190,5000090,1,suppress
+Junction,g,500900,5000090,1,suppress
