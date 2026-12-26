@@ -580,8 +580,22 @@ const SAMPLE_PAIRS: usize = 300;
 /// properties.
 type Match = (usize, Map<String, Value>);
 
+/// Geometry index hits are counted before excluding the source itself.
+/// Count one refinement per remaining pair, including bbox short circuits
+/// inside the exact predicate. A symmetric self-join can test both orders.
+#[derive(Default)]
+struct PairSearch {
+    candidates: u64,
+    refinements: u64,
+}
+
 /// The rows one from-node yields against the to-side.
-fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
+fn matches_for(
+    a: &Node,
+    to: &Side,
+    opts: &Opts,
+    search: &mut PairSearch,
+) -> Result<Vec<Match>, String> {
     let mut out = Vec::new();
     match opts.mode {
         Mode::De9im(pred) => {
@@ -600,9 +614,11 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
                 to.boxes.candidates(&abox).collect()
             };
             for j in candidates {
+                search.candidates += 1;
                 if to.ids[j] == a.id {
                     continue; // never relate a feature to itself
                 }
+                search.refinements += 1;
                 let (left, right) = seam::align(ga, &to.geoms[j], opts.space);
                 let (ga, gb) = (left.as_ref(), right.as_ref());
                 let holds = if tolerant {
@@ -627,9 +643,11 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
                 .bounding_rect()
                 .ok_or_else(|| format!("from-node '{}' has an empty geometry", a.key))?;
             for j in to.boxes.candidates_near(&abox, radius, opts.space) {
+                search.candidates += 1;
                 if to.ids[j] == a.id {
                     continue;
                 }
+                search.refinements += 1;
                 let d = full_distance(ga, &to.geoms[j], opts, &a.key, &to.keys[j])?;
                 if d <= radius {
                     out.push((j, distance_props(opts, d, None)));
@@ -759,6 +777,7 @@ fn run_pairs(
     // A dry run writes nothing, so it shows instead: the first pairs it
     // found, by key, for whoever wants to look before writing.
     let mut sample: Vec<Value> = Vec::new();
+    let mut search = PairSearch::default();
     let mut after = opts.from_cursor - 1;
     let mut resume: Option<i64> = None;
     'pages: loop {
@@ -790,7 +809,7 @@ fn run_pairs(
             // current page to infer eligibility on another page.
             let also_target =
                 !different_sets || opts.to_where.is_none() || to.ids.binary_search(&a.id).is_ok();
-            for (j, props) in matches_for(&a, &to, opts)? {
+            for (j, props) in matches_for(&a, &to, opts, &mut search)? {
                 let mut start = (&a.key, a.id);
                 let mut end = (&to.keys[j], to.ids[j]);
                 if undirected && a.key >= to.keys[j] {
@@ -815,6 +834,9 @@ fn run_pairs(
                         occurrence: String::new(),
                         evidence: Value::Object(props),
                     });
+                } else if opts.dry_run {
+                    // The preview needs the bounded key sample only.
+                    pairs += 1;
                 } else {
                     rows.push(json!({"a": start.1, "b": end.1, "props": props}));
                 }
@@ -857,6 +879,26 @@ fn run_pairs(
     session.run().detail("fromNodes", from_nodes);
     if opts.dry_run {
         session.run().detail("samplePairs", json!(sample));
+        let method = match opts.mode {
+            Mode::De9im(Predicate::Touches) if opts.tolerance_m > 0.0 => {
+                Some("expanded bbox + tolerant touches")
+            }
+            Mode::De9im(_) => Some("bbox + DE-9IM"),
+            Mode::DWithin(_) if opts.geometry => Some("expanded bbox + geometry distance"),
+            _ => None,
+        };
+        if let Some(method) = method {
+            session.run().detail(
+                "search",
+                json!({
+                    "method": method,
+                    "toNodes": to.ids.len(),
+                    "candidates": search.candidates,
+                    "refinements": search.refinements,
+                    "sampleTruncated": pairs > SAMPLE_PAIRS as u64
+                }),
+            );
+        }
     }
 
     let how = match opts.mode {

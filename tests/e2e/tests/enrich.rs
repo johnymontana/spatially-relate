@@ -164,6 +164,12 @@ fn symmetric_self_joins_write_one_relationship_per_pair() {
     );
     assert_eq!(dry["status"], "dry-run");
     assert_eq!(dry["details"]["pairs"], 2);
+    let search = &dry["details"]["search"];
+    // Three identity hits, four non-identity directions, two unique pairs.
+    assert_eq!(search["candidates"], 7);
+    assert_eq!(search["refinements"], 4);
+    assert_eq!(search["method"], "expanded bbox + tolerant touches");
+    assert_eq!(search["sampleTruncated"], false);
     // A dry run shows what it found: the pairs, by key, smaller key first
     // on a symmetric self-join.
     let sample = dry["details"]["samplePairs"].as_array().unwrap();

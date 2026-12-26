@@ -60,6 +60,10 @@ MATCH (i:Item)-[:COVERED_BY]->(:Zone {key:'yard'})
 RETURN i.key AS id ORDER BY id
 ```
 
+[Compare just the two files](https://github.com/johnymontana/spatially-relate/blob/main/examples/predicates/README.md)
+in a disposable CLI or worker graph. The index keeps 11 of 15 candidate
+pairs. Nine survive the intersection test.
+
 ## Membership and contact
 
 Read each row as **item → yard**, except `contains` and `covers` which
