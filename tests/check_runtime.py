@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import hashlib
 import json
 import re
 import subprocess
@@ -104,6 +105,22 @@ def published(engine):
                                         "--retry", "2", "--max-time", "30", url], text=True)
         require(marker in html, "Unexpected page at " + url)
         print("Checked", url)
+
+    # Sample bytes ship separately from the tarball. A soft HTML 404, a
+    # changed edition or the wrong binary invalidates the guide evidence.
+    for resource, source in {
+        "fixtures/downtown-pois.csv": "fixtures/downtown-pois.csv",
+        "fixtures/downtown-buildings.geojson": "fixtures/downtown-buildings.geojson",
+        "fixtures/osm/contract.osm.pbf": "fixtures/osm/contract.osm.pbf",
+        "samples/routing/network.cypher": "examples/routing/network.cypher",
+        "samples/roadside/buildings.parquet": "examples/roadside/public/buildings.parquet",
+        "samples/terrain/visibility.json": "examples/terrain/native/visibility.json",
+    }.items():
+        data = subprocess.check_output(["curl", "-fsSL", "--retry", "2", "--max-time", "30", site + resource])
+        expected = hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
+        require(hashlib.sha256(data).hexdigest() == expected,
+                f"Pages sample {resource} does not match {source} (expected SHA-256 {expected})")
+        print("Checked sample", resource, expected)
 
 
 if __name__ == "__main__":
