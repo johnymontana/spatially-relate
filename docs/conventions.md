@@ -428,3 +428,5 @@ RETURN a.key, b.key, r.evidence, d.revision, d.descriptor
 One conditional statement retracts removed assertions, upserts the changed
 ones, invalidates direct dependent partitions and advances the revision.
 See the [scope and retry examples](recipes/derived-evidence.md).
+
+See [read-only explanations and repair order](recipes/derived-evidence.md#explain-a-link-and-plan-its-repair) for source, assertion and preview lookups.
