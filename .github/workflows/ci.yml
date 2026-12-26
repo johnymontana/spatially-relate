@@ -324,6 +324,16 @@ jobs:
           node ontology.mjs
           node sources.mjs
           node ../../web/scripts/test-worker-quickstart.mjs
+      - name: Require actionable errors for an equal-count wrong pair
+        working-directory: web
+        run: |
+          if SPATIAL_TEST_WRONG_PAIR=1 node scripts/test-guide-snippets.mjs > "$RUNNER_TEMP/wrong-pair.log" 2>&1; then
+            echo "::error::Guide check accepted the wrong zone"
+            exit 1
+          fi
+          grep -F 'javascript-data.qmd · zoning and imports · Chromium' "$RUNNER_TEMP/wrong-pair.log"
+          grep -F 'wrong-zone' "$RUNNER_TEMP/wrong-pair.log"
+          grep -F 'z-cx' "$RUNNER_TEMP/wrong-pair.log"
       - name: Check every guided query and build the production app
         working-directory: web
         run: |

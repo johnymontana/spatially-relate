@@ -23,6 +23,11 @@ try {
   writeFileSync(join(root, "package.json"), '{"name":"consumer","private":true,"type":"module"}');
   execFileSync("npm", ["install", "--prefer-offline", "--ignore-scripts", "--no-fund", "--no-audit",
     archive], { cwd: root, stdio: "inherit" });
+  if (process.env.SPATIAL_PARITY === "1") {
+    const web = join(pkg, "../web");
+    execFileSync(process.execPath, ["scripts/test-guide-snippets.mjs", root],
+      {cwd:web, stdio:"inherit"});
+  }
   cpSync(join(pkg, "../examples/route-worker.ts"), join(root, "route-worker.ts"));
   for (const file of ["scenarios.mjs", "scenarios.worker.mjs"]) {
     cpSync(join(pkg, "../examples/routing", file), join(root, file));
