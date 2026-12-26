@@ -395,4 +395,4 @@ conn.close()
 db.close()
 ```
 
-Next · [15 — Geo-semantic search](15-geo-semantic-search.qmd).
+Next · [15 — Hashed lexical search](15-geo-semantic-search.qmd).

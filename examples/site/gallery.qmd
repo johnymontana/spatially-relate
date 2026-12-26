@@ -128,7 +128,7 @@ The engine's Arrow output with GeoArrow points, into lonboard and DuckDB spatial
 ::: {.nb-card}
 [![](thumbs/15.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/15-geo-semantic-search.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
 
-[15]{.nb-number} [Geo-semantic search](notebooks/15-geo-semantic-search.qmd) [a scratch copy of `pdx`]{.nb-store}
+[15]{.nb-number} [Hashed lexical search](notebooks/15-geo-semantic-search.qmd) [a scratch copy of `pdx`]{.nb-store}
 
 A vector index over place names and categories combined with walk-shed membership in one statement, with a local lexical embedding (no model)
 :::

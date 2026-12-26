@@ -1,5 +1,5 @@
 ---
-title: "15 — Geo-semantic search"
+title: "15 — Hashed lexical search"
 jupyter: python3
 format:
   html:
@@ -18,9 +18,8 @@ statement.
 is a small deterministic one written below: hashed counts of words and character
 trigrams. It matches spelling, so *coffee* finds "Coffee Co" and `coffee_shop`, and it
 does not know that an espresso bar is a coffee shop. That keeps the notebook runnable
-with no download and no GPU. Everything after `embed` (storing vectors, the index, the
-combined query) is what it would be with a real sentence-embedding model; only the
-quality of the matches would change.
+with no download and no GPU. Changing encoders also changes dimensions, resource use and
+the meaning of a score. Rebuild the index for a different encoder.
 
 The example store is read-only, so the vectors go into a scratch copy of `pdx`
 (`sh examples/tools/build_data.sh pdx`). Dependencies: `relate-db`, `numpy`, `geopandas`,
@@ -38,11 +37,11 @@ scratch = os.path.join(tempfile.mkdtemp(prefix="relate-semantic-"), "pdx")
 shutil.copytree("../data/pdx", scratch)
 conn = relate.connect(scratch)
 conn.execute(
-    "MATCH (p:Place) RETURN count(p) AS places, count(p.category) AS with_category"
+    "MATCH (p:Place) RETURN 'hashed lexical' AS method, count(p) AS places, count(p.category) AS with_category"
 ).single().data()
 ```
 
-## A small local embedding
+## Hashed lexical search
 
 Each word of the text, and each three-letter piece of each word, is hashed to one of 256
 slots with a sign; the vector is the normalised sum. Two texts that share words or pieces
@@ -76,6 +75,96 @@ cosine("coffee", "Coffee Co coffee_shop"), cosine("coffee", "espresso bar"), cos
 
 The middle number is the limitation stated above: to this function an espresso bar has
 almost nothing to do with coffee.
+
+## Which candidates did the limit hide?
+
+Hold the spelling features and scores fixed. In this synthetic shopping
+district, a person on foot wants a coffee or a bicycle repair. The
+decision area is the closed 100 m disk around the origin in local metres.
+A human judge accepts **A and B** for coffee, **C and D** for bike repair.
+The hotel and museum are distractors. Two perfect text matches lie
+outside. This is an instructional judgement set, not a citywide survey.
+
+```{python}
+import pandas as pd
+
+catalogue = [
+    ("A", "coffee shop", 20, 0), ("B", "espresso bar", 40, 20),
+    ("C", "bike repair counter", 0, 35), ("D", "cycle mechanic", 0, 40),
+    ("E", "coffee museum", 25, 50), ("F", "bike hotel", 45, 0),
+    ("X", "coffee", 101, 0), ("Y", "bike repair", -120, 0),
+]
+judged = {"coffee": {"A", "B"}, "bike repair": {"C", "D"}}
+eligible = {key for key, _, x, y in catalogue if x*x+y*y <= 100**2}
+
+def evaluate(encode):
+    features = {key: encode(text) for key, text, _, _ in catalogue}
+    comparison = []
+    for query, relevant in judged.items():
+        vector = encode(query)
+        score = {k: float(np.dot(vector, v)) for k, v in features.items()}
+        order = lambda keys: sorted(keys, key=lambda k: (-score[k], k))
+        global_order = order(features)
+        candidates = {"Global 2 → area": global_order[:2],
+                      "Global 5 → area": global_order[:5], "Area → rank": order(eligible)}
+        for method, pool in candidates.items():
+            kept = [k for k in pool if k in eligible][:2]
+            comparison.append([query, method, len(pool), len(kept), ", ".join(kept),
+                               len(relevant.intersection(kept))/len(relevant),
+                               ", ".join(sorted(relevant-set(kept))) or "—"])
+    return pd.DataFrame(comparison, columns=["query","method","pool","returned","IDs","recall@2","missed"])
+
+lexical = evaluate(embed)
+assert lexical.IDs.iloc[0] == "A" and lexical["recall@2"].iloc[0] == 0.5
+assert lexical.IDs.iloc[2] == "A, E" and "B" in lexical.missed.iloc[2]
+lexical
+```
+
+`pool` counts candidates before the last filter or top-two cut.
+All global methods score eight places. The area-first ranking uses six
+eligible features. Exact scoring is reused to isolate the selection
+order. Recall is the fraction of two judged-relevant IDs returned.
+
+```{python}
+def audit(term):
+    scores = sorted([(key, label, key in eligible, round(float(np.dot(embed(term), embed(label))), 4))
+                     for key, label, _, _ in catalogue], key=lambda r: (-r[3], r[0]))
+    return pd.DataFrame(scores, columns=["key", "text", "within 100 m", "score"])
+
+audit("coffee")
+```
+
+X uses the exact word but is 1 m outside. Filtering after two
+candidates leaves only A. Spatial restriction restores a full result
+list yet returns E, the museum, ahead of B. More candidates cannot
+teach these spelling features that espresso is coffee.
+
+### Optional sentence vectors
+
+The default execution below uses no model. To run a separate comparison
+in a disposable environment, install `sentence-transformers==5.1.2` and
+set `SPATIAL_SENTENCE_TRIAL=1` before starting the kernel. This fetches
+[all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41)
+from Hugging Face, including roughly 90 MB of weights plus library
+dependencies. It uses the CPU and 384 dimensions. Text is encoded
+locally. Never mix these vectors into the 256-dimensional index below.
+This tiny judged set cannot establish general model quality.
+
+```{python}
+if os.environ.get("SPATIAL_SENTENCE_TRIAL") == "1" and not os.environ.get("CI"):
+    from sentence_transformers import SentenceTransformer
+    import time
+    revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+    started = time.perf_counter()
+    model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2",
+                                revision=revision, device="cpu", trust_remote_code=False)
+    sentence = evaluate(lambda text: model.encode(text, normalize_embeddings=True))
+    print("Optional sentence vectors ·", revision, "CPU · seconds including load", round(time.perf_counter()-started, 2))
+    print(sentence.to_string(index=False))
+else:
+    print("Optional sentence vectors · unrun")
+```
+
 
 ## Store the vectors, index them
 
@@ -299,7 +388,7 @@ matches names only; a place called "Pho 503" is reached by the term
 `vietnamese_restaurant` or the prefix `vietnamese*`, and not by the word. `embed` splits
 on the underscore, which is why the vector search found it.
 
-## What this is not
+## Limits of the lexical run
 
 - **Not semantic.** The matches come from shared spelling. With a sentence-embedding
   model in place of `embed` (and its dimension in the index definition), the statements
