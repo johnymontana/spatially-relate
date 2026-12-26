@@ -74,7 +74,7 @@ command. Query the shipped manifest definitions at runtime with
 | [osm-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) | One `.osm.pbf` file | Junctions and directed arcs, optional POIs, selected way tags and turn restrictions. Routing does not enforce stored restrictions. |
 | [gtfs-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/gtfs-to-graph) | Zip or array of unzipped feed tables | Service-day network, optional time-expanded timetable and walking links. |
 | [geo-enrich](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich) | Stored layers | Spatial joins, proximity, nearest neighbors, H3, Delaunay or Voronoi. Review cross-source matches or replace a complete derived partition. |
-| [geo-route](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route) | Stored network, plus CSV file or text for `pairs` | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility` or `transit`. Geometry returns in `out` when requested. |
+| [geo-route](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route) | Stored network, plus CSV file or text for `pairs` | `pairs`, `isochrone`, `snap`, `matrix`, `nearest-facility` or `transit`. Read-only `waypoints`, `alternatives` and `match-track` accept inline JSON in `request` and return `details.result`. Only pairs, isochrone and transit support GeoJSON object output. |
 | [geo-export](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-export) | Stored features or relationships | GeoJSON, GeoJSON Lines or CSV with WKT as a string in `out`. |
 | [geo-describe](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-describe) | Current database | Layer counts, extents, relationships, field coverage and run history in `details`. |
 
@@ -158,10 +158,21 @@ compressed ranges to 192 MiB for transportation and divisions. Decoded
 objects, file metadata and the graph use additional memory. Fetch OSM or
 GTFS separately and pass the resulting bytes with a filename.
 
+For a route with geometry, read `result.out?.features` directly. A
+`geo-export` result carries text. Use `JSON.parse(result.out)` for a single
+GeoJSON collection, parse each nonempty line for GeoJSON Lines, or use a
+CSV reader for WKT rows.
+
 For interactive work, `const router = await graph.router({ profile: "walk" })`
 loads a snapshot of the current network. Its `path`, `isochrone`, `close`
 (temporarily close a street), `reopen` and `describe` methods return JSON
-strings. Call `router.free()` when finished. Reload after network changes.
+strings, as does `closures()`. Parse each once or, in the development
+build, use `decodedRouter(router)` for those six calls. `waypoints` returns
+an object synchronously. Await `alternatives` and `matchTrack` to get
+objects. Inspect failed legs, stopping reasons and gaps. Call
+`router.free()` after pending searches finish. Reload after network
+changes. Finally `await graph.close()` to release the store.
+[Routing contracts and examples](https://johnymontana.github.io/spatially-relate/javascript-routing.html#router)
 The [low-level bridge](https://github.com/johnymontana/spatially-relate/tree/main/crates/relate-geo-web)
 is available as `@johnymontana/spatially-relate/bridge`.
 

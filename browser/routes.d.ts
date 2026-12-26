@@ -94,3 +94,41 @@ export interface Router extends Snapshot {
     headings?: readonly (readonly (number | null)[])[];
   }): Promise<TrackMatch>;
 }
+
+interface Costing {
+  profile: string; weight: string; unit: "m" | "s" | "custom";
+}
+export interface NetworkDescription extends Costing {
+  nodes: number; arcs: number; components: number; frame: string | null;
+  snapMode: "edge" | "junction";
+}
+export interface ClosureState {
+  closed: { from: string; to: string; line: RoutePoint[] }[];
+  components: number; componentsBefore: number; cutOff: number; cutOffAt: number[];
+}
+export interface SnapshotPath {
+  type: "Feature";
+  geometry: Shape;
+  properties: Costing & {
+    fromKey: string; toKey: string; lengthM: number; cost: number; junctions: number;
+    wkt?: string; search?: "astar" | "dijkstra"; explored?: number[];
+    exploredCount?: number; networkJunctions?: number; legs?: RouteLeg[]; frame?: string;
+  };
+}
+export interface Reachability {
+  origin: { key: string; at: RoutePoint; snapM: number };
+  bands: import("./route-command.js").FeatureCollection<
+    { type: "Polygon"; coordinates: RoutePoint[][] }, Costing & { band: number; nodes: number }
+  >;
+  /** Flat x, y, cost triples. */
+  reached: number[];
+}
+/** Borrows the snapshot. Free the original router when finished. */
+export function decodedRouter(router: Router): {
+  describe(): NetworkDescription;
+  path(fromX: number, fromY: number, toX: number, toY: number): SnapshotPath | null;
+  isochrone(x: number, y: number, limits: Float64Array | number[]): Reachability;
+  close(x: number, y: number): ClosureState;
+  closures(): ClosureState;
+  reopen(): ClosureState;
+};

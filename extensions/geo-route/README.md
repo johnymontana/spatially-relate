@@ -61,7 +61,7 @@ Booleans are bare flags (`--steps`, never `--steps true`). Values follow a space
 | `--any-component` | off | Snap to any part of the network, not only its largest connected component |
 | `--from-stop`, `--to-stop` | | `Stop` keys (mode `transit`) |
 | `--depart` | | `HH:MM` or `HH:MM:SS` on the stored service day; hours may pass 24 (mode `transit`) |
-| `--out` | | Also write the results as a GeoJSON FeatureCollection to this file (modes `pairs`, `waypoints`, `alternatives`, `match-track`, `isochrone`, `transit`) |
+| `--out` | | Also write the results as a GeoJSON FeatureCollection to this file (modes `pairs`, `isochrone`, `transit`) |
 | `--no-write` | off | Write nothing to the store; needs `--out` |
 | `--json` | off | Print the run summary as one JSON object |
 
