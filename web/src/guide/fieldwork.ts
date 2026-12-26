@@ -153,9 +153,45 @@ function sightline(data: Result<"sightline">, mode: number) {
     ${[0, 20, 40, 60].map(m => label(x(m), 303, m + " m")).join("")}`;
   return {
     svg, result: `First visible at ${start} m`,
-    insight: missing ? `Removing the screen opens the view earlier. A missing terrain pixel leaves ${missing} positions uncertain between 12 and 20 m.`
-      : "We checked every 2 m. The sign comes into view from 36 to 48 m, then falls outside the driver’s field of view.",
-    caption: `Teal visible · ${missing ? "Amber unknown" : "Orange blocked"} · Grey outside view`,
+    insight: (mode ? "Removing the screen opens the view earlier."
+      : "At 2 m steps, the last blocked view is at 34 m. The sign is visible from 36 to 48 m.")
+      + ` A missing terrain pixel leaves ${missing} positions uncertain between 12 and 20 m.`,
+    caption: `Teal visible · ${mode ? "" : "Orange blocked · "}Amber unknown · Grey outside view`,
+  };
+}
+
+function prepareVisit() {
+  const button = document.createElement("button");
+  button.textContent = "Prepare visit CSV";
+  button.type = "button";
+  button.className = "fw-export";
+  const links = find(".fw-links");
+  links.append(button);
+  button.onclick = () => {
+    button.disabled = true;
+    button.textContent = "Checking visit…";
+    const pending = new Worker(new URL("./fieldwork.worker.ts", import.meta.url), { type: "module" });
+    worker = pending;
+    function finish(result: { csv: string } | { error: string }) {
+      if (worker !== pending) return;
+      pending.terminate();
+      worker = undefined;
+      if ("error" in result) {
+        button.textContent = "Retry visit CSV";
+        button.disabled = false;
+        button.title = result.error;
+        return;
+      }
+      const download = document.createElement("a");
+      download.className = "fw-export";
+      download.href = "data:text/csv;charset=utf-8," + encodeURIComponent(result.csv);
+      download.download = "valley-V1.csv";
+      download.textContent = "Download visit CSV";
+      button.replaceWith(download);
+    }
+    pending.onmessage = event => finish(event.data);
+    pending.onerror = event => finish({ error: event.message });
+    pending.postMessage({ scene: "visit", base: new URL("./samples/", document.baseURI).href });
   };
 }
 
@@ -183,6 +219,7 @@ function show(scene: Scene) {
   python.textContent = "Notebook " + notebook.slice(0, 2);
   js.href = "javascript-fieldwork.html#" + scene;
 
+  root.querySelector(".fw-export")?.remove();
   options.replaceChildren();
   diagram.replaceChildren();
   diagram.setAttribute("aria-label", question);
@@ -196,6 +233,7 @@ function show(scene: Scene) {
       options.append(button);
     });
     display(data, 0);
+    if (scene === "sightline") prepareVisit();
   }
   function finish(message: Experiment | { error: string }) {
     if (worker !== active) return;

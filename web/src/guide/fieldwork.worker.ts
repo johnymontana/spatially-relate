@@ -145,16 +145,85 @@ async function sightline() {
     if (!result.complete) throw Error("Incomplete visibility analysis");
     return result.rows;
   }
-  return { kind: "sightline", terrain: profile.values, screened: await view(true), clear: await view(false) } as const;
+  const clear = await view(false);
+  const gaps = new Map(clear.filter(row => row.reason === "terrainGap").map(row => [row.stationM, row]));
+  const screened = (await view(true)).map(row => gaps.get(row.stationM) ?? row);
+  return { kind: "sightline", terrain: profile.values, screened, clear } as const;
+}
+
+// Load the two graph modules only when the reader requests the CSV.
+async function visit(base: string) {
+  const graph = await openSpatial({ relateWasm, spatialWasm });
+  try {
+    const frame = "valley", datum = "local-benchmark";
+    await graph.query(await (await sample(base, "routing/valley.cypher")).text());
+    const file = new File([await (await sample(base, "routing/valley.csv")).blob()], "valley.csv");
+    checked(await graph.run("geo-import", {
+      label: "Visit", key: "id", frame, "lon-column": "x", "lat-column": "y",
+    }, file));
+    const { rows } = await graph.query(
+      "MATCH (v:Visit) RETURN v.key AS id, v.loc.x AS x, v.loc.y AS y, v.grade AS grade, v.deckM AS deck, v.waterM AS water"
+    );
+    if (rows.length !== 1 || rows[0].id !== "V1") throw Error("Expected one valley visit");
+    const { x, y, grade, deck, water } = rows[0];
+    const router = await graph.router({ profile: "drive" });
+    try {
+      const trip = router.waypoints(["west", "east"]);
+      if (!trip.ok || trip.geometry.type !== "LineString") throw Error("Missing eastbound route");
+      const segmentIds = trip.legs[0].segments.map(s => s.key);
+      const line = { frame: trip.frame, geometry: trip.geometry, segmentIds, levels: [1, 1] };
+      const [projection] = graph.project(line, [{ at: [Number(x), Number(y)], level: Number(grade) }], 0.1);
+      if (projection.status !== "unique") throw Error("Uncertain deck position");
+      const hit = projection.candidates[0];
+      const geom = "LINESTRING(" + trip.geometry.coordinates.map(p => p.join(" ")).join(",") + ")";
+      const visits = graph.overlay({
+        routes: [{ id: "road", frame, geom }],
+        targets: [{ id: "creek", frame, geom: "LINESTRING(30 -10,30 10)" }],
+        toleranceM: 0.01, clip: true,
+      });
+      const cross = visits[0];
+      if (visits.length !== 1 || cross.kind !== "crossing" || cross.startM !== hit.distanceM ||
+          cross.segment !== hit.edge || hit.segmentId !== "deck/0/f") throw Error("Visit off crossing");
+      const interval = { startM: cross.startM, endM: cross.endM };
+      const review = graph.assessCrossing({
+        pair: [cross.route, cross.target], occurrence: cross.occurrence,
+        atM: hit.distanceM, lengthM: trip.lengthM, toleranceM: 0.1,
+        assertions: [
+          { ...interval, id: "deck", subject: "road", source: "inventory", method: "surface-from-height",
+            structure: "bridge", elevation: { datum, metres: Number(deck) } },
+          { ...interval, id: "water", subject: "creek", source: "gauge", method: "survey",
+            context: "water", elevation: { datum, metres: Number(water) } },
+        ],
+      });
+      if (review.pair.join() !== "creek,road" || review.vertical !== "secondAbove" ||
+          review.topology !== "unknown") throw Error("Unexpected assessment");
+      const fields = { ...interval, part: cross.part, occurrence: cross.occurrence,
+        segment: hit.segmentId, edgeFraction: hit.edgeFraction, datum, direction: "east",
+        first: review.pair[0], second: review.pair[1], vertical: review.vertical, topology: review.topology };
+      await graph.query(`MATCH (v:Visit {key:'V1'}) SET v.startM=$startM, v.endM=$endM,
+        v.part=$part, v.occurrence=$occurrence, v.segment=$segment, v.edgeFraction=$edgeFraction,
+        v.datum=$datum, v.direction=$direction, v.first=$first, v.second=$second,
+        v.vertical=$vertical, v.topology=$topology`, fields);
+      const csv = await graph.run("geo-export", { label: "Visit", format: "csv",
+        props: ["frame", "grade", "deckM", "waterM", ...Object.keys(fields)] });
+      checked(csv);
+      if (csv.out.trim().split("\n").length !== 2) throw Error("Expected one exported visit");
+      return { csv: csv.out };
+    } finally {
+      router.free();
+    }
+  } finally {
+    await graph.close();
+  }
 }
 
 const experiments = { roadside, detour, sightline };
 export type Scene = keyof typeof experiments;
 export type Experiment = Awaited<ReturnType<(typeof experiments)[Scene]>>;
 
-self.onmessage = async ({ data }: MessageEvent<{ scene: Scene; base: string }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ scene: Scene | "visit"; base: string }>) => {
   try {
-    self.postMessage(await experiments[data.scene](data.base));
+    self.postMessage(data.scene === "visit" ? await visit(data.base) : await experiments[data.scene](data.base));
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : String(error) });
   }

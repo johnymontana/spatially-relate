@@ -33,6 +33,8 @@ try:
     for origin, target in (
         ("roadside/public/sections.geojson", "roadside/sections.geojson"),
         ("roadside/public/buildings.parquet", "roadside/buildings.parquet"),
+        ("routing/valley.csv", "routing/valley.csv"),
+        ("routing/valley.cypher", "routing/valley.cypher"),
         ("routing/network.cypher", "routing/network.cypher"),
         ("routing/staging.cypher", "routing/staging.cypher"),
         ("routing/inspections.cypher", "routing/inspections.cypher"),
