@@ -31,5 +31,18 @@
 <section class="facts"><h2>Visit list</h2><p id="visits">Choose an edition and run the checks.</p>
 <h2>Drive from A to B</h2><p id="route" aria-live="polite">Not computed</p>
 <div class="buttons"><button id="check" disabled>Check readiness</button><button id="close" disabled>Close direct road</button></div></section></div>
+<details id="manager"><summary>Offline projects and backups</summary>
+<p id="inventory">Checking storage…</p>
+<p id="writer" role="status"></p>
+<p>Browser storage can be evicted, especially in private sessions. Keep a protected backup even if persistence is granted. Removing a project keeps its observations.</p>
+<div class="buttons" id="actions">
+<button id="refresh">Refresh list</button><button id="persist">Request persistence</button>
+<button id="claim">Acquire writer</button><button id="release">Close writer</button>
+<button id="activate">Activate or resume</button><button id="pause">Pause</button><button id="cancel">Cancel stage</button>
+<button id="rollback">Roll back</button><button id="backup">Back up</button>
+<button id="prune">Forget previous</button><button id="remove">Remove project</button>
+</div>
+<label>Restore verified backup<input id="restore" type="file" accept=".json"></label>
+</details>
 <footer>Fictional features and distances · For training only</footer>
 </main></body></html>

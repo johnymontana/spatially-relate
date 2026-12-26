@@ -124,3 +124,63 @@ third-party requests. The optional grid returned the expected local
 filename while the warehouse stayed usable. This is a desktop control
 before adding observation storage. Mobile runtimes, battery, thermals,
 privileged browser traffic and real power interruption remain unverified.
+
+## Retain a project and recover a previous edition
+
+The shell contains immutable exercise inputs. **Check readiness** creates
+a disposable graph. In **Offline projects and backups**, **Activate or
+resume** retains the selected project for editing. The list shows
+available editions in the selector, active and staged projects, previous
+edition, pending records and checkpoint. Storage figures are bytes.
+Current combines both retained source copies. Transfer is the selected
+part, often already available in the installed cache. Decoded uses an
+eightfold source allowance for parsing, excluding engine memory.
+Journal is serialized observation size. Backup allows twice the
+retained inputs and journal. The preflight asks for three copies of
+the selected part, two of the journal and the larger of 8 MiB or a
+30% working reserve. These are planning estimates. A later write can
+still fail. A low estimate or failed commit cannot acknowledge a save.
+
+- Request persistence if allowed. Back up even when granted. Private
+  browsing, eviction, profile loss and clearing origin data may remove
+  everything. Do not use an unqualified browser for sole custody.
+- The writer verifies the complete small local file first, then
+  checkpoints 64 KiB pieces. **Pause** leaves a verified prefix. Resume
+  rechecks the source and saved pieces. This resumes local application
+  of a provisioned file. There is no HTTP range downloader. **Cancel
+  stage** discards only staging. The previous graph stays current
+  until the candidate IDs, counts, joins and route pass.
+- **Acquire writer** reopens the active snapshot with the current
+  catalog. One tab holds the project lock. A second can view an
+  independent copy. A revision notice marks that reader stale. Refresh
+  and check again or acquire after the original writer closes. Never
+  force a suspended tab to yield. **Close writer** drains the current
+  operation and frees the graph. If a context dies, retry after the
+  browser releases its lock. Unsupported locks, quota or storage leave
+  the disposable viewer available without confirming writes.
+- **Roll back** validates and swaps the previous and current editions.
+  **Forget previous** discards the inactive copy after confirmation.
+  Keep independent backups before pruning. The test migration reads
+  a version-0 record with one `current` slot and checks it in a worker
+  before saving version 1. Other storage versions are rejected.
+- **Back up** downloads a private JSON file containing verified edition
+  sources, optional rollback data and the observation journal. It is
+  unencrypted and excludes unfinished staging. Use OS-protected,
+  encrypted storage. Keep the verified viewer archive separately.
+  Check the download and its destination. **Remove project** confirms
+  the pending count and clears only source editions, keeping observations
+  and the package cache. Restore into an empty project slot with the
+  same catalog. Verify the backup's origin. Its checksum detects damage
+  and does not prove authorship. A differing local journal requires
+  reconciliation before restore. A separate journal commit can survive
+  an interrupted project restore. Retry with the same file.
+- Reinstall a verified shell after full eviction, then restore the
+  backup. If independent backups and local storage are both lost,
+  the application cannot reconstruct unsent observations.
+
+The [two-tab exercise](../../web/scripts/test-vault.mjs) runs during
+the first offline restart. It checks competing writers, stage replay,
+a stale client, ownership after reload and close, rollback, backup
+and restore, a revoked quota, an incompatible record and injected
+transaction aborts at activation and migration. These are software
+faults in Chromium. Test real suspension and power loss separately.

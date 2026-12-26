@@ -1,10 +1,14 @@
+import {Vault,journalKey} from "./vault.mjs";
 import {schema,local,requireValid} from "./verify.mjs";
 const el=id=>document.getElementById(id);
 const show=(id,message)=>{el(id).textContent=message;};
 const status=text=>show("status",text);
-let catalog,parts,project,worker,count=0,closed=false;
+let vault,catalog,parts,project,worker,count=0,closed=false;
 const queue=new Map();
-const lock=flag=>{for (const id of ["project","close","check"]) el(id).disabled=flag;};
+const lock=flag=>{
+  for (const id of ["project","close","check","restore"]) el(id).disabled=flag;
+  for (const button of document.querySelectorAll("#actions button:not(#pause)")) button.disabled=flag;
+};
 
 function ask(op,data={}) {
   if (!worker) {
@@ -36,7 +40,7 @@ function draw(result) {
   show("close",closed?"Reopen direct road":"Close direct road");
 }
 
-function select() {
+function select(refresh=true) {
   project=catalog.projects.find(p=>p.file===el("project").value);
   closed=false;
   el("close").disabled=true;
@@ -46,30 +50,32 @@ function select() {
   el("line").setAttribute("d","");
   show("road","Direct road");
   status("Check this edition before leaving coverage.");
+  if (vault && refresh) inventory().catch(()=>show("writer","Read-only. Storage unavailable."));
   show("details",[project.source,project.date,project.crs,project.coverage,
     project.marginM+" m road margin",project.fields.Asset+" assets",
     "Expires "+project.expires.slice(0,10),catalog.bytes.toLocaleString()+" payload bytes",
     project.terms,catalog.attribution].join(" · "));
 }
 
-async function check() {
+async function check(active) {
   lock(true);
-  select();
+  select(false);
   status("Checking files, IDs and route…");
   try {
     requireValid(Date.parse(project.expires)>Date.now(),"Expired edition. Provision a current pack.");
     const controller=navigator.serviceWorker?.controller;
+    const durable=active?.file===project.file && active.bytes instanceof ArrayBuffer;
     if (controller) {
       const missing=await new Promise((resolve,reject)=>{
         const channel=new MessageChannel();
         const timeout=setTimeout(()=>reject(Error("Cannot inspect local files. Reopen the viewer.")),8000);
         channel.port1.onmessage=event=>{clearTimeout(timeout);resolve(event.data);channel.port1.close();};
         controller.postMessage({check:[...parts.values()].filter(p=>p.required &&
-          (!p.file.endsWith(".json") || p.file===project.file)).map(p=>p.file)},[channel.port2]);
+          (!p.file.endsWith(".json") || !durable && p.file===project.file)).map(p=>p.file)},[channel.port2]);
       });
       requireValid(missing.length===0,"Restore these missing files from the verified package: "+missing.join(", "));
     }
-    const bytes=await local(project.file,parts.get(project.file));
+    const bytes=durable?active.bytes.slice(0):await local(project.file,parts.get(project.file));
     const result=await ask("open",{bytes});
     const trip=await ask("route",{closed:false});
     requireValid(trip.ok && trip.length===result.length,"Route check failed");
@@ -79,11 +85,15 @@ async function check() {
       "Viewer only. No offline shell. Reload on a secure origin.");
     el("close").disabled=false;
   } catch (err) { status(err.message); }
-  finally {el("check").disabled=el("project").disabled=false;}
+  finally {const disabled=el("close").disabled;lock(false);el("close").disabled=disabled;}
 }
 
 el("check").onclick=check;
-el("project").onchange=select;
+el("project").onchange=async()=>{
+  const chosen=catalog.projects.find(p=>p.file===el("project").value);
+  if (chosen.project!==project.project) await vault.owner.close();
+  select();
+};
 el("close").onclick=async()=>{
   lock(true);
   try {
@@ -91,7 +101,7 @@ el("close").onclick=async()=>{
     closed=!closed;
     draw(result);
     lock(false);
-  } catch (err) { status(err.message);el("check").disabled=el("project").disabled=false; }
+  } catch (err) { status(err.message);lock(false);el("close").disabled=true; }
 };
 let pan=false;
 el("pan").onclick=()=>{
@@ -102,6 +112,13 @@ async function start() {
   catalog=JSON.parse(new TextDecoder().decode(await local("catalog.json")));
   parts=schema(catalog);
   for (const p of catalog.projects) el("project").add(new Option(p.title+" · "+p.project+" v"+p.revision,p.file));
+  vault=new Vault(catalog,parts,(selected,bytes)=>ask("open",{project:selected,bytes}));
+  if (vault.channel) vault.channel.onmessage=event=>{
+    if (event.data.key===journalKey(project)) {
+      show("writer","Snapshot stale. Refresh and recheck before use.");
+      el("close").disabled=true;
+    }
+  };
   el("project").value="warehouse1.json";
   select();
   el("check").disabled=el("project").disabled=false;
@@ -112,6 +129,11 @@ async function start() {
     el("install").disabled=true;
     lock(true);
     status("Installing verified offline files…");
+    if (navigator.storage?.estimate) {
+      const estimate=await navigator.storage.estimate();
+      requireValid(estimate.quota-estimate.usage>=catalog.bytes*1.3,
+        "Low space. Free space before installing the offline copy.");
+    }
     const reg=await navigator.serviceWorker.register("./sw.js",{scope:"./"});
     const sw=reg.installing ?? reg.waiting ?? reg.active;
     if (!navigator.serviceWorker.controller) await new Promise((resolve,reject)=>{
@@ -122,6 +144,8 @@ async function start() {
       });
     });
     el("install").hidden=true;
+    lock(false);
+    el("close").disabled=true;
     el("project").disabled=el("check").disabled=false;
     status("Installed · check your edition.");
   }
@@ -133,4 +157,99 @@ async function start() {
     show("base","Schematic · synthetic grid");
   } catch {show("base","Grid unavailable · local diagram");}
 }
-start().catch(err=>status("Not provisioned. "+err.message));
+start().catch(err=>{
+  status("Not provisioned. "+err.message);
+  if (catalog && parts && project) {lock(false);el("close").disabled=true;}
+});
+
+async function inventory() {
+  const p=project;
+  const {state,estimate,pending,persistent}=await vault.inspect(p);
+  const value=file=>file?.file??"none";
+  const rows=await Promise.all([...new Set(catalog.projects.map(p=>p.project))].map(async project=>{
+    const item=await vault.state({project});
+    return project+" · active "+value(item.active)+" · staged "+value(item.stage);
+  }));
+  if (p!==project) return;
+  show("inventory",rows.join(" / ")+". Selected project · previous "+value(state.previous)+
+    " · checkpoint "+state.serial+" · "+pending+" pending · persistence "+(persistent?"granted":"unconfirmed")+
+    ". Bytes · "+Object.entries(estimate).filter(([k])=>k!=="ok").map(([k,v])=>k+" "+Math.round(v)).join(" · "));
+  show("writer",vault.owner.holds(journalKey(p))?"Writer held in this tab.":"Read-only viewer. Acquire writer to save.");
+}
+
+function download(name,text) {
+  const url=URL.createObjectURL(new Blob([text],{type:"application/json"}));
+  const a=document.createElement("a");
+  a.href=url;
+  a.download=name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+let task=Promise.resolve();
+function manage(action,file) {
+  const p=project;
+  task=task.then(async()=>{
+    if (!vault || p!==project) return;
+    lock(true);
+    let message="";
+    let state;
+    try {
+      if (action==="persist") {
+        message=await navigator.storage.persist?.()?"Persistence granted.":"Persistence unavailable. Back up.";
+      } else if (action==="backup") {
+        download(p.project+".json",await vault.backup(p));
+        message="Private backup requested. Check the destination.";
+      } else if (action==="claim") {
+        state=await vault.claim(p);
+      } else if (action==="release") {
+        await ask("release");
+        await vault.owner.close();
+        message="Writer released.";
+      } else if (action==="activate") {
+        state=await vault.activate(p,()=>local(p.file,parts.get(p.file)),
+          n=>show("writer","Staged "+n+" bytes"));
+        message=state.stage?"Staging paused.":"Verified edition committed.";
+      } else if (action==="restore") {
+        requireValid(file && file.size<=8*1024**2,"Backup too large");
+        state=await vault.restore(p,await file.text());
+        message="Backup restored.";
+      } else if (action!=="refresh") {
+        const {pending}=await vault.inspect(p);
+        if (["remove","prune"].includes(action) &&
+          !confirm("Remove "+(action==="remove"?"project editions":"the previous edition")+"? "+pending+
+            " pending records remain in the separate journal.")) return;
+        state=await vault.change(p,action);
+        message="Project updated.";
+      }
+      if (state?.active && !state.stage) {
+        el("project").value=state.active.file;
+        select(false);
+      } else if (action==="remove") {
+        await ask("release");
+        select(false);
+      }
+      await inventory();
+      if (message) show("writer",message+" "+el("writer").textContent);
+      if (state?.active && !state.stage) await check(state.active);
+    } catch (err) {
+      show("writer",err instanceof SyntaxError?"Invalid backup.":err.message);
+    } finally {
+      const canRoute=state?.active && !state.stage && !el("close").disabled;
+      lock(false);
+      el("close").disabled=!canRoute;
+    }
+  });
+}
+
+el("actions").onclick=event=>{
+  if (event.target.tagName!=="BUTTON") return;
+  if (event.target.id==="pause") vault.paused=true;
+  else manage(event.target.id);
+};
+el("restore").onchange=event=>{
+  const file=event.target.files[0];
+  event.target.value="";
+  if (file) manage("restore",file);
+};
+addEventListener("pagehide",()=>{task.then(()=>vault?.owner.close());});

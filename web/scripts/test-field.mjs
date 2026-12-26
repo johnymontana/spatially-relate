@@ -1,3 +1,4 @@
+import {exerciseStorage} from "./test-vault.mjs";
 import {chromium,expect} from "@playwright/test";
 import assert from "node:assert/strict";
 import {mkdtempSync,rmSync,readFileSync} from "node:fs";
@@ -72,6 +73,7 @@ async function session(round) {
       console.log(records.at(-1));
     }
     if (round===1) {
+      await exerciseStorage(ctx,page,url);
       await page.reload();
       await page.click("#check");
       await expect(status).toContainText("Ready offline",{timeout:30000});
