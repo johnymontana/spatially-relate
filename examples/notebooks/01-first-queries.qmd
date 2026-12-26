@@ -31,47 +31,109 @@ divisions and a street network, plus the committed downtown GeoJSON and CSV fixt
 all placed on a 0.001° lattice in downtown Portland. It is small enough to read every
 result in full, which is why this notebook uses it.
 
-## What is in the store?
+## Follow an arrow
 
-`conn.execute` runs a Cypher statement and returns a cursor of dict-like rows:
+Which zone contains Pioneer Tower? `MATCH` binds a building `b` and a
+zone `z`. An outgoing `WITHIN` edge records the result of a spatial
+join. Pass the feature key separately from the query, so special
+characters stay part of the value.
 
-```{python}
-conn.execute(
-    "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS n ORDER BY n DESC"
-).fetchall()
+::: {.columns}
+::: {.column width="43%"}
+```{=html}
+<svg viewBox="0 0 245 216" width="100%" role="img" aria-label="Building b1, Pioneer Tower, points via WITHIN to Zone z-cx.">
+<rect x="14" y="6" width="217" height="68" rx="11" fill="#153449"/>
+<g fill="white" text-anchor="middle" font-family="system-ui">
+<text x="122" y="34">Building · b1</text>
+<text x="122" y="56">Pioneer Tower</text>
+<path d="M122 74v66m-7 -8 7 8 7 -8" stroke="#087669" stroke-width="4" fill="none"/>
+<text x="179" y="111" fill="#087669">WITHIN</text>
+<rect x="14" y="146" width="217" height="60" rx="11" fill="#087669"/>
+<text x="122" y="182">Zone · z-cx</text>
+</g></svg>
 ```
+:::
 
-That count by label is the first thing to ask of any store, so the helper has it as
-`sr.labels(conn)`. A junction of the street network carries two labels, `Connector` and
-`Junction`, and is counted under both.
-
+::: {.column width="55%"}
 ```{python}
-sr.labels(conn)
-```
-
-```{python}
-conn.execute(
-    "MATCH ()-[r]->() RETURN type(r) AS type, count(*) AS n ORDER BY n DESC"
-).fetchall()
-```
-
-Every node a spatial package writes carries the convention: a stable `key`, a `loc`
-point (SRID 4326), the full geometry as WKT in `geom`, `geomType`, a `bbox` list, and
-geodesic measures (`areaM2`, `perimeterM`, `lengthM`) where they apply.
-
-```{python}
-conn.execute("MATCH (p:Place) RETURN p.key, p.name, p.category, p.geom ORDER BY p.key LIMIT 5").fetchall()
-```
-
-`loc` comes back as a `relate.Point` with `x` (longitude) and `y` (latitude); `geom` is
-the WKT string:
-
-```{python}
+query = """
+MATCH (b:Building {key:$key})
+      -[:WITHIN]->(z:Zone)
+RETURN b.key AS id,
+       z.key AS zone
+"""
 row = conn.execute(
-    "MATCH (z:Zone {key: 'z-cx'}) RETURN z.loc AS loc, z.geomType AS geomType, z.bbox AS bbox, z.areaM2 AS areaM2, z.srid AS srid"
+    query, {"key": "b1"}
 ).single()
-row["loc"].x, row["loc"].y, row["geomType"], row["bbox"], round(row["areaM2"])
+assert row == {"id": "b1", "zone": "z-cx"}
+row
 ```
+:::
+:::
+
+That is one raw row. Use `to_df()` to inspect several rows as a table.
+The key is unique **within a label** here. Verify that every label has
+as many distinct, non-null keys as nodes. A repeated key or missing key
+will fail this check.
+
+```{python}
+counts = conn.execute("""
+MATCH (n) UNWIND labels(n) AS tag
+RETURN tag, count(*) AS nodes, count(DISTINCT n.key) AS keys
+ORDER BY tag
+""").to_df()
+unique = conn.execute("MATCH (n) RETURN count(n) AS n").single()["n"]
+assert counts.nodes.eq(counts["keys"]).all()
+assert (counts.nodes.sum(), unique) == (59, 50)
+counts.set_index("tag")
+```
+
+How can 50 nodes have 59 labels? All nine street junctions have two
+labels. `UNWIND` creates a row for each membership. The extra nine
+rows are the same connectors seen again as junctions. For quick counts
+by label use `sr.labels(conn)`.
+
+```{python}
+junctions = conn.execute("""
+MATCH (j:Junction) RETURN j.key AS id, labels(j) AS tags ORDER BY id
+""").to_df()
+assert len(junctions) == 9 and junctions.tags.map(set).eq({"Connector", "Junction"}).all()
+junctions[junctions.id.isin(["c2", "c6"])]
+```
+
+A relationship has one type. Following each arrow once counts both
+directions of a two-way street. Compare the [same street in the browser](../counting.qmd#count-a-junction-once).
+
+```{python}
+arcs = conn.execute("""
+MATCH (a:Junction)-[s:SEGMENT]->(b:Junction)
+WHERE a.key IN ['c2','c6'] AND b.key IN ['c2','c6']
+RETURN a.key AS origin, s.key AS arc, b.key AS dest ORDER BY arc
+""").to_df()
+assert arcs.values.tolist() == [["c2", "seg-cross/0/f", "c6"], ["c6", "seg-cross/0/r", "c2"]]
+arcs
+```
+
+```{python}
+conn.execute("""
+MATCH ()-[r]->() RETURN type(r) AS type, count(*) AS edges ORDER BY type
+""").to_df()
+```
+
+## Read the geometry
+
+Imported features can carry a representative point (`loc`), WKT (`geom`),
+geometry type, bounding box and measurements. A run record has no footprint.
+Inspect one real zone from the diagram. In this store `relate.Point.x`
+is longitude, `y` latitude. Areas are in square metres.
+
+```{python}
+conn.execute("""
+MATCH (z:Zone {key:$key})
+RETURN z.geomType AS shape, z.srid AS srid, round(z.areaM2) AS area_m2
+""", {"key": row["zone"]}).to_df()
+```
+
 
 ## Spatial patterns in plain Cypher
 
@@ -84,7 +146,7 @@ WHERE point.withinBBox(p.loc,
       point({longitude: -122.681, latitude: 45.519}),
       point({longitude: -122.676, latitude: 45.522}))
 RETURN p.name AS name, p.category AS category ORDER BY name
-""").fetchall()
+""").to_df()
 ```
 
 Everything in this store is WGS 84, so `point.distance` answers in metres. The nearest
@@ -96,7 +158,7 @@ MATCH (p:Place)
 WITH p, point.distance(p.loc, point({longitude: -122.6775, latitude: 45.5189})) AS d
 ORDER BY d
 RETURN p.name AS name, p.category AS category, round(d) AS metres LIMIT 5
-""").fetchall()
+""").to_df()
 ```
 
 The street network is `(:Junction)` nodes joined by directed `SEGMENT` relationships,
@@ -107,7 +169,7 @@ conn.execute("""
 MATCH (a:Junction)-[s:SEGMENT {car: true}]->(b:Junction)
 RETURN s.name AS street, a.key AS from, b.key AS to, round(s.lengthM) AS metres
 ORDER BY street, from LIMIT 8
-""").fetchall()
+""").to_df()
 ```
 
 A relationship written by `geo-enrich` is a spatial join done once. Which buildings are
@@ -117,10 +179,10 @@ inside which zone is a traversal, and no geometry is touched to answer it:
 conn.execute("""
 MATCH (b:Building)-[:WITHIN]->(z:Zone)
 RETURN z.zone AS zone, collect(b.name) AS buildings ORDER BY zone
-""").fetchall()
+""").to_df()
 ```
 
-## Provenance: every import recorded itself
+## Check which import skipped a row
 
 Each run that wrote to the store left one `(:GeoImportRun)` node with its tool, status,
 counts and full arguments. The summary a package prints is rendered from that same
@@ -132,21 +194,36 @@ conn.execute("""
 MATCH (r:GeoImportRun)
 RETURN r.tool AS tool, r.status AS status, r.written AS written, r.skipped AS skipped
 ORDER BY r.startedAtMs
-""").fetchall()
+""").to_df()
 ```
 
-## pandas and GeoPandas
+## Storeys and height are separate observations
 
-`cursor.to_df()` hands a result to pandas:
+The downtown GeoJSON uses `floors` and the Overture-shaped fixture
+uses `numFloors`. Both are counts. A null height means we have no
+measurement in metres. Preserve both source columns and check for
+conflict before combining the counts.
 
 ```{python}
 df = conn.execute("""
 MATCH (b:Building)
-RETURN b.key AS key, b.name AS name, b.height AS height, round(b.areaM2, 1) AS area_m2
-ORDER BY key
-""").to_df()
-df
+RETURN b.key AS id, b.name AS name, b.floors AS floors,
+       b.numFloors AS numFloors, b.height AS height_m
+ORDER BY id
+""").to_df().set_index("id")
+both = df.floors.notna() & df.numFloors.notna()
+assert (df.floors[both] == df.numFloors[both]).all()
+df["storeys"] = df.floors.combine_first(df.numFloors).astype("Int64")
+assert df.loc["b1", "name"] == "Pioneer Tower" and df.loc["b1", "floors"] == 42
+assert df.loc["bldg-00", "numFloors"] == 15 and df.loc["bldg-00", "height_m"] == 61.5
+assert df[["name", "storeys", "height_m"]].isna().sum().tolist() == [3, 3, 6]
+df[["storeys", "height_m"]].astype(object).fillna("—")
 ```
+
+Pioneer Tower has 42 storeys with no height. Lattice Tower has 15
+storeys and measures 61.5 m. Of ten buildings, three lack a name, three
+lack a floor count and six lack a height. No conversion factor is assumed.
+
 
 A geometry needs one more step, parsing `geom`, and that step is the same for every
 label. `sr.layer` does it and returns a GeoDataFrame: one row per node, its properties
@@ -155,7 +232,7 @@ picks up from there.
 
 ```{python}
 buildings = sr.layer(conn, "Building")
-buildings[["key", "name", "areaM2", "geometry"]].head()
+buildings[["key", "areaM2"]].rename(columns={"areaM2": "area_m2"}).round(1).head()
 ```
 
 ## Write something yourself
@@ -173,7 +250,7 @@ SET p.name = 'Somewhere New',
     p.geom = 'POINT(-122.677 45.5195)', p.geomType = 'Point',
     p.bbox = [-122.677, 45.5195, -122.677, 45.5195], p.srid = 4326
 """)
-sr.layer(mem, "Place")
+sr.layer(mem, "Place")[["key", "name"]]
 ```
 
 That node was written by hand, not by a package, and the helper reads it like any
@@ -189,4 +266,4 @@ conn.close()
 mem.close()
 ```
 
-Next: [02 — GeoPandas/Shapely round-trip](02-geopandas-shapely-round-trip.qmd).
+Next · [02 — GeoPandas/Shapely round-trip](02-geopandas-shapely-round-trip.qmd).

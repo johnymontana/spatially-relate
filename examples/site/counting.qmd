@@ -1,0 +1,151 @@
+---
+title: "Counting features and links"
+description: "Read Cypher from a GIS perspective. See when one physical feature produces two query rows."
+---
+
+Open [Counting in the playground](javascript.qmd#counts). Paste any query
+below and press **Run**. Four downtown points and a small synthetic road
+network live in this worker. Selecting a different sample discards changes.
+[Notebook 01](notebooks/01-first-queries.qmd) uses a larger fixture with the
+same streets. Its POIs use different keys and have no prepared proximity links.
+
+## Find a feature by key
+
+`(p:Poi)` binds a node named `p` with the label `Poi`. Labels describe groups
+of nodes. `p.key` identifies the feature within this label. Importing this
+CSV uses the unique names as teaching keys. In production pick a stable
+source ID and record the provider and edition. Names can repeat or change.
+
+```cypher
+MATCH (p:Poi {key:$poi}) RETURN p.kind AS kind, p.phone AS phone
+```
+
+The playground passes `{poi: "Powell's City of Books"}` to the database
+separately from the query. The result is `shop` and `null` (a dash in the
+table). In JavaScript use `await store.query(text, {poi: selectedName})`.
+The apostrophe is part of the value. Keep labels and property names fixed
+and bind values, including user input. Check absence with `IS NULL`.
+A missing phone number says nothing about whether the business has a phone.
+
+Run `SHOW INDEXES` and look for `Poi_loc`, a point index for spatial searches
+such as `point.withinBBox`. An index can help find candidates. A test on
+`loc` still concerns a representative point. Use the full `geom` to check
+whether a footprint crosses a boundary.
+
+## Choose a denominator
+
+```cypher
+MATCH (p:Poi)
+RETURN count(*) AS pois, count(p.phone) AS phones,
+       count(DISTINCT p.h3r8) AS coarse, count(DISTINCT p.h3r10) AS fine
+```
+
+| What is counted | Result | Interpretation |
+|---|---:|---|
+| Rows | 4 | Four places |
+| Non-null phones | 0 | All four are missing |
+| Occupied H3 cells at resolution 8 | 2 | Two distinct cell IDs |
+| Occupied H3 cells at resolution 10 | 4 | Each point has its own cell here |
+
+```cypher
+MATCH (p:Poi {key:$poi}) RETURN p.h3r8 AS coarse, p.h3r10 AS fine
+```
+
+The shop has cell IDs `8828f0004bfffff` and `8a28f0004a77fff`. Both refer
+to **one** location. Compare cells at a common resolution. Two close points
+can straddle a boundary.
+
+## Count a junction once
+
+```cypher
+MATCH (n:Junction) UNWIND labels(n) AS tag
+RETURN count(tag) AS memberships, count(DISTINCT n.key) AS junctions
+```
+
+Expanding a list with `UNWIND` creates one row per value. Each of nine
+junctions is also a connector, giving 18 memberships. A relationship has
+one type, written inside square brackets. Follow its arrow to see order.
+
+```cypher
+MATCH (a:Junction)-[s:SEGMENT]->(b:Junction)
+WHERE a.key IN ['c2','c6'] AND b.key IN ['c2','c6']
+RETURN a.key AS origin, s.key AS arc, b.key AS dest ORDER BY arc
+```
+
+`seg-cross/0/f` goes c2 → c6. `seg-cross/0/r` goes c6 → c2. They describe
+one piece of street. Only for this key convention, remove the final `/f` or
+`/r` to retain the source and piece number. Grouping by endpoints would
+collapse parallel streets. Filtering on `/f` alone would lose reverse-only
+pieces. The clipped connector in this fixture leaves a known gap.
+
+```cypher
+MATCH (a:Junction)-[s:SEGMENT]->(b:Junction)
+RETURN count(s) AS arcs,
+       count(DISTINCT substring(s.key,0,size(s.key)-2)) AS pieces
+```
+
+The result is 20 arcs on 10 pieces. These counts do not guarantee access
+for a given travel mode. Inspect `s.car`, `s.foot` or `s.bike` first.
+
+## Count a pair once
+
+The self-join within 400 m stores one `NEAR` per qualifying pair out of
+six possible unordered pairs. The smaller key goes first to make retries
+stable. Direction here carries no travel meaning.
+
+```cypher
+MATCH (a:Poi)-[:NEAR]->(b:Poi)
+RETURN a.key AS origin, b.key AS dest ORDER BY origin, dest
+```
+
+Director Park links to Pioneer Courthouse and Pioneer Square. Pioneer
+Courthouse also links to Pioneer Square. Remove the arrowhead and each
+pair appears twice, once starting at each endpoint.
+
+```cypher
+MATCH (a:Poi)-[r:NEAR]-(b:Poi)
+RETURN count(*) AS rows, count(DISTINCT r) AS links
+```
+
+Expect six rows and three stored relationships. Use the undirected form
+to find all neighbours of one point.
+
+## Rank from a particular origin
+
+```cypher
+MATCH (a:Poi)-[r:RANKED]->(b:Poi)
+RETURN r.rank AS rank, count(*) AS links, count(DISTINCT a.key) AS origins
+ORDER BY rank
+```
+
+Four origins each have a first and second neighbour, eight links in all.
+Rank is local to the origin. The nearest-neighbour query has no 400 m cut.
+A rank-one choice need not be mutual.
+
+```cypher
+MATCH (a:Poi {key:$poi})-[r:RANKED]->(b:Poi)
+RETURN r.rank AS rank, b.key AS dest ORDER BY rank
+```
+
+From the bookshop, Director Park comes first and Pioneer Square second.
+
+## Run the same queries offline
+
+From the checkout with [native tools installed](runtime.qmd), choose a new
+store path. The transportation importer reports the intentionally missing
+connector. All inputs are local.
+
+```sh
+db="$(mktemp -d)/counts"
+relate run geo-import fixtures/downtown-pois.csv -d "$db" --label Poi --key name --h3 8 --h3 10
+relate run geo-enrich -d "$db" --from Poi --predicate dwithin --distance-m 400
+relate run geo-enrich -d "$db" --from Poi --predicate knn --k 2 --type RANKED
+relate run overture-to-graph fixtures/overture/transportation -d "$db" --theme transportation
+relate query --read-only -d "$db" --param "poi=Powell's City of Books" \
+  'MATCH (p:Poi {key:$poi}) RETURN p.kind AS kind, p.phone AS phone'
+```
+
+Replace the last quoted statement with any query above, preserving shell
+quoting for `$poi`. The [ten queries and expected rows](fixtures/counts.json)
+are shared by [the native check](https://github.com/johnymontana/spatially-relate/blob/main/tests/check_counts.py)
+and the browser test of this playground.

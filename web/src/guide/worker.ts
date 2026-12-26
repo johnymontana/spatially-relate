@@ -13,6 +13,15 @@ async function build(example: string, base: string) {
   const graph = await openSpatial({ relateWasm, spatialWasm });
   try {
     switch (example) {
+      case "counts":
+        await graph.run("geo-import", { label: "Poi", key: "name", h3: ["8", "10"] }, await file("downtown-pois.csv"));
+        await graph.run("geo-enrich", { from: "Poi", predicate: "dwithin", "distance-m": 400 });
+        await graph.run("geo-enrich", { from: "Poi", predicate: "knn", type: "RANKED", k: 2 });
+        await graph.run("overture-to-graph", { theme: "transportation" }, await Promise.all([
+          file("overture/transportation/type=connector/part-00000.parquet"),
+          file("overture/transportation/type=segment/part-00000.parquet"),
+        ]));
+        break;
       case "zoning":
         await graph.run("geo-import", { label: "Building" }, await file("downtown-buildings.geojson"));
         await graph.run("geo-import", { label: "Zone" }, await file("downtown-zoning.geojson"));
@@ -61,7 +70,8 @@ self.onmessage = async ({ data }) => {
   try {
     store ??= await build(data.example, data.base);
     const start = performance.now();
-    const { columns, rows } = await store.query(data.query);
+    const { columns, rows } = await store.query(data.query,
+      data.example === "counts" ? { poi: "Powell's City of Books" } : {});
     self.postMessage({ columns, rows: rows.slice(0, 100), total: rows.length, ms: performance.now() - start });
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : String(error) });

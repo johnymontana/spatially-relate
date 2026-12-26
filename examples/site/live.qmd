@@ -7,6 +7,8 @@ resources:
   - live/live.js
 ---
 
+Start with [Counting features and links](counting.qmd) for directions, labels and missing values.
+
 For editable queries with an NVL graph, a street basemap and a warehouse floor
 plan, try the [JavaScript playground](javascript.qmd#playground).
 

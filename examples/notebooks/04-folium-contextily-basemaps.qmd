@@ -8,21 +8,23 @@ execute:
   warning: false
 ---
 
-Two light ways to put store data on a street basemap: an interactive
-[folium](https://python-visualization.github.io/folium/) (Leaflet) map, and a static
-[contextily](https://contextily.readthedocs.io/) figure for a report. A basemap only
-earns its place under real geography, so this notebook runs on the `pdx` store
-(`sh examples/tools/build_data.sh pdx`) and draws its walk-shed: what is within ten and
-fifteen minutes on foot of Pioneer Courthouse Square.
+Make an attributed map of the ten- and fifteen-minute walking bands
+around Pioneer Courthouse Square. The default path uses local Portland
+features and a locally generated raster. Once the store and dependencies
+are present you can disconnect before running the first cell.
 
-Both maps fetch OpenStreetMap's own basemap tiles, so they need the network: the folium
-map when the page is opened, the static figure when its cell runs. (Carto's free basemaps,
-the usual choice for a quiet background, now watermark every tile fetched without an API
-key.)
-Dependencies: `relate-db`, `geopandas`, `folium`, `contextily`, `matplotlib`, and the
-`spatially_relate` helper (`pip install -e examples/py`).
+Build `pdx` with `sh examples/tools/build_data.sh pdx` (this step downloads
+data). Install `pip install -e 'examples/py[geo]' folium contextily rasterio matplotlib`.
+Set `SPATIAL_ONLINE_MAP=1` **before** starting the kernel only when you want
+the optional interactive view. The exported PNG always stays independent
+of remote tiles.
 
 ```{python}
+import os
+
+online = os.environ.get("SPATIAL_ONLINE_MAP") == "1"
+os.environ["PROJ_NETWORK"] = "OFF"
+
 import relate
 import spatially_relate as sr
 
@@ -40,7 +42,8 @@ in seconds. `geo-enrich` then recorded which buildings fall inside the ten-minut
 buildings = sr.features(
     conn, "MATCH (b:Building)-[:IN_WALKSHED]->(i:Isochrone) RETURN b, i.band AS band"
 )
-len(buildings), buildings["band"].unique()
+assert set(buildings.band) == {600}
+print(len(buildings), "footprints within the 600 s hull")
 ```
 
 Transit stops have no such relationship in this store. Their `loc` is a point, so a
@@ -60,84 +63,161 @@ stops = stops[stops.within(outer.geometry)]
 len(stops)
 ```
 
-## folium
+## Check a location before drawing
 
-folium takes GeoJSON, and a GeoDataFrame hands it over directly. Everything is already
-WGS 84, which is what Leaflet expects, so nothing is reprojected. Only the columns the
-tooltips use are passed.
+The stop is TriMet 9301, NW 5th & Davis. Geographic coordinates use
+longitude first. Leaflet expects latitude first at the map centre and
+projects to Web Mercator (EPSG:3857) for tile display. Compare distance
+from the published walking origin in Portland's UTM zone 10N (EPSG:32610)
+against an ellipsoidal geodesic. Both measure direct separation. Neither
+includes turns, street access or the walk from a snapped junction.
 
 ```{python}
-import folium
+import geopandas as gpd
+from pyproj import Geod
+from shapely.geometry import Point
 
-m = folium.Map(location=[45.5189, -122.6794], zoom_start=15, tiles="OpenStreetMap")
-
-folium.GeoJson(
-    bands[["band", "geometry"]],
-    name="walk-shed",
-    style_function=lambda f: {
-        "fillColor": "#e09040",
-        "color": "#e09040",
-        "weight": 2,
-        "fillOpacity": 0.25 if f["properties"]["band"] == 600 else 0.1,
-    },
-    tooltip=folium.GeoJsonTooltip(fields=["band"], aliases=["within (s)"]),
-).add_to(m)
-folium.GeoJson(
-    buildings[["key", "class", "geometry"]].fillna({"class": "building"}),
-    name="buildings within ten minutes",
-    style_function=lambda f: {"fillColor": "#4070c0", "color": "#4070c0", "weight": 1, "fillOpacity": 0.5},
-    tooltip=folium.GeoJsonTooltip(fields=["class"]),
-).add_to(m)
-for row in stops.itertuples():
-    folium.CircleMarker(
-        location=[row.geometry.y, row.geometry.x],
-        radius=4,
-        color="#b03030",
-        fill=True,
-        tooltip=row.name,
-    ).add_to(m)
-
-folium.LayerControl().add_to(m)
-m
+origin = Point(-122.6794, 45.5189)
+selected = stops.loc[stops.key == "9301"]
+assert len(selected) == 1
+stop = selected.geometry.iloc[0]
+pair = gpd.GeoSeries([origin, stop], crs=4326)
+metric = pair.to_crs(32610)
+display_xy = pair.to_crs(3857)
+direct = Geod(ellps="WGS84").inv(origin.x, origin.y, stop.x, stop.y)[2]
+local_m = metric[0].distance(metric[1])
+web_m = display_xy[0].distance(display_xy[1])
+assert abs(local_m - direct) < 1 and web_m > direct * 1.3
+assert metric.to_crs(4326)[1].distance(stop) < 1e-8
+print(f"9301 · {stop.x:.6f}, {stop.y:.6f} · geodesic {direct:.1f} m · "
+      f"UTM {local_m:.1f} m · Web Mercator grid {web_m:.1f} m")
 ```
 
-## contextily
+## Optional online view with folium
 
-For a static figure, draw the streets the walk-shed reaches and let contextily put tiles
-behind them. `REACHABLE` relationships mark every junction inside a band, so the streets
-of the walk-shed are the `SEGMENT`s between two reachable junctions (one direction of
-each, the forward arc):
+Opening the interactive view sends the viewport's tile coordinates,
+IP address and browser request metadata to
+[OpenStreetMap](https://www.openstreetmap.org/copyright).
+Panning or zooming requests more tiles. Use the public service only for
+normal interactive viewing. Follow the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/),
+including visible credit, a valid referrer and HTTP cache headers.
+Never prefetch an area or build an offline pack from this endpoint.
+Folium also loads JavaScript, fonts and styles from third-party CDNs.
+An online HTML output embeds the displayed features and depends on those
+external services. Share the attributed static output for offline use.
 
 ```{python}
-reached = sr.features(
+def interactive():
+    import folium
+
+    m = folium.Map(location=[origin.y, origin.x], zoom_start=14, tiles=None)
+    folium.TileLayer(
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        name="OpenStreetMap",
+        attr='© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · Overture Maps Foundation · TriMet',
+    ).add_to(m)
+    folium.GeoJson(
+        bands[["band", "geometry"]], name="Walking hulls",
+        style_function=lambda f: {"color": "#b3570c", "weight": 2, "fillOpacity": 0.1},
+        tooltip=folium.GeoJsonTooltip(fields=["band"], aliases=["Within (s)"]),
+    ).add_to(m)
+    folium.GeoJson(buildings[["key", "geometry"]], name="Buildings · 600 s").add_to(m)
+    pins = folium.FeatureGroup(name="Transit stops").add_to(m)
+    for row in stops.itertuples():
+        folium.CircleMarker([row.geometry.y, row.geometry.x], radius=3,
+                            color="#3551a4", tooltip=str(row.key)).add_to(pins)
+    pin = folium.Marker([stop.y, stop.x], tooltip="9301 · NW 5th & Davis").add_to(m)
+    assert pin.location == [stop.y, stop.x]
+    folium.LayerControl().add_to(m)
+    return m
+
+interactive() if online else "Offline · no interactive tiles requested"
+```
+
+## Build a local basemap for contextily
+
+Rasterize the 600 s building footprints into a temporary georeferenced
+image at 4 m per pixel. Use one row per directed street arc with two
+reached endpoints and deduplicate directions by source and piece. This
+is drawing context. The two endpoints alone cannot establish the edge's
+travel cost, allowed modes or the route used to reach either end.
+
+```{python}
+streets = sr.features(
     conn,
     "MATCH (a:Junction)-[:REACHABLE]->(:Isochrone) "
-    "MATCH (a)-[s:SEGMENT]->(b) WHERE s.key ENDS WITH '/f' AND EXISTS { (b)-[:REACHABLE]->(:Isochrone) } "
+    "MATCH (a)-[s:SEGMENT]->(b) WHERE EXISTS { (b)-[:REACHABLE]->(:Isochrone) } "
     "RETURN s.key AS key, s.class AS class, s.geom AS geom",
 )
-len(reached)
+assert streets.key.str.endswith(("/f", "/r")).all()
+streets["piece"] = streets.key.str.rsplit("/", n=1).str[0]
+streets = streets.drop_duplicates("piece").to_crs(32610)
+print(len(streets), "pieces with two reached endpoints")
 ```
 
 ```{python}
+#| fig-alt: "Downtown Portland in metres. The line from Pioneer Courthouse Square runs northeast to stop 9301. Walking hulls surround a local building raster and street network."
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import contextily as cx
 import matplotlib.pyplot as plt
+import numpy as np
+import rasterio
+from rasterio.features import rasterize
 
+hulls = bands.to_crs(32610)
+left, bottom, right, top = hulls.total_bounds + [-90, -90, 90, 90]
+width, height = np.ceil([(right-left)/4, (top-bottom)/4]).astype(int)
+transform = rasterio.transform.from_origin(left, top, 4, 4)
+shade = rasterize(buildings.to_crs(32610).geometry, out_shape=(height, width),
+                  transform=transform, fill=0, default_value=1, dtype="uint8")
+assert 0 < shade.sum() < shade.size
+rgb = np.array([[247, 248, 243], [169, 207, 196]], dtype="uint8")[shade]
 fig, ax = plt.subplots(figsize=(8, 8))
-bands.boundary.plot(ax=ax, color="#e09040", linewidth=1.5)
-walk = reached["class"].isin(["footway", "path", "steps", "pedestrian"])
-reached[~walk].plot(ax=ax, color="#444444", linewidth=1.2)
-reached[walk].plot(ax=ax, color="#2a9d5c", linewidth=0.8)
-stops.plot(ax=ax, color="#b03030", markersize=10, zorder=3)
-cx.add_basemap(ax, crs=4326, source=cx.providers.OpenStreetMap.Mapnik, alpha=0.55)
-ax.set_axis_off()
+ax.set(xlim=(left, right), ylim=(bottom, top), xlabel="Easting (m)", ylabel="Northing (m)")
+with TemporaryDirectory() as directory:
+    source = Path(directory) / "footprints.tif"
+    with rasterio.open(source, "w", driver="GTiff", height=height, width=width,
+                       count=3, dtype="uint8", crs="EPSG:32610", transform=transform) as out:
+        out.write(rgb.transpose(2, 0, 1))
+    cx.add_basemap(ax, source=str(source), attribution=False, interpolation="nearest")
+streets.plot(ax=ax, linewidth=0.65, color="#64767c", zorder=1)
+for seconds, color in [(900, "#ae4b16"), (600, "#006457")]:
+    hulls[hulls.band == seconds].boundary.plot(ax=ax, color=color, linewidth=2,
+                                               label=f"{seconds//60} min hull", zorder=2)
+stops.to_crs(32610).plot(ax=ax, color="#3551a4", markersize=10, label="TriMet stops", zorder=3)
+ax.plot(metric.x, metric.y, "o--", color="#172d3e", lw=2, zorder=4)
+for pt, label in zip(metric, ["Pioneer Square", "9301 · NW 5th & Davis"]):
+    ax.annotate(label, pt.coords[0], xytext=(0, 12), textcoords="offset points", ha="center",
+                bbox=dict(facecolor="white", edgecolor="none", alpha=0.95), zorder=5)
+ax.set_title(f"Portland · {local_m:.0f} m direct separation · UTM 10N", loc="left")
+ax.ticklabel_format(style="plain", useOffset=False)
+ax.legend(loc="lower right")
+credit = ("Streets and buildings · Overture Maps Foundation · © OpenStreetMap contributors (ODbL)\n"
+          "Stops · TriMet GTFS     |     openstreetmap.org/copyright · docs.overturemaps.org/attribution")
+fig.text(0.13, 0.015, credit, fontsize=8)
+fig.tight_layout(rect=(0, 0.06, 1, 1))
+png = BytesIO()
+fig.savefig(png, dpi=150, metadata={"Description": credit})
+assert png.getvalue().startswith(b"\x89PNG") and b"TriMet" in png.getvalue()
+if os.environ.get("SPATIAL_MAP_PNG"):
+    with open(os.environ["SPATIAL_MAP_PNG"], "xb") as output:
+        output.write(png.getvalue())
+print(len(png.getvalue()), "standalone PNG bytes · stop 9301 checked")
 plt.show()
-```
-
-Grey lines are streets, green are footways and paths, red points are transit stops, and
-the orange outlines are the two bands.
-
-```{python}
 conn.close()
 ```
 
-Next: [05 — H3 + networkx/osmnx analytics](05-h3-networkx-osmnx-analytics.qmd).
+Green shading shows buildings inside the ten-minute footprint test.
+The dashed line shows direct separation. Membership in a walking hull
+does not establish entrance access. See [the routing lab](13-routing-lab.qmd).
+
+Set `SPATIAL_MAP_PNG` to a new file path before running to keep the
+export. It contains the attribution in pixels and metadata, with no
+linked assets. Retain [Overture attribution](https://docs.overturemaps.org/attribution/)
+and check the [TriMet developer terms](https://developer.trimet.org/)
+before redistributing data.
+
+Next · [05 — H3 and network analysis](05-h3-networkx-osmnx-analytics.qmd).
