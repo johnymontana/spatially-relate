@@ -421,3 +421,5 @@ h1.spatial-banner img,
   background-color: #f0f7f6;
 }
 .nb-summary p { margin-bottom: .2rem; font-size: .94rem; }
+/* Allow long inline paths to wrap while preserving indentation in code blocks. */
+#quarto-document-content :is(li, p) > code { white-space: normal; overflow-wrap: anywhere; }
