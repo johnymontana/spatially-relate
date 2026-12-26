@@ -85,11 +85,72 @@ RETURN count(b) AS buildings, count(b.height) AS withHeight,
 
 114 buildings, 98 with a height, mean 33 m, tallest 140 m.
 
+## Portland's time bands
+
+The [Portland tour](https://johnymontana.github.io/spatially-relate/app/?tour=pdx-walkshed)
+uses **seconds**. The example above uses metres. To reproduce the time bands
+in a fresh store with the Portland streets, run
+
+```sh
+relate run geo-route --mode isochrone --origin -122.6794,45.5189 \
+  --profile walk --weight time --bands 600 --bands 900 --reachable -d ./pdx
+```
+
+`REACHABLE` assigns each junction to the first band it qualifies for. For
+a 15-minute total, include both bands. Keep one street release per store.
+The query groups by origin and limits both the bands and the links to the
+same profile, weight and unit. Distinct junction keys prevent multiple
+paths from inflating counts.
+
+```cypher
+MATCH (i:Isochrone {profile:'walk', weight:'time', unit:'s'})
+OPTIONAL MATCH (j:Junction)-[r:REACHABLE]->(k:Isochrone {profile:'walk', weight:'time', unit:'s'})
+WHERE i.originKey = k.originKey AND k.band <= i.band
+  AND r.profile = 'walk' AND r.weight = 'time' AND r.unit = 's'
+RETURN i.originKey AS origin, i.band AS seconds,
+       count(DISTINCT CASE WHEN k.band = i.band THEN j.key ELSE null END) AS assignedHere,
+       count(DISTINCT j.key) AS reachedBy
+ORDER BY origin, seconds
+```
+
+The Pioneer Square example on Overture `2026-11-18.0` gives these counts.
+
+| Walking time | Newly reached | Cumulative |
+| --- | ---: | ---: |
+| 600 s | 3,064 | 3,064 |
+| 900 s | 2,650 | 5,714 |
+
+Check that the run used `--reachable` and that the relationship layer
+has loaded before interpreting zeros. With no links, `i.nodes` still
+reports the number of junctions reached by the threshold. A hull can cover
+an area between junctions that the network cannot traverse.
+
+### Which geometry qualifies?
+
+The example builds `IN_WALKSHED` with the whole `geom` and `within`.
+It uses **600 s for Building** and **900 s for Place and Parcel**.
+One link from a coffee shop point reaches a hull. Continue to the
+origin junction for a two-hop check.
+
+```cypher
+MATCH (p:Place {category:'coffee_shop'})-[:IN_WALKSHED]->
+      (i:Isochrone {band:900,profile:'walk',weight:'time',unit:'s'})-[:ISOCHRONE_OF]->(j:Junction)
+RETURN p.name AS coffee, j.key AS origin ORDER BY coffee LIMIT 8
+```
+
+An independent Shapely check on 13,150 buildings reproduced all 472
+linked footprint keys. Testing `loc` instead found 488, with 16 keys
+in the symmetric difference. The tour recalculates those sets on each
+pack build. Select a differing key to compare views. The example door
+is a **hypothetical** point on an exterior wall beyond the polygon.
+Routing to the nearest network junction does not establish a usable
+path to that door. Verify the actual entrance, gate hours, crossing
+and last accessible link before treating a screening result as access.
+
 ## Notes
 
 - Each step took one to three seconds once the data was loaded.
-- The polygon is the hull of the junctions reached, so it is a good approximation of the
-  walkable area, not a buffer of the streets themselves.
+- The polygon is the hull of the junctions reached. It can span fences, water and missing links.
 - Re-running step 2 with different bands replaces the earlier bands for that origin.
 - `geo-export --label Isochrone --out walkshed.geojson -d ./pdx` writes the polygons for a
   map.

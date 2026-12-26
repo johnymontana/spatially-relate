@@ -83,7 +83,7 @@ class DumpError(ValueError):
     """A store this dumper cannot faithfully represent as a pack."""
 
 
-def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None):
+def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None, pdx_walkshed=False):
     """Dump the store at ``store_dir`` into the pack directory ``out_dir``
     (replaced if it exists).
 
@@ -102,6 +102,15 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None):
 
     def nodes(label):
         return (row for labels, part in node_parts.items() if label in labels for row in part.rows)
+
+    def relationships(start, kind, end):
+        part = rel_parts.get((kind, start, end))
+        return part.rows if part else ()
+
+    walkshed = None
+    if pdx_walkshed:
+        from walkshed import report
+        walkshed = report(nodes, relationships)
 
     timetable = coverage(nodes("Trip"), nodes("StopTime"), nodes("GeoImportRun"))
     if timetable and gtfs_feed:
@@ -168,6 +177,8 @@ def dump(store_dir, out_dir, rewrite_paths=None, plain=False, gtfs_feed=None):
         "parts": parts,
     }
 
+    if walkshed:
+        manifest["walkshed"] = walkshed
     if timetable:
         manifest["timetable"] = timetable
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
@@ -392,6 +403,7 @@ def main(argv=None):
         " (args, source, message); repeatable",
     )
     parser.add_argument("--gtfs-feed", help="record the source ZIP digest with timetable coverage")
+    parser.add_argument("--pdx-walkshed", action="store_true", help="verify Portland containment with Shapely")
     args = parser.parse_args(argv)
 
     rewrites = []
@@ -403,7 +415,8 @@ def main(argv=None):
 
     if not os.path.isdir(args.store):
         parser.error("not a directory store: {}".format(args.store))
-    manifest = dump(args.store, args.out, rewrite_paths=rewrites, plain=args.plain, gtfs_feed=args.gtfs_feed)
+    manifest = dump(args.store, args.out, rewrite_paths=rewrites, plain=args.plain, gtfs_feed=args.gtfs_feed,
+                    pdx_walkshed=args.pdx_walkshed)
     print(
         "{}: {} nodes, {} relationships -> {} ({} parts, {:.1f} MB)".format(
             args.store,

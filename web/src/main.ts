@@ -54,6 +54,7 @@ import { Morph, type MorphInput } from "./morph";
 import { Build } from "./build";
 import { Hexagons } from "./hexagons";
 import { coverageNotice } from "./store/timetable";
+import { compareBuildings, drawBands } from "./walkshed";
 import { TimeView } from "./time";
 import { Agent, loadWebLlm, modelChoices, type ChatModel, type Step } from "./agent";
 import { buildScale, legend, styleProps } from "./scale";
@@ -1134,7 +1135,14 @@ function showTour(tour: Tour): void {
     prose.textContent = step.prose;
     const query = document.createElement("pre");
     query.textContent = step.query;
-    body.append(prose, query);
+    body.append(prose);
+    if (step.walkshed) {
+      const panel = document.createElement("div");
+      panel.className = "walk-audit";
+      if (step.walkshed === "junctions" && manifest) drawBands(panel, manifest, loadedParts);
+      body.append(panel);
+    }
+    body.append(query);
     li.append(button, body);
     tourStepsEl.appendChild(li);
   });
@@ -1219,11 +1227,37 @@ async function runTourStep(
   app.tourStep = step;
   await directView(s);
   const { envelope, elapsedMs } = await runQuery(s.query);
+  const active = () => activeTour === tour && activeStep === step && currentStore === tour.store;
+  if (!active()) return null;
   // What goes on the map: the highlight's rows when the step has one
   // (its own query often returns counts, which draw nothing).
   const drawn = s.highlight ? (await runQuery(s.highlight)).envelope : envelope;
+  if (!active()) return null;
   paintResults(drawn, !s.view);
   renderEnvelope(envelope, elapsedMs, s.query);
+  const panel = tourStepsEl.children[step]?.querySelector<HTMLElement>(".walk-audit");
+  if (panel && manifest && !envelope.error) {
+    if (s.walkshed === "junctions") drawBands(panel, manifest, loadedParts, envelope.rows);
+    if (s.walkshed === "buildings") {
+      compareBuildings(panel, manifest.walkshed, envelope.rows, layers.features("n:Building"), {
+        active,
+        draw(features, focus) {
+          setResults(map, { type: "FeatureCollection", features });
+          app.resultCount = features.length;
+          if (focus) fitToFeatures(map, features, 18);
+          else if (s.view) map.easeTo({center:s.view.center, zoom:s.view.zoom});
+        },
+        clearRoute: () => build.clear(),
+        async route(from, to) {
+          el<HTMLSelectElement>("reach-profile").value = "walk";
+          el<HTMLSelectElement>("reach-weight").value = "time";
+          map.fitBounds([from, to], { padding: 60, maxZoom: 16 });
+          await build.routeBetween(from, to);
+          return build.routed?.properties?.cost;
+        },
+      });
+    }
+  }
   await runTool(s);
   setStatus(`${tour.title}: step ${step + 1} of ${tour.steps.length}`, "ready");
   return envelope;

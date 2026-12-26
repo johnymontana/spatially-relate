@@ -53,6 +53,7 @@ export interface PackManifest {
   bytes: number;
   parts: PackPart[];
   timetable?: import("./timetable").TimetableCoverage;
+  walkshed?: import("../walkshed").Walkshed;
 }
 
 function ident(name: string): string {

@@ -35,6 +35,7 @@ relate.initSync({
 const outdir = mkdtempSync(join(tmpdir(), "tours-"));
 execFileSync(join(appRoot, "node_modules", ".bin", "esbuild"), [
   join(appRoot, "src", "tours.ts"),
+  join(appRoot, "src", "walkshed.ts"),
   join(appRoot, "src", "store", "pack.ts"),
   join(appRoot, "src", "store", "timetable.ts"),
   "--bundle",
@@ -89,6 +90,37 @@ assert.match(coverageText(), /unknown/);
   }
   assert.equal(rows(boarding)[0].scheduledDepartures, 2);
   assert.equal(rows(boarding.replace("28800", "90000").replace("32400", "93600"))[0].scheduledDepartures, 1);
+  db.free();
+}
+
+// Reach is cumulative only within one origin, travel profile and unit.
+// Repeated paths to one junction must not inflate either count.
+{
+  const { reachState } = await import(pathToFileURL(join(outdir, "walkshed.js")).href);
+  const part = { id: "r:Junction-REACHABLE-Isochrone", type: "REACHABLE", to: "Isochrone", count: 3 };
+  assert.equal(reachState({ parts: [] }, new Set()), "absent");
+  assert.equal(reachState({ parts: [], walkshed: { reachable: true } }, new Set()), "empty");
+  assert.equal(reachState({ parts: [part] }, new Set()), "unloaded");
+  assert.equal(reachState({ parts: [part] }, new Set([part.id])), "ready");
+  const db = new relate.RelateDb();
+  const run = query => {
+    const env = JSON.parse(db.execute(query, null));
+    assert.ok(!env.error, env.error);
+    return env.rows;
+  };
+  for (const [id, origin, band, profile, unit] of [
+    ["ten", "pioneer", 600, "walk", "s"], ["fifteen", "pioneer", 900, "walk", "s"],
+    ["other", "park", 600, "walk", "s"], ["bike", "pioneer", 600, "bike", "s"],
+    ["metres", "pioneer", 600, "walk", "m"],
+  ]) {
+    const weight = unit === "s" ? "time" : "distance";
+    run(`CREATE (i:Isochrone {key:'${id}', originKey:'${origin}', band:${band}, profile:'${profile}', unit:'${unit}', weight:'${weight}'}),
+      (j:Junction {key:'${id}'})-[:REACHABLE {unit:'${unit}', weight:'${weight}', profile:'${profile}'}]->(i)`);
+  }
+  run("MATCH (j:Junction {key:'ten'}), (i:Isochrone {key:'ten'}) CREATE (j)-[:REACHABLE {unit:'s',weight:'time',profile:'walk'}]->(i)");
+  const bands = run(TOURS.find(t => t.id === "pdx-walkshed").steps[0].query);
+  assert.deepEqual(bands.map(r => [r.origin, r.seconds, r.assignedHere, r.reachedBy]),
+    [["park", 600, 1, 1], ["pioneer", 600, 1, 1], ["pioneer", 900, 1, 2]]);
   db.free();
 }
 
