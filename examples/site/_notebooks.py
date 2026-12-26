@@ -24,3 +24,7 @@ for name in sorted(os.listdir(NOTEBOOKS)):
         # The site is a sibling in the checkout and the parent in the copy.
         source = (Path(NOTEBOOKS) / name).read_text(encoding="utf-8")
         (Path(dest) / name).write_text(source.replace("](../site/", "](../"), encoding="utf-8")
+
+# Generate the search corpus from the same native manifests as the CLI.
+from _reference import reference
+reference()

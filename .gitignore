@@ -74,3 +74,4 @@ examples/site/app/
 /browser/generated/
 /browser/*.tgz
 /web/public/ontologies/
+examples/site/reference/

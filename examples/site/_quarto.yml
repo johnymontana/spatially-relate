@@ -21,16 +21,36 @@ website:
   title: "spatially-relate"
   description: "Spatial extensions, browser tools and examples for the Relate embedded graph database."
   page-navigation: true
+  search:
+    location: navbar
+    type: overlay
+    show-item-context: true
   navbar:
     left:
-      - href: index.qmd
-        text: Overview
-      - href: compatibility.qmd
-        text: Compatibility
-      - href: runtime.qmd
-        text: Runtimes
-      - text: JavaScript
+      - text: Start
         menu:
+          - href: index.qmd#quick-start
+            text: First spatial join
+          - href: counting.qmd
+            text: Learn Cypher
+          - href: runtime.qmd
+            text: Choose a runtime
+      - text: Tasks
+        menu:
+          - href: tasks.qmd
+            text: Find a task
+          - href: reference/recipe-readme.qmd
+            text: Recipes
+          - href: predicates.qmd
+            text: Predicates and coordinates
+          - href: troubleshooting.qmd
+            text: Troubleshooting
+      - text: API and CLI
+        menu:
+          - href: reference/index.qmd
+            text: Command reference
+          - href: reference/conventions.qmd
+            text: Spatial contract
           - href: javascript.qmd
             text: "Getting started and live queries"
           - href: predicates.qmd
@@ -41,60 +61,28 @@ website:
             text: "Route and export"
           - href: javascript-fieldwork.qmd
             text: "Roads, routes and visibility"
-      - text: Notebooks
+      - text: Examples
         menu:
-          - href: notebooks/01-first-queries.qmd
-            text: "01 — First queries: relate-db basics"
-          - href: notebooks/02-geopandas-shapely-round-trip.qmd
-            text: "02 — GeoPandas/Shapely round-trip"
-          - href: notebooks/03-lonboard-deckgl-maps.qmd
-            text: "03 — lonboard/deck.gl maps"
-          - href: notebooks/04-folium-contextily-basemaps.qmd
-            text: "04 — folium + contextily basemaps"
-          - href: notebooks/05-h3-networkx-osmnx-analytics.qmd
-            text: "05 — H3 + networkx/osmnx analytics"
-          - href: notebooks/06-duckdb-geoparquet-interchange.qmd
-            text: "06 — DuckDB/GeoParquet interchange"
-          - href: notebooks/07-cross-domain-pdx.qmd
-            text: "07 — Cross-domain PDX"
-          - href: notebooks/08-rebuild-a-dataset.qmd
-            text: "08 — Rebuild a dataset yourself"
-          - href: notebooks/09-the-graph-on-the-map.qmd
-            text: "09 — The graph on the map"
-          - href: notebooks/10-a-day-of-transit.qmd
-            text: "10 — A day of transit, and the space-time cube"
-          - href: notebooks/11-network-science-on-streets.qmd
-            text: "11 — Network science on streets"
-          - href: notebooks/12-a-robots-building.qmd
-            text: "12 — A robot's building"
-          - href: notebooks/13-routing-lab.qmd
-            text: "13 — Routing lab"
-          - href: notebooks/14-arrow-all-the-way.qmd
-            text: "14 — Arrow all the way"
-          - href: notebooks/15-geo-semantic-search.qmd
-            text: "15 — Hashed lexical search"
-          - href: notebooks/16-moving-things.qmd
-            text: "16 — Moving things"
-          - href: notebooks/17-rasters-meet-the-graph.qmd
-            text: "17 — Rasters meet the graph"
-          - href: notebooks/18-an-agent-with-a-map.qmd
-            text: "18 — An agent with a map"
-          - href: notebooks/19-a-spatial-question-benchmark.qmd
-            text: "19 — Spatial benchmark design and checks"
-          - href: notebooks/20-a-graph-neural-network-on-a-city.qmd
-            text: "20 — A graph neural network on a city"
-          - href: notebooks/21-roadside-buildings.qmd
-            text: "21 — Roadside buildings"
-          - href: notebooks/22-route-rehearsal.qmd
-            text: "22 — Route rehearsal"
-          - href: notebooks/23-reading-a-crossing.qmd
-            text: "23 — Reading a crossing"
-      - href: gallery.qmd
-        text: Gallery
-      - href: live.qmd
-        text: Live Cypher
+          - href: gallery.qmd
+            text: Notebook gallery
+          - href: live.qmd
+            text: Live Cypher
+          - href: reference/source-matrix.qmd
+            text: Data and formats
+          - href: reference/benchmarks.qmd
+            text: Benchmarks
+      - text: Deploy
+        menu:
+          - href: offline.qmd
+            text: Offline deployment
+          - href: compatibility.qmd
+            text: Limits and upgrades
+          - href: reference/native-releases.qmd
+            text: Native releases
+          - href: reference/npm-releases.qmd
+            text: npm releases
       - href: app/index.html
-        text: Explorer app
+        text: Open map
     right:
       - href: https://github.com/johnymontana/spatially-relate
         icon: github
@@ -104,4 +92,5 @@ format:
   html:
     theme: cosmo
     css: styles.css
+    include-after-body: _mobile-map.html
     toc: true

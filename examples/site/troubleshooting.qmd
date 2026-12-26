@@ -1,0 +1,43 @@
+---
+title: "Troubleshooting local and browser runs"
+---
+
+## A command or option is missing
+
+Check `relate --version`, then `relate extension list` and the
+[version matrix](runtime.qmd). Host and extension versions are separate.
+A checkout reference can be newer than the published npm archive.
+Read [the manifest flags](reference/index.qmd) for the expected type.
+Pass `--flag value` with a space. Omit a false Boolean flag.
+
+## No features or no pairs
+
+Run `relate run geo-inspect fixtures/downtown-buildings.geojson`.
+Expect four rows. Confirm the actual input layer, longitude before
+latitude, EPSG code or local frame, metres, boundary policy and window.
+Preview a [two-layer join](tasks.qmd#point-in-polygon) and compare
+keys before writing. For rejected features, inspect the
+[validation page](reference/rejections.qmd).
+
+## A route ends unexpectedly
+
+Check the profile and direction on each `SEGMENT`, snap radius, input
+coverage and component. Look for a failed leg even after a successful
+CLI exit. A crop can remove a connection outside the map. Keep
+[recording breaks](tasks.qmd#snap-gps) separate.
+
+## Yesterday's link still appears
+
+A same-key load can update the feature without removing old links.
+Check the source edition and the derivation scope. Use
+[the replacement exercise](tasks.qmd#changed-buildings) before
+retrying. Keep the previous store ready for rollback.
+
+## The worker fails to start
+
+Check for a secure origin, worker paths under your deployment prefix,
+`application/wasm` responses, CORS and storage restrictions.
+Try the [worker quick start](javascript.qmd). Check HTTP status and
+content type before treating a failed range read as a missing feature.
+
+[Offline deployment](offline.qmd) · [Compatibility and release status](compatibility.qmd)

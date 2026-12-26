@@ -1,0 +1,118 @@
+---
+title: "Find a spatial task"
+description: "Five local exercises for containment, GPS, walking, updates and offline processing."
+---
+
+Run each block independently from the repository root with Relate 1.7,
+the [installed extensions](runtime.qmd) and a POSIX shell. The commands
+use disposable stores and local fixtures. Start with
+[the four-place example](index.qmd#quick-start) for setup.
+
+<label for="task-find" class="task-label">Search these tasks</label>
+<input id="task-find" type="search" placeholder="Try “walk time” or “inside a zone”" aria-controls="task-catalog">
+<p id="task-count" role="status"></p>
+
+:::: {#task-catalog}
+
+## Point in polygon {#point-in-polygon}
+
+**Which places are inside a zone?** Preview a two-layer join before
+storing membership.
+
+```sh
+db=$(mktemp -d)/places
+relate run geo-import fixtures/downtown-pois.csv --label Place --key name -d "$db"
+relate run geo-import fixtures/downtown-zoning.geojson --label Zone -d "$db"
+relate run geo-enrich --from Place --to Zone --predicate within --dry-run -d "$db"
+```
+
+Expect two proposed links. **Limit** — A point on a polygon boundary
+fails `within`. For inclusive coverage check the direction of
+[`covers`](predicates.qmd). See [geo-enrich](reference/geo-enrich.qmd).
+
+## Snap GPS {#snap-gps}
+
+**How do I match a track to roads?** Keep a GPX recording on this computer.
+
+```sh
+db=$(mktemp -d)/streets
+relate run osm-to-graph fixtures/osm/contract.osm.pbf -d "$db"
+relate run geo-route -d "$db" --mode match-track --request @examples/routing/segments.gpx --json
+```
+
+Expect two track parts. **Limit** — A nearest junction does not establish
+a route. Keep recording breaks and inspect competing candidates in
+[track matching](reference/native-routing.qmd#local-recordings).
+
+## Walk time {#walk-time}
+
+**What can I reach in five minutes?** Compute a walking isochrone.
+
+```sh
+work=$(mktemp -d)
+relate run osm-to-graph fixtures/osm/contract.osm.pbf -d "$work/streets"
+relate run geo-route -d "$work/streets" --mode isochrone --origin n1 --profile walk --weight time --bands 300 --no-write --out "$work/walk.geojson"
+```
+
+Expect one band in `walk.geojson`. **Limit** — The polygon approximates
+reachable junctions. A building inside can have an unreachable entrance.
+Check [walkshed assumptions](notebooks/13-routing-lab.qmd) and
+[geo-route](reference/geo-route.qmd).
+
+## Changed buildings {#changed-buildings}
+
+**How do I refresh links after features move or disappear?** Rehearse
+an update with the Python [example dependencies](runtime.qmd) and the
+fixture installation under `examples/data/xdg`.
+
+```sh
+python examples/refresh/replay.py
+```
+
+Expect two surviving pairs. **Limit** — An additive import can leave
+obsolete relationships. Compare [the footprint revision](notebooks/21-roadside-buildings.qmd)
+and [staged rollback](compatibility.qmd).
+
+## Local processing {#local-processing}
+
+**Can I inspect data offline?** Read a local file before importing it.
+
+```sh
+relate run geo-inspect fixtures/downtown-buildings.geojson
+```
+
+Expect four features and EPSG:4326. **Limit** — Local inspection requires
+the installed executable. A remote map, geocoder or model can still make
+separate requests. See [geo-inspect](reference/geo-inspect.qmd) and
+[the offline rendering example](notebooks/04-folium-contextily-basemaps.qmd).
+
+::::
+
+```{=html}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const input = document.getElementById("task-find");
+  const entries = Array.from(document.querySelectorAll("#task-catalog > section"));
+  const synonyms = {
+    "point-in-polygon": "containment inside zone hit test pip within",
+    "snap-gps": "snap gps nearest street trajectory track map matching gpx",
+    "walk-time": "walk time walking distance minutes isochrone service area",
+    "changed-buildings": "changed buildings update moved footprint refresh stale links",
+    "local-processing": "local processing offline private no network disconnected"
+  };
+  input.addEventListener("input", () => {
+    const terms = input.value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    let count = 0;
+    for (const section of entries) {
+      const content = [section.querySelector("h2").textContent, synonyms[section.id],
+                       section.querySelector("p").textContent].join(" ").toLowerCase();
+      section.hidden = !terms.every(t => content.includes(t));
+      count += Number(!section.hidden);
+    }
+    document.getElementById("task-count").textContent = count
+      ? count + (count === 1 ? " task" : " tasks")
+      : "No task here. Try the full site search or the API and CLI reference.";
+  });
+});
+</script>
+```

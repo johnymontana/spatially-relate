@@ -1,0 +1,30 @@
+---
+title: "Offline deployment"
+---
+
+## Choose what must work disconnected
+
+A local file, a cached web page and a complete field project have
+different dependencies. Decide which operations need to survive a
+restart. Record the versions, source licence, area and freshness of
+each layer before taking a device offline.
+
+| Need | Prepare while connected | Verify after disconnecting |
+|---|---|---|
+| Local inspection | [Native commands](reference/native-releases.qmd), Relate 1.7 and a local fixture | [Inspect four buildings](tasks.qmd#local-processing) |
+| Browser processing | Serve the [worker example](javascript.qmd) and both WASM modules from a trusted local origin | Restart the worker and repeat the four-point query |
+| Static map | Save [the self-contained export](notebooks/04-folium-contextily-basemaps.qmd) | Reopen with the network disabled and check the legend and credits |
+| Field rehearsal | Stage the [inspection list](notebooks/21-roadside-buildings.qmd), street graph and return scenarios | Check visit keys and the [failed leg](notebooks/22-route-rehearsal.qmd) |
+
+## Before relying on a result
+
+Disable remote tiles, geocoding, hosted models and source downloads.
+Restart from a closed process with networking disabled. Compare counts
+and stable IDs against the manifest. A loaded part count says nothing
+about streets outside the source area. Check permission loss, storage
+quota, backup, restore and whether other tabs own the store. Record
+untested devices separately. Browser capability alone cannot establish
+recovery after a device loses power.
+
+[Runtime matrix](runtime.qmd) · [Data sources](reference/source-matrix.qmd) ·
+[Upgrade and rollback](compatibility.qmd)
