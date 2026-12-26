@@ -240,6 +240,15 @@ pub fn transfers() -> &'static str {
      ORDER BY id(r) LIMIT $limit"
 }
 
+/// Explicit directed, surveyed links. Do not infer an entrance from a point snap.
+pub fn access_links() -> &'static str {
+    "MATCH (a:AccessPoint)-[r:ACCESS]->(b:AccessPoint) WHERE id(r) > $after \
+     RETURN id(r) AS id, a.key AS a, b.key AS b, r.key AS key, r.source AS source, \
+        r.lengthM AS lengthM, r.seconds AS seconds, r.stairs AS stairs, r.barrier AS barrier, \
+        r.gradePct AS gradePct, r.curbCm AS curbCm, r.widthM AS widthM, r.walk AS walk, \
+        r.wheelchair AS wheelchair, r.kind AS kind ORDER BY id(r) LIMIT $limit"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

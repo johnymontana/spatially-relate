@@ -364,3 +364,40 @@ test("timed fixes split impossible journeys and respect measured levels", async 
     await assert.rejects(router.matchTrack(small,invalid),/timesS|accuracyM|maxGapS|levels|finite/);
   }
 });
+
+test("access reports the surveyed detour, uncertainty and vertical links",async t=>{
+  const store=await open(t);
+  const fixture=file=>readFileSync(new URL("../../examples/routing/"+file,import.meta.url),"utf8");
+  await store.query(fixture("access.cypher"));
+  const request=JSON.parse(fixture("access.json"));
+  const ask=change=>routeRequest(store,{"network-revision":"survey-1"},"access",{...request,...change});
+  const route=await ask({});
+  assert.equal(route.status,"verified");
+  assert.equal(route.seconds,50);
+  assert.equal(route.lengthM,27);
+  assert.deepEqual(route.links.map(l=>l.key),["north","west","elevator"]);
+  assert.deepEqual(route.review.map(l=>[l.key,l.status,l.reason]),[
+    ["fence","blocked","barrier"],["steps","blocked","stairs"],["unrated","unknown","missing-curb"]
+  ]);
+  assert.equal((await ask({profile:"walk"})).seconds,8);
+  assert.equal((await ask({from:"gate"})).seconds,26);
+  assert.equal((await ask({to:"gate",from:"hall"})).ok,false);
+  assert.equal((await ask({maxWalkS:49})).reason,"no-eligible-path");
+  const uncertain=await ask({unknown:"penalize",unknownPenaltyS:5});
+  assert.equal(uncertain.seconds,37);
+  assert.equal(uncertain.status,"unknown");
+  assert.equal(uncertain.links[0].key,"unrated");
+  assert.equal((await ask({unknown:"penalize"})).status,"verified");
+  for(const [change,reason] of [["gradePct=8.5","steep"],["gradePct=-9.5","steep"],
+    ["curbCm=5.0","high-curb"],["widthM=0.75","narrow"],["wheelchair=false","mode-excluded"]]) {
+    await store.query("MATCH ()-[r:ACCESS {key:'north'}]->() SET r.gradePct=0.0, r.widthM=1.2, r.curbCm=0.0");
+    await store.query("MATCH ()-[r:ACCESS {key:'north'}]->() SET r."+change);
+    const blocked=await ask({});
+    assert.equal(blocked.ok,false);
+    assert.equal(blocked.review.find(l=>l.key==="north").reason,reason);
+  }
+  for(const bad of [{profile:"drive"},{maxWalkS:0},{unknownPenaltyS:5},{unknown:"include"}])
+    await assert.rejects(ask(bad),/access|unknown|policy/);
+  await store.query("MATCH ()-[r:ACCESS {key:'elevator'}]->() SET r.kind='walk'");
+  await assert.rejects(ask({}),/vertical links/);
+});

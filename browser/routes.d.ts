@@ -125,7 +125,8 @@ export interface RouteDiagnostics {
   turnCoverage?: {applied: number; exempt: number; unresolved: number; penalties: number;
     complete: false; unsupported: string[]};
   prohibited?: number;
-  accessIncluded: false;
+  accessIncluded: boolean;
+  reachedAccessPoints?: number;
   approachM: number | null;
   approximateHull?: boolean;
   outsideExtent: number; ambiguous: number; unsnapped: number; unreachable: number;

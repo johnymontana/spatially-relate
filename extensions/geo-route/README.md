@@ -21,6 +21,7 @@ relate run geo-route --mode <mode> [flags] -d <store>
 | `pairs` | `--pairs <csv>` | One `(:RoutePath)` per row; with `--steps`, `(:RoutePath)-[:ROUTE_STEP {seq}]->(:Junction)` |
 | `waypoints` | `--request` with ordered `stops` | Read-only journey with geometry, costs, snaps and per-leg offsets |
 | `alternatives` | `--request` with ordered `stops` | Read-only routes with overlaps and a search stopping reason |
+| `access` | `--request` with entrance keys and policy | Read-only [directed entrance route and reasons](../../docs/recipes/entrances.md) |
 | `match-track` | `--request` with GPX or GeoJSON | Read-only matched segments, projected samples, gaps and uncertain intervals |
 | `isochrone` | `--origin <key \| lon,lat>` or `--origins-from <Label>`, and `--bands` | One `(:Isochrone)` polygon per origin and band, `(:Isochrone)-[:ISOCHRONE_OF]->(origin)`; with `--reachable`, `(:Junction)-[:REACHABLE]->(:Isochrone)` |
 | `snap` | `--snap-label <Label>` | `(feature)-[:NEAREST_NODE]->(:Junction)` |
@@ -36,7 +37,7 @@ Booleans are bare flags (`--steps`, never `--steps true`). Values follow a space
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--mode` | (required) | `pairs`, `waypoints`, `alternatives`, `match-track`, `isochrone`, `snap`, `matrix`, `nearest-facility`, `transit` |
+| `--mode` | (required) | `pairs`, `waypoints`, `alternatives`, `match-track`, `isochrone`, `snap`, `matrix`, `nearest-facility`, `transit`, `access` |
 | `--request` | | Inline JSON or `@path` for the [read-only modes](../../docs/native-routing.md) |
 | `--node-label` | `Junction` | The network's node label. Used by every read and every write |
 | `--edge-type` | `SEGMENT` | The network's relationship type |

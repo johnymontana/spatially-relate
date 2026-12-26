@@ -12,13 +12,29 @@ type RequiredFlags<K extends keyof Flags> = Required<Pick<Flags, K>>;
 type Origin = RequiredFlags<"origin"> | (RequiredFlags<"origins-from"> &
   Pick<Flags, "origins-where" | "origins-limit" | "origins-cursor">);
 type Place = RequiredFlags<"snap-label">;
+export type AccessLink = {
+  key: string; kind: string; source: string; from: string; to: string;
+  fromLevel: number; toLevel: number; fromKind: string; toKind: string;
+  lengthM: number; seconds: number; penaltyS: number;
+  gradePct: number | null; widthM: number | null; curbCm: number | null;
+  barrier: boolean | null; stairs: boolean | null; modeAllowed: boolean | null;
+  status: "verified" | "unknown" | "blocked"; reason: string; eligible: boolean;
+};
+export type AccessResult = {
+  profile: "walk" | "wheelchair"; from: string; to: string; frame: string; maxWalkS: number;
+  review: AccessLink[]; reviewTruncated: boolean;
+  linkCounts: Partial<Record<AccessLink["status"], number>>;
+} & ({ ok: true; status: "verified" | "unknown"; links: AccessLink[]; lengthM: number; seconds: number }
+  | { ok: false; reason: string });
 interface Requests {
+  access: AccessResult;
   waypoints: Journey | FailedLeg;
   alternatives: RouteAlternatives | FailedLeg;
   "match-track": TrackMatch;
 }
 
 type Selection = (
+  | ({ mode: "access" } & RequiredFlags<"request">)
   | ({ mode: "waypoints" | "alternatives" } & Street & Pins & Turns & RequiredFlags<"request">)
   | ({ mode: "match-track" } & Street & Pins & RequiredFlags<"request">)
   | ({ mode: "pairs" } & Street & Pins & Turns & Output & Pick<Flags, "steps" | "pairs">)
@@ -69,7 +85,7 @@ interface Modes {
     ({ found: true; arriveS: number; transfers: number } | { found: false });
 }
 type Details<M extends RouteMode> = { mode: M; diagnostics: import("./routes.js").RouteDiagnostics } &
-  (M extends "transit" ? unknown : {
+  (M extends "transit" | "access" ? unknown : {
     profile: string; weight: string; unit: CostUnit; frame?: string;
     arcs: number; junctions: number; components: number;
   }) & (M extends keyof Requests ? { result: Requests[M] } : M extends keyof Modes ? Modes[M] : never);

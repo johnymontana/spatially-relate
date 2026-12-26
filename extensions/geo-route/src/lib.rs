@@ -22,6 +22,7 @@
 
 #![deny(unused_must_use)]
 
+pub mod access;
 pub mod diagnostics;
 pub mod isochrone;
 pub mod load;
@@ -307,6 +308,7 @@ pub enum Origins {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     Query(Box<requests::Query>),
+    Access(Box<access::Request>),
     Pairs {
         csv: PathBuf,
         steps: bool,
@@ -340,6 +342,7 @@ impl Mode {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Query(q) => q.name(),
+            Self::Access(_) => "access",
             Self::Pairs { .. } => "pairs",
             Self::Isochrone { .. } => "isochrone",
             Self::Snap { .. } => "snap",
@@ -434,8 +437,8 @@ pub struct MemoryFiles {
 }
 
 const MODES: &str =
-    "pairs|isochrone|snap|matrix|nearest-facility|transit|waypoints|alternatives|match-track";
-const QUERIES: &[&str] = &["waypoints", "alternatives", "match-track"];
+    "pairs|isochrone|snap|matrix|nearest-facility|transit|waypoints|alternatives|match-track|access";
+const QUERIES: &[&str] = &["waypoints", "alternatives", "match-track", "access"];
 
 /// `HH:MM[:SS]` to seconds since midnight. Hours may pass 24: a service
 /// day runs on after midnight.
@@ -540,6 +543,7 @@ impl Envelope {
         };
         let query = QUERIES.contains(&mode_name);
         let mode = match mode_name {
+            "access" => Mode::Access(Box::new(access::Request::parse(&self.request, self.json)?)),
             _ if query => Mode::Query(Box::new(requests::Query::parse(
                 mode_name,
                 &self.request,
@@ -608,7 +612,7 @@ impl Envelope {
                 }
             }
         };
-        if matches!(mode, Mode::Transit { .. }) {
+        if matches!(mode, Mode::Transit { .. } | Mode::Access(_)) {
             // Transit reads the timetable, not the street network.
             let street = [
                 ("edge-type", self.edge_type != d_edge()),
@@ -619,6 +623,11 @@ impl Envelope {
                 ("any-component", self.any_component),
             ];
             if let Some((flag, _)) = street.iter().find(|(_, changed)| *changed) {
+                if matches!(mode, Mode::Access(_)) {
+                    return Err(format!(
+                        "--{flag} does not apply to --mode access (use the request policy)"
+                    ));
+                }
                 return Err(format!(
                     "--{flag} does not apply to --mode transit (it reads StopTime nodes and \
                      TRANSFER relationships, not a street network)"
@@ -1008,7 +1017,7 @@ pub fn route(session: &mut impl Session, envelope: Envelope) -> Result<(), Strin
 pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String> {
     // `--no-write` computes and writes `--out` only: nothing reaches the
     // store, not even a run record, which is what a dry run is.
-    let query = matches!(opts.mode, Mode::Query(_));
+    let query = matches!(opts.mode, Mode::Query(_) | Mode::Access(_));
     session.run().read_only = query;
     session.run().dry_run = !opts.write && !query;
     session.run().detail("mode", opts.mode.name());
@@ -1030,7 +1039,10 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
         }
         session.ensure_schema(&ddl).map_err(String::from)?;
     }
-    let (message, starters) = if let Mode::Transit { from, to, depart_s } = &opts.mode {
+    let (message, starters) = if let Mode::Access(request) = &opts.mode {
+        session.run().source = "AccessPoint, ACCESS".into();
+        access::run(session, &opts, request)?
+    } else if let Mode::Transit { from, to, depart_s } = &opts.mode {
         session.run().source = "StopTime, TRANSFER".into();
         session.run().window = format!("mode=transit depart={}", clock(*depart_s));
         transit::run(session, &opts, from, to, *depart_s)?
@@ -1091,7 +1103,7 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
                 facilities,
                 k,
             } => places::nearest_facility(session, &opts, &street, places, facilities, *k),
-            Mode::Transit { .. } => unreachable!("handled above"),
+            Mode::Transit { .. } | Mode::Access(_) => unreachable!("handled above"),
         }?
     };
     diagnostics::finish(session, &opts);
