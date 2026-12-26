@@ -112,6 +112,12 @@ jobs:
         run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_runtime.py --smoke
       - name: Rebuild the border graph offline and verify every pair
         run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_borders.py
+      - name: Check isolated network scenarios and replacement service days
+        env:
+          XDG_CONFIG_HOME: ${{ github.workspace }}/examples/data/xdg
+        run: |
+          node examples/routing/scenarios-cli.mjs
+          .venv/bin/python examples/routing/replace_day.py
       - name: Execute the offline fieldwork notebooks with the installed extensions
         run: |
           .venv/bin/pip install -e "examples/py[geo]" matplotlib

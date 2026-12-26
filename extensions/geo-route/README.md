@@ -283,3 +283,5 @@ are skipped, counted in `skipped` and named in the warnings.
 - Transit: one service day as stored; footpaths are taken one at a time (no walk after a
   walk); the answer is earliest arrival, not fewest transfers; street walking to and from
   stops (`WALK` relationships) is not part of the search.
+
+See [isolated network scenarios and GTFS day replacement](../../docs/recipes/scenarios.md) for executable retry and migration checks.
