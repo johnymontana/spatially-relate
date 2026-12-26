@@ -27,9 +27,9 @@ def render_host(header, rows):
         for size in sorted({row["size"] for row in rows if row["workload"] == workload}):
             batch = [r for r in rows if r["size"] == size and r["workload"] == workload]
             good = [r for r in batch if r["state"] == "verified"]
-            print(f"**{size:,}** · {len(good)}/{len(batch)} trials verified\n")
+            print(f"\n**{size:,}** · {len(good)}/{len(batch)} trials verified\n")
             for state, reason in sorted({(r["state"],r["reason"]) for r in batch if "reason" in r}):
-                print(f"- {state} · {reason}\n")
+                print(f"- {state} · {reason}")
             if not good:
                 continue
             disk = [r["diskBytes"] for r in good]
