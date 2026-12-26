@@ -105,6 +105,7 @@ tools do not expose all these analyses.
 
 | Native names | Browser entry | Data → returned value |
 |---|---|---|
+| `access` (matched checkout) | `run("geo-route", …)` | Explicit entrance and platform keys → surveyed links, evidence and excluded shortcuts |
 | `waypoints`, `alternatives`, `match-track` | Router `waypoints`, `alternatives`, `matchTrack` | Stops or a trace → journey, alternatives, failed leg or track candidates |
 | `corridor`, `substring`, `project` | Store methods with the same names | Ordered line with frame → corridor, measured cut or projected positions |
 | `overlay`, `overlay-windows`, `interior-metres` | `overlay`, `overlayWindows`, `interiorMetres` | Lines and features or encounters → repeated crossings, windows or length inside |

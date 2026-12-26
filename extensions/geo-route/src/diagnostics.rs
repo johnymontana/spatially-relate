@@ -168,6 +168,8 @@ pub fn finish(session: &mut impl Session, opts: &Opts) {
             "Only stored calls and transfers were searched. Street access and egress are excluded."
                 .to_string(),
         );
+    } else if matches!(opts.mode, Mode::Access(_)) {
+        session.run().warn("Access uses only explicit directed links. Check the source, unknown attributes and unverified approaches before travel.".to_string());
     } else if opts.turns {
         session.run().warn("Only resolved stored via-node rules are enforced. Check import omissions and unresolved turns. Approach distances are excluded.".to_string());
     } else {

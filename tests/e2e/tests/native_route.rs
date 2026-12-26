@@ -399,3 +399,47 @@ fn timed_match_has_the_same_breaks_and_level_choices_as_wasm() {
     }
     assert_eq!(part["samples"][4]["prefixMarginM"], 0.);
 }
+
+#[test]
+fn access_distinguishes_unknown_and_blocked_from_verified() {
+    let Some(env) = Env::new() else { return };
+    env.install("geo-route");
+    let store = env.store("civic");
+    env.query(
+        &store,
+        include_str!("../../../examples/routing/access.cypher"),
+    );
+    let ask = |request: &str| {
+        let response = env.run_checked(
+            "geo-route",
+            &store,
+            &["--mode", "access", "--request", request],
+        );
+        assert_eq!(response["recorded"], false);
+        assert_eq!(response["details"]["diagnostics"]["accessIncluded"], true);
+        response["details"]["result"].clone()
+    };
+    let access = ask(&example("access.json"));
+    assert_eq!(access["status"], "verified");
+    assert_eq!(access["lengthM"], 27.);
+    assert_eq!(access["seconds"], 50);
+    assert_eq!(access["links"][2]["fromLevel"], 0);
+    assert_eq!(access["links"][2]["toLevel"], 1);
+    assert_eq!(
+        access["linkCounts"],
+        json!({"blocked":2,"unknown":1,"verified":6})
+    );
+    assert_eq!(
+        ask(r#"{"from":"plaza","to":"hall","profile":"walk"}"#)["seconds"],
+        8
+    );
+    let permitted = ask(
+        r#"{"from":"plaza","to":"hall","profile":"wheelchair","unknown":"penalize","unknownPenaltyS":5}"#,
+    );
+    assert_eq!(permitted["seconds"], 37);
+    assert_eq!(permitted["status"], "unknown");
+    assert_eq!(
+        ask(r#"{"from":"hall","to":"gate","profile":"wheelchair"}"#)["ok"],
+        false
+    );
+}

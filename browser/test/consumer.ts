@@ -35,6 +35,10 @@ async function typeChecks(store: Awaited<ReturnType<typeof openSpatial>>) {
   store.run("geo-route", { mode: "transit", weight: "distance", "from-stop": "a", "to-stop": "b", depart: "08:00" });
   // @ts-expect-error Unknown options must not silently pass through a generic overload
   store.run("geo-route", { mode: "waypoints", request: "{}", wieght: "time" });
+  const access = await store.run("geo-route", { mode: "access", request: "{}" });
+  if (access.details.result.ok) access.details.result.links.map(link => link.status);
+  // @ts-expect-error Access profiles belong inside the access request.
+  store.run("geo-route", { mode: "access", profile: "drive", request: "{}" });
   // @ts-expect-error A route needs a supported mode
   store.run("geo-route", { mode: "path" });
   // @ts-expect-error A nearest-facility query requires facilities

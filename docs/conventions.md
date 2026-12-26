@@ -438,3 +438,19 @@ ones, invalidates direct dependent partitions and advances the revision.
 See the [scope and retry examples](recipes/derived-evidence.md).
 
 See [read-only explanations and repair order](recipes/derived-evidence.md#explain-a-link-and-plan-its-repair) for source, assertion and preview lookups.
+
+## Directed access
+
+`(:AccessPoint)-[:ACCESS]->(:AccessPoint)` is an optional, surveyed
+pedestrian graph in one named frame. Each point has a unique `key`,
+nonempty `kind` (for example `entrance`, `junction` or `platform`), a
+`frame` and an integer `level`. Use distinct keys on distinct floors.
+A shared coordinate or horizontal overlap never creates a connection.
+
+An `ACCESS` link requires a directed `key`, a survey `source`, `kind`,
+nonnegative `lengthM` and positive integer `seconds`. Only explicit
+`lift`, `stairs` and `ramp` links may change level. Store boolean `walk`,
+`wheelchair`, `barrier` and `stairs` and numeric `gradePct`, `curbCm`
+and `widthM` when known. Omit unknown values. Use zero for a measured
+flush threshold. The [access example](recipes/entrances.md) defines
+the read-only policy and limits. [ADR 0058](adr/ADR/0058.md).

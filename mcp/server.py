@@ -35,7 +35,7 @@ OPERATIONS = {
     "visibility": "band, data, valid?, input, limits?",
     "surface-from-height": "ground, height, input, limits?",
 }
-ROUTES = ["waypoints", "alternatives", "match-track"]
+ROUTES = ["waypoints", "alternatives", "match-track", "access"]
 ROUTING_FLAGS = "turns turn-penalties network-revision coverage node-label edge-type profile weight speed-mps snap-mode prorate-custom max-snap-m any-component".split()
 FLAG_TYPES = {
     "integer": {"type": "integer"},
@@ -69,6 +69,7 @@ def catalogue(sources, releases, allow_writes):
         + ". ".join(f"{op} ({args})" for op, args in OPERATIONS.items()), [], ["operation", "request"],
         extra={"operation": {"type": "string", "enum": list(OPERATIONS)}, "request": {"type": "object"}})
     add("geo-route", "Route through ordered stops, find alternatives or match a local track. "
+        "For access use request.from, to and profile on directed AccessPoint links. "
         "Use request.stops (keys or [x,y]), or request.track (GeoJSON or GPX text). "
         "Optional request.closed lists positions. Use snap-mode edge for segment positions. "
         "Inspect details.diagnostics for caller-declared coverage, omitted access and turn coverage. Opt in with turns for waypoints and alternatives.",
