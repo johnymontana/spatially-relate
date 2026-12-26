@@ -52,6 +52,11 @@ only the specified owner's complete partition. Ordinary joins stay additive.
 See the [CLI and browser examples](../../docs/recipes/derived-evidence.md)
 for completeness checks, storage, invalidation and cleanup.
 
+For two local files, [preview a bounded join](../../examples/predicates/README.md)
+without opening a project. Topology and full-geometry radius dry runs
+report the search method, candidates, refinements and sample truncation
+in `details.search`.
+
 ## Coverage and contact
 
 `relate run geo-enrich --from Item --to Zone --predicate coveredBy -d ./yard`
