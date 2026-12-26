@@ -75,4 +75,8 @@ SRA AS responsibility, geometry FROM \"$layer\"" \
   "$PYTHON" "$ROOT/examples/tools/make_egress.py" pockets "$DATA/one-way-out" "$work" "$OWO_JUDGED"
   run_ext geo-import "$work/pockets.geojson" --label Pocket --key key -d "$DATA/one-way-out"
   "$PYTHON" "$ROOT/examples/tools/make_egress.py" link "$DATA/one-way-out" "$work"
+  # Stop stale headlines from reaching Pages. A changed network, access
+  # policy or pocket set needs a new comparison and reviewed prose.
+  "$PYTHON" "$ROOT/examples/tools/egress_sensitivity.py" "$DATA/one-way-out" \
+    --check "$ROOT/examples/tools/egress_scenarios.json" > "$work/scenarios.json"
 }

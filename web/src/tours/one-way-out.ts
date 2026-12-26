@@ -15,11 +15,10 @@ export const oneWayOutTour: Tour = {
   store: "one-way-out",
   title: "One way out",
   summary:
-    "The fire hazard map puts 96% of the street junctions in and around " +
-    "Paradise, California in one class. The street network does tell one " +
-    "street from the next: 1,615 junctions lose every way out when a " +
-    "single street is closed. Which of them are inside the hazard zone " +
-    "is a query.",
+    "Planning illustration only. Never use this for evacuation. In Paradise, California, " +
+    "1,615 distinct junctions lose a path to the study margin under at least one single-road " +
+    "closure. Different roads affect different groups. This undirected model uses OpenStreetMap " +
+    "from 1 January 2026 and CAL FIRE hazard zones, without live fire or traffic data.",
   cover: 6,
   steps: [
     {
@@ -82,13 +81,13 @@ export const oneWayOutTour: Tour = {
     {
       title: "Everything behind one street",
       prose:
-        "A bridge is a street whose closure splits the network. A short " +
-        "script in the build (Tarjan's bridge search; no package has one " +
-        "yet) found every pocket: the junctions that can no longer reach " +
-        "the edge of the map when one piece of street is closed. 864 " +
-        "pockets hold 1,615 junctions and 230 km of street. 698 are a " +
-        "single dead end; 22 hold ten junctions or more. The largest is " +
-        "behind Sawmill Road: 42 junctions on 4.1 km of street.",
+        "The study tests one piece between junctions at a time. Crossing the box " +
+        "(−121.668, 39.710 to −121.542, 39.820) counts as an exit. We allow both directions " +
+        "if either permits cars, exclude private roads without a car override and ignore physical " +
+        "barriers. Of 3,260 junctions, two start disconnected. The 864 pockets hold 1,615 " +
+        "distinct junctions. Respecting direction raises that to 1,668. Moving the boundary " +
+        "halfway toward the extract edge gives 1,620 and 1,673 respectively inside the original " +
+        "area. The largest original pocket is behind Sawmill Road, with 42 junctions.",
       query:
         "MATCH (p:Pocket) RETURN p.name AS gateStreet, p.junctions AS junctions, " +
         "round(p.streetM) AS streetM, round(p.farthestM) AS farthestM " +
@@ -151,7 +150,7 @@ export const oneWayOutTour: Tour = {
         "now runs from the nearest street still connected, 8,200 m. What " +
         "this does not know: gates and bollards are not in the network, a " +
         "forest track is not counted as a way out, and a closure here is " +
-        "one piece of street, not a fire front.",
+        "one piece of street. A route from a new start proves nothing about escape from the original one.",
       query:
         `MATCH (j:Junction)-[:IN_POCKET]->(p:Pocket {key: '${SAWMILL}'}) ` +
         "MATCH (j)-[s:SEGMENT]-(:Junction) WHERE s.key ENDS WITH '/f' " +
