@@ -160,7 +160,7 @@ Four tools over the store called by hand, then handed to a model when an API key
 ::: {.nb-card}
 [![](thumbs/19.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/19-a-spatial-question-benchmark.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
 
-[19]{.nb-number} [A spatial question benchmark](notebooks/19-a-spatial-question-benchmark.qmd) [`pdx`]{.nb-store}
+[19]{.nb-number} [Spatial benchmark design and checks](notebooks/19-a-spatial-question-benchmark.qmd) [`pdx`]{.nb-store}
 
 Questions whose answers Cypher computes, and three ways of asking a model; the model arms have not been measured
 :::

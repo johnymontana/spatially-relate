@@ -16,20 +16,11 @@ A cell is correct answers over graded answers. `oracle` replays the ground truth
 
 ## The number this benchmark is for
 
-The gap between the last two arms on the 50 questions that need the enrichment: the model with `read_cypher` over the enriched store, against the same model, prompt and tools over the raw view. **Not measured: those arms have not been run.**
+Raw versus enriched on the enrichment questions. **Not measured: those arms have not been run.**
 
 ## Running the model arms
 
-They call the Anthropic API through the Python SDK (`pip install anthropic`) and cost money; the token use of a full run has not been measured. Do the three-question run first and read its transcripts.
-
-```console
-$ export ANTHROPIC_API_KEY=...                                    # read by the SDK, never printed or stored
-$ python examples/bench/raw_store.py                               # the raw view: pdx minus what geo-enrich and geo-route wrote
-$ python examples/bench/ground_truth.py --check                    # the store still gives the answers on file
-$ python examples/bench/harness.py --arms alone raw enriched --limit 3
-$ python examples/bench/harness.py --arms alone raw enriched --reps 3
-$ python examples/bench/report.py                                  # rewrites this file
-```
+Read the [paired trial protocol](protocol.md) for the full-store, opt-in and budget checks. A key alone (`ANTHROPIC_API_KEY=...`) does not authorize spending. Keep credentials private.
 
 The default model is `claude-opus-5-5` with adaptive thinking at effort `high` (`--model`, `--effort`). `raw` and `enriched` get the same system prompt and the same two tools (`get_schema`, `read_cypher`, served by `relate serve --mcp stdio --read-only`); only the store differs. A run resumes where it stopped, and `runs/latest/transcripts/` holds every message and tool call.
 
@@ -40,3 +31,26 @@ The default model is `claude-opus-5-5` with adaptive thinking at effort `high` (
 - The raw view keeps what importers derive (street arcs, `PART_OF`, the timetable, the stop-to-junction `WALK`). It is the store before `geo-enrich` and `geo-route`, not geometry alone (`raw_store.py` lists what it removes).
 - A count is graded within 5 % because the walk-shed polygon is itself a hull approximation; names, lists and timetable times are graded exactly (times within a minute). `scorer.py` has the rules.
 - The ground truth is what this store says. A model that knows Portland better than Overture does is marked wrong where they differ.
+
+## Paired first repetitions
+
+Only question IDs attempted by both arms enter these denominators. Failures count as unsuccessful. Totals omit unavailable timings or charges. Costs use the supplied upper rates, including cache usage. Wilson intervals use one result per ID.
+
+| Group | Arm | Paired / eligible | Accuracy (95% interval) | Abstentions | Failures | Seconds (known) | USD upper (known) |
+|---|---|---|---|---|---|---|---|
+| enrichment | raw | 0 / 50 | unrun | 0 | 0 | — | — |
+| enrichment | enriched | 0 / 50 | unrun | 0 | 0 | — | — |
+| walkshed-count | raw | 0 / 12 | unrun | 0 | 0 | — | — |
+| walkshed-count | enriched | 0 / 12 | unrun | 0 | 0 | — | — |
+| walkshed-attribute | raw | 0 / 11 | unrun | 0 | 0 | — | — |
+| walkshed-attribute | enriched | 0 / 11 | unrun | 0 | 0 | — | — |
+| network-distance | raw | 0 / 14 | unrun | 0 | 0 | — | — |
+| network-distance | enriched | 0 / 14 | unrun | 0 | 0 | — | — |
+| controls | raw | 0 / 16 | unrun | 0 | 0 | — | — |
+| controls | enriched | 0 / 16 | unrun | 0 | 0 | — | — |
+| containment | raw | 0 / 12 | unrun | 0 | 0 | — | — |
+| containment | enriched | 0 / 12 | unrun | 0 | 0 | — | — |
+| earliest-arrival | raw | 0 / 9 | unrun | 0 | 0 | — | — |
+| earliest-arrival | enriched | 0 / 9 | unrun | 0 | 0 | — | — |
+| walk-and-ride | raw | 0 / 8 | unrun | 0 | 0 | — | — |
+| walk-and-ride | enriched | 0 / 8 | unrun | 0 | 0 | — | — |

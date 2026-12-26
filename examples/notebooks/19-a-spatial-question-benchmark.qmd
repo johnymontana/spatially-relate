@@ -1,5 +1,5 @@
 ---
-title: "19 — A spatial question benchmark"
+title: "19 — Spatial benchmark design and checks"
 jupyter: python3
 format:
   html:
@@ -8,10 +8,8 @@ execute:
   warning: false
 ---
 
-The claim behind the agent work in this repository is that geometry precomputed into
-relationships is what lets a language model answer spatial questions: it follows an edge
-where it would otherwise have to compute a polygon or a shortest path. This notebook is
-the instrument for testing that, not the test result.
+**Harness checks only. No model accuracy has been measured.** Does
+precomputing spatial relationships improve answers to graph questions?
 
 The benchmark (`examples/bench/`) is a set of questions over the `pdx` store whose answers
 are computed by Cypher, and three ways of asking a model:
@@ -22,11 +20,10 @@ are computed by Cypher, and three ways of asking a model:
 | `raw` | `get_schema` and `read_cypher` over the store as the importers left it |
 | `enriched` | the same two tools over the built store, with what `geo-enrich` and `geo-route` added |
 
-The number of interest is the gap between the last two. **It has not been measured.** The
-model arms call a paid API and no key was available when this was written, so this
-notebook shows the questions, how the ground truth is made, how the raw store is derived,
-and two fixed arms that check the scoring. If a run with a model exists under
-`examples/bench/runs/latest/`, the last section shows it.
+The primary comparison pairs the raw and enriched answers by question
+ID under the same prompt, tools, settings and repetition. A ten-minute
+walk from one origin may be an easy question for these tools and still
+be a poor test of general geographic reasoning.
 
 Store: `pdx`. Dependencies: `relate-db`, `pandas`, and the `relate` binary on `PATH`.
 
@@ -44,12 +41,12 @@ import ground_truth
 import harness
 import questions as qs
 import raw_store
-import report
 import scorer
 from tools import StoreTools, ToolRefusal
 
-STORE = "../data/pdx"
+
 data = qs.load()
+by_id = {q["id"]: q for q in data["questions"]}
 truth = qs.load_ground_truth()
 questions = pd.DataFrame(data["questions"])
 len(questions), truth["computed"]
@@ -97,19 +94,70 @@ for definition in data["definitions"]:
     print("-", definition)
 ```
 
-## The ground truth is what the store says
+## An independent check on eight answers
 
-`ground_truth.py` runs each question's Cypher on the store and keeps the answers in
-`ground_truth.json`. The check below runs them again and compares:
+Replay the frozen projection of the public pack for service day
+**2026-11-18**, with calls for the first 1,000 trips by ID. Identity
+comes from the original manifest digest and the exact bytes of the
+projection. This small graph omits full geometry and other columns.
+It is for testing the score, never for a raw-versus-enriched model run.
+
+Before grading, compare the digest of every pinned input in
+[snapshot.json](https://github.com/johnymontana/spatially-relate/blob/main/examples/bench/snapshot.json).
+This includes the prompt builders, questions, stored answers, tools and
+scorer. The following review uses Python directly over the projected rows,
+independently of the answer queries. Each of the six task types contributes.
+
+| Reference | Independent reduction |
+|---|---|
+| wc01, wc02, wa01 | Distinct 900 s member indices, category subset and most frequent non-null category |
+| nd01, nd02 | Distinct reached junctions at cumulative 600 and 900 s |
+| ct01 | Direct parent of Pioneer Courthouse Square |
+| ea01 | Follow individual RIDE successors from 7640 at or after 08:00 to 13792 |
+| wr01 | Join the walk cost to route 9 calls and minimize departure after arrival at the access junction |
 
 ```{python}
-problems = ground_truth.check(STORE)
-problems or f"all {len(truth['answers'])} answers on file match the store"
+import evidence
+
+print("Snapshot SHA-256", evidence.verify())
+reviewed = evidence.audit()
+assert len(reviewed) == 8
+pd.DataFrame([{"id": k, "task": by_id[k]["category"], "checked": v} for k, v in reviewed.items()])
 ```
 
-That makes the ground truth exactly as good as the store. Overture lists 104 places as
-`coffee_shop` inside the walk-shed; whether there are 104 coffee shops there is a
-different question, and not the one being scored.
+These checks verify the calculation on recorded data. They cannot
+validate survey accuracy or infer a complete timetable. Run all 66
+reference queries on the isolated replay and stop on any mismatch.
+
+```{python}
+import shutil
+import tempfile
+from pathlib import Path
+import pdx_fixture
+
+workdir = tempfile.mkdtemp(prefix="bench-")
+STORE = os.path.join(workdir, "reference")
+pdx_fixture.load(Path(STORE))
+problems = ground_truth.check(STORE)
+assert not problems, problems
+print(len(truth["answers"]), "historical answers reproduced")
+```
+
+A current Portland build can contain another service day. Compare
+the store counts first. An edition mismatch is **ungraded**. Even a
+matching count alone would not authorize scoring. The full trial also
+checks package versions, the service day, every answer and raw controls.
+
+```{python}
+current = relate.connect("../data/pdx", read_only=True)
+observed = ground_truth.fingerprint(current)
+current.close()
+print("Current store · demonstration only ·",
+      "same fingerprint" if observed == truth["store"] else "different fingerprint, ungraded")
+pd.DataFrame([{"label": label, "reference": n, "current": observed["nodes"].get(label)}
+              for label, n in truth["store"]["nodes"].items() if observed["nodes"].get(label) != n])
+```
+
 
 ## The raw store
 
@@ -118,10 +166,6 @@ The raw arm needs a store that holds the features and none of the enrichment.
 `geo-enrich` and `geo-route` wrote. The built store is not touched.
 
 ```{python}
-import shutil
-import tempfile
-
-workdir = tempfile.mkdtemp(prefix="bench-")
 RAW = os.path.join(workdir, "pdx-raw")
 derived = raw_store.derive(STORE, RAW)
 print(raw_store.describe(derived))
@@ -139,7 +183,6 @@ control:
 ```{python}
 enriched_conn = relate.connect(STORE, read_only=True)
 raw_conn = relate.connect(RAW, read_only=True)
-by_id = {q["id"]: q for q in data["questions"]}
 for qid in ("wc02", "ea01"):
     q = by_id[qid]
     print(f"[{qid}] {q['question']}")
@@ -155,7 +198,7 @@ control must keep its answer, and no other question may):
 compared = ground_truth.compare_raw(RAW)
 same = sum(compared["same"].values())
 print(f"{same} of {len(compared['same'])} questions give the ground truth on the raw store by the same Cypher")
-print("problems:", compared["problems"] or "none")
+assert same == 16 and not compared["problems"]
 ```
 
 ## What the two tool arms face
@@ -177,26 +220,10 @@ with StoreTools(STORE) as enriched, StoreTools(RAW) as raw:
         print("a write: ", refusal)
 ```
 
-On the raw store the traversal has nothing to follow, so it counts zero. An agent there
-has to find another way. The obvious one is a straight line: fifteen minutes at 5 km/h is
-1,250 m.
-
-```{python}
-straight_line = (
-    "MATCH (p:Place) WHERE p.category = 'coffee_shop' "
-    "AND point.distance(p.loc, point({longitude: -122.6794, latitude: 45.5189})) <= 1250 "
-    "RETURN count(p) AS answer"
-)
-with StoreTools(RAW) as raw:
-    reply = raw.read_cypher(straight_line)
-guess = json.loads(reply)["rows"][0]["answer"]
-graded = scorer.grade(question, truth["answers"]["wc02"], guess)
-print(f"straight-line answer {guess}, ground truth {truth['answers']['wc02']}, graded {graded.status} ({graded.detail})")
-```
-
-That is one hand-written attempt, shown to make the gap concrete. What a model does with
-the raw store, and how often it lands inside the tolerance, is what the benchmark would
-measure.
+The raw replay has no membership edge to follow. The projection omits
+coordinates. A full raw city store could use a straight-line proxy,
+which answers a different question. A paired trial needs both full
+stores and the same service day.
 
 ## Scoring
 
@@ -241,56 +268,57 @@ fixed.groupby("arm", sort=False).agg(questions=("id", "count"), correct=("correc
 fixed.pivot_table(index="category", columns="arm", values="correct", aggfunc="sum", sort=False)
 ```
 
-## Results
+## Model results are unrun
 
-The table below is written by `examples/bench/report.py` from graded rows. It uses the
-rows of a model run if one exists under `examples/bench/runs/latest/`; otherwise it has
-only the two fixed arms above, and it says so.
-
-```{python}
-#| output: asis
-run_dir = "../bench/runs/latest"
-recorded = harness.read_rows(os.path.join(run_dir, "results.jsonl"))
-errors = harness.read_rows(os.path.join(run_dir, "errors.jsonl"))
-have_model_rows = any(r["arm"] in harness.MODEL_ARMS for r in recorded)
-table = report.render(recorded if have_model_rows else rows, errors if have_model_rows else [])
-# The report is a page of its own; here it sits under this section's heading.
-print(table.replace("\n## ", "\n### ").replace("# Spatial question benchmark: results\n", "", 1))
-```
+The fixed answers check the scorer. There are **no model measurements**
+on this page. Even if a private run directory is present, publishing
+this notebook does not ingest its messages or results.
 
 ```{python}
-have_model_rows
+assert len(fixed) == 132
+assert fixed.groupby("arm").correct.sum().to_dict() == {"oracle":66, "null":0}
+actual = pd.DataFrame(evidence.paired([]))
+assert actual.state.eq("unrun").all()
+actual[["group", "arm", "eligible", "state"]]
 ```
 
-`False` there means what the table's first line says: no model arm has been run, and this
-page holds no model result.
+### Simulated reporting check
 
-## Running it
+These four **invented pairs** test reporting. One arm abstains and
+one request times out. Timing and token charges are placeholders.
+None of the values below came from inference. Only the first repetition
+for IDs attempted in both arms counts. An abstention or failure earns
+zero. A missing arm is unpaired. Only known charges and timings enter
+the totals, with their own denominators.
 
-```console
-$ export ANTHROPIC_API_KEY=...          # read by the SDK; never printed or stored
-$ python examples/bench/raw_store.py    # the raw store, at examples/bench/stores/pdx-raw
-$ python examples/bench/harness.py --arms alone raw enriched --limit 3     # a smoke run; read its transcripts
-$ python examples/bench/harness.py --arms alone raw enriched --reps 3
-$ python examples/bench/report.py       # rewrites examples/bench/RESULTS.md
+```{python}
+demo = pd.DataFrame(evidence.simulated())
+print("SIMULATED · fictional seconds and USD · no model calls")
+demo[demo.group.isin(["enrichment", "controls"])].T
 ```
 
-The harness uses `claude-opus-5-5` with adaptive thinking through the Anthropic Python
-SDK's tool runner, asks for the answer as JSON of the question's type, and records every
-message and tool call. Its tests (`pytest` in `examples/bench/`) drive that path through
-the SDK with a scripted transport, so the loop, the tools, the read-only refusal and the
-grading are exercised without a model.
+`ci95` is a Wilson 95% interval on the attempted paired questions
+for each arm. It is descriptive, especially with only two examples
+in each simulated group. Related questions share data. This interval
+cannot establish transfer to another city or a significant difference
+between arms.
 
-What to keep in mind when there is a number to read:
+## Reproduce the checks
 
-- One repetition per question has no error bar. With about fifty questions that need the
-  enrichment, a gap of a few questions between two arms is within what a re-run could
-  produce.
-- It is one store and one walk-shed origin. The enrichment in `pdx` is two bands from one
-  point, three joins to them, and tax lots within their county.
-- Sixteen questions are controls on purpose. A benchmark with only enrichment questions
-  would not show whether the two tool arms differ for some other reason.
-- The ground truth is the store's. A model that knows a newer Portland is marked wrong.
+Run these commands from the repository root in a new directory for
+the results. No model or key is needed.
+
+```sh
+out="$(mktemp -d)"
+python examples/bench/harness.py --arms oracle null --out "$out"
+python examples/bench/report.py --run "$out" --out "$out/checks.md"
+```
+
+The [paired trial protocol](https://github.com/johnymontana/spatially-relate/blob/main/examples/bench/protocol.md)
+explains how to verify a full edition, choose common settings, limit
+spending and keep transcripts private. The original **50 enrichment
+questions** and **16 controls** are reported separately. Do not
+silently regrade a changed data release with the old answer key.
 
 ```{python}
 shutil.rmtree(workdir, ignore_errors=True)

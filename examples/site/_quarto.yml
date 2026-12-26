@@ -80,7 +80,7 @@ website:
           - href: notebooks/18-an-agent-with-a-map.qmd
             text: "18 — An agent with a map"
           - href: notebooks/19-a-spatial-question-benchmark.qmd
-            text: "19 — A spatial question benchmark"
+            text: "19 — Spatial benchmark design and checks"
           - href: notebooks/20-a-graph-neural-network-on-a-city.qmd
             text: "20 — A graph neural network on a city"
           - href: notebooks/21-roadside-buildings.qmd

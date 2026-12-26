@@ -1,0 +1,21 @@
+{
+  "edition": "pdx-20261118/1",
+  "public_manifest_sha256": "1db8c15a9a4a36c1687c820d179b57b601bf7fa37ab4ba69bd18f3370508f517",
+  "service": "20261118",
+  "overture": "2026-11-18.0",
+  "sha256": {
+    "fixtures/pdx.json.xz": "54f57e86d757847fc35d83736337174b21101a4a8aff0d9e50bc9ea3e9be0642",
+    "questions.json": "98bb1d63f25e6eec991d377e26b4794fd347b2be8328db2a9ae1b6ec2013dc5a",
+    "ground_truth.json": "54b454a7a18c22e5c935ecf8e2245f1378a9a4380ca49e9e87f8d4acf3f6a931",
+    "harness.py": "1885d9a5ce6e23108ddc457248135e1d37876fc06a10d584553f2011af559cb4",
+    "tools.py": "0157e7491290a71f09e8e7118e354f05e5be2106e556df3b991933edba0a1e42",
+    "mcp_client.py": "00c6c841640c4df442b525e6a9bcb08d82a182d3e53fd51308aaf2f7f33667af",
+    "scorer.py": "2ddc0ea9addeb0492fa72ec9bd44c3333d9b2df8137bab1e324fb5430580df44",
+    "questions.py": "75a57e494e2bcf75ae7a9ba1e787866892e5f101e18ac274a8fdb2ac2a457274",
+    "raw_store.py": "75d83a1f3ca05eba68038ceadd4fdd748a015fc11ea6631b2f6d61f705e0479f",
+    "pdx_fixture.py": "e76c7cb84899d5ccd7aa8042833056ee871e3296c0095456d57cd8596e528a71",
+    "ground_truth.py": "57c8d1e422b66fa6a891b88c9092fd7e81824ff6bd456c19bf4e2c64a3e4dbb5",
+    "evidence.py": "3e98f597e2d150db1631335b170547249d5a0a96320920c0ce357a6392153fc9",
+    "report.py": "16c8364e862b4d399198f344dd4bbd8bd857a3d3c74a85f289bc6b96cea0dc63"
+  }
+}

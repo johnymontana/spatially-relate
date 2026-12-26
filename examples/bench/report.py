@@ -17,6 +17,7 @@ import json
 import os
 import sys
 
+import evidence
 import harness
 import questions as qs
 import scorer
@@ -78,7 +79,9 @@ def render(rows: list[dict], errors: list[dict] | None = None, run: dict | None 
         f"the other {len(controls)} are controls whose ground-truth Cypher runs unchanged on the raw view."
     )
     out.append("")
-    if not model_arms_run:
+    if errors and not model_arms_run:
+        out += ["**No graded model replies.** See the failure counts below.", ""]
+    elif not model_arms_run:
         out += [
             "**The model arms have not been run.** There is no model result of any kind in this table: "
             "the rows marked *not run* are empty, not zero. The two rows that are filled in are the "
@@ -94,7 +97,7 @@ def render(rows: list[dict], errors: list[dict] | None = None, run: dict | None 
     out.append("| " + " | ".join(["---"] * len(header)) + " |")
     for arm in harness.ARMS:
         mine = ran[arm]
-        state = "run" if mine else "not run"
+        state = "run" if mine else "errors only" if any(e["arm"] == arm for e in errors) else "not run"
         cells = [harness.ARM_TITLES[arm], state, _cell(mine), _percent(mine)]
         cells += [_cell([r for r in mine if r["category"] == c]) for c in categories]
         cells += [_cell([r for r in mine if r["enrichment"]]), _cell([r for r in mine if not r["enrichment"]])]
@@ -108,28 +111,22 @@ def render(rows: list[dict], errors: list[dict] | None = None, run: dict | None 
     out.append("")
 
     out += ["## The number this benchmark is for", ""]
-    if ran["raw"] and ran["enriched"]:
-        summary = summarise(rows)
-        gap = summary["enriched"]["enrichment_accuracy"] - summary["raw"]["enrichment_accuracy"]
-        out.append(
-            f"On the {len(needs)} questions that need the enrichment, the model with the enriched store "
-            f"answered {100 * summary['enriched']['enrichment_accuracy']:.0f} % and with the raw store "
-            f"{100 * summary['raw']['enrichment_accuracy']:.0f} %: a gap of {100 * gap:+.0f} points. That gap "
-            "is what `geo-enrich` and `geo-route` bought the agent on this question set."
-        )
-        reps = max(r["rep"] for r in rows if r["arm"] in ("raw", "enriched")) + 1
-        if reps == 1:
-            out.append("")
-            out.append(
-                "One repetition per question: there is no run-to-run spread here, so a difference of a "
-                "few questions is not a finding. Run with `--reps 3` or more before quoting the gap."
-            )
+    pair = {v["arm"]: v for v in evidence.paired(rows, errors) if v["group"] == "enrichment"}
+    if pair["raw"]["paired"]:
+        raw, enriched = pair["raw"], pair["enriched"]
+        gap = enriched["accuracy"] - raw["accuracy"]
+        out += [
+            f'On {raw["paired"]} of {len(needs)} enrichment questions attempted by both arms, '
+            f'enriched scored {100*enriched["accuracy"]:.1f}% and raw {100*raw["accuracy"]:.1f}%, '
+            f'a gap of {100*gap:+.0f} points.',
+            "",
+            "One repetition per question enters this comparison. Treat differences as descriptive. "
+            "The paired table counts failed requests as unsuccessful. The graded table above omits them.",
+        ]
+    elif errors or model_arms_run:
+        out.append("No common first repetition for the enrichment questions. The gap is unmeasured.")
     else:
-        out.append(
-            f"The gap between the last two arms on the {len(needs)} questions that need the enrichment: "
-            "the model with `read_cypher` over the enriched store, against the same model, prompt and "
-            "tools over the raw view. **Not measured: those arms have not been run.**"
-        )
+        out.append("Raw versus enriched on the enrichment questions. **Not measured: those arms have not been run.**")
     out.append("")
 
     statuses = scorer.STATUSES + harness.EXTRA_STATUSES
@@ -146,7 +143,7 @@ def render(rows: list[dict], errors: list[dict] | None = None, run: dict | None 
         out.append(
             "`no_answer` is the model declining to answer; `truncated`, `refusal` and `step_limit` are replies "
             "that ended without an answer. An error is an attempt that never produced a reply (an API error, a "
-            "timeout, a reply from another model): it is in `errors.jsonl`, not in the accuracy."
+            "timeout, a reply from another model): the paired analysis includes it as unsuccessful until a successful retry."
         )
         out.append("")
         used = [r for arm in harness.MODEL_ARMS for r in ran[arm] if "usage" in r]
@@ -173,18 +170,8 @@ def render(rows: list[dict], errors: list[dict] | None = None, run: dict | None 
     out += [
         "## Running the model arms",
         "",
-        "They call the Anthropic API through the Python SDK (`pip install anthropic`) and cost money; the "
-        "token use of a full run has not been measured. Do the three-question run first and read its "
-        "transcripts.",
-        "",
-        "```console",
-        "$ export ANTHROPIC_API_KEY=...                                    # read by the SDK, never printed or stored",
-        "$ python examples/bench/raw_store.py                               # the raw view: pdx minus what geo-enrich and geo-route wrote",
-        "$ python examples/bench/ground_truth.py --check                    # the store still gives the answers on file",
-        "$ python examples/bench/harness.py --arms alone raw enriched --limit 3",
-        "$ python examples/bench/harness.py --arms alone raw enriched --reps 3",
-        "$ python examples/bench/report.py                                  # rewrites this file",
-        "```",
+        "Read the [paired trial protocol](protocol.md) for the full-store, opt-in and budget checks. "
+        "A key alone (`ANTHROPIC_API_KEY=...`) does not authorize spending. Keep credentials private.",
         "",
         f"The default model is `{harness.MODEL}` with adaptive thinking at effort `{harness.EFFORT}` (`--model`, "
         "`--effort`). `raw` and `enriched` get the same system prompt and the same two tools (`get_schema`, "
@@ -218,14 +205,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rows = harness.read_rows(os.path.join(args.run, "results.jsonl"))
     errors = harness.read_rows(os.path.join(args.run, "errors.jsonl"))
-    if not rows:
+    if not rows and not errors:
         print(f"no rows in {args.run}; run harness.py first", file=sys.stderr)
         return 1
     run = None
     if os.path.exists(os.path.join(args.run, "run.json")):
         with open(os.path.join(args.run, "run.json"), encoding="utf-8") as f:
             run = json.load(f)
+    if not run or run.get("snapshot") != evidence.verify():
+        raise ValueError("Refusing to combine an unknown or mismatched trial snapshot")
     text = render(rows, errors, run)
+    text += "\n## Paired first repetitions\n\nOnly question IDs attempted by both arms enter these denominators. "
+    text += "Failures count as unsuccessful. Totals omit unavailable timings or charges. "
+    text += "Costs use the supplied upper rates, including cache usage. Wilson intervals use one result per ID.\n\n"
+    text += "| Group | Arm | Paired / eligible | Accuracy (95% interval) | Abstentions | Failures | Seconds (known) | USD upper (known) |\n"
+    text += "|---|---|---|---|---|---|---|---|\n"
+    for item in evidence.paired(rows, errors):
+        score = f"{item['accuracy']} {item['ci95']}" if item["paired"] else "unrun"
+        def total(name):
+            return f"{item[name]} ({item[name+'_known']})" if item[name] is not None else "—"
+        text += (f"| {item['group']} | {item['arm']} | {item['paired']} / {item['eligible']} | {score} "
+                 f"| {item['abstentions']} | {item['failures']} | {total('seconds')} | {total('usd_upper')} |\n")
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(text)
     print(f"wrote {args.out} ({datetime.date.today().isoformat()})")
