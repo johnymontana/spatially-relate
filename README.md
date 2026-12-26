@@ -304,6 +304,8 @@ Read its document with `CALL db.ontology.get('json')`.
 | [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON or CSV. |
 | [`geo-describe`](extensions/geo-describe/README.md) | Inspect layers and runs, audit missing fields and measure the physical road length covered by an attribute. |
 
+[Choose a predicate](examples/site/predicates.qmd) using a gate on a wall, a road two metres away and a bridge on a separate level. The guide includes both runtimes, coordinate order and distance limits.
+
 Run `relate run <package> --help` for flags. Use `--flag value` with a space, even for negative coordinates. Boolean flags stand alone. For example, add `--dry-run --json` to a `geo-enrich` command to inspect candidate pairs before writing.
 
 ### Install all ten extensions

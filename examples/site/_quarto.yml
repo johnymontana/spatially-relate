@@ -31,6 +31,8 @@ website:
         menu:
           - href: javascript.qmd
             text: "Getting started and live queries"
+          - href: predicates.qmd
+            text: "Spatial predicates and coordinates"
           - href: javascript-data.qmd
             text: "Import and enrich"
           - href: javascript-routing.qmd

@@ -13,7 +13,7 @@ import type { OntologyProfile } from "./ontology/index.js";
 
 export * from "./ontology/index.js";
 export type { CommandFlags };
-export type { OvertureType, OvertureField } from "./generated/flags.js";
+export type { EnrichPredicate, OvertureType, OvertureField } from "./generated/flags.js";
 export type Command = keyof CommandFlags;
 export const commands: readonly Command[];
 export function commandSpec(command: Command): {

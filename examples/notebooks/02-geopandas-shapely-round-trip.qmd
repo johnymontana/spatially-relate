@@ -13,9 +13,14 @@ Shapely parses. So the round trip (store, GeoDataFrame, analysis, store again) i
 and the `spatially_relate` helper (`pip install -e examples/py`) makes the first leg one
 call.
 
-This notebook stays on the tiny `fixtures` store: it is the only example store with
-zoning polygons, and at ten buildings and two zones every answer can be checked by eye.
-Dependencies: `relate-db`, `geopandas`, `shapely`.
+Start with ten buildings and two zones in the small `fixtures` store. Then use
+fifteen local shapes in a disposable store to test the tricky assignments.
+
+From the checkout, use Relate 1.7 and the current extensions. Install
+`pip install -r examples/tools/requirements.txt -e 'examples/py[geo]'`, then
+run `sh examples/tools/build_data.sh fixtures` to prepare the store and extension
+configuration. Run cells from `examples/notebooks` or render with Quarto.
+The new `coveredBy` example requires a build from this checkout.
 
 ```{python}
 import relate
@@ -56,7 +61,8 @@ Shapely sees the geometry the importer wrote:
 ```{python}
 wkt = conn.execute("MATCH (b:Building {key: 'b1'}) RETURN b.geom AS geom").single()["geom"]
 poly = shapely.from_wkt(wkt)
-wkt, poly.wkt == wkt.replace(",", ", ").replace("POLYGON((", "POLYGON (("), poly.is_valid
+assert poly.is_valid and poly.equals_exact(buildings.set_index("key").loc["b1", "geometry"], 0)
+wkt
 ```
 
 (Shapely writes WKT with spaces after commas; the store does not. The coordinates are
@@ -78,7 +84,13 @@ within` over the same two labels. The two agree:
 stored = conn.execute(
     "MATCH (b:Building)-[:WITHIN]->(z:Zone) WHERE b.floors IS NOT NULL RETURN b.key AS key, z.zone AS zone"
 ).to_df()
-sorted(map(tuple, stored.values.tolist())) == sorted(map(tuple, assigned[["key", "zone"]].values.tolist()))
+def compare_ids(expected, actual):
+    missing, extra = expected - actual, actual - expected
+    print("missing", sorted(missing), "extra", sorted(extra))
+    assert not missing and not extra
+
+pairs = set(zip(assigned.key, assigned.zone))
+compare_ids(pairs, set(zip(stored.key, stored.zone)))
 ```
 
 Everything is stored in WGS 84, where a buffer in degrees means nothing. For a metric
@@ -87,8 +99,9 @@ ships in; its unit is the foot, so 25 m is about 82 ft:
 
 ```{python}
 metric = buildings.to_crs(2913)
-buffers = metric.buffer(25 / 0.3048)
-(buffers.area.sum() * 0.3048**2).round()   # square metres covered by the 25 m buffers
+metres_per_unit = metric.crs.axis_info[0].unit_conversion_factor
+buffers = metric.buffer(25 / metres_per_unit)
+round(buffers.union_all().area * metres_per_unit**2)  # unique square metres
 ```
 
 ## GeoDataFrame → store
@@ -138,7 +151,10 @@ relationships both:
 ```{python}
 back = sr.layer(mem, "Zone").set_index("key")
 original = zoning.set_index("key")
-all(back.geometry[key].equals(original.geometry[key]) for key in original.index)
+compare_ids(set(original.index), set(back.index))
+assert all(back.geometry[key].equals_exact(original.geometry[key], 0) for key in original.index)
+written = mem.execute("MATCH (b:Building)-[:IN_ZONE]->(z:Zone) RETURN b.key AS id, z.zone AS zone").fetchall()
+compare_ids(pairs, {(r["id"], r["zone"]) for r in written})
 ```
 
 ```{python}
@@ -153,5 +169,45 @@ builds on that.
 conn.close()
 mem.close()
 ```
+
+## Which boundary decisions survive a round trip?
+
+A self-crossing ring can change both membership and area if silently repaired.
+Quarantine this bow tie **before** import. Keep the source ID, reason and original
+geometry for manual review. This is our validation rule, independent of any
+importer's repair policy.
+
+```{python}
+import runpy
+
+bad = shapely.from_wkt("POLYGON((0 0,2 2,0 2,2 0,0 0))")
+assert not bad.is_valid
+print("Quarantined bow-tie-1", shapely.is_valid_reason(bad), bad.wkt)
+```
+
+The [predicate diagram and table](../site/predicates.qmd) use the same
+yard, with a hole and a notch. Each test below compares endpoint IDs to Shapely
+in a **local Cartesian frame named Bench, in metres**. The other endpoint is
+always `yard`. Reverse the arrows for `contains` and `covers`. For exact tests pass
+`--tolerance-m 0`. For the final row use the 0.05 m default on a parallel face.
+Shapely has no equivalent tolerant predicate, so check both measured gaps
+independently and add just the 3 cm neighbour to the exact set. The road-to-wall
+check uses Euclidean distance with a numerical allowance of 1e-9 m for these
+simple straight lines. It says nothing about the accuracy of distances in degrees.
+
+```{python}
+suite = runpy.run_path("../predicates/check.py")
+results = suite["check"]()
+assert results["coveredBy"] - results["within"] == {"gate", "rim", "edge"}
+assert results["tolerant"] - results["touches"] == {"gap03"}
+assert not {"hole", "notch"} & results["intersects"]
+```
+
+A gate on the outer wall, a point on the hole's rim and a line along the edge
+are covered but have no interior in the yard. A point **inside the hole** is
+outside the yard. The neighbour shares five metres of wall. It touches exactly.
+The parcel 3 cm away touches only under the tolerance policy, the one 6 cm
+away under neither. The road falls within 2 m of the wall even though the two
+representative points are farther apart.
 
 Next: [03 — lonboard/deck.gl interactive maps](03-lonboard-deckgl-maps.qmd).
