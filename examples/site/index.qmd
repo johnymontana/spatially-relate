@@ -40,7 +40,7 @@ in your JavaScript project. It includes the spatial WebAssembly module and pulls
 `@relate/relate-wasm` for the embedded database.
 
 ```sh
-npm install --save-exact @johnymontana/spatially-relate@0.4.0
+npm install --save-exact @johnymontana/spatially-relate@0.5.0
 ```
 
 For a ready-to-run project, copy the [Vite worker example](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-26
+
 ### Geometry and spatial joins
 
 - Use `@johnymontana/spatially-relate/local` for keyed GeoJSON distance joins without opening a graph. The smaller WASM module also finds each approach along a route and partitions building footprints while preserving courtyards. Use `exclusionIndex` for repeated point, disc and swept-disc checks with level and height evidence.

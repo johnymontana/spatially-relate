@@ -1,6 +1,6 @@
 {
   "name": "@johnymontana/spatially-relate",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Run the nine spatial Relate commands in a browser using WebAssembly, in memory or OPFS",
   "type": "module",
   "license": "Apache-2.0",
@@ -9,21 +9,55 @@
     "url": "git+https://github.com/johnymontana/spatially-relate.git",
     "directory": "browser"
   },
-  "keywords": ["relate", "cypher", "geospatial", "wasm", "overture", "gtfs", "opfs"],
+  "keywords": [
+    "relate",
+    "cypher",
+    "geospatial",
+    "wasm",
+    "overture",
+    "gtfs",
+    "opfs"
+  ],
   "main": "./index.js",
   "types": "./index.d.ts",
   "exports": {
-    ".": { "types": "./index.d.ts", "default": "./index.js" },
-    "./ontology": { "types": "./ontology/index.d.ts", "default": "./ontology/index.js" },
-    "./analysis": { "types": "./analysis.d.ts", "default": "./analysis.js" },
-    "./local": { "types": "./local.d.ts", "default": "./local.js" },
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./ontology": {
+      "types": "./ontology/index.d.ts",
+      "default": "./ontology/index.js"
+    },
+    "./analysis": {
+      "types": "./analysis.d.ts",
+      "default": "./analysis.js"
+    },
+    "./local": {
+      "types": "./local.d.ts",
+      "default": "./local.js"
+    },
     "./local.wasm": "./generated/relate_geo_local_bg.wasm",
-    "./bridge": { "types": "./generated/relate_geo_web.d.ts", "default": "./generated/relate_geo_web.js" },
-    "./raster": { "types": "./raster.d.ts", "default": "./raster.js" },
+    "./bridge": {
+      "types": "./generated/relate_geo_web.d.ts",
+      "default": "./generated/relate_geo_web.js"
+    },
+    "./raster": {
+      "types": "./raster.d.ts",
+      "default": "./raster.js"
+    },
     "./raster.wasm": "./generated/relate_geo_raster_bg.wasm",
     "./spatial.wasm": "./generated/relate_geo_web_bg.wasm"
   },
-  "files": ["LICENSE", "NOTICE", "CHANGELOG.md", "*.js", "*.d.ts", "ontology/", "generated/"],
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md",
+    "*.js",
+    "*.d.ts",
+    "ontology/",
+    "generated/"
+  ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "release:check": "npm test && node scripts/artifact.mjs",

@@ -16,7 +16,7 @@ routing options require 0.5.0 or later. See the [changelog](CHANGELOG.md)
 for upgrade notes.
 
 ```sh
-npm install --save-exact @johnymontana/spatially-relate@0.4.0
+npm install --save-exact @johnymontana/spatially-relate@0.5.0
 ```
 
 The [Vite worker quick start](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart)
@@ -290,7 +290,7 @@ to skip automatic installation and refresh. A successful import with an
 ## Offline archives and local builds
 
 For a local archive, install with
-`npm install ./johnymontana-spatially-relate-0.4.0.tgz`. Keep the pinned
+`npm install ./johnymontana-spatially-relate-0.5.0.tgz`. Keep the pinned
 engine and bundler dependencies in the target machine's npm cache.
 See the [offline install checklist](https://johnymontana.github.io/spatially-relate/javascript.html#offline-install).
 
@@ -452,7 +452,7 @@ Read compatibility.md and verify the archive before installation.
 
 ```sh
 sha256sum -c SHA256SUMS
-npm install --save-exact ./johnymontana-spatially-relate-0.4.0.tgz @relate/relate-wasm@1.7.0
+npm install --save-exact ./johnymontana-spatially-relate-0.5.0.tgz @relate/relate-wasm@1.7.0
 ```
 
 Keep the archive available at that relative path and commit the lockfile.
