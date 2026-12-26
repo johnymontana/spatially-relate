@@ -1,0 +1,390 @@
+{
+  "arch": "x86_64",
+  "os": "Debian GNU/Linux 13 (trixie)",
+  "kernel": "6.18.64",
+  "libc": [
+    "glibc",
+    "2.41"
+  ],
+  "host": "9568b11f59f7755b77d0d4cb631d221cddedec65c47a3e3d287fa5d2dd5ca1e1",
+  "commands": {
+    "geo-analyze": {
+      "tool": "0.4.0",
+      "total": 0,
+      "sha256": "521660143e435fad9dea6be87b9a5e98d360b1958081f27499bb0644f4ccb22f"
+    },
+    "geo-describe": {
+      "tool": "0.4.0",
+      "total": 2,
+      "sha256": "c621fcb38096f2ea938c09ca6d1f16b849ccc220129df9d12a36012df0cf05f6"
+    },
+    "geo-enrich": {
+      "tool": "0.4.0",
+      "total": 1,
+      "sha256": "3d330995b86e333a842c77e2fc8f8b263eb3fabfa53e98407401787aa8bdc00c"
+    },
+    "geo-export": {
+      "tool": "0.4.0",
+      "total": 2,
+      "sha256": "ede121bfdf7b5a09f48d9068c83d1879887a352c0596fe47fb23b7f4fdbfe40e"
+    },
+    "geo-import": {
+      "tool": "0.4.0",
+      "total": 4,
+      "sha256": "1ea176434d4f4e831bf0872fe32e4b820cb3cd9648711e301f3cc78c7ef74546"
+    },
+    "geo-inspect": {
+      "tool": "0.4.0",
+      "total": 0,
+      "sha256": "06a80c8bf6c1986b0f1d41c6408b9a3882c2284fcdaf42717f6b5c258d362553"
+    },
+    "geo-route": {
+      "tool": "0.4.0",
+      "total": 5,
+      "sha256": "2c6ad610f17d4db47d4064f6b970d039b8e38d6da5cc208880dd25d3ce0e5c9b"
+    },
+    "gtfs-to-graph": {
+      "tool": "0.4.0",
+      "total": 2,
+      "sha256": "7bf7b8ec2028df8ffbf494075a9c2e4ce07f4d9021c9c728df1d2a1fe8dcfe88"
+    },
+    "osm-to-graph": {
+      "tool": "0.4.0",
+      "total": 23,
+      "sha256": "18160e2d0207cf57f963125c2354d417aefc62eee9bc8ef387e5d7a339bad60c"
+    },
+    "overture-to-graph": {
+      "tool": "0.4.0",
+      "total": 10,
+      "sha256": "193cecbd31ab3e20979012c7ce2b84a3f38deba147ad057cda61d84a20e36515"
+    }
+  },
+  "worker": "4edbfc63991162278a30e9133ddc91b34299c032daebafb4a6d5f4af157a652b",
+  "snapshot": "56551ec073a8e6a175a4060389bc92a7fbbd14ae3e9033b2d630ab5cd274ef15",
+  "volume": "overlayfs",
+  "freeBytes": 1304072192,
+  "cli_us": 43736,
+  "largestChildKiB": 78688,
+  "launches": [
+    {
+      "open_us": 5516,
+      "three_routes_us": [
+        1072,
+        38,
+        31,
+        30,
+        31,
+        30,
+        52,
+        46,
+        55,
+        30
+      ],
+      "warmCombinedKiB": 30112
+    },
+    {
+      "open_us": 1710,
+      "three_routes_us": [
+        14293,
+        141,
+        46,
+        44,
+        88,
+        70,
+        69,
+        56,
+        46,
+        54
+      ],
+      "warmCombinedKiB": 30100
+    },
+    {
+      "open_us": 2722,
+      "three_routes_us": [
+        67,
+        34,
+        38,
+        38,
+        39,
+        47,
+        31,
+        31,
+        24,
+        29
+      ],
+      "warmCombinedKiB": 30044
+    },
+    {
+      "open_us": 2714,
+      "three_routes_us": [
+        179,
+        42,
+        52,
+        85,
+        252,
+        63,
+        60,
+        52,
+        54,
+        190
+      ],
+      "warmCombinedKiB": 30084
+    },
+    {
+      "open_us": 3805,
+      "three_routes_us": [
+        103,
+        34,
+        29,
+        29,
+        29,
+        28,
+        28,
+        28,
+        28,
+        29
+      ],
+      "warmCombinedKiB": 30048
+    },
+    {
+      "open_us": 1487,
+      "three_routes_us": [
+        56,
+        31,
+        74,
+        33,
+        29,
+        29,
+        28,
+        29,
+        29,
+        30
+      ],
+      "warmCombinedKiB": 30120
+    },
+    {
+      "open_us": 1356,
+      "three_routes_us": [
+        58,
+        31,
+        30,
+        29,
+        29,
+        30,
+        29,
+        28,
+        23,
+        29
+      ],
+      "warmCombinedKiB": 30068
+    },
+    {
+      "open_us": 1567,
+      "three_routes_us": [
+        55,
+        31,
+        29,
+        29,
+        28,
+        28,
+        29,
+        28,
+        28,
+        29
+      ],
+      "warmCombinedKiB": 30076
+    },
+    {
+      "open_us": 1239,
+      "three_routes_us": [
+        56,
+        54,
+        24,
+        30,
+        29,
+        29,
+        23,
+        29,
+        29,
+        28
+      ],
+      "warmCombinedKiB": 30064
+    },
+    {
+      "open_us": 1464,
+      "three_routes_us": [
+        236,
+        39,
+        34,
+        80,
+        72,
+        30,
+        29,
+        189,
+        32,
+        29
+      ],
+      "warmCombinedKiB": 30120
+    },
+    {
+      "open_us": 15627,
+      "three_routes_us": [
+        52,
+        32,
+        31,
+        30,
+        30,
+        30,
+        29,
+        30,
+        29,
+        29
+      ],
+      "warmCombinedKiB": 30092
+    },
+    {
+      "open_us": 1036,
+      "three_routes_us": [
+        52,
+        31,
+        30,
+        30,
+        29,
+        30,
+        29,
+        133,
+        40,
+        30
+      ],
+      "warmCombinedKiB": 30120
+    },
+    {
+      "open_us": 1254,
+      "three_routes_us": [
+        52,
+        31,
+        29,
+        29,
+        29,
+        29,
+        28,
+        28,
+        28,
+        29
+      ],
+      "warmCombinedKiB": 30096
+    },
+    {
+      "open_us": 1176,
+      "three_routes_us": [
+        50,
+        32,
+        30,
+        29,
+        28,
+        28,
+        28,
+        60,
+        25,
+        23
+      ],
+      "warmCombinedKiB": 30124
+    },
+    {
+      "open_us": 1026,
+      "three_routes_us": [
+        123,
+        27,
+        24,
+        23,
+        30,
+        29,
+        29,
+        36,
+        139,
+        32
+      ],
+      "warmCombinedKiB": 30076
+    },
+    {
+      "open_us": 993,
+      "three_routes_us": [
+        78,
+        32,
+        29,
+        28,
+        28,
+        28,
+        23,
+        31,
+        28,
+        29
+      ],
+      "warmCombinedKiB": 30088
+    },
+    {
+      "open_us": 1180,
+      "three_routes_us": [
+        56,
+        32,
+        30,
+        30,
+        30,
+        293,
+        28,
+        24,
+        24,
+        23
+      ],
+      "warmCombinedKiB": 30092
+    },
+    {
+      "open_us": 1145,
+      "three_routes_us": [
+        53,
+        31,
+        23,
+        30,
+        29,
+        29,
+        28,
+        28,
+        52,
+        30
+      ],
+      "warmCombinedKiB": 30120
+    },
+    {
+      "open_us": 1218,
+      "three_routes_us": [
+        55,
+        31,
+        29,
+        28,
+        28,
+        29,
+        28,
+        28,
+        29,
+        23
+      ],
+      "warmCombinedKiB": 30092
+    },
+    {
+      "open_us": 1070,
+      "three_routes_us": [
+        53,
+        32,
+        30,
+        29,
+        29,
+        30,
+        29,
+        30,
+        29,
+        29
+      ],
+      "warmCombinedKiB": 30080
+    }
+  ]
+}

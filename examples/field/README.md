@@ -79,3 +79,5 @@ six editions or the larger regional variant.
 manual check-in, an interrupted trip and a changed footprint.
 
 Try the [bounded sensor and gateway replay](sensor/README.md) for the Hall 3 geofence.
+
+For native devices, run the [Linux gateway qualification](GATEWAY.md).

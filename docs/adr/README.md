@@ -87,6 +87,7 @@ release tag before relying on a feature in an installed package.
 | [0067](ADR/0067.md) | Interoperability | Mask private run references and constrain local MCP import grants | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-child/src/privacy.rs) · [Evidence](ADR/0067.md#evidence) |
 | [0068](ADR/0068.md) | Interoperability | Evaluate one compact training geofence behind a trusted gateway | proposed · maintainer review pending | implemented | [Source](../../examples/field/sensor/rule.c) · [Evidence](ADR/0068.md#evidence) |
 | [0069](ADR/0069.md) | Browser | Bound the field inspection graph and optional feature pages | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/app.mjs) · [Evidence](ADR/0069.md#evidence) |
+| [0070](ADR/0070.md) | Interoperability | Constrain the native gateway rehearsal to an immutable local projection | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-route/examples/field_gateway.rs) · [Evidence](ADR/0070.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
