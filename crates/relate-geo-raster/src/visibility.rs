@@ -86,6 +86,7 @@ impl View {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
+    pub observer_index: usize,
     pub station_m: f64,
     pub target: String,
     #[serde(flatten)]
@@ -417,6 +418,7 @@ impl<R: Reader> Raster<R> {
                     }
                 }
                 result.rows.push(Observation {
+                    observer_index: i,
                     station_m: s.station_m,
                     target: t.id.clone(),
                     view: best.clone(),

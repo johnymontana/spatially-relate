@@ -352,3 +352,49 @@ The checkout version of `router.matchTrack` also accepts per-part
 `timesS`, `accuracyM` and level hints. See the
 [time and accuracy example](https://github.com/johnymontana/spatially-relate/blob/main/docs/linear-routing.md#time-accuracy-and-levels)
 for gap reasons and the limits of the uncalibrated score.
+
+### Planning and checking a raster
+
+The raster subpath exports three synchronous metadata helpers. They do no I/O.
+Use a named metre frame or WGS84 longitude/latitude degrees. Supply the projection
+yourself. Affines use [a,b,c,d,e,f] for X = a·column + b·row + c and
+Y = d·column + e·row + f. A north-up grid normally has negative e.
+
+```js
+const corridor = store.corridor(line, 50)
+const plan = planWindows(band, corridor, {blockWidth:256, blockHeight:256})
+const transfer = plan.windows.reduce((n, w) => n + inventory.get(w.id).bytes, 0)
+if (plan.atlas) {
+  const crop = cropGrid(band, plan.atlas, savedCrop)
+  const report = registration(crop, {frame:line.frame, controls})
+  console.log(transfer, crop.width * crop.height * 4, report)
+}
+```
+
+Use valid closed polygon rings. Even contact with a hole rim or block corner counts.
+IDs are zero-based "row,col" in row-major order. Join these to your compressed
+ranges and validators. The rectangular RGBA atlas estimate includes unused cells.
+The planner checks only overlapping block envelopes and rejects more than
+2 million units of vertex work or 65,536 windows by default.
+Omit savedCrop to derive a transform, or supply it for exact validation.
+Each control has an id, observed [column,row] in zero-based crop centre indices
+and an independent reference [X,Y]. No rounding precedes the half-open outer
+edge test at -0.5 and size minus 0.5. Missing or outside observations are excluded
+from RMS and maxima. Signed residuals are observed minus reference in pixels
+(du,dv) and frame units (dx,dy). Limit 10,000 controls. Account separately for
+survey uncertainty, roof overhangs and your acceptance threshold.
+
+The [terrain worker](../examples/terrain/worker.ts) samples across two synthetic
+Terrarium tiles. Supply unmodified row-major RGB or RGBA bytes, never filtered,
+gamma-corrected or premultiplied. Red × 256 + green + blue / 256 − 32768 gives
+metres. Nonopaque pixels, noData heights and missing tiles (return null) are
+masked. Keep unknown datums in separate sources. Web Mercator tile rows increase
+southward with uniform projected spacing and latitude-dependent ground spacing.
+The reader limits its output and one tile to 16 MiB by default. Raster usage
+counts decoded sample windows. Bound transport, queueing, cache and retries in
+your read function and honor its signal. For real [Mapzen terrain](https://registry.opendata.aws/terrain-tiles/)
+check source rights and carry required attribution separately.
+
+Visibility rows include the absolute zero-based observerIndex even after resuming
+at nextStation. Pair it with target for identity. Strictly increasing finite
+stationM values also round-trip exactly across the JSON boundary.

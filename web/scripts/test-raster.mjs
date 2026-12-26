@@ -21,6 +21,7 @@ export async function testRaster(config, page, origin) {
   await page.waitForFunction(() => window.answer !== undefined);
   const result = await page.evaluate(() => window.answer);
   assert.ok(!result.error, result.error);
+  assert.deepEqual([result.joined,result.seam,result.seamCoverage,result.reads,result.rmse], [4,1,1,1,0]);
   assert.equal(result.sampledMetres, 4);
   assert.equal(result.coverage, 1);
   assert.deepEqual(result.slopes, [2, 2, 2, 2, 2]);

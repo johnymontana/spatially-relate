@@ -138,3 +138,14 @@ test("only complete sight-line models yield accepted-window facts", async () => 
   const uncertain = await flat.visibility(sight);
   assert.throws(() => sightFacts("s", uncertain), /Incomplete/);
 });
+
+test("observer identity and exact stations survive paging across targets", async () => {
+  const dem = await grid();
+  const observers = [900.8498630360483,900.8498630360485].map(stationM=>({...sight.observers[0],stationM}));
+  const targets = [sight.targets[0],{...sight.targets[0],id:"other"}];
+  const query = {...sight,observers,targets,maxRays:2};
+  const first = await dem.visibility(query);
+  const last = await dem.visibility({...query,offset:first.nextStation});
+  assert.deepEqual([...first.rows,...last.rows].map(r=>[r.observerIndex,r.stationM]),
+    observers.flatMap(({stationM},i)=>targets.map(()=>[i,stationM])));
+});

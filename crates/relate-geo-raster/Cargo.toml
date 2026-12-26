@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 relate-geo = { path = "../relate-geo", default-features = false }
 geo = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
