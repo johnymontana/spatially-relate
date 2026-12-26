@@ -1,5 +1,8 @@
 # Native regional imports
 
+For offline DuckDB Spatial preparation, partition ownership and separate
+geometry and routing margins, see [two adjacent regions](../examples/interop/region/README.md).
+
 ## Overture release index
 
 Use a pinned public Overture release with a bounding box or an exact

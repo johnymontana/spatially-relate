@@ -1,0 +1,6 @@
+id,src,dst,lengthM,revision
+01,a,b,35,1
+02,b,c,60,1
+03,c,d,35,1
+04,d,e,40,2
+05,e,f,70,1
