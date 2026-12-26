@@ -50,6 +50,10 @@ for (const {source, outcome, candidates} of result.details.matches) {
 
 ## Reconcile one complete partition
 
+[Reproduce a moved site, a missing record and a safe replacement](../../examples/refresh/README.md)
+with the CLI and JavaScript package. Repeating an ordinary spatial join
+can leave an earlier distance in the store.
+
 Keep computed observations separate from source properties. Use the following
 only after collecting every page of proposals and completing review. The counts
 must come from a trusted input manifest. Never derive completeness from an

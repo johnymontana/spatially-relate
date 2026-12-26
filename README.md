@@ -7,7 +7,8 @@ Import places from CSV, building footprints from GeoJSON or streets from OpenStr
 
 Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
 with `WITHIN`. Cypher can follow stored relationships without recomputing the join.
-You can also measure point distances at query time. Rebuild derived links after changing their source geometry.
+You can also measure point distances at query time. [Refresh derived links after a move](examples/refresh/README.md).
+Replaying a join can leave old edges in place, even when it finds zero pairs.
 
 [![CI](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml)
 [![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)

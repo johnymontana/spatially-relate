@@ -60,8 +60,9 @@ On the command line that call is:
 $ relate run geo-import ../../fixtures/downtown-pois.csv --label Poi --key name --json -d <scratch>
 ```
 
-Every write `MERGE`s on the stable `key`, so running the same command again is safe. The
-rows are sent again and nothing is created:
+Replay the **same** file. Stable keys keep the existing nodes. The host
+confirms the rows again. Missing records and moved points need extra work.
+An ordinary join does not retract old edges when a match disappears.
 
 ```{python}
 again = sr.run("geo-import", scratch, f"{FIXTURES}/downtown-pois.csv",
@@ -172,6 +173,46 @@ mine.close()
 built.close()
 shutil.rmtree(os.path.dirname(scratch))
 ```
+
+## When a moved site leaves a stale edge
+
+Run the [two-snapshot lesson](https://github.com/johnymontana/spatially-relate/tree/main/examples/refresh)
+in temporary stores. Initially A and Z are 55.66 m apart. The new file moves
+Z outside 100 m, moves E closer to the limit and omits G. A repeated
+ordinary join writes no new A–Z pair but leaves its old distance in place.
+
+```{python}
+from pathlib import Path
+import runpy
+
+lesson = runpy.run_path("../refresh/replay.py")
+with tempfile.TemporaryDirectory() as tmp:
+    old, new = lesson["replay"](Path(tmp))
+
+before = {(a, b): metres for a, b, metres, version in old}
+after = {(a, b): metres for a, b, metres, version in new}
+changes = []
+for pair in sorted(before):
+    distance = after.get(pair)
+    status = "removed" if distance is None else "unchanged" if distance == before[pair] else "updated"
+    changes.append([" → ".join(pair), f"{before[pair]:.2f}",
+                    "outside or omitted" if distance is None else f"{distance:.2f}", status])
+pd.DataFrame(changes, columns=["Site keys", "Old m", "New m", "Dispatch result"])
+```
+
+The fixed input manifest expects seven sites. Publishing after three fails,
+leaving the previous four assertions at revision 1. The source rows themselves
+may already have changed. Keep serving the prior store until the staged
+replacement is complete if callers need consistent geometry too.
+
+The full retry filters both sides by source edition. The preview identifies
+two removals and one update. Publication advances only the dispatch scope
+to revision 2. A stale writer fails and repeating the same input with the
+new revision makes no changes. The lesson checks B–C and D–E against a clean
+store by endpoint keys, unrounded distances and source version. Ordinary
+`NEAR` edges and another owner's survey assertions remain intact. Finally,
+an explicit empty manifest retires the demonstration scope after the
+comparison. All these writes go to scratch stores.
 
 To rebuild the networked stores, run `sh examples/tools/build_data.sh pdx` (Overture,
 TriMet GTFS, RLIS taxlots; downloads are cached in `examples/data/downloads/`) and
