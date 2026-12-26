@@ -8,6 +8,12 @@ readable. Local frames were introduced in 0.3. Stores
 written by 0.1 packages should be re-imported (ring orientation, areas, network keys and run
 records all changed).*
 
+See [the predicate matrix](../examples/site/predicates.qmd)
+for coordinate precision, extent limits and examples. In current builds
+`coveredBy` writes `(item)-[:COVERED_BY]->(container)` in the exact inverse
+direction of `covers`. Boundary-only membership qualifies. Tolerant
+polygon adjacency does not expand coverage.
+
 ## Node properties
 
 A node follows the convention when it has a `key` and a `loc`. Importers write the full set
@@ -60,7 +66,7 @@ Rules:
 
 | Relationship | Written by | Properties |
 | --- | --- | --- |
-| `TOUCHES`, `INTERSECTS`, `OVERLAPS`, `CROSSES`, `WITHIN`, `CONTAINS`, `COVERS`, `EQUALS` | `geo-enrich --predicate` | `overlapAreaM2`, `overlapFraction`, `sharedBoundaryM` when requested |
+| `TOUCHES`, `INTERSECTS`, `OVERLAPS`, `CROSSES`, `WITHIN`, `CONTAINS`, `COVERS`, `COVERED_BY`, `EQUALS` | `geo-enrich --predicate` | `overlapAreaM2`, `overlapFraction`, `sharedBoundaryM` when requested |
 | `NEAR` | `geo-enrich --predicate dwithin/knn` | `distanceM`, `rank` (kNN) |
 | `IN_CELL` | `geo-enrich --predicate h3` | `res` |
 | `ADJACENT` | H3 lattice; Delaunay/Voronoi (`geo-enrich`) | `distanceM` (mesh modes) |
@@ -76,7 +82,7 @@ Direction means something:
   `dwithin`, and the mesh modes): a self-join (`--from X` with no `--to`) writes one
   relationship per unordered pair, from the lexicographically smaller key to the larger, so
   re-runs merge. Match it undirected: `(a)-[:TOUCHES]-(b)`. `--directed` writes both.
-- **Asymmetric predicates** (`within`, `contains`, `covers`, `knn`): always written in the
+- **Asymmetric predicates** (`within`, `contains`, `covers`, `coveredBy`, `knn`): always written in the
   direction that holds. `(a)-[:WITHIN]->(b)` means a is within b, in a self-join too.
 
 ## Keys and idempotency

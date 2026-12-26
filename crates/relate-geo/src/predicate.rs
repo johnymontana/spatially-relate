@@ -21,6 +21,7 @@ pub enum Predicate {
     Overlaps,
     Crosses,
     Covers,
+    CoveredBy,
     Equals,
 }
 
@@ -35,6 +36,7 @@ impl Predicate {
             Self::Overlaps => "OVERLAPS",
             Self::Crosses => "CROSSES",
             Self::Covers => "COVERS",
+            Self::CoveredBy => "COVERED_BY",
             Self::Equals => "EQUALS",
         }
     }
@@ -48,6 +50,7 @@ impl Predicate {
         "overlaps",
         "crosses",
         "covers",
+        "coveredBy",
         "equals",
     ];
 }
@@ -63,6 +66,7 @@ impl FromStr for Predicate {
             "overlaps" => Self::Overlaps,
             "crosses" => Self::Crosses,
             "covers" => Self::Covers,
+            "coveredBy" => Self::CoveredBy,
             "equals" => Self::Equals,
             other => {
                 return Err(Error::msg(format!(
@@ -87,8 +91,8 @@ pub fn eval(pred: Predicate, a: &Geometry<f64>, b: &Geometry<f64>) -> bool {
         return false;
     };
     let possible = match pred {
-        Predicate::Within => rect_contains(&bb, &ba),
-        Predicate::Contains => rect_contains(&ba, &bb),
+        Predicate::Within | Predicate::CoveredBy => rect_contains(&bb, &ba),
+        Predicate::Contains | Predicate::Covers => rect_contains(&ba, &bb),
         Predicate::Equals => ba == bb,
         _ => rects_intersect(&ba, &bb),
     };
@@ -104,6 +108,7 @@ pub fn eval(pred: Predicate, a: &Geometry<f64>, b: &Geometry<f64>) -> bool {
         Predicate::Overlaps => matrix.is_overlaps(),
         Predicate::Crosses => matrix.is_crosses(),
         Predicate::Covers => matrix.is_covers(),
+        Predicate::CoveredBy => matrix.is_coveredby(),
         Predicate::Equals => matrix.is_equal_topo(),
     }
 }
@@ -131,12 +136,12 @@ pub const DEFAULT_TOLERANCE_M: f64 = 0.05;
 
 /// Whether the predicate is symmetric: `a P b` exactly when `b P a`. A
 /// self-join evaluates a symmetric predicate once per unordered pair; an
-/// asymmetric one (`within`, `contains`, `covers`) must be evaluated in
+/// asymmetric one (`within`, `contains`, `covers`, `coveredBy`) must be evaluated in
 /// both orders and written in the direction that holds.
 pub fn is_symmetric(pred: Predicate) -> bool {
     !matches!(
         pred,
-        Predicate::Within | Predicate::Contains | Predicate::Covers
+        Predicate::Within | Predicate::Contains | Predicate::Covers | Predicate::CoveredBy
     )
 }
 
@@ -514,6 +519,31 @@ mod tests {
         let a = g("POLYGON((0 0,1 0,1 1,0 1,0 0))");
         let b = g("POLYGON((0 0,0 1,1 1,1 0,0 0))");
         assert!(eval(Predicate::Equals, &a, &b));
+    }
+
+    #[test]
+    fn coverage_is_exactly_directional() {
+        let area = g("MULTIPOLYGON(((0 0,10 0,10 10,0 10,0 0),(2 2,2 4,4 4,4 2,2 2)),((12 0,14 0,14 2,12 2,12 0)))");
+        for (wkt, expected) in [
+            ("POINT(0 3)", true),
+            ("POINT(3 3)", false),
+            ("POINT(2 3)", true),
+            ("POINT(13 1)", true),
+            ("LINESTRING(0 0,10 0)", true),
+            ("LINESTRING(1 3,5 3)", false),
+            ("POLYGON((0 0,1 0,1 1,0 1,0 0))", true),
+            ("POLYGON((10 0,11 0,11 1,10 1,10 0))", false),
+        ] {
+            let item = g(wkt);
+            assert_eq!(eval(Predicate::CoveredBy, &item, &area), expected, "{wkt}");
+            assert_eq!(eval(Predicate::Covers, &area, &item), expected, "{wkt}");
+            assert!(!eval(Predicate::CoveredBy, &area, &item));
+        }
+        assert!(!is_symmetric(Predicate::CoveredBy));
+        assert_eq!(
+            Predicate::from_str("coveredBy").unwrap().default_rel_type(),
+            "COVERED_BY"
+        );
     }
 
     #[test]

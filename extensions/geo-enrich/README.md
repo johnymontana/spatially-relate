@@ -14,7 +14,7 @@ relate run geo-enrich --from <Label> --predicate <name> [flags] -d <store>
 | --- | --- | --- | --- |
 | `--from` | string | required | The driving label |
 | `--to` | string | `--from` | The other label. Omitted, the join is a self-join |
-| `--predicate` | string | required | `intersects`, `touches`, `within`, `contains`, `overlaps`, `crosses`, `covers`, `equals`, `dwithin`, `knn`, `h3`, `delaunay`, `voronoi`, `match`, `facts` |
+| `--predicate` | string | required | `intersects`, `touches`, `within`, `contains`, `overlaps`, `crosses`, `covers`, `coveredBy`, `equals`, `dwithin`, `knn`, `h3`, `delaunay`, `voronoi`, `match`, `facts` |
 | `--type` | string | by predicate | Override the relationship type (`TOUCHES`, `NEAR`, `IN_CELL`, `ADJACENT`, …) |
 | `--distance-m` | integer | — | Radius in metres for `dwithin` |
 | `--k` | integer | `5` | Neighbours for `knn` |
@@ -52,12 +52,25 @@ only the specified owner's complete partition. Ordinary joins stay additive.
 See the [CLI and browser examples](../../docs/recipes/derived-evidence.md)
 for completeness checks, storage, invalidation and cleanup.
 
+## Coverage and contact
+
+`relate run geo-enrich --from Item --to Zone --predicate coveredBy -d ./yard`
+writes `(i:Item)-[:COVERED_BY]->(z:Zone)` exactly when `z` covers `i`.
+Keep the source filters and window on Item. A gate on the boundary is
+covered and touches. It fails within because its interior never enters
+the zone. A polygon entirely inside can share a wall and still be within.
+Only polygon touches and shared boundary measurements use the 0.05 m
+tolerance. Use `--tolerance-m 0` for exact contact.
+
+The [worked predicate matrix](../../examples/site/predicates.qmd)
+includes exact IDs, rounding, coordinate order, extent limits and routing.
+
 ## Direction
 
 - **Symmetric** predicates (`touches`, `intersects`, `overlaps`, `crosses`, `equals`,
   `dwithin`, `delaunay`, `voronoi`): a self-join writes one relationship per unordered pair,
   from the smaller key to the larger. Match it undirected: `(a)-[:TOUCHES]-(b)`.
-- **Asymmetric** predicates (`within`, `contains`, `covers`, `knn`): always written in the
+- **Asymmetric** predicates (`within`, `contains`, `covers`, `coveredBy`, `knn`): always written in the
   direction that holds. `(a)-[:WITHIN]->(b)` means a is within b, in a self-join too. `knn`
   writes `k` relationships out of every from-node, each with its `rank`.
 

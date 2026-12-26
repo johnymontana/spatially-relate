@@ -8,7 +8,7 @@
 //!
 //! - **Direction.** A symmetric predicate on a self-join is written once
 //!   per unordered pair, smaller key to larger. An asymmetric one
-//!   (`within`, `contains`, `covers`, `knn`) is always written in the
+//!   (`within`, `contains`, `covers`, `coveredBy`, `knn`) is always written in the
 //!   direction that holds.
 //! - **Distance.** Nearest-neighbour and radius candidates come from an
 //!   index on the sphere and are ranked by geodesic distance; degree
@@ -1114,7 +1114,7 @@ mod tests {
         ] {
             assert!(self_join(p).undirected(), "{p} is symmetric");
         }
-        for p in ["within", "contains", "covers", "knn"] {
+        for p in ["within", "contains", "covers", "coveredBy", "knn"] {
             assert!(!self_join(p).undirected(), "{p} must keep its direction");
         }
         // Two labels are never undirected; --directed opts out.
