@@ -27,8 +27,8 @@ PARCELS_URL="${PARCELS_URL:-https://www.arcgis.com/sharing/rest/content/items/9d
 NE_COUNTRIES_URL="${NE_COUNTRIES_URL:-https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_admin_0_countries.geojson}"
 PDX_BBOX="${PDX_BBOX:--122.7000000,45.5000000,-122.6400000,45.5400000}"
 
-# The store builds and offline fieldwork notebooks share this installation.
-PKGS="geo-import geo-enrich geo-describe geo-analyze geo-route overture-to-graph gtfs-to-graph"
+# Store builds, source checks and offline notebooks share this installation.
+PKGS="geo-import geo-enrich geo-describe geo-analyze geo-route overture-to-graph gtfs-to-graph geo-export geo-inspect osm-to-graph"
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 DATA="$ROOT/examples/data"

@@ -96,6 +96,14 @@ jobs:
           .venv/bin/pip install -r examples/tools/requirements.txt
           PYTHON="$PWD/.venv/bin/python" sh examples/tools/build_data.sh fixtures
           test -s web/public/stores/fixtures/manifest.json
+      - name: Verify native source matrix and local conversions
+        env:
+          XDG_CONFIG_HOME: ${{ github.workspace }}/examples/data/xdg
+          RELATE_FORMAT_RUNTIME: native
+        run: |
+          node --test browser/test/sources.test.js
+          .venv/bin/pip install -r examples/conversions/requirements.txt
+          .venv/bin/python examples/conversions/convert.py "$RUNNER_TEMP/survey-v1"
       - name: Verify the two-command quick start, embedded reader and read-only MCP transcript
         run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_runtime.py --smoke
       - name: Rebuild the border graph offline and verify every pair
@@ -106,7 +114,9 @@ jobs:
           XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/routing/inspect_shift.py
           .venv/bin/python examples/refresh/replay.py
           .venv/bin/python examples/predicates/coords.py
-          .venv/bin/python examples/tools/run_notebook.py examples/notebooks/02-*.qmd examples/notebooks/08-*.qmd
+          XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python examples/predicates/test_preview.py
+          .venv/bin/python examples/tools/run_notebook.py examples/notebooks/02-*.qmd
+          .venv/bin/python examples/tools/run_notebook.py examples/notebooks/08-*.qmd
           .venv/bin/python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
       - uses: actions/upload-artifact@v4
         with:
