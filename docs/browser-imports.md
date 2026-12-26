@@ -1,5 +1,10 @@
 # Plan, cancel and resume a browser import
 
+[Download per-feature rejections](rejections.md) with an optional topology
+check. For multi-window imports use `details.execution.rejections` for
+the combined page and `details.execution.windows` for per-window counts.
+
+
 Use the fourth argument for execution controls. It never enters the stored
 manifest. The [working example](../examples/roadside/worker.js) uses local
 files, and these calls use a release.

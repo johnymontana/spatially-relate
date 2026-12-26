@@ -31,6 +31,9 @@
     {"kind": "integer", "name": "max-transfer-bytes", "default": 0},
     {"kind": "integer", "name": "max-decoded-bytes", "default": 0},
     {"kind": "integer", "name": "max-features", "default": 0},
+    {"kind": "boolean", "name": "validate", "default": false},
+    {"kind": "integer", "name": "report-offset", "default": 0},
+    {"kind": "integer", "name": "report-limit", "default": 20},
     {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "FILE"},

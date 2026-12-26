@@ -2,6 +2,26 @@
 // attach callbacks to the serialized command envelope.
 import { flagsFor, runCommand, bytes, overtureFiles } from "./commands.js";
 
+// A rejection offset is a position in the report, independent of the
+// import cursor. Store counts for every window and only one page of rows
+// across the operation, even if thousands of windows contain errors.
+function recordWindow(report, result, offset) {
+  const page = result.details?.rejections;
+  report.skipped = (report.skipped ?? 0) + result.skipped;
+  report.windows.push({run:result.run, status:result.status, nextOffset:result.nextOffset,
+    rowsSent:result.rowsSent, skipped:result.skipped, warningCount:result.warnings.length,
+    ...(page ? {rejections:page.counts} : {})});
+  if (!page) return;
+  const all = report.rejections ??= {version:1, counts:{}, entries:[], total:0, offset, limit:page.limit};
+  all.total += page.total;
+  for (const [code,n] of Object.entries(page.counts)) all.counts[code] = (all.counts[code] ?? 0) + n;
+  all.entries.push(...page.entries.slice(0, all.limit - all.entries.length));
+  const end = offset + all.entries.length;
+  all.nextOffset = end < all.total ? end : null;
+  all.truncated = all.entries.length < all.total;
+  all.complete = result.status === "complete" && page.complete;
+}
+
 const caches = new WeakMap();
 export class RangeCache {
   constructor(maxBytes = 16 * 1024 * 1024) {
@@ -314,9 +334,12 @@ export async function executeOperation(db, command, flags, input, options = {}, 
       report.windows = [];
       do {
         report.resume = { [cursor]:flags[cursor] ?? 0 };
-        result = await runCommand(handle, command, flags, input);
+        const offset = flags["report-offset"] ?? 0;
+        const local = report.rejections
+          ? {...flags, "report-offset":Math.max(0,offset - report.rejections.total)} : flags;
+        result = await runCommand(handle, command, local, input);
+        recordWindow(report, result, offset);
         guard();
-        report.windows.push({run:result.run, status:result.status, nextOffset:result.nextOffset});
         if (result.status !== "window" || result.nextOffset == null) break;
         if (!(result.nextOffset > report.resume[cursor])) throw Error("Non-advancing import cursor");
         flags[cursor] = result.nextOffset;

@@ -1,0 +1,8 @@
+name,shape
+first,POINT(1 1)
+,POINT(2 2)
+third,POINT(3 3)
+bad,POINT(out of bounds)
+range,POINT(1 999)
+bowtie,"POLYGON((0 0,2 2,0 2,2 0,0 0))"
+last,POINT(4 4)

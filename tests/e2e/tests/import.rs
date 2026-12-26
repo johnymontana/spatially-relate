@@ -998,6 +998,23 @@ fn a_capacity_stop_resumes_from_the_continuation() {
         expect_skipped as i64,
         "each bad record is reported by exactly one of the two runs"
     );
+    for summary in [&one, &stopped, &resumed] {
+        let rejected = &summary["details"]["rejections"];
+        assert_eq!(rejected["total"], summary["skipped"]);
+        assert!(rejected["entries"].as_array().unwrap().len() <= 20);
+        assert_eq!(rejected["complete"], summary["status"] == "complete");
+    }
+    for (code, count) in one["details"]["rejections"]["counts"].as_object().unwrap() {
+        let total = [&stopped, &resumed]
+            .iter()
+            .map(|run| {
+                run["details"]["rejections"]["counts"][code]
+                    .as_u64()
+                    .unwrap_or(0)
+            })
+            .sum::<u64>();
+        assert_eq!(count.as_u64(), Some(total), "{code}");
+    }
     assert_eq!(
         contents(&env, &whole, "Pt"),
         contents(&env, &store, "Pt"),

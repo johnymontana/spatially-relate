@@ -50,6 +50,10 @@ GeoParquet, 13,043 features (exact), EPSG:4326, 24 columns, extent [-122.7,45.5,
 | `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` in WGS 84: inspect only the features inside it. Tested after reprojection, as in `geo-import` |
 | `--wkt-column`, `--lon-column`, `--lat-column` | string | sniffed | CSV: the geometry column(s), as in `geo-import` |
 | `--types` | string | — | Column type overrides (`zip:string,pop:int`), as in `geo-import` |
+| `--key` | string | — | Check the intended key property for missing or empty values |
+| `--validate` | boolean | off | Check 2D topology before simplification. Invalid features go to the [rejection report](../../docs/rejections.md) |
+| `--report-limit` | integer | 20 | Retain 1–100 structured rejection entries |
+| `--report-offset` | integer | 0 | Skip this many rejection entries in the report, independent of the input cursor |
 | `--json` | boolean | off | Print one JSON object and nothing else; the facts are under `details` |
 
 How flags are written: a boolean is a bare flag (`--full`, never `--full true`); a value

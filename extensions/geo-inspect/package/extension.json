@@ -14,6 +14,10 @@
     {"kind": "string", "name": "lon-column", "default": ""},
     {"kind": "string", "name": "lat-column", "default": ""},
     {"kind": "string", "name": "types", "default": ""},
+    {"kind": "string", "name": "key", "default": ""},
+    {"kind": "boolean", "name": "validate", "default": false},
+    {"kind": "integer", "name": "report-offset", "default": 0},
+    {"kind": "integer", "name": "report-limit", "default": 20},
     {"kind": "boolean", "name": "json", "default": false}
   ],
   "positional": {"name": "FILE"},
