@@ -70,8 +70,7 @@ self.onmessage = async ({ data }) => {
   try {
     store ??= await build(data.example, data.base);
     const start = performance.now();
-    const { columns, rows } = await store.query(data.query,
-      data.example === "counts" ? { poi: "Powell's City of Books" } : {});
+    const { columns, rows } = await store.query(data.query, data.params);
     self.postMessage({ columns, rows: rows.slice(0, 100), total: rows.length, ms: performance.now() - start });
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : String(error) });

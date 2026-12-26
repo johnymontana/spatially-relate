@@ -15,7 +15,13 @@ plan, try the [JavaScript playground](javascript.qmd#playground).
 The box below is a Cypher prompt on a real store, and there is nothing behind it: no
 server, no notebook kernel. The page loads the Relate engine compiled to WebAssembly, loads
 the `fixtures` example store into memory in this tab, and runs the statement each time you
-edit it.
+edit it. Automatic evaluation is read-only. Press **Run** to apply writes
+to this in-memory sample. Reload or **Reset the store** discards all its edits.
+Neither action changes a saved map project. An error leaves the last successful
+output on screen.
+
+[Open the building story at step 3](app/index.html?store=fixtures&tour=fixtures-intro&step=3)
+to inspect the same public zoning example on the map.
 
 ```{=html}
 <style>
@@ -88,7 +94,7 @@ store = {
 ```{ojs}
 htl.html`<div class="rl-status" id="rl-about">${
   store.state === "ready"
-    ? `Store “${store.name}”: ${store.nodes} nodes and ${store.relationships} relationships, loaded into this tab in ${store.ms} ms.`
+    ? `Store “${store.name}”: ${store.nodes} nodes and ${store.relationships} relationships, all parts loaded into this tab in ${store.ms} ms. Starting revision ${store.revision}.`
     : store.state === "loading"
       ? "Loading the engine and the store…"
       : ""

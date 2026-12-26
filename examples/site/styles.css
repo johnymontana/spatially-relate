@@ -370,3 +370,18 @@ h1.spatial-banner img,
 .notebook-map button:focus-visible { outline: 3px solid #b74919; outline-offset: 3px; }
 .notebook-map p { margin: .6rem 0 0; color: #324f58; font-size: .9rem; }
 .notebook-map iframe { display: block; margin-top: .75rem; border: none; }
+
+#lab-params, .lab-picker select {
+  max-width: 100%;
+  padding: .4em;
+  border: 1px solid #596f7b;
+  border-radius: .3em;
+}
+#lab-params { width: 100%; font-family: var(--bs-font-monospace); }
+.lab-storage { margin: .65rem 0; color: #334655; font-size: .9rem; }
+:is(#spatial-lab, #fieldwork) :focus-visible { outline: 3px solid #923700; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  :is(#spatial-lab, #fieldwork) * { animation: none !important; transition: none !important; }
+}
+.fw-visual svg text.station { font: 700 15px system-ui, sans-serif; }

@@ -472,7 +472,10 @@ ctx.onmessage = async (ev: MessageEvent<Request>) => {
         result = await loadParts(m.store as string, m.base as string, m.parts as PackPart[]);
         break;
       case "reset":
-        // Wipe the open store (its OPFS database is emptied and reopened).
+        if (!current || current === "workspace" || current !== m.store) {
+          throw new Error("Reset requires the same open sample.");
+        }
+        // Wipe the named sample only (its OPFS database is emptied and reopened).
         dropRouter();
         db().reset();
         syncOntology(db(), current!);

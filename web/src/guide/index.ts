@@ -57,6 +57,8 @@ const root = document.querySelector<HTMLElement>("#spatial-lab")!;
 const find = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
 const button = (name: string) => find<HTMLButtonElement>('[data-action="' + name + '"]');
 const editor = find<HTMLTextAreaElement>("textarea");
+const parameters = find<HTMLInputElement>("#lab-params");
+const picker = find<HTMLSelectElement>(".lab-picker select");
 const status = find('[role="status"]');
 const canvas = find(".lab-canvas");
 const stage = find(".lab-stage");
@@ -86,7 +88,9 @@ function draw() {
   button("coordinates").disabled = !frame;
   button("coordinates").ariaPressed = String(pinned);
   button("force").ariaPressed = String(!pinned);
-  stage.hidden = tools.hidden = nodes.length === 0;
+  stage.hidden = tools.hidden = find(".lab-picker").hidden = nodes.length === 0;
+  picker.replaceChildren(new Option("Select a feature", ""));
+  for (const node of nodes) picker.add(new Option(node.label + " · " + node.caption + " · " + node.key, node.id));
   legend.replaceChildren();
   if (!nodes.length) {
     inspector.textContent = "Return whole nodes or paths to draw a graph. See the rows below.";
@@ -106,13 +110,20 @@ function draw() {
     : "Select a node to inspect its properties. Drag the background to pan.";
   const base = showMap ? backdrop(layer, frame, nodes) : undefined;
   const placeLabels = captions(find(".lab-labels"), nodes);
-  view = new GraphView(canvas, nodes, rels, n => {
-    const selected = nodes.find(item => item.id === n.id)!;
-    view?.setSelected(new Set([n.id]));
-    inspector.textContent = n.label + " · " + Object.entries(selected.props)
+  function inspect(id: string) {
+    picker.value = id;
+    const selected = nodes.find(item => item.id === id);
+    view?.setSelected(new Set(selected ? [id] : []));
+    if (!selected) {
+      inspector.textContent = "Select a feature to read its properties.";
+      return;
+    }
+    inspector.textContent = selected.label + " · " + Object.entries(selected.props)
       .filter(([k]) => k !== "geom" && k !== "bbox")
       .map(([k, v]) => k + " = " + summary(v)).join(" · ");
-  }, pinned, {
+  }
+  picker.onchange = () => inspect(picker.value);
+  view = new GraphView(canvas, nodes, rels, n => inspect(n.id), pinned, {
     bounds: base?.bounds,
     render(rendered, scale, x, y) {
       base?.render(scale, x, y);
@@ -143,12 +154,13 @@ function display(result: Result) {
   graph = graphOf(result.rows);
   const count = (n: number, what: string) => n + " " + what + (n === 1 ? "" : "s");
   status.textContent = [
+    result.total == null ? result.rows.length + " rows shown · total unknown" :
     result.total > 100 ? "First 100 of " + result.total + " rows" : count(result.total, "row"),
     count(graph.nodes.length, "node"), count(graph.rels.length, "edge"), result.ms.toFixed(1) + " ms",
   ].join(" · ");
   find(".lab-results").hidden = false;
   draw();
-  if (!result.total) inspector.textContent = "No rows returned. Change the filter or reset the example.";
+  if (result.total === 0) inspector.textContent = "No rows returned. Change the filter or reset the example.";
 }
 
 function fail(message: string) {
@@ -161,6 +173,13 @@ function fail(message: string) {
 function run() {
   if (button("run").disabled) return;
   if (!editor.value.trim()) return fail("Enter a Cypher statement or reset the example.");
+  let params;
+  try {
+    params = JSON.parse(parameters.value);
+    if (!params || typeof params !== "object" || Array.isArray(params)) throw Error();
+  } catch {
+    return fail("Parameters must be a JSON object. Use {} for no bindings.");
+  }
   status.classList.remove("lab-error");
   status.textContent = worker ? "Running query…" : "Opening Relate and loading the sample in WebAssembly…";
   button("run").disabled = true;
@@ -173,7 +192,7 @@ function run() {
       display(data);
     };
   }
-  worker.postMessage({ base: new URL("./fixtures/", document.baseURI).href, example: active, query: editor.value });
+  worker.postMessage({ base: new URL("./fixtures/", document.baseURI).href, example: active, query: editor.value, params });
 }
 
 function start(id: Example) {
@@ -188,6 +207,9 @@ function start(id: Example) {
   find(".lab-question").textContent = examples[id].question;
   find(".lab-hint").textContent = examples[id].hint;
   editor.value = examples[id].query;
+  parameters.value = JSON.stringify(id === "counts" ? {poi:"Powell's City of Books"} : {});
+  find(".lab-storage").textContent = `Sample · ${id} · in memory · recipe v1 · whole sample after loading. ` +
+    "The starter runs automatically. Run permits writes. Reset, reload or switching samples discards edits here. Saved map projects are separate. Table and graph use the first 100 rows.";
   button("run").disabled = false;
   button("base").ariaPressed = "true";
   run();

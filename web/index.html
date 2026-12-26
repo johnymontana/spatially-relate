@@ -19,6 +19,18 @@
         <span class="sr-only">Store</span>
         <select id="store-select" disabled></select>
       </label>
+      <button id="storage" disabled aria-haspopup="dialog">Storage</button>
+      <dialog id="storage-info" aria-labelledby="storage-heading">
+        <form method="dialog"><button autofocus>Close</button></form>
+        <h2 id="storage-heading">Local storage</h2>
+        <p id="storage-description"></p>
+        <p>Stories run read queries and can download missing layers. Run executes your Cypher, including writes.
+          Imports and saved builds change this browser's copy. Reload reopens it while site storage survives.
+          Clearing site data can remove every local store. Export work you need to keep.</p>
+        <p>Share includes the camera, layer settings and console text. For a public link without local details,
+          use Link to this step in Stories.</p>
+        <button id="reset-sample" hidden>Reset this sample…</button>
+      </dialog>
       <span id="store-meta" class="muted"></span>
       <button class="compact" id="recenter" title="Fit loaded features or return to the store centre">Fit</button>
       <button id="pack-info" hidden aria-haspopup="dialog">Coverage</button>
@@ -47,7 +59,7 @@
       </button>
       <button id="selection-clear" hidden title="clear the selection"></button>
       <button id="share-view" title="copy a link to this view: camera, layers, styling and query">
-        Share
+        Share view + query
       </button>
       <button
         id="graph-toggle"
@@ -74,6 +86,7 @@
           <p id="store-blurb" class="blurb"></p>
           <div id="tour-list"></div>
           <div id="tour-view" hidden>
+            <a id="story-link" href="./" title="Copy or open this public story step without the camera, query or selection">Link to this step</a>
             <button id="tour-back" class="link">← all stories</button>
             <h3 id="tour-title"></h3>
             <div id="tour-summary" class="muted"></div>

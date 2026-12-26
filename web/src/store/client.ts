@@ -177,8 +177,8 @@ export class StoreClient {
   }
 
   /** Wipe the open store. */
-  reset(): Promise<void> {
-    return this.call("reset");
+  reset(store: string): Promise<void> {
+    return this.call("reset", {store});
   }
 
   /** Run one Cypher statement against the selected store. */

@@ -127,7 +127,7 @@ export async function openStore(base) {
         `the pack lists ${manifest.nodes} nodes and ${manifest.relationships} relationships; ${nodes} and ${relationships} loaded`,
       );
     }
-    return { db, name: manifest.store, nodes, relationships, ms: Math.round(performance.now() - started) };
+    return { db, name: manifest.store, revision: manifest.revision ?? "unknown (legacy pack)", nodes, relationships, ms: Math.round(performance.now() - started) };
   } catch (error) {
     db.free();
     throw error;

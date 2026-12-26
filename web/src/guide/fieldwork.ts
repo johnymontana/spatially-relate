@@ -137,7 +137,8 @@ function sightline(data: Result<"sightline">, mode: number) {
   const rows = mode ? data.clear : data.screened;
   const start = rows.find(row => row.state === "visible")!.stationM;
   const missing = rows.filter(row => row.state === "unknown").length;
-  const colors = { blocked: rust, visible: teal, unknown: "#ad7311", outOfView: "#97abb5" };
+  const colors = { blocked: rust, visible: teal, unknown: "#ffd779", outOfView: "#97abb5" };
+  const marks = { blocked: "×", visible: "●", unknown: "?", outOfView: "–" };
   const x = (m: number) => 40 + m * 8;
   const bed = Array.from(data.terrain, (z, i) => [x(i), 285 - z * 15] as const);
   const svg = `<path d="${path(bed, p => [...p])}L520 237H40Z" fill="#d2e5db" stroke="#74a891"/>
@@ -149,14 +150,16 @@ function sightline(data: Result<"sightline">, mode: number) {
     ${mode ? "" : `<rect x="384" y="89" width="16" height="42" fill="${rust}"/>${label(392, 76, "Screen", rust)}`}
     ${label(280, 110, "Bridge deck")}${label(280, 197, "Creek")}${label(469, 58, "Sign")}
     ${label(120, 53, "Ground profile", muted)}
-    ${rows.map(row => `<rect x="${x(row.stationM) - 7}" y="256" width="14" height="21" rx="2" fill="${colors[row.state]}"/>`).join("")}
+    ${rows.map(row => `<rect x="${x(row.stationM) - 7}" y="256" width="14" height="21" rx="2" fill="${colors[row.state]}"/>
+      <text class="station" x="${x(row.stationM)}" y="272" text-anchor="middle"
+            fill="${row.state === "unknown" || row.state === "outOfView" ? "#091722" : "white"}">${marks[row.state]}</text>`).join("")}
     ${[0, 20, 40, 60].map(m => label(x(m), 303, m + " m")).join("")}`;
   return {
     svg, result: `First visible at ${start} m`,
     insight: (mode ? "Removing the screen opens the view earlier."
       : "At 2 m steps, the last blocked view is at 34 m. The sign is visible from 36 to 48 m.")
       + ` A missing terrain pixel leaves ${missing} positions uncertain between 12 and 20 m.`,
-    caption: `Teal visible · ${mode ? "" : "Orange blocked · "}Amber unknown · Grey outside view`,
+    caption: `Synthetic bridge · ● visible · ${mode ? "" : "× blocked · "}? unknown · – outside view`,
   };
 }
 
@@ -200,7 +203,7 @@ function display(data: Experiment, mode: number) {
     : data.kind === "detour" ? detour(data, mode) : sightline(data, mode);
   // Only numeric coordinates and our own labels go into SVG markup.
   diagram.innerHTML = view.svg;
-  diagram.setAttribute("aria-label", view.result + ". " + view.insight);
+  diagram.setAttribute("aria-label", (data.kind === "sightline" ? "Synthetic crossing. " : "") + view.result + ". " + view.insight);
   find(".fw-caption").textContent = view.caption;
   find(".fw-result").textContent = view.result;
   find(".fw-insight").textContent = view.insight;

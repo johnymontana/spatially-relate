@@ -5,7 +5,7 @@ type Fields = Record<string, unknown>;
 export interface Result {
   columns: string[];
   rows: Fields[];
-  total: number;
+  total: number | null;
   ms: number;
 }
 

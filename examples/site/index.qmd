@@ -172,7 +172,9 @@ node. Then `geo-enrich` links places inside it to that node.
 ## Try an interactive example
 
 ::: {.showcase-intro}
-Look for a sign from a bridge, plan a roadside inspection or test a detour.
+On this synthetic crossing the first visible sign sample is at **36 m**
+with the screen up and **0 m** with it removed. The five samples from
+12 to 20 m remain unknown in both runs. Try a roadside inspection or detour too.
 Change one assumption and watch the result, then follow the analysis in
 [Python](gallery.qmd#fieldwork) or [JavaScript](javascript-fieldwork.qmd).
 :::
@@ -202,7 +204,14 @@ Change one assumption and watch the result, then follow the analysis in
       </div>
     </div>
   </div>
-  <noscript>Enable JavaScript to compare scenarios, or read the notebooks below.</noscript>
+  <noscript>
+    <svg viewBox="0 0 360 78" role="img" aria-label="Synthetic bridge. Last blocked sample at 34 m. First clear sample at 36 m.">
+      <path d="M10 56H350M204 56V24M308 56V14" stroke="#153449" stroke-width="5"/>
+      <text x="16" y="21">Blocked to 34 m*</text>
+      <text x="211" y="42">36 m clear</text><text x="314" y="20">Sign</text>
+    </svg>
+    <p>*Unknown from 12 to 20 m. Enable JavaScript to compare scenarios.</p>
+  </noscript>
 </section>
 <script type="module" src="./app/fieldwork.js"></script>
 ```
