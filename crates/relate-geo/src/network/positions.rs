@@ -137,7 +137,7 @@ impl Network {
         }
     }
 
-    fn ends(&self, pos: Position, start: bool) -> Vec<(usize, Option<Span>)> {
+    pub(super) fn ends(&self, pos: Position, start: bool) -> Vec<(usize, Option<Span>)> {
         match pos {
             Position::Junction(node) => vec![(node, None)],
             Position::Interior(id, f) => {
@@ -360,6 +360,9 @@ pub fn route(
     h: Option<&Heuristic>,
     blocked: &[usize],
 ) -> std::result::Result<Journey, usize> {
+    if net.turn_policy().is_some() {
+        return net.ordered_turns(pins, blocked);
+    }
     pins.windows(2)
         .enumerate()
         .map(|(i, p)| net.leg(p[0].position, p[1].position, h, blocked).ok_or(i))

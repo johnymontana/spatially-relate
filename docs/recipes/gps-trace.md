@@ -222,7 +222,7 @@ jump limit affects a reconstruction and where to look for gaps.
   likely a path is. Sixteen fixes on the wrong side of a divided street made two legs
   172 m of road between junctions 59 m apart.
 - **Barriers and turn restrictions.** `osm-to-graph` does not read barriers and
-  `geo-route` does not honour turn restrictions, so a rebuilt leg can pass a traffic
+  this replay uses default routing without turn enforcement, so a rebuilt leg can pass a traffic
   diverter the car could not.
 - **The network is of 2026, the drive of 2023.** A street changed since would show as a
   detour too.

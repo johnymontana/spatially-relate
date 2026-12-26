@@ -25,7 +25,7 @@ relate run osm-to-graph city.osm.pbf --network drive --pois --bbox -122.70,45.50
 | `--pois` | boolean | off | Write nodes tagged `amenity`, `shop` or `tourism` as `(:Place)` |
 | `--way-tag` | repeatable | none | Keep a [selected way tag](#selected-way-tags) on every directed piece |
 | `--tags` | repeatable | none | The tag keys that make a node a place, instead of the three above: `--tags historic --tags leisure`. Implies `--pois` |
-| `--turn-restrictions` | boolean | off | **Experimental.** Store turn restrictions as `NO_TURN` / `ONLY_TURN` relationships. They are stored, not yet honoured by `geo-route` |
+| `--turn-restrictions` | boolean | off | **Experimental.** Store turn restrictions as `NO_TURN` / `ONLY_TURN` relationships. Enable `geo-route --turns` separately for supported paths |
 | `--max-ways` | integer | `0` (all) | Import at most this many ways in this run |
 | `--offset` | integer | `0` | The first way of this run: its ordinal among the selected ways, in file order |
 | `--json` | boolean | off | Print the run summary as one JSON object |
@@ -40,7 +40,7 @@ space: `--network drive`, not `--network=drive`.
 (:Junction)-[:SEGMENT {key, sourceKey, lengthM, class, highway, subtype, foot, bike, car,
                        oneway, maxspeedKph, name, geom, bbox}]->(:Junction)
 (:Place {key, loc, geom, geomType, bbox, srid, <every tag of the node>})    // --pois, --tags
-(:Junction)-[:NO_TURN|ONLY_TURN {key, via, fromWay, toWay, kind}]->(:Junction)   // --turn-restrictions
+(:Junction)-[:NO_TURN|ONLY_TURN {key, via, fromWay, toWay, kind, exceptModes}]->(:Junction)   // --turn-restrictions
 ```
 
 **Junctions.** Key `n<osm node id>` (`n4203951`). A junction is the end of a way, a node two
@@ -74,14 +74,14 @@ becomes `ONLY_TURN`. `(a)-[:NO_TURN {via, fromWay, toWay}]->(b)`: arriving at ju
 from `a` along `fromWay`, you may not leave towards `b` along `toWay` (for `ONLY_TURN`: you
 must). `a` and `b` are the junctions next to `via`; `via` is a junction key, `fromWay` and
 `toWay` are `sourceKey`s, `kind` is the raw `restriction` value, and the key is
-`r<osm relation id>`. Not stored, and counted in one warning:
+`r<osm relation id>`. Rebuild older stores to preserve semicolon-separated `except`
+values in `exceptModes`. See the [profile rules](../geo-route/README.md#apply-stored-turns-and-costs).
+The import counts the following unsupported cases in one warning.
 
 - conditional restrictions (`restriction:conditional`, `hour_on`, …), also when the relation
   has an unconditional value beside the condition;
 - restrictions whose `via` is a way;
-- restrictions for one vehicle class (`restriction:hgv`) or with an `except` naming
-  `bicycle`, `motorcar`, `motor_vehicle` or `vehicle` (an `except` for `psv`, `taxi`, … does
-  not matter to this graph and is ignored);
+- vehicle-specific restrictions (`restriction:hgv`) and mode-specific overrides
 - restrictions on ways outside the imported network, malformed ones, and ones whose via
   node is not at the end of both ways.
 

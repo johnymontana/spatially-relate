@@ -268,7 +268,7 @@ are skipped, counted in `skipped` and named in the warnings.
 
 ## Limits
 
-- Turn restrictions (`NO_TURN`/`ONLY_TURN`) are not honoured yet.
+- Stored turns are ignored by default. See [via-node enforcement](#apply-stored-turns-and-costs).
 - The whole profile-filtered network is loaded into the child's memory; there is no
   `--bbox` window. Loading is the slow part (about 4 s for 125,000 arcs; snapping 20,000
   features onto them then takes under 0.1 s). Contraction hierarchies are not used: one A* per pair, one bounded
@@ -325,3 +325,66 @@ island, d to e costs 100 m. The final command reverses it and identifies
 leg zero as unreachable. There is no proof of a prohibited maneuver from
 this result alone. A restriction check needs an applicable rule and its
 incoming and outgoing arcs.
+
+## Apply stored turns and costs
+
+Use the checkout build for this experimental option. For OpenStreetMap, first
+import a fresh store with `osm-to-graph --turn-restrictions --way-tag junction`.
+Review `details.turnRestrictionsNotStored`. Conditional, mode-specific and
+via-way relations cannot be resolved by this model. Earlier imports skipped
+some exceptions and may have no restrictions. Check the edition before use.
+
+For a local example, load [the six-junction network](../../examples/routing/turns.cypher)
+in a fresh database. The following commands keep the query result in memory.
+
+```sh
+relate query -d turns "$(cat examples/routing/turns.cypher)"
+relate run geo-route -d turns --json --profile drive --mode waypoints --turns \
+  --request '{"stops":["a","b","b","c"]}' \
+  --turn-penalties '[{"from":"eb","via":"b","to":"bc","profile":"drive","unit":"m","cost":3}]'
+```
+
+The direct ab → bc would cost 20 but is prohibited for this drive. Approaching
+b through e costs 17. The repeated stop adds zero. The last leg costs 10 + 3,
+so the total is 30 metre equivalents for 27 m of travel. At a penalty of 20,
+the 40 m route through d wins. The bicycle exemption allows ab → bc.
+From u the only legal exit is bd. Closing bd leaves no permitted journey.
+Run `python examples/routing/check_turns.py` for a separate path enumeration.
+
+- `--turns` is off by default. It supports `pairs`, `waypoints` and
+  `alternatives`. A reusable router also applies it to `path()`. Other command
+  modes and the snapshot's isochrone and track methods reject this option.
+  The web demo uses the default. The core search expands directed arrivals and
+  stop progress together. An interior stop has to continue along its incoming
+  direction to a junction before reversing.
+- Each arc needs a unique, stable key. A rule identifies incoming and outgoing
+  segments by the endpoints and via key plus either the directed key or
+  the exact sourceKey of the way. Ambiguous and missing members are counted in
+  `details.diagnostics.turnCoverage.unresolved`. An unresolved mandatory exit
+  with a known approach blocks other exits unless another mandatory exit is
+  resolved. The allowed exits form a union. An explicit prohibition wins.
+  A rule with an unknown approach cannot be applied. Check `applied`,
+  `exempt` and `unresolved`. Coverage remains incomplete even if all stored
+  rules resolve. Walking ignores generic vehicle rules. Cycling honors
+  `bicycle` and `vehicle` exemptions. Driving honors `motor_vehicle`,
+  `motorcar` and `vehicle`.
+- Optional `--turn-penalties` is a JSON array of up to 64 KiB. Each entry
+  requires two directed arc keys, the shared via key, matching profile, unit
+  (`s`, `m` or `custom`) and a finite nonnegative cost. The default is zero.
+  Duplicates, disconnected arcs and mismatched units are rejected.
+  `prohibited` means an unrestricted path exists but the transition search
+  cannot complete the requested journey. Unconnected endpoints remain
+  `unreachable`. Check the affected leg and the coverage limits.
+- `result.legs[].maneuvers` identifies the outgoing road, incoming arc,
+  junction or partial start fraction, coordinates, road name when available,
+  direction, travel cost and turn cost. Sum these last two fields over all spans
+  for total cost. Directions describe geometry using a 25° straight threshold.
+  Roundabout labels require the junction tag. They do not count exits.
+  The instructions are for analysis, without lane or live traffic information.
+- For stored pairs supply `--network-revision` to identify the combined data
+  and policy edition. Turn-aware keys include that revision and the ordinary
+  endpoint key. `--steps` annotates each visited junction with its outgoing
+  maneuver and keeps the final arrival row. An initial partial arc has no
+  starting junction. Use the GeoJSON `maneuvers` or path totals for that span.
+  `distanceM` excludes penalties while distance-weighted `cost` includes them.
+  Keep the previous database until the new import and controls pass.

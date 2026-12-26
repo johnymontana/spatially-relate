@@ -29,6 +29,7 @@ pub mod pairs;
 pub mod places;
 pub mod requests;
 pub mod transit;
+pub mod turns;
 
 use geo::Coord;
 use relate_geo::model::{Feature, StoredGeometry};
@@ -54,6 +55,10 @@ pub struct Envelope {
     pub request: String,
     #[serde(default)]
     pub network_revision: String,
+    #[serde(default)]
+    pub turns: bool,
+    #[serde(default)]
+    pub turn_penalties: String,
     #[serde(default)]
     pub coverage: String,
     #[serde(default)]
@@ -349,6 +354,8 @@ impl Mode {
 pub struct Opts {
     pub mode: Mode,
     pub revision: Option<String>,
+    pub turns: bool,
+    pub penalties: Vec<turns::Penalty>,
     pub coverage: String,
     pub service_date: Option<String>,
     pub edge_type: String,
@@ -642,6 +649,13 @@ impl Envelope {
             "edge" => true,
             _ => return Err("--snap-mode must be junction or edge".into()),
         };
+        if self.turns && !matches!(self.mode.as_str(), "pairs" | "waypoints" | "alternatives") {
+            return Err("--turns supports pairs, waypoints and alternatives only".into());
+        }
+        if self.turns && self.mode == "pairs" && !self.no_write && self.network_revision.is_empty()
+        {
+            return Err("stored --turns paths require --network-revision for the network and penalty edition".into());
+        }
         diagnostics::validate(
             &self.network_revision,
             &self.coverage,
@@ -649,6 +663,8 @@ impl Envelope {
             matches!(mode, Mode::Transit { .. }),
         )?;
         Ok(Opts {
+            turns: self.turns,
+            penalties: turns::parse(self.turns, &self.turn_penalties)?,
             revision: set(&self.network_revision).then(|| self.network_revision.clone()),
             coverage: if set(&self.coverage) {
                 self.coverage.clone()

@@ -137,8 +137,12 @@ console.log(preview.status, preview.out.features[0]?.properties.costS);
 
 The profile (`walk`, `bike` or `drive`) filters the directed arcs. The default
 is walking by distance. Arcs missing the required cost are omitted, and an
-empty usable network raises an error. Stored turn restrictions are currently
-ignored. For a [warehouse](javascript-data.qmd#local-frames), supply
+empty usable network raises an error. By default stored turn restrictions are ignored. In a matching checkout
+build, set `turns: true` for pairs, ordered waypoints or alternatives. Pass
+`"turn-penalties"` as a JSON string and inspect
+`details.diagnostics.turnCoverage` before interpreting the route. Read
+[the checked example](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route#apply-stored-turns-and-costs).
+The published npm 0.4.0 predates this option. For a [warehouse](javascript-data.qmd#local-frames), supply
 `"node-label": "Waypoint", "edge-type": "LANE"` and use x, y in the same
 local frame of metres throughout.
 

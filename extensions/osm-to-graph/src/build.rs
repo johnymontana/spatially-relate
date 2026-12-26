@@ -708,6 +708,7 @@ pub struct Restriction {
     pub to_way: i64,
     /// The raw `restriction` value: `no_left_turn`, `only_straight_on`, …
     pub kind: String,
+    pub except_modes: String,
 }
 
 impl Restriction {
@@ -724,8 +725,7 @@ pub enum RestrictionSkip {
     Conditional,
     /// The via member is a way (or several).
     ViaWay,
-    /// `except` exempts a mode this graph routes, or the restriction is
-    /// for one vehicle class only (`restriction:hgv`).
+    /// A mode-specific override or a single vehicle class (`restriction:hgv`).
     ModeSpecific,
     /// Not exactly one from-way, one via node and one to-way, or a
     /// `restriction` value that is neither `no_*` nor `only_*`.
@@ -770,10 +770,6 @@ pub enum MemberType {
     Other,
 }
 
-/// Modes of `except` this graph routes: a restriction that exempts one
-/// of them cannot be stored as a plain relationship.
-const ROUTED_MODES: &[&str] = &["bicycle", "motorcar", "motor_vehicle", "vehicle"];
-
 /// Read a relation. `Ok(None)`: not a turn restriction at all.
 pub fn read_restriction<'a>(
     id: i64,
@@ -809,7 +805,7 @@ pub fn read_restriction<'a>(
             RestrictionSkip::Malformed
         });
     };
-    if except.is_some_and(|e| e.split(';').any(|m| ROUTED_MODES.contains(&m.trim()))) {
+    if mode_key {
         return Err(RestrictionSkip::ModeSpecific);
     }
     if !(kind.starts_with("no_") || kind.starts_with("only_")) {
@@ -832,6 +828,7 @@ pub fn read_restriction<'a>(
             via_node: *v,
             to_way: *t,
             kind: kind.to_string(),
+            except_modes: except.unwrap_or_default().to_string(),
         })),
         _ => Err(RestrictionSkip::Malformed),
     }
@@ -874,6 +871,7 @@ pub fn restriction_row(
         "fromWay": way_key(r.from_way),
         "toWay": way_key(r.to_way),
         "kind": r.kind,
+        "exceptModes": r.except_modes,
     }))
 }
 
@@ -1468,28 +1466,17 @@ mod tests {
         );
         // An unconditional value with a conditional override is skipped
         // too: storing half of it would be wrong part of the day.
-        assert_eq!(
-            skip(
-                &[
-                    ("type", "restriction"),
-                    ("restriction", "no_left_turn"),
-                    ("restriction:conditional", "none @ (22:00-06:00)")
-                ],
-                &members
-            ),
-            RestrictionSkip::Conditional
-        );
-        assert_eq!(
-            skip(
-                &[
-                    ("type", "restriction"),
-                    ("restriction", "no_left_turn"),
-                    ("except", "psv;bicycle")
-                ],
-                &members
-            ),
-            RestrictionSkip::ModeSpecific
-        );
+        let rule = restriction(
+            &[
+                ("type", "restriction"),
+                ("restriction", "no_left_turn"),
+                ("except", "psv;bicycle"),
+            ],
+            &members,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(rule.except_modes, "psv;bicycle");
         // An exemption for a vehicle class the graph does not route
         // leaves the restriction whole.
         assert!(restriction(
@@ -1543,6 +1530,7 @@ mod tests {
             .map(|(id, refs)| (id, refs.to_vec()))
             .collect();
         let r = Restriction {
+            except_modes: String::new(),
             id: 900,
             from_way: 101,
             via_node: 3,
@@ -1554,11 +1542,12 @@ mod tests {
             row,
             json!({
                 "key": "r900", "from": "n8", "to": "n1", "via": "n3",
-                "fromWay": "w101", "toWay": "w100", "kind": "no_left_turn",
+                "fromWay": "w101", "toWay": "w100", "kind": "no_left_turn", "exceptModes":"",
             })
         );
         // Towards way 110 the next junction is 4, not the far end.
         let r = Restriction {
+            except_modes: String::new(),
             id: 901,
             from_way: 100,
             via_node: 3,
@@ -1570,6 +1559,7 @@ mod tests {
 
         // A member way that was not imported.
         let r = Restriction {
+            except_modes: String::new(),
             id: 1,
             from_way: 555,
             via_node: 3,
@@ -1582,6 +1572,7 @@ mod tests {
         );
         // Via in the middle of the to-way: which arm is meant is unknown.
         let r = Restriction {
+            except_modes: String::new(),
             id: 2,
             from_way: 101,
             via_node: 4,

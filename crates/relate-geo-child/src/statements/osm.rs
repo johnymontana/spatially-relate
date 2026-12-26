@@ -12,7 +12,7 @@ fn merge_turn(rel_type: &str) -> String {
         "UNWIND $rows AS row \
          MATCH (a:`Junction` {{key: row.from}}) MATCH (b:`Junction` {{key: row.to}}) \
          MERGE (a)-[r:`{rel_type}` {{key: row.key}}]->(b) \
-         SET r.via = row.via, r.fromWay = row.fromWay, r.toWay = row.toWay, r.kind = row.kind"
+         SET r.via = row.via, r.fromWay = row.fromWay, r.toWay = row.toWay, r.kind = row.kind, r.exceptModes = row.exceptModes"
     )
 }
 

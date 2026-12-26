@@ -144,6 +144,7 @@ impl Routing<'_> {
         let net = &self.street.net;
         let mut line = LineString(vec![pins[0].at]);
         let mut legs = vec![];
+        let mut arrival = None;
         let (mut cost, mut length) = (0., 0.);
         for (i, leg) in path.iter().enumerate() {
             let part = net
@@ -156,6 +157,20 @@ impl Routing<'_> {
                 "cost":leg.cost,"unit":self.opts.costing.unit(),
                 "junctions":leg.nodes.iter().map(|&n|net.key(n)).collect::<Vec<_>>()}),
             );
+            if self.opts.turns {
+                let mut steps =
+                    crate::turns::maneuvers(net, leg, &mut arrival, self.opts.costing.unit());
+                if let Some(first) = steps.first_mut() {
+                    first["at"] = json!([pins[i].at.x, pins[i].at.y]);
+                }
+                let travel = leg.spans.iter().map(|s| s.cost(net)).sum::<f64>();
+                legs[i]["travelCost"] = json!(travel);
+                legs[i]["turnCost"] = json!(steps
+                    .iter()
+                    .map(|m| m["turnCost"].as_f64().unwrap())
+                    .sum::<f64>());
+                legs[i]["maneuvers"] = json!(steps);
+            }
             line.0.extend(part.0.into_iter().skip(1));
             cost += leg.cost;
             length += leg.length_m;
@@ -241,6 +256,21 @@ fn candidate_json(net: &Network, c: Candidate) -> Value {
 }
 
 impl Routing<'_> {
+    fn no_path(&self, pins: &[Pin], i: usize) -> Value {
+        // Only call a failure prohibited when an unrestricted journey exists.
+        let net = &self.street.net;
+        let reason = if self.opts.turns
+            && pins
+                .windows(2)
+                .all(|p| net.leg(p[0].position, p[1].position, None, &[]).is_some())
+        {
+            "prohibited"
+        } else {
+            "unreachable"
+        };
+        failure(reason, i, None)
+    }
+
     pub fn waypoints(&self, stops: &[Value]) -> Result<Value, String> {
         let pins = match self.pins(stops) {
             Ok(p) => p,
@@ -254,7 +284,7 @@ impl Routing<'_> {
             .map(|m| net.heuristic(m));
         match positions::route(net, &pins, h.as_ref(), &[]) {
             Ok(path) => self.describe_journey(&pins, &path),
-            Err(i) => Ok(failure("unreachable", i, None)),
+            Err(i) => Ok(self.no_path(&pins, i)),
         }
     }
 
@@ -292,7 +322,7 @@ impl Routing<'_> {
                     routes.push(item);
                 }
                 Ok(None) => {}
-                Err(i) => return Ok(failure("unreachable", i, None)),
+                Err(i) => return Ok(self.no_path(&pins, i)),
             }
         }
         let reason = if routes.len() == r.count {
@@ -314,6 +344,9 @@ impl Routing<'_> {
         r: &TrackRequest,
         mut progress: impl AsyncFnMut(usize, usize) -> Result<(), E>,
     ) -> Result<Value, E> {
+        if self.opts.turns {
+            return Err(String::from("match-track does not support --turns").into());
+        }
         if r.frame != self.street.frame.as_deref().unwrap_or("WGS84") {
             return Err(String::from("track and network must be in the same frame").into());
         }

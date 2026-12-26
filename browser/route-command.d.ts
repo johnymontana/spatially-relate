@@ -5,6 +5,7 @@ import type { FailedLeg, Journey, RouteAlternatives, RoutePoint, TrackMatch } fr
 type Flags = CommandFlags["geo-route"];
 type Street = Pick<Flags, "edge-type" | "node-label" | "profile" | "weight" | "speed-mps"
   | "max-snap-m" | "any-component">;
+type Turns = Pick<Flags, "turns" | "turn-penalties">;
 type Pins = Pick<Flags, "snap-mode" | "prorate-custom">;
 type Output = Pick<Flags, "out" | "no-write">;
 type RequiredFlags<K extends keyof Flags> = Required<Pick<Flags, K>>;
@@ -18,8 +19,9 @@ interface Requests {
 }
 
 type Selection = (
-  | ({ mode: keyof Requests } & Street & Pins & RequiredFlags<"request">)
-  | ({ mode: "pairs" } & Street & Pins & Output & Pick<Flags, "steps" | "pairs">)
+  | ({ mode: "waypoints" | "alternatives" } & Street & Pins & Turns & RequiredFlags<"request">)
+  | ({ mode: "match-track" } & Street & Pins & RequiredFlags<"request">)
+  | ({ mode: "pairs" } & Street & Pins & Turns & Output & Pick<Flags, "steps" | "pairs">)
   | ({ mode: "isochrone" } & Street & Output & Origin & RequiredFlags<"bands"> & Pick<Flags, "reachable">)
   | ({ mode: "snap" } & Street & Place)
   | ({ mode: "matrix" } & Street & Place & Pick<Flags, "k">)
@@ -47,6 +49,7 @@ export type FeatureCollection<Geometry, Properties> = {
 };
 type PathProperties = {
   cost: number; unit: CostUnit; originKey: string; destKey: string;
+  maneuvers?: import("./routes.js").Maneuver[]; travelCost?: number; turnCost?: number;
   costS?: number; lengthM?: number; distanceM?: number;
 };
 type Drawings = {

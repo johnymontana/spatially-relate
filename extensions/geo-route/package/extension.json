@@ -4,6 +4,8 @@
   "version": "0.4.0",
   "protocol": "2025-06-18",
   "flags": [
+    {"kind": "boolean", "name": "turns", "default": false},
+    {"kind": "string", "name": "turn-penalties", "default": ""},
     {"kind": "string", "name": "network-revision", "default": ""},
     {"kind": "string", "name": "coverage", "default": ""},
     {"kind": "string", "name": "service-date", "default": ""},

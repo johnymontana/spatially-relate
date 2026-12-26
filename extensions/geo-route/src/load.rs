@@ -160,8 +160,16 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
         Weight::Custom(p) => Some(p.as_str()),
         _ => None,
     };
-    let arc_stmt = statements::route::arcs(&opts.node_label, &opts.edge_type, flag, custom)
-        .map_err(|e| e.to_string())?;
+    let arc_stmt = statements::route::arcs_with_turns(
+        &opts.node_label,
+        &opts.edge_type,
+        flag,
+        custom,
+        opts.turns,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut sources = std::collections::HashMap::new();
+    let mut policy = relate_geo::network::turns::Policy::default();
     let mut arcs: Vec<ArcInput> = Vec::new();
     let mut read = 0u64;
     let mut unweighted = 0u64;
@@ -184,6 +192,23 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
             unweighted += 1;
             return;
         };
+        if opts.turns {
+            if let Some(key) = row.get("key").and_then(Value::as_str) {
+                if let Some(src) = row
+                    .get("sourceKey")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    sources.insert(key.into(), src.into());
+                }
+                if let Some(name) = row.get("roadName").and_then(Value::as_str) {
+                    policy.names.insert(key.into(), name.into());
+                }
+                if row.get("junctionKind").and_then(Value::as_str) == Some("roundabout") {
+                    policy.circles.insert(key.into());
+                }
+            }
+        }
         arcs.push(ArcInput {
             from: a.to_string(),
             to: b.to_string(),
@@ -217,7 +242,7 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
             }),
         None => None,
     };
-    let net = Network::build(junctions, arcs).in_space(if frame.is_some() {
+    let mut net = Network::build(junctions, arcs).in_space(if frame.is_some() {
         Space::Planar
     } else {
         Space::Geographic
@@ -243,6 +268,9 @@ pub fn read_network(session: &mut impl Session, opts: &Opts) -> Result<Street, S
             net.dropped_arcs(),
             opts.edge_type
         ));
+    }
+    if opts.turns {
+        crate::turns::compile(session, opts, &mut net, policy, &sources)?;
     }
     let comps = net.components();
     session.run().detail("junctions", net.node_count() as u64);

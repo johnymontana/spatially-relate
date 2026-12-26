@@ -66,6 +66,12 @@ pub fn street(opts: &Opts, network: &Street, mode: &str) -> Value {
     d["unit"] = json!(opts.costing.unit());
     d["speedMps"] = json!(opts.costing.speed_mps);
     d["turnRestrictions"] = json!("ignored");
+    if let Some(policy) = network.net.turn_policy() {
+        d["turnRestrictions"] = json!("stored-via-node");
+        d["turnCoverage"] = json!({"applied":policy.applied,"unresolved":policy.unresolved,
+            "exempt":policy.exempt,"penalties":opts.penalties.len(),"complete":false,
+            "unsupported":["conditional","via-way","mode-specific"]});
+    }
     d["approximateHull"] = json!(mode == "isochrone");
     d["snap"] = json!({"method":if mode=="match-track" {"edge-candidates"} else if opts.edge_snap&&matches!(mode,"pairs"|"waypoints"|"alternatives"|"router") {"edge"} else {"nearer-end"},
                      "maxM":opts.max_snap_m,"coordinateComponents":if opts.any_component{"any"}else{"largest-weak"},
@@ -140,6 +146,8 @@ pub fn finish(session: &mut impl Session, opts: &Opts) {
     if d["outcome"] == "ready" {
         d["outcome"] = json!(if details.get("found") == Some(&Value::Bool(false)) {
             "no-stored-journey"
+        } else if d["prohibited"].as_u64().unwrap_or(0) > 0 {
+            "prohibited"
         } else if d["unreachable"].as_u64().unwrap_or(0) > 0 {
             "unreachable"
         } else if d["unsnapped"].as_u64().unwrap_or(0) > 0 {
@@ -160,6 +168,8 @@ pub fn finish(session: &mut impl Session, opts: &Opts) {
             "Only stored calls and transfers were searched. Street access and egress are excluded."
                 .to_string(),
         );
+    } else if opts.turns {
+        session.run().warn("Only resolved stored via-node rules are enforced. Check import omissions and unresolved turns. Approach distances are excluded.".to_string());
     } else {
         session.run().warn("Routing follows directed arcs. Stored turn restrictions are ignored. Approach distances are excluded from cost.".to_string());
     }

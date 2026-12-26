@@ -20,6 +20,7 @@
 
 pub mod matching;
 pub mod positions;
+pub mod turns;
 
 use geo::Coord;
 use std::cmp::Ordering;
@@ -158,6 +159,7 @@ const NO_ARC: u32 = u32::MAX;
 
 /// A network: junctions keyed by their store key, arcs weighted.
 pub struct Network {
+    turns: Option<Box<turns::Policy>>,
     keys: Vec<String>,
     coords: Vec<Coord<f64>>,
     by_key: HashMap<String, u32>,
@@ -193,6 +195,7 @@ impl Network {
             coords.push(c);
         }
         let mut net = Self {
+            turns: None,
             out: vec![Vec::new(); keys.len()],
             inc: vec![Vec::new(); keys.len()],
             keys,
@@ -342,6 +345,7 @@ impl Network {
     /// components and reach can be compared node for node.
     pub fn without_arcs(&self, closed: impl Fn(&Arc) -> bool) -> Network {
         let mut net = Network {
+            turns: self.turns.clone(),
             keys: self.keys.clone(),
             coords: self.coords.clone(),
             by_key: self.by_key.clone(),

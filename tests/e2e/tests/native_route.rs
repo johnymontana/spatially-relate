@@ -262,3 +262,96 @@ fn route_diagnostics_identify_bounds_approach_and_one_way_failure() {
         100.
     );
 }
+
+#[test]
+fn legal_arrivals_maneuvers_penalties_and_persisted_steps() {
+    let Some(env) = Env::new() else { return };
+    env.install("geo-route");
+    let db = env.store("turns");
+    env.query(&db, include_str!("../../../examples/routing/turns.cypher"));
+    let ask = |profile: &str, stops: &str, penalties: &str| {
+        env.run_checked(
+            "geo-route",
+            &db,
+            &[
+                "--mode",
+                "waypoints",
+                "--request",
+                stops,
+                "--profile",
+                profile,
+                "--turns",
+                "--snap-mode",
+                "edge",
+                "--turn-penalties",
+                penalties,
+            ],
+        )
+    };
+    let stops = r#"{"stops":["a","b","b","c"]}"#;
+    let drive = ask("drive", stops, "[]");
+    assert_eq!(
+        drive["details"]["diagnostics"]["turnCoverage"]["applied"],
+        2
+    );
+    assert_eq!(drive["details"]["result"]["cost"], 27.);
+    assert_eq!(
+        drive["details"]["result"]["legs"][2]["maneuvers"][0]["roadName"],
+        "River Road"
+    );
+    assert_eq!(ask("bike", stops, "[]")["details"]["result"]["cost"], 20.);
+    assert_eq!(ask("walk", stops, "[]")["details"]["result"]["cost"], 20.);
+    let penalty = r#"[{"from":"eb","via":"b","to":"bc","profile":"drive","unit":"m","cost":20}]"#;
+    let detour = ask("drive", stops, penalty);
+    assert_eq!(detour["details"]["result"]["cost"], 40.);
+    let only = ask("drive", r#"{"stops":["u","c"]}"#, "[]");
+    let maneuvers = &only["details"]["result"]["legs"][0]["maneuvers"];
+    assert_eq!(maneuvers[1]["kind"], "enter-roundabout");
+    assert_eq!(maneuvers[2]["kind"], "leave-roundabout");
+    let refused = ask(
+        "drive",
+        r#"{"stops":[[4,0],"b",[16,0]],"closed":[[10,7]]}"#,
+        "[]",
+    );
+    assert_eq!(refused["details"]["diagnostics"]["outcome"], "prohibited");
+    let reverse = ask("drive", r#"{"stops":["c","b","c"]}"#, "[]");
+    assert_eq!(
+        reverse["details"]["result"]["legs"][1]["maneuvers"][0]["kind"],
+        "u-turn"
+    );
+    let csv = env.path("batch.csv");
+    std::fs::write(&csv, "fromKey,toKey\na,c\n").unwrap();
+    let small = penalty.replace("20", "3");
+    for _ in 0..2 {
+        let run = env.run_checked(
+            "geo-route",
+            &db,
+            &[
+                "--mode",
+                "pairs",
+                "--pairs",
+                csv.to_str().unwrap(),
+                "--profile",
+                "drive",
+                "--turns",
+                "--steps",
+                "--network-revision",
+                "lab-1",
+                "--turn-penalties",
+                &small,
+            ],
+        );
+        assert_eq!(run["details"]["paths"], 1);
+    }
+    let rows=env.query(&db,"MATCH (p:RoutePath)-[s:ROUTE_STEP]->(j:Junction) WHERE j.key='b' RETURN p.cost AS total,p.distanceM AS physical,s.travelCost AS travel,s.turnCost AS penalty,s.incoming AS previous,s.outgoing AS next");
+    assert_eq!(rows[0]["total"], 30.);
+    assert_eq!(rows[0]["physical"], 27.);
+    assert_eq!(rows[0]["travel"], 10.);
+    assert_eq!(rows[0]["penalty"], 3.);
+    assert_eq!(rows[0]["previous"], "eb");
+    assert_eq!(rows[0]["next"], "bc");
+    assert_eq!(
+        env.count(&db, "MATCH (:RoutePath)-[s:ROUTE_STEP]->() RETURN count(s)"),
+        4
+    );
+}
