@@ -2,23 +2,38 @@
 
 ## Unreleased
 
-- Add the optional local geometry worker, proximity intervals, footprint partitioning and reusable exclusion tiles.
-- Support bounded OSM XML extracts and an opt-in Transportation audit.
+### Geometry and spatial joins
 
-- Add the optional analysis subpath for directed visits, profiles, observations, itineraries and reviewed revision transfers.
+- Use `@johnymontana/spatially-relate/local` for keyed GeoJSON distance joins without opening a graph. The smaller WASM module also finds each approach along a route and partitions building footprints while preserving courtyards. Use `exclusionIndex` for repeated point, disc and swept-disc checks with level and height evidence.
+- Run read-only buffers, unions, clips, differences and display simplification with `store.deriveGeometry`.
+- Use the new `coveredBy` predicate for the inverse of `covers`. The default `COVERED_BY` relationship points from the covered feature to its container. TypeScript callers can import `EnrichPredicate`.
+- Geographic joins and full-geometry distances now agree across the antimeridian. Enrichment accepts wrapping bounding boxes and GeoJSON export splits crossing shapes at ±180°.
+- Symmetric self-joins retain eligible pairs across filters and windows, including pairs where only the larger key can start the match.
 
-- Report operation-wide window totals, share validated ranges and compiled modules across workers, and preview private GPX and GeoJSON parts before opening a graph.
+### Routing and track review
 
-- Preserve visibility observer identities. Plan raster blocks, check registration and sample numeric Terrarium tiles.
+- Import `@johnymontana/spatially-relate/analysis` to distinguish repeated visits, map route measures to a custom distance axis, resolve overlapping observations, and measure sustained grades and turns.
+- Compare route overlap and select diverse alternatives. Plan directed itineraries with mandatory and excluded spans on caller-approved roads. Review line correspondences, crossing offsets and proposed edit transfers between revisions before applying changes.
+- Inspect network coverage, snapping, access distances and timetable diagnostics. Enable supported via-node turn restrictions and turn penalties on ordered paths. Use the `access` mode for surveyed entrance links and service-day journeys with optional trip updates.
+- Preview GPX and GeoJSON parts with `readTrackParts` before opening a store. Trim by part and distance without returning file metadata. Pass time, accuracy and level hints to `router.matchTrack` to identify gaps and competing candidates.
 
-- Mask private source references in new run records. Preserve the original source separately for continuation. Existing history remains private.
+### Imports and workers
 
-- Add read-only `store.deriveGeometry` for metric buffers, polygon union, clipping, subtraction and display simplification.
+- Import current-state OSM 0.6 XML extracts up to 8 MiB with `osm-to-graph`. Use PBF for larger extracts. Set `audit-limit` on Overture Transportation imports to review closures, missing references, applied rules and unsupported turns.
+- Read operation-wide counts in `details.execution.totals` and per-window warnings and skips in `details.execution.windows`. The top-level counts still describe the final run. Page inspection and import rejections and opt into geometry validation.
+- Reuse compiled WASM modules and validated byte ranges across disposable workers. `RangeCache.connect()` gives each worker a separate port to a caller-owned cache.
+- New run records mask private source references. Keep the original input separately for continuation and treat existing run history as private.
 
-- Page structured inspection and import rejections, optionally validate geometry and summarize rejected rows across browser windows.
-- Add `coveredBy`, the exact inverse of `covers`, and export the `EnrichPredicate` type. The default edge runs from the covered feature to its container.
-- Align geographic joins and full-geometry distance at ±180°. Support wrapping enrichment windows and cut crossing shapes on GeoJSON export.
-- Keep qualifying symmetric self-join pairs across filters, bounding boxes and source windows, even when only the larger key can start the match.
+### Raster and visibility
+
+- Plan the unique raster blocks touched by a corridor, check registration against independent controls and validate crop transforms before reading pixels.
+- Sample numeric Terrarium RGB or RGBA tiles across seams. Missing tiles and transparent pixels stay masked.
+- Visibility results preserve the exact input `stationM` and include an absolute `observerIndex` for joining targets across pages and repeated visits.
+
+### Upgrading from 0.4.0
+
+- The graph convention stays at 0.4 and the package still uses `@relate/relate-wasm` 1.7.0. Deploy the JavaScript and WASM assets from the same package version and refresh offline caches.
+- TypeScript now checks required inputs and narrows `geo-route` options and results by mode. Keep the mode as a literal, pass CSV input for `pairs`, and remove flags that belong to other modes. Use `decodedRouter(router)` to read snapshot results as objects instead of parsing JSON strings manually.
 
 ## 0.4.0 - 2026-12-25
 
