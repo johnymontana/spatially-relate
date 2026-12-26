@@ -18,8 +18,7 @@ each: `alone` has no tools; `raw` and `enriched` get the same prompt and the
 same tools and differ only in the store behind them.
 
     python examples/bench/harness.py --arms oracle null
-    python examples/bench/harness.py --arms alone raw enriched --limit 3     # a smoke run (paid)
-    python examples/bench/harness.py --arms alone raw enriched               # the full run (paid)
+    # Paid trials require a matched snapshot and explicit ceilings. See protocol.md.
     python examples/bench/report.py                                          # write RESULTS.md
 
 A run writes to `--out` (default `examples/bench/runs/latest`):
@@ -37,6 +36,8 @@ that the variable is set and never prints or stores it.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
+import evidence
 import datetime
 import json
 import os
@@ -331,19 +332,31 @@ def run(
     effort: str = EFFORT,
     client=None,
     log=print,
+    rates=None,
 ) -> list[dict]:
     """Run the arms and return the graded rows (including rows a previous
     run of the same `out` already holds). With `out=None` nothing is written:
     that is how the notebook runs the fixed arms."""
+    snapshot = evidence.verify()
     data = qs.load()
     truth = qs.load_ground_truth()["answers"]
     selected = [q for q in data["questions"] if not ids or q["id"] in ids]
     if limit:
         selected = selected[:limit]
 
+    if client is None and any(a in MODEL_ARMS for a in arms) and rates is None:
+        raise ValueError("Paid trials require an explicit budget")
     rows: list[dict] = []
     done: set[tuple] = set()
     if out:
+        manifest = Path(out) / "run.json"
+        if manifest.exists():
+            previous = json.loads(manifest.read_text())
+            if (previous.get("snapshot"), previous.get("model"), previous.get("effort"),
+                    previous.get("rates")) != (snapshot, model, effort, rates):
+                raise ValueError("Different snapshot, model, effort or rates. Use a new output directory.")
+        elif (Path(out) / "results.jsonl").exists() or (Path(out) / "errors.jsonl").exists():
+            raise ValueError("Cannot resume unversioned results")
         os.makedirs(os.path.join(out, "transcripts"), exist_ok=True)
         rows = read_rows(os.path.join(out, "results.jsonl"))
         done = {(r["arm"], r["id"], r["rep"]) for r in rows}
@@ -351,6 +364,8 @@ def run(
             json.dump(
                 {
                     "updated": datetime.datetime.now().isoformat(timespec="seconds"),
+                    "snapshot": snapshot,
+                    "rates": rates,
                     "questions_version": data["version"],
                     "ground_truth_computed": qs.load_ground_truth()["computed"],
                     "model": model,
@@ -369,7 +384,7 @@ def run(
             if client is None:
                 import anthropic
 
-                client = anthropic.Anthropic(max_retries=4)
+                client = anthropic.Anthropic(max_retries=0)
             if arm != "alone":
                 path = store if arm == "enriched" else raw_store
                 if not os.path.isdir(path):
@@ -393,16 +408,21 @@ def run(
                     elif arm == "null":
                         answer, status = null_answer(question), None
                     else:
+                        started = time.monotonic()
                         try:
                             reply = ask_model(client, question, system, tools, model=model, effort=effort)
                         except Attempt as failed:
                             log(f"{arm} {question['id']}: {failed.failure}")
                             if out:
-                                _append(os.path.join(out, "errors.jsonl"), {**row, "failure": failed.failure, "detail": failed.detail})
+                                _append(os.path.join(out, "errors.jsonl"), {**row, "failure": failed.failure, "seconds": time.monotonic() - started})
                             continue
                         transcript = reply.pop("transcript")
                         answer, status = reply.pop("answer"), reply.pop("status")
                         row.update(reply)
+                        if rates:
+                            usage = reply["usage"]
+                            inputs = sum(v for k, v in usage.items() if k != "output_tokens")
+                            row["usd_upper"] = (inputs*rates["input"] + usage["output_tokens"]*rates["output"]) / 1e6
                         if out:
                             folder = os.path.join(out, "transcripts", arm)
                             os.makedirs(folder, exist_ok=True)
@@ -436,7 +456,45 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--raw-store", default=qs.RAW_STORE, help="the raw view (raw_store.py makes it)")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--effort", default=EFFORT, choices=["low", "medium", "high", "xhigh", "max"])
+    parser.add_argument("--allow-paid", action="store_true")
+    parser.add_argument("--usd-limit", type=float)
+    parser.add_argument("--context-tokens", type=int)
+    parser.add_argument("--max-input-usd-mtok", type=float)
+    parser.add_argument("--max-output-usd-mtok", type=float)
     args = parser.parse_args(argv)
+    rates = None
+    paid = [arm for arm in args.arms if arm in MODEL_ARMS]
+    if paid:
+        import ground_truth
+        if not args.allow_paid or os.environ.get("CI"):
+            parser.error("Hosted execution is disabled. See protocol.md for local opt-in.")
+        evidence.verify()
+        rates = dict(context=args.context_tokens, input=args.max_input_usd_mtok,
+                     output=args.max_output_usd_mtok, budget=args.usd_limit,
+                     turns=MAX_ITERATIONS, tokens=MAX_TOKENS)
+        selected = [q for q in qs.load()["questions"] if not args.ids or q["id"] in args.ids]
+        if args.limit is not None and args.limit < 1:
+            parser.error("Choose a positive question limit")
+        count = len(selected[:args.limit])
+        if any(v is None for v in rates.values()):
+            parser.error("Set model context length, both upper prices and the USD limit")
+        ceiling = evidence.reserve(paid, count, args.reps, rates)
+        if not os.path.isdir(args.store):
+            parser.error("A verified full store is required")
+        import relate
+        conn = relate.connect(args.store, read_only=True)
+        try:
+            observed = ground_truth.fingerprint(conn)
+            day = conn.execute("MATCH (r:GeoImportRun {tool:'gtfs-to-graph'}) RETURN r.args AS args").single()
+        finally:
+            conn.close()
+        if (observed != qs.load_ground_truth()["store"] or not day
+                or str(json.loads(day["args"]).get("date")) != "20261118" or ground_truth.check(args.store)):
+            parser.error("Full store differs from the pinned edition. Refusing to grade.")
+        if "raw" in paid:
+            if not os.path.isdir(args.raw_store) or ground_truth.compare_raw(args.raw_store)["problems"]:
+                parser.error("Raw view does not match the paired control answers")
+        print(f"Preflight ceiling USD {ceiling:.4f} for this invocation at supplied upper rates")
 
     if any(arm in MODEL_ARMS for arm in args.arms) and not os.environ.get("ANTHROPIC_API_KEY"):
         print(
@@ -448,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
     reps = {arm: (args.reps if arm in MODEL_ARMS else 1) for arm in args.arms}
     for arm in args.arms:
         run([arm], out=args.out, ids=args.ids, limit=args.limit, reps=reps[arm], store=args.store,
-            raw_store=args.raw_store, model=args.model, effort=args.effort)  # fmt: skip
+            raw_store=args.raw_store, model=args.model, effort=args.effort, rates=rates)  # fmt: skip
     print(f"rows are in {os.path.join(args.out, 'results.jsonl')}; python examples/bench/report.py writes the table")
     return 0
 
