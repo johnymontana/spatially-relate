@@ -93,7 +93,9 @@ class Raster:
             window = window.round_offsets().round_lengths()
             z = src.read(1, window=window, masked=True)
             assert not np.ma.is_masked(z), "the window has cells with no data"
-            return cls(np.asarray(z, dtype="float64"), src.window_transform(window))
+            grid = cls(np.asarray(z, dtype="float64"), src.window_transform(window))
+            grid.mask_count = int(np.ma.getmaskarray(z).sum())
+            return grid
 
     def at(self, lon, lat):
         """Heights at some positions. The transform addresses a cell's corner
@@ -226,10 +228,7 @@ fine.z.shape, round(offset, 2), round(float(np.median(spread)), 2), round(float(
 The finer window's size; then, over the junctions, the median difference between the two
 models (30 m minus 10 m, in metres), and the median, 90th percentile and largest departure
 from that. The median difference is partly the two products' vertical datums (EGM2008 and
-NAVD 88) and partly the surface model sitting above the ground. The 10 m model is a better
-model of the ground. It is not the truth either: it is on a slightly different horizontal
-datum (NAD 83, about a metre from WGS 84 here), and like every terrain model it has no
-bridges.
+NAVD 88) and partly the surface model sitting above the ground. The 10 m product models the ground in NAD 83. It can remove bridge decks, and its finer spacing alone cannot establish the height of a road.
 
 Where the two disagree is not random:
 
@@ -454,8 +453,7 @@ pd.DataFrame({"shortest": describe(shortest), "slope-aware": describe(gentle)})
 
 A custom weight has the unit `custom`: the package does not know what `effortM` measures,
 so `cost` is only comparable with another `effortM` cost. `lengthM` is comparable, and so
-is the climb, counted here on both models. The 10 m row is the better of the two, with
-one reservation that the profile below shows.
+is the climb, counted here on both models. The finer profile makes a terrain error at a viaduct particularly clear.
 
 ```{python}
 fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4.8), gridspec_kw={"width_ratios": [1, 1.25]})
@@ -506,6 +504,91 @@ Jefferson Street on a viaduct; the terrain model has the walker go down into the
 and climb out again. That much of the red walk's climb is the raster's and not the
 walker's, so the saving in the table is overstated by about that much. The smaller notch
 in the blue profile is the same kind of thing.
+
+### Put the two products on one alignment
+
+Take the **same shortest walk** and the same UTM 10N stations every 10 m.
+The sampling code above subtracts half a pixel before bilinear interpolation
+on each native grid. It treats WGS 84 and NAD 83 longitude and latitude
+as approximately coincident at this scale. The station alignment does
+not resolve a metre-scale datum shift. No raster is resampled to match
+the other and no vertical transformation has been applied.
+
+| Product | What it measures | Time and height reference |
+|---|---|---|
+| Copernicus GLO-30 | Edited surface, including many roofs and trees, one arc-second, pixel points | Main TanDEM-X acquisitions 2010–2014, possible infill from other dates, metres relative to EGM2008 |
+| USGS 3DEP 1/3 arc-second | Bare-earth estimate, area pixels sampled at their centres | Current mosaic, acquisition dates vary by contributor and are unknown here, metres relative to NAVD 88 |
+
+An object modification date is not a survey date. The code prints the
+window origin, angular spacing, mask count and a digest of the actual
+values used. A different digest calls for repeating the comparison.
+Neither file supplies independent surveyed deck elevations for this walk.
+
+```{python}
+#| fig-alt: "Two elevation products along the same shortest walk. A vertical marker locates the deepest ravine. The lower strip shows valid and missing samples."
+import hashlib
+
+for name, grid in [("GLO-30", dem), ("3DEP", fine)]:
+    t = grid.transform
+    print(name, "upper-left corner", (t.c, t.f), "step (degrees)", (t.a, t.e),
+          "masked cells", grid.mask_count, "window SHA-256",
+          hashlib.sha256(grid.z.astype("<f8").tobytes()).hexdigest())
+
+walk = shortest.geometry.iloc[0]
+stations, surface30 = profile(walk, dem)
+reference_stations, ground10 = profile(walk, fine)
+assert np.array_equal(stations, reference_stations)
+valid = np.isfinite(surface30) & np.isfinite(ground10)
+delta = surface30[valid] - ground10[valid]
+assert valid.any()
+print(f"Paired coverage {valid.sum()}/{len(stations)} · missing {(~valid).sum()}")
+print(f"Surface minus ground · bias {delta.mean():.2f} m · MAE {np.abs(delta).mean():.2f} m · "
+      f"RMSE {np.sqrt(np.mean(delta**2)):.2f} m · p95 absolute {np.percentile(abs(delta), 95):.2f} m")
+
+fig, (heights, quality) = plt.subplots(2, 1, figsize=(10, 4.1), sharex=True,
+                                     height_ratios=[6, 1], layout="constrained")
+heights.plot(stations, surface30, color="#9b4e23", label="GLO-30 surface · EGM2008", lw=1.35)
+heights.plot(stations, ground10, color="#005e67", label="3DEP ground · NAVD 88", lw=1.8)
+heights.axvline(stations[deepest], color="#624897", ls="--", label="Ravine on the alignment")
+heights.set_ylabel("Elevation (m)")
+heights.legend(ncols=3, fontsize=9, frameon=False)
+heights.grid(alpha=0.2)
+quality.scatter(stations[valid], np.zeros(valid.sum()), marker="|", color="#005e67")
+quality.scatter(stations[~valid], np.zeros((~valid).sum()), marker="x", color="#a34818")
+quality.set_yticks([0], ["Paired"])
+quality.set_xlabel(f"Distance along shortest walk (m) · {int((~valid).sum())} missing pairs")
+plt.show()
+```
+
+These errors measure disagreement between products. Roofs, vegetation,
+acquisition date, pixel support and vertical datum all contribute. Subtracting
+a single offset cannot recover the road deck. For the network calculations
+we stop if the source window contains a masked cell. A real gap needs a
+separate coverage decision before assigning a routing cost.
+
+### Can a driver see over the far bank?
+
+Use the **synthetic** valley in [notebook 23](23-reading-a-crossing.qmd)
+to isolate the height error. There is no screen in this control. The
+sign is at (54, 6, 11.5) m. At station 30 the bed is 4 m above the local
+benchmark and the bridge deck is 10 m. Put a driver's eyes 1.5 m above
+each candidate reference. The bank at east 42 m is 10 m high, halfway
+to the sign. This calculation checks that section only.
+
+```{python}
+target_z, bank_z = 11.5, 10.0
+midpoint = {name: (z + 1.5 + target_z) / 2 for name, z in [("bed", 4.0), ("deck", 10.0)]}
+assert midpoint == {"bed": 8.5, "deck": 11.5}
+print("At the bank · bed-based ray blocked at 8.5 m · deck-based ray clears at 11.5 m")
+```
+
+Using the bed would manufacture a blockage. Changing the observer's
+reference changes the conclusion even with identical horizontal positions.
+In the full ray test a missing shoulder pixel at (29, 2) also leaves the
+screen-free view from station 16 **unknown**. The [sensitivity
+experiment](23-reading-a-crossing.qmd#sensitivity) checks the actual grid
+and the changing sample interval. None of these invented heights applies
+to Portland's viaduct.
 
 ## Is that typical?
 

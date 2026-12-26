@@ -9,8 +9,8 @@ execute:
 ---
 
 A store's rows leave it as Arrow, as a GeoDataFrame or as GeoParquet, and
-[DuckDB](https://duckdb.org) reads all three. This notebook passes the same rows through
-each and back into a store. It stays on the tiny `fixtures` store: the point is the
+[DuckDB](https://duckdb.org) reads all three. This notebook uses separate point and polygon
+queries, then writes the polygon join back into a scratch graph. It stays on the tiny `fixtures` store: the point is the
 hand-offs, and at this size each result can be read in full.
 [Notebook 14](14-arrow-all-the-way.qmd) does the Arrow leg at city scale, with geometry.
 
@@ -23,6 +23,20 @@ import spatially_relate as sr
 
 conn = relate.connect("../data/fixtures", read_only=True)
 ```
+
+## Who converts each object?
+
+```text
+Relate query
+ ├─ relate-db cursor.to_arrow → PyArrow table → DuckDB SQL
+ └─ sr.layer → GeoDataFrame → GeoPandas.to_parquet → GeoParquet
+      ├─ DuckDB spatial join → pandas rows → MERGE → keys and links
+      ├─ GeoPandas.read_parquet → geometry, CRS and attributes
+      └─ geo-import → spatial nodes, measures and GeoImportRun
+```
+
+The join below uses the four downtown buildings. A second file with
+controlled edge cases checks the two readers and the full import.
 
 ## relate → Arrow → DuckDB
 
@@ -81,7 +95,7 @@ ORDER BY b.key
 overlay
 ```
 
-## And back again
+## Project only the keyed join
 
 The SQL result is a DataFrame. Writing it back is the pattern every package in this
 repository uses: `MERGE` on a stable `key`, values as parameters. The example store is
@@ -104,6 +118,96 @@ measures and a run record, use `geo-import` ([notebook 08](08-rebuild-a-dataset.
 In the other direction, `geo-export` writes a label out as GeoJSON or CSV. The packages
 read GeoParquet and FlatGeobuf and do not write them (a documented deferral), which is
 why the Parquet above was written by GeoPandas.
+
+## What survives the file boundary?
+
+Use two **synthetic** source IDs beyond JavaScript's safe integer range.
+Keep identifiers as decimal strings from the start. Converting a rounded
+float to text later cannot recover its low bits. In contrast, the nullable
+observation is an integer measurement. A zero is a real reading.
+
+```{python}
+import json
+
+import geopandas as gpd
+import pandas as pd
+from pyproj import CRS
+from shapely import Polygon, from_wkb, from_wkt
+
+keys = ["9007199254740992", "9007199254740993"]
+assert int(keys[0]) != int(keys[1]) and float(keys[0]) == float(keys[1])
+outer = [(-122.680,45.51), (-122.677,45.51), (-122.677,45.513), (-122.680,45.513)]
+hole = [(-122.679,45.511), (-122.678,45.511), (-122.678,45.512), (-122.679,45.512)]
+control = gpd.GeoDataFrame({"id": keys, "visits": pd.array([0, None], dtype="Int64")},
+    geometry=[Polygon(outer, [hole]), Polygon([(-122.676,45.51), (-122.675,45.51), (-122.676,45.511)])],
+    crs="EPSG:4326")
+path = os.path.join(tmp, "audit.parquet")
+control.to_parquet(path, index=False, schema_version="1.0.0")
+```
+
+GeoPandas reads the file back through PyArrow. DuckDB decodes the
+geometries through its spatial extension and independently reads the
+GeoParquet metadata. Verify the primary column, WKB encoding, CRS,
+coordinate sequence (absolute tolerance 10⁻⁹ degrees), ring count and
+null mask. Sort on the stable ID before comparing.
+
+```{python}
+again = gpd.read_parquet(path).sort_values("id")
+assert again.crs.to_epsg() == 4326
+meta, = duckdb.execute("SELECT value FROM parquet_kv_metadata(?) WHERE key='geo'", [path]).fetchone()
+geo = json.loads(meta)
+column = geo["columns"][geo["primary_column"]]
+assert geo["primary_column"] == "geometry" and column["encoding"] == "WKB"
+assert CRS.from_json_dict(column["crs"]).equals(again.crs)
+sql = duckdb.execute("""
+    SELECT id, visits, ST_AsWKB(geometry) FROM read_parquet(?) ORDER BY id
+""", [path]).fetchall()
+
+def verify(rows):
+    assert [r[0] for r in rows] == keys
+    assert rows[0][1] == 0 and pd.isna(rows[1][1])
+    for (_, _, shape), expected in zip(rows, control.geometry):
+        assert shape.is_valid and shape.equals_exact(expected, tolerance=1e-9)
+        assert len(shape.interiors) == len(expected.interiors)
+
+verify(list(again.itertuples(index=False, name=None)))
+verify([(key, value, from_wkb(bytes(wkb))) for key, value, wkb in sql])
+print("GeoPandas and DuckDB agree · EPSG:4326 · one hole · zero and null")
+pd.DataFrame({"source ID": keys, "visits": ["0", "missing"],
+              "holes": [len(g.interiors) for g in again.geometry]})
+```
+
+## Persist full geometry with geo-import
+
+For this branch the installed CLI reads the same GeoParquet file.
+Build the fixtures first to install the extension under `examples/data/xdg`.
+The graph stores WKT, location and measurements and records the import.
+The writer can normalize ring winding, so compare topology plus boundary
+distance here. Allow 10⁻⁷ degrees for the stored coordinates.
+
+```{python}
+audit_db = os.path.join(tmp, "spatial")
+report = sr.run("geo-import", audit_db, path, label="Audit", key="id", config_home="../data/xdg")
+assert report["status"] == "complete" and report["recorded"] and not report["skipped"]
+full = relate.connect(audit_db, read_only=True)
+stored = full.execute("""
+MATCH (a:Audit) RETURN a.key AS id, a.visits AS visits, a.geom AS wkt,
+a.srid AS srid, a.areaM2 AS area_m2, a.loc IS NOT NULL AS located ORDER BY id
+""").fetchall()
+assert [r["id"] for r in stored] == keys
+assert [r["visits"] for r in stored] == [0, None]
+for row, expected in zip(stored, control.geometry):
+    actual = from_wkt(row["wkt"])
+    assert actual.equals(expected) and actual.boundary.hausdorff_distance(expected.boundary) <= 1e-7
+    assert row["located"] and row["srid"] == 4326 and row["area_m2"] > 0
+record = full.execute("""
+MATCH (r:GeoImportRun {key:$run}) RETURN r.tool AS tool, r.status AS status, r.written AS written
+""", {"run": report["run"]}).single()
+assert record["tool"] == "geo-import" and record["status"] == "complete" and record["written"] == 2
+print("Recorded", report["run"], record)
+full.close()
+```
+
 
 ```{python}
 import shutil

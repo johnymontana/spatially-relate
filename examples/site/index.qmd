@@ -208,7 +208,8 @@ Change one assumption and watch the result, then follow the analysis in
 ```
 
 The examples run in your browser on synthetic data. The first scene loads just the
-terrain module. The other two load the graph engine when you select them.
+terrain module. Preparing the visit CSV or selecting either of the other
+scenes loads the graph engine.
 
 ## Follow the fieldwork
 

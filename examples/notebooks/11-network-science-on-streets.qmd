@@ -23,6 +23,7 @@ import relate
 import spatially_relate as sr
 
 conn = relate.connect("../data/pdx", read_only=True)
+import networkx as nx
 G = sr.to_networkx(conn)
 G.number_of_nodes(), G.number_of_edges()
 ```
@@ -31,22 +32,138 @@ G.number_of_nodes(), G.number_of_edges()
 one edge per direction of travel (ADR 0004), with `length` in metres and each edge's line
 as `geometry`. That is the shape OSMnx expects, so its tools work on it too.
 
-## Which streets carry the shortest paths
+## Do the same edges win every time?
 
-Edge betweenness: the share of all shortest paths that use an edge. Exact betweenness
-runs a shortest-path search from every junction, and there are more than twenty thousand;
-this estimates it from the searches out of 120 of them, picked with a fixed seed. That is
-enough to rank the streets that matter, and not enough to trust the third decimal.
+This is a structural experiment on **all** directed arcs. It ignores
+profile access, time and turn rules. A high share of shortest paths is
+not evidence of observed traffic. Fix the node order before sampling
+origins, keep `(from, to, segment key)` as the identity, and use positive
+lengths in metres. Equal scores are ordered by the full edge ID.
+The reference ranking is another estimate, not ground truth.
 
 ```{python}
-import networkx as nx
+from time import perf_counter
+import pandas as pd
 
-betweenness = nx.edge_betweenness_centrality(G, k=120, weight="length", seed=7)
+# A seed only reproduces the sample if node iteration order also agrees.
+ordered = nx.MultiDiGraph(crs=G.graph["crs"])
+ordered.add_nodes_from(sorted(G.nodes(data=True)))
+ordered.add_edges_from(sorted(G.edges(keys=True, data=True)))
+assert set(ordered.edges(keys=True)) == set(G.edges(keys=True))
+assert all(d["length"] > 0 for _, _, d in ordered.edges(data=True))
+G = ordered
+
+def ranking(values):
+    return sorted(values, key=lambda edge: (-values[edge], edge))
+
+def sample(size, seed):
+    begin = perf_counter()
+    values = nx.edge_betweenness_centrality(G, k=size, weight="length", seed=seed)
+    elapsed = perf_counter() - begin
+    return values, {edge: i for i, edge in enumerate(ranking(values), 1)}, elapsed
+
+betweenness, reference, seconds = sample(120, 7)
+leaders = list(reference)[:10]
+spread = {"120 / 7": [reference[e] for e in leaders]}
+timings = [(120, 7, seconds, 10)]
+for size, seed in [(24, 7), (24, 29), (120, 29)]:
+    _, ranks, elapsed = sample(size, seed)
+    spread[f"{size} / {seed}"] = [ranks[e] for e in leaders]
+    timings.append((size, seed, elapsed, len(set(leaders) & set(list(ranks)[:10]))))
+print("NetworkX", nx.__version__, "· weighted centrality only · wall seconds on this runner")
+pd.DataFrame(timings, columns=["origins", "seed", "seconds", "top 10 shared"]).round(2)
+```
+
+```{python}
+positions = pd.DataFrame(spread, index=[e[2] for e in leaders])
+positions["range"] = positions.max(axis=1) - positions.min(axis=1)
+positions["always top 10"] = positions[list(spread)].max(axis=1) <= 10
+assert positions["always top 10"].sum() <= min(row[3] for row in timings)
+print("Reference segment keys · columns are sample size / seed")
+positions
+```
+
+Neighbouring pieces on a long street can tie. A large rank change can
+reflect a small score change. Inspect a closure before treating a ranking
+as a maintenance priority.
+
+## Does closing one direction delay real journeys?
+
+Freeze one test set on the intact street graph. Include the endpoints
+and reverse of a leading arc, a low-ranked arc on a structural bridge
+and a low-ranked control with a bypass. Add four longer trips between
+fixed quantiles of the sorted keys in the largest strongly connected
+component. These are constructed trips on real streets. They deliberately
+exercise the closures and do not estimate the prevalence of detours.
+
+```{python}
+high = leaders[0]
+bridges = {frozenset(pair) for pair in nx.bridges(nx.Graph(G))}
+def single(edge):
+    u, v, _ = edge
+    return u != v and len(G[u][v]) == 1
+
+lower = list(reference)[len(reference)//2:]
+bridge = next(e for e in reversed(lower) if single(e) and frozenset(e[:2]) in bridges)
+def distance(graph, pair):
+    try:
+        return nx.shortest_path_length(graph, *pair, weight="length")
+    except nx.NetworkXNoPath:
+        return None
+
+def bypass(edge):
+    u, v, key = edge
+    # Only test short local alternatives while choosing a control.
+    if not single(edge) or frozenset((u, v)) in bridges:
+        return False
+    return any(mid != u and mid != v and G.has_edge(mid, v) for mid in G[u])
+
+control = next(e for e in reversed(lower) if bypass(e))
+closures = {"high rank": high, "structural bridge": bridge, "control": control}
+core = sorted(max(nx.strongly_connected_components(G), key=len))
+pairs = [(core[i*len(core)//8], core[(i+4)*len(core)//8]) for i in range(4)]
+for u, v, key in closures.values():
+    pairs.extend([(u, v), (v, u)])
+pairs = sorted(set(pairs))
+baseline = {p: distance(G, p) for p in pairs}
+ready = {p: d for p, d in baseline.items() if d is not None}
+print(len(ready), "baseline routes ·", len(pairs)-len(ready), "already unreachable, excluded")
+pd.DataFrame([dict(case=case, origin=u, destination=v, segment=k, rank=reference[(u,v,k)])
+              for case, (u,v,k) in closures.items()])
+```
+
+```{python}
+results = []
+for case, edge in closures.items():
+    trial = G.copy()
+    trial.remove_edge(*edge)
+    assert trial.number_of_edges() == G.number_of_edges() - 1 and G.has_edge(*edge)
+    after = {p: distance(trial, p) for p in ready}
+    extra = [d - ready[p] for p, d in after.items() if d is not None]
+    assert min(extra) >= -1e-6
+    if case == "structural bridge":
+        assert after[edge[:2]] is None
+    if case == "control":
+        assert after[edge[:2]] is not None
+    results.append([case, len(ready), len(ready)-len(extra), sum(d > 1e-6 for d in extra),
+                    sum(extra), max(extra)])
+pd.DataFrame(results, columns=["closure", "before", "lost", "longer", "extra m total", "max extra m"]).round(1)
+```
+
+`lost` counts newly disconnected trips separately. Extra metres include
+only surviving trips. Reverse travel retains its original arc when present.
+Each scenario starts from the same graph. The low-ranked bridge can sever
+a trip even if it carries little through traffic.
+
+## Which streets carry the shortest paths?
+
+```{python}
+
 # The highest score each named street reaches, best first.
 best = {}
 for edge, score in sorted(betweenness.items(), key=lambda kv: -kv[1]):
     name = G.edges[edge].get("name")
-    if name and name not in best:
+    if isinstance(name, str) and name and name not in best:
         best[name] = round(score, 3)
 list(best.items())[:8]
 ```
@@ -145,9 +262,27 @@ store.execute(
 ).to_df()
 ```
 
-Now the structure is queryable alongside everything else — and `geo-route --weight
-betweenness` would accept the new property as a routing weight, since any numeric segment
-property can be one.
+Routing minimizes a sum. Using a desirable score directly as cost
+would reward avoiding it. For a hypothetical preference in [0, 1],
+multiply length by a penalty from 2 down to 1. These are equivalent
+metres, not measured journey length. Zero and missing scores both get
+the conservative full penalty. Reject invalid inputs. Positive lengths
+keep every arc traversable at positive cost.
+
+```{python}
+def preference_cost(length_m, preference):
+    value = 0 if preference is None else preference
+    if not 0 <= value <= 1 or not length_m > 0:
+        raise ValueError("Check preference and metres")
+    return length_m * (2 - value)
+
+assert [preference_cost(100, score) for score in [None, 0, 0.5, 1]] == [200, 200, 150, 100]
+assert preference_cost(130, 1) < preference_cost(100, 0)
+print("Prefer 130 m at full score to 100 m at zero · 130 versus 200 equivalent metres")
+```
+
+Use an independently justified preference when applying this rule.
+Betweenness here is an exploratory property, with no safety interpretation.
 
 ```{python}
 store.execute(

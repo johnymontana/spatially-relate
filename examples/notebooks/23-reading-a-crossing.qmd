@@ -201,20 +201,31 @@ visible, = [w for w in before["windows"] if w["state"] == "visible"]
 assert (visible["startM"], visible["endM"]) == (36, 48)
 gap, = [w for w in after["windows"] if w["reason"] == "terrainGap"]
 assert gap["state"] == "unknown" and (gap["startM"], gap["endM"]) == (12, 20)
-pd.concat([pd.DataFrame(v["windows"]) for v in (before, after)],
-          keys=["Screen", "Removed"])[["startM", "endM", "state", "reason"]]
+def audited(result, unscreened):
+    """Keep raw blocker evidence and withhold a field verdict on unsurveyed rays."""
+    missing = {r["stationM"] for r in unscreened["rows"] if r["reason"] == "terrainGap"}
+    return [dict(r, state="unknown", reason="terrainGap") if r["stationM"] in missing else r
+            for r in result["rows"]]
+
+field_rows = {"Screen": audited(before, after), "Removed": audited(after, after)}
+assert all([r["stationM"] for r in rows if r["state"] == "unknown"] == [12, 14, 16, 18, 20]
+           for rows in field_rows.values())
+pd.DataFrame({name: pd.Series([r["state"] for r in rows]).value_counts()
+              for name, rows in field_rows.items()}).fillna(0).astype(int)
 ```
 
-A known blocker settles a ray even when part of the ground survey is
-missing. Once the screen comes down, some rays pass through that missing
-cell with no other obstacle to settle the question.
+The raw obstacle test can establish an obstruction before it encounters
+a terrain gap. For a field decision we require both a surveyed ray and
+obstacle evidence. We check the same ray without obstacles and report
+**unknown** at all five missing positions in both scenarios. Keep the
+original obstacle observations for review.
 
 ## Read the road in three views
 
 ```{python}
 #| code-fold: true
 #| code-summary: Draw the plan, elevation and sight lines
-#| fig-alt: "An eastbound road crosses a creek on a level bridge. A screen hides the sign through station 34. Removing it exposes a gap in the terrain survey."
+#| fig-alt: "An eastbound road crosses a creek on a level bridge. The last verified screen blockage is at 34 m. Removing it exposes a gap in the terrain survey."
 
 ink, green, rust, violet = "#21384b", "#007a68", "#c34c1a", "#7053a1"
 fig, (plan, side, views) = plt.subplots(
@@ -269,8 +280,8 @@ for state, label, marker, color in [
     ("blocked", "Blocked", "o", rust), ("visible", "Visible", "s", green),
     ("unknown", "Unknown", "D", violet), ("outOfView", "Out of view", "x", ink)
 ]:
-    for row, result in [(1, before), (0, after)]:
-        xs = [r["stationM"] for r in result["rows"] if r["state"] == state]
+    for row, rows in [(1, field_rows["Screen"]), (0, field_rows["Removed"])]:
+        xs = [r["stationM"] for r in rows if r["state"] == state]
         views.scatter(xs, [row] * len(xs), marker=marker, color=color, s=44,
                       label=label if row else None)
 views.legend(loc="upper center", bbox_to_anchor=(0.5, -0.75), frameon=False, ncols=4)
@@ -295,3 +306,129 @@ pd.DataFrame(fine["windows"])[["startM", "endM", "state", "reason"]]
 At one-metre spacing the uncertain interval extends one metre farther
 in each direction. Eleven positions now have an uncertain view, up from
 five. To resolve them we would need to survey the missing cell.
+
+## How tight is the visibility estimate? {#sensitivity}
+
+The screen covers east 43–45 m and north 3–7 m. A level ray from
+`(s, 0)` to `(54, 6)` reaches north 3 at east `(s + 54) / 2`. It just
+grazes the far corner at **s = 36 m**. The synthetic model treats that
+corner contact as clear. This gives a geometric control independent of
+the sampling step. It assumes a 1.5 m eye offset, the sign at 11.5 m
+and a screen top at 13 m.
+
+Vary one input at a time around the one-metre run. The deck remains at
+10 m above the local benchmark. Regenerate the analytical bed at each
+pixel centre. Mask every cell whose closed footprint contains the missing
+point (29, 2). At 2 m resolution the point lies on a cell edge. Both
+neighbours are masked, so this comparison includes support and alignment.
+It does not simulate an improvement in survey accuracy.
+
+```{python}
+#| code-fold: true
+#| code-summary: Rebuild the grids and evaluate each eastbound station
+def trial(spacing, eye, target_z, resolution, screened, mask):
+    xx, yy = np.meshgrid(np.arange(0, 61, resolution), np.arange(10, -11, -resolution))
+    terrain_z = 10 - (6 - 0.1 * yy) * np.clip((12 - abs(xx - 30)) / 9, 0, 1)
+    valid = np.ones_like(xx, dtype=int)
+    if mask:
+        valid[(abs(xx - 29) <= resolution / 2) & (abs(yy - 2) <= resolution / 2)] = 0
+    grid = dict(band=dict(ground["band"], width=xx.shape[1], height=xx.shape[0],
+                          affine=[resolution, 0, 0, 0, -resolution, 10]),
+                data=terrain_z.ravel().tolist(), valid=valid.ravel().tolist())
+    observers = [dict(stationM=float(s), deck=[float(s), 0, 10], eyeHeightM=eye,
+                      headingDeg=90, fovDeg=90, rangeM=60) for s in np.arange(0, 60.01, spacing)]
+    scene = dict(frame=frame, datum=datum, observers=observers,
+                 obstacles=[screen] if screened else [], completeObstacles=True,
+                 targets=[dict(id="sign", points=[[54, 6, target_z]])],
+                 maxGapM=spacing, toleranceM=0.01, maxRays=len(observers))
+    return analyze("visibility", **grid, input=scene)
+
+
+def experiment(spacing=1, eye=1.5, target_z=11.5, resolution=1, screened=True, mask=True):
+    args = (spacing, eye, target_z, resolution)
+    raw = trial(*args, screened, mask)
+    reference = trial(*args, False, mask) if screened else raw
+    rows = audited(raw, reference)
+    table = pd.DataFrame(rows).set_index("stationM", verify_integrity=True)
+    assert set(table.state).issubset({"unknown", "blocked", "visible", "outOfView"})
+    return table
+
+cases = {
+    "2 m stations": experiment(spacing=2),
+    "1 m stations": experiment(),
+    "0.5 m stations": experiment(spacing=0.5),
+    "2.6 m eyes": experiment(eye=2.6),
+    "14 m sign elevation": experiment(target_z=14),
+    "2 m grid": experiment(resolution=2),
+    "Screen removed": experiment(screened=False),
+    "Complete, no screen": experiment(screened=False, mask=False),
+}
+```
+
+Station is measured from the same west endpoint in every run. Join
+observations by road, direction, target and station in metres. Avoid
+comparing row numbers across different sample intervals. Coverage here
+is the fraction of in-view samples with enough terrain to classify the
+ray. The last block and next clear sample bracket the **final** transition.
+A high sign can also be visible before the screen hides it.
+
+```{python}
+def report(table):
+    counts = table.state.value_counts()
+    blocked = table.index[table.state == "blocked"]
+    visible = table.index[table.state == "visible"]
+    last = blocked.max() if len(blocked) else None
+    following = visible if last is None else visible[visible > last]
+    requested = len(table) - counts.get("outOfView", 0)
+    return {"last block (m)": last, "next clear (m)": following.min() if len(following) else None,
+            "first clear (m)": visible.min(), "supported": f'{requested - counts.get("unknown", 0)}/{requested}',
+            **{state: int(counts.get(state, 0)) for state in ["blocked", "visible", "unknown", "outOfView"]}}
+
+summary = pd.DataFrame({name: report(table) for name, table in cases.items()}).T
+for step in (2, 1, 0.5):
+    row = summary.loc[f"{step} m stations"]
+    assert row["last block (m)"] == 36 - step and row["next clear (m)"] == 36
+assert cases["Screen removed"].loc[16, "state"] == "unknown"
+assert cases["Complete, no screen"].loc[16, "state"] == "visible"
+assert cases["1 m stations"].loc[16, "state"] == "unknown"
+assert summary.loc["Screen removed", "first clear (m)"] == 0
+assert summary.loc["14 m sign elevation", "first clear (m)"] == 0
+assert summary.loc["2 m grid", "unknown"] > summary.loc["1 m stations", "unknown"]
+print("Last blocked → first clear · 34–36 m, 35–36 m, 35.5–36 m")
+summary.astype(object).where(summary.notna(), "—")
+```
+
+```{python}
+#| fig-alt: "At the same deck and terrain profile, the last blocked sample moves from 34 to 35.5 m. The first clear sample stays at 36 m. Missing terrain remains unclassified with or without the screen."
+fig, (section, samples) = plt.subplots(2, 1, sharex=True, figsize=(10, 6),
+                                      height_ratios=[1, 2.3], layout="constrained")
+section.plot(station, terrain[:, 1], color="#8c612c", label="Bed · centre")
+section.plot(station, deck[:, 1], color=ink, lw=2, label="Deck")
+section.plot([0, 54], [11.5, 11.5], color=green, ls="--", label="Reference eye and sign")
+section.axvspan(43, 45, color=rust, alpha=0.2, label="Screen station range")
+section.set_ylabel("Elevation (m)")
+section.legend(ncols=2, fontsize=8, frameon=False)
+for i, (name, table) in enumerate(cases.items()):
+    for state, marker, colour in [("blocked", "o", rust), ("visible", "s", green),
+                                  ("unknown", "D", violet), ("outOfView", "x", ink)]:
+        selected = table.index[table.state == state]
+        samples.scatter(selected, [i] * len(selected), marker=marker, color=colour, s=14,
+                        label=state if i == 0 else None)
+    end = summary.loc[name, "last block (m)"]
+    if pd.notna(end):
+        samples.plot([end, summary.loc[name, "next clear (m)"]], [i - .28] * 2, "|-", color=ink)
+samples.axvline(36, color=ink, ls=":", alpha=0.65)
+samples.set_yticks(range(len(cases)), cases.keys())
+samples.invert_yaxis()
+samples.set_xlabel("Eastbound station (m)")
+samples.legend(ncols=4, bbox_to_anchor=(0.5, -0.18), loc="upper center", frameon=False)
+plt.show()
+```
+
+The tighter bracket describes this geometry and obstacle inventory only.
+Raising the eyes to 2.6 m does not clear this screen. Raising the target
+changes the early views. Screen removal opens the view at station 0 while
+the gap still affects station 16. A complete synthetic grid resolves it.
+For [the Portland viaduct](17-rasters-meet-the-graph.qmd), neither
+elevation product supplies a surveyed bridge deck, so these sightline
+bounds cannot be transferred to that street.

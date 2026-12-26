@@ -126,7 +126,24 @@ try {
   };
   await outcome("First visible at 36 m");
   assert.equal(binaries.size, 1, "Only the raster binary loads on the initial overview");
+  await expect(field.locator(".fw-insight")).toHaveText(/last blocked view is at 34 m.*5 positions uncertain/);
+  await expect(field.locator('svg rect[fill="#ad7311"]')).toHaveCount(5);
+  await page.route("**/samples/routing/valley.csv", route => route.fulfill({
+    body: "id,x,y,grade,deckM,waterM\nV1,30,0,0,10,5.2\n",
+  }), { times: 1 });
+  await field.getByRole("button", { name: "Prepare visit CSV" }).click();
+  const retry = field.getByRole("button", { name: "Retry visit CSV" });
+  await expect(retry).toHaveAttribute("title", "Uncertain deck position", { timeout: 30000 });
+  await retry.click();
+  const download = field.getByRole("link", { name: "Download visit CSV" });
+  await expect(download).toHaveAttribute("download", "valley-V1.csv", { timeout: 30000 });
+  const csv = decodeURIComponent((await download.getAttribute("href")).split(",")[1]);
+  assert.deepEqual(csv.trim().split(/\r?\n/), [
+    "key,geom,datum,deckM,direction,edgeFraction,endM,first,frame,grade,occurrence,part,second,segment,startM,topology,vertical,waterM",
+    "V1,POINT(30 0),local-benchmark,10,east,0.25,30,creek,valley,1,0,0,road,deck/0/f,30,unknown,secondAbove,5.2",
+  ]);
   await choose("Roadside buildings");
+  await expect(download).toHaveCount(0);
   await outcome("2 buildings · 4 links");
   await expect(field.locator("svg")).toContainText("78 m");
   await choose("Points");
