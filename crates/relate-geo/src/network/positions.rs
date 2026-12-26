@@ -275,6 +275,15 @@ impl Network {
 
 impl Snapper<'_> {
     pub fn candidates(&self, point: Coord) -> Vec<Candidate> {
+        self.candidates_where(point, |_| true)
+    }
+
+    // Filter before coalescing incident arcs at a junction.
+    pub(super) fn candidates_where(
+        &self,
+        point: Coord,
+        accept: impl Fn(usize) -> bool,
+    ) -> Vec<Candidate> {
         let net = self.net;
         if !valid_point(point, net.space) {
             return vec![];
@@ -286,6 +295,9 @@ impl Snapper<'_> {
             .candidates_near(&rect, self.max_snap_m, net.space)
         {
             let arc = self.arcs[slot] as usize;
+            if !accept(arc) {
+                continue;
+            }
             let a = net.arc(arc);
             let Ok(index) = LineIndex::new(&LineString(net.arc_line(arc)), net.space) else {
                 continue;

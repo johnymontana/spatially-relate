@@ -21,7 +21,7 @@ pub struct Query {
 enum Job {
     Waypoints(Vec<Value>),
     Alternatives(AlternativeRequest),
-    MatchTrack(TrackRequest, Vec<LineString>),
+    MatchTrack(Box<TrackRequest>, Vec<LineString>),
 }
 
 #[derive(Deserialize)]
@@ -176,7 +176,7 @@ fn track(input: Value, mut opts: TrackRequest) -> Result<Job, String> {
     let data: Value = match input {
         Value::String(s) if s.trim_start().starts_with('<') => {
             let parts = opts.gpx(&s)?;
-            return Ok(Job::MatchTrack(opts, parts));
+            return Ok(Job::MatchTrack(Box::new(opts), parts));
         }
         Value::String(s) => {
             serde_json::from_str(&s).map_err(|_| "expected inline GeoJSON or GPX in track")?
@@ -214,7 +214,7 @@ fn track(input: Value, mut opts: TrackRequest) -> Result<Job, String> {
             _ => return Err("expected a track of LineString or MultiLineString geometries".into()),
         }
     }
-    Ok(Job::MatchTrack(opts, parts))
+    Ok(Job::MatchTrack(Box::new(opts), parts))
 }
 
 fn line(points: &Value) -> Result<LineString, String> {

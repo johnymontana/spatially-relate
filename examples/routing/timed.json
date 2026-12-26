@@ -1,0 +1,16 @@
+{
+  "track": {
+    "frame": "Lab",
+    "geometry": {
+      "type": "LineString",
+      "coordinates": [[20,0],[40,1],[180,0],[200,0],[220,2],[240,0],[260,0],[280,0],[300,0]]
+    }
+  },
+  "radiusM": 12,
+  "maxGapS": 30,
+  "maxSpeedMps": 15,
+  "timesS": [[105601,105603,105604,105670,105672,105674,105676,105678,105680]],
+  "accuracyM": [[1,1,2,1,80,2,1,1,2]],
+  "segmentLevels": {"upper":1,"ground":0,"parallel":0},
+  "levels": [[1,1,1,1,1,null,null,2,0]]
+}

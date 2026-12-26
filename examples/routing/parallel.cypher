@@ -1,0 +1,10 @@
+CREATE (:Frame {key:'Lab', unit:'m'}),
+  (a:Junction {key:'a', frame:'Lab', loc:point({x:0.0,y:0.0})}),
+  (b:Junction {key:'b', frame:'Lab', loc:point({x:500.0,y:0.0})}),
+  (c:Junction {key:'c', frame:'Lab', loc:point({x:0.0,y:6.0})}),
+  (d:Junction {key:'d', frame:'Lab', loc:point({x:500.0,y:6.0})}),
+  (e:Junction {key:'e', frame:'Lab', loc:point({x:0.0,y:0.0})}),
+  (f:Junction {key:'f', frame:'Lab', loc:point({x:500.0,y:0.0})}),
+  (a)-[:SEGMENT {key:'ground', lengthM:500.0}]->(b),
+  (c)-[:SEGMENT {key:'parallel', lengthM:500.0}]->(d),
+  (e)-[:SEGMENT {key:'upper', lengthM:500.0}]->(f)

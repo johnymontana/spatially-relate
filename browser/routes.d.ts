@@ -80,13 +80,17 @@ export interface TrackCandidate {
   segmentKey: string | null; fraction: number; residualM: number; at: RoutePoint;
 }
 export interface TrackMatch {
+  scoring?: { calibrated: false; score: "prefix-margin-metres"; maxGapS: number | null;
+    maxSpeedMps: number | null; accuracy: boolean; levels: boolean };
   frame: string; lengthM: number;
   parts: {
     component: number;
-    samples: (TrackCandidate & { index: number; ambiguous: boolean; alternatives: TrackCandidate[] })[];
+    samples: (TrackCandidate & { index: number; ambiguous: boolean; alternatives: TrackCandidate[];
+      prefixMarginM?: number | null; reviewReason?: "competing-candidates" | null })[];
     intervals: { start: number; end: number; lengthM: number; geometry: Shape;
       reason: "competing-candidates" | null; segments: RouteSegment[] }[];
-    gaps: { index: number; reason: "unsnapped" | "no-plausible-transition" }[];
+    gaps: { index: number; reason: "unsnapped" | "no-plausible-transition" | "time-gap" |
+      "no-transition-within-time" | "low-accuracy" | "no-level-candidate" }[];
   }[];
 }
 type LineFeature = { type: "Feature"; geometry: Lines; properties?: unknown };
@@ -100,6 +104,11 @@ export interface Router extends Snapshot {
   matchTrack(input: TrackInput, options?: SearchControl & {
     candidates?: number; maxJumpM?: number; ambiguityM?: number; radiusM?: number;
     headings?: readonly (readonly (number | null)[])[];
+    timesS?: readonly (readonly number[])[];
+    accuracyM?: readonly (readonly (number | null)[])[];
+    maxGapS?: number; maxSpeedMps?: number;
+    levels?: readonly (readonly (number | null)[])[];
+    segmentLevels?: Readonly<Record<string, number>>;
   }): Promise<TrackMatch>;
 }
 

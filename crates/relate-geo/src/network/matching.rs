@@ -37,6 +37,9 @@ pub struct Observation {
     pub selected: Candidate,
     pub alternatives: Vec<Candidate>,
     pub ambiguous: bool,
+    /// Best competing prefix score minus the chosen prefix. No competitor
+    /// gives None. A later fix can favor a previously inferior prefix.
+    pub prefix_margin_m: Option<f64>,
     /// Path from the preceding observation, absent after every gap.
     pub incoming: Option<Leg>,
 }
@@ -93,6 +96,18 @@ impl Network {
     }
 }
 
+/// Constraints for a single fix. The caller translates consecutive timestamps
+/// to a bound on travel and never needs to pass an absolute timestamp.
+#[derive(Default)]
+pub struct Fix<'a> {
+    pub heading: Option<f64>,
+    pub accuracy_m: Option<f64>,
+    pub travel_limit_m: Option<f64>,
+    pub time_gap: bool,
+    /// Levels are labels in one caller-defined vertical reference.
+    pub level: Option<(i32, &'a std::collections::HashMap<String, i32>)>,
+}
+
 pub struct Matcher<'a> {
     snapper: Snapper<'a>,
     opts: MatchOptions,
@@ -127,18 +142,54 @@ impl<'a> Matcher<'a> {
     /// Push samples in source order. Only the last coordinate survives
     /// until the next call. None of the output contains raw observations.
     pub fn push(&mut self, point: Coord, heading: Option<f64>) -> Result<()> {
+        self.push_fix(
+            point,
+            Fix {
+                heading,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn push_fix(&mut self, point: Coord, fix: Fix<'_>) -> Result<()> {
         let net = self.snapper.net;
+        let heading = fix.heading;
+        if [fix.accuracy_m, fix.travel_limit_m]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v <= 0.)
+        {
+            return Err(Error::msg(
+                "accuracyM and permitted travel must be finite and positive",
+            ));
+        }
         if !valid_point(point, net.space) || heading.is_some_and(|v| !v.is_finite()) {
             return Err(Error::msg(
                 "invalid track point or heading in the declared frame",
             ));
         }
-        let candidates = self.snapper.candidates(point);
+        let cap = self.snapper.max_snap_m();
+        let low_accuracy = fix.accuracy_m.is_some_and(|a| a > cap);
+        let radius = fix.accuracy_m.map_or(cap, |a| (3. * a).min(cap));
+        let candidates = if low_accuracy {
+            vec![]
+        } else {
+            self.snapper.candidates_where(point, |id| {
+                fix.level.is_none_or(|(level, map)| {
+                    net.arc(id).key.as_deref().and_then(|key| map.get(key)) == Some(&level)
+                })
+            })
+        };
         let mut layer = candidates
             .into_iter()
+            .filter(|c| c.pin.approach_m.unwrap() <= radius)
             .take(self.opts.candidates)
             .map(|candidate| {
                 let mut score = candidate.pin.approach_m.unwrap();
+                // Downweight a noisy fix relative to a 5 m reference.
+                if let Some(a) = fix.accuracy_m {
+                    score *= (5. / a).min(1.);
+                }
                 if let Some(angle) = heading {
                     let dot = (angle - candidate.heading_deg).to_radians().cos();
                     let alignment = if net.opposite(candidate.arc).is_some() {
@@ -156,13 +207,22 @@ impl<'a> Matcher<'a> {
             })
             .collect::<Vec<_>>();
         let gap = if layer.is_empty() {
-            Some("unsnapped")
+            Some(if low_accuracy {
+                "low-accuracy"
+            } else if fix.level.is_some() {
+                "no-level-candidate"
+            } else {
+                "unsnapped"
+            })
+        } else if fix.time_gap && !self.layers.is_empty() {
+            Some("time-gap")
         } else if let (Some(last), Some(prev)) = (self.last, self.layers.last()) {
             let straight = net.space.distance_m(last, point);
             let limit = self
                 .opts
                 .max_jump_m
-                .min(3. * straight + 2. * self.snapper.max_snap_m());
+                .min(3. * straight + 2. * self.snapper.max_snap_m())
+                .min(fix.travel_limit_m.unwrap_or(f64::INFINITY));
             if straight <= self.opts.max_jump_m {
                 for state in &mut layer {
                     let mut best = f64::INFINITY;
@@ -192,7 +252,11 @@ impl<'a> Matcher<'a> {
                 layer.retain(|s| s.previous.is_some());
                 None
             } else {
-                Some("no-plausible-transition")
+                Some(if fix.travel_limit_m.is_some() {
+                    "no-transition-within-time"
+                } else {
+                    "no-plausible-transition"
+                })
             }
         } else {
             None
@@ -226,6 +290,10 @@ impl<'a> Matcher<'a> {
         let mut path = vec![];
         for (index, mut states) in self.layers.drain(..).enumerate().rev() {
             let state = states.remove(chosen);
+            let prefix_margin_m = states
+                .iter()
+                .map(|s| s.score - state.score)
+                .min_by(f64::total_cmp);
             let ambiguous = states
                 .iter()
                 .any(|s| s.score <= state.score + self.opts.ambiguity_m);
@@ -237,6 +305,7 @@ impl<'a> Matcher<'a> {
                 sample: start + index,
                 selected: state.candidate,
                 ambiguous,
+                prefix_margin_m,
                 incoming,
                 alternatives: states.into_iter().map(|s| s.candidate).collect(),
             });

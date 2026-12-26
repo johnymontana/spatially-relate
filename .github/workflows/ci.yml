@@ -132,6 +132,7 @@ jobs:
         run: |
           node examples/routing/scenarios-cli.mjs
           .venv/bin/python examples/routing/check_turns.py
+          .venv/bin/python examples/routing/check_matching.py
           .venv/bin/python examples/routing/replace_day.py
       - name: Execute the offline fieldwork notebooks with the installed extensions
         run: |

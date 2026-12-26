@@ -252,3 +252,74 @@ document.querySelector("#cancel")!.addEventListener("click", () => {
 });
 // Call submit(roadsFile, ["n1", "n3", "n4"], optionalTrack) on each submission.
 ```
+
+### Time, accuracy and levels
+
+Use a matched checkout of the extension and JavaScript package. Published
+0.4.0 predates these options. The
+[request](../examples/routing/timed.json) follows two roads at the same
+horizontal position plus a parallel road six metres away. Run from the root.
+
+```sh
+relate query -d fixes "$(cat examples/routing/parallel.cypher)"
+relate run geo-route -d fixes --mode match-track --profile drive --any-component \
+  --request @examples/routing/timed.json --json
+```
+
+For the browser, load the same Cypher fixture with `store.query`. Given the
+parsed request as `input`, use the same options on a borrowed snapshot.
+
+```js
+const router = await store.router({ profile: "drive", "any-component": true });
+try {
+  const { track, ...options } = input;
+  const { parts, scoring } = await router.matchTrack(track, options);
+  console.log(scoring.calibrated, parts[0].gaps.map(g => g.reason));
+} finally {
+  router.free();
+}
+```
+
+Provide one array per part and one entry per observation, including any
+fix later rejected. No clocks, GPX metadata, altitude or levels are
+inferred. Omit the new options to keep the original scoring and shape.
+
+| Option | Meaning and handling |
+| --- | --- |
+| `timesS` | Strictly increasing finite seconds within each part. Relative times work. Duplicate and decreasing times fail. |
+| `maxGapS` | Positive seconds, default 60 with times. A larger interval starts a new run with `time-gap`. |
+| `maxSpeedMps` | Positive metres per second, default 60 with times. Lower it to suit the vehicle. Legal network travel must also fit elapsed time × speed. If no transition meets the combined bounds the gap is `no-transition-within-time`. A disconnected graph can cause this too. |
+| `accuracyM` | Positive horizontal uncertainty in metres, or null to use geometry alone at that fix. Values above `radiusM` give `low-accuracy`. Search to the smaller of three times the accuracy and the radius. Scale the residual term by min(1, 5 m / accuracy). No candidates gives `unsnapped`. |
+| `levels` and `segmentLevels` | Optional integer level per fix or null, plus an object mapping directed segment keys to integer levels in the same system. Supply both together. A known level admits only explicit matches in range. Otherwise expect `no-level-candidate`. This checks observations, it cannot infer level changes along a connecting path. |
+
+The example keeps intervals 0–1 on `upper` and 5–6 on `ground`. It reports
+gaps at 2, 3, 4 and 7. It never connects samples across a break.
+`prefixMarginM` is the best competing prefix score minus the chosen
+prefix score in metre-equivalent units. A future observation can make it
+negative. Null means there was no surviving competitor. A score at or
+below `ambiguityM` sets `reviewReason` to `competing-candidates`. This
+is an uncalibrated comparison among candidates left after filtering.
+
+#### Check the held-out segment IDs
+
+Run `python examples/routing/check_matching.py` against the installed
+extension. [Five additional fictional rides](../examples/routing/matching_holdout.json)
+start with known road IDs and fixed lateral displacements. They are
+separate from the development trace. The script independently checks each
+residual against the analytic horizontal road at 0 or 6 m. The nearest
+control resolves equal distances by key. Every method has a 12 m ceiling
+and a 3 m ambiguity threshold. The nearest control compares two residuals.
+The other two compare prefix scores. All 30 samples are evaluated.
+
+| Method | Assigned | Wrong among assigned | Mean residual | Flagged | Wrong flagged | Wrong unflagged |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nearest | 30/30 | 17/30 | 1.23 m | 24/30 | 17/24 | 0/6 |
+| Geometry matcher | 30/30 | 12/30 | 1.63 m | 19/30 | 12/19 | 0/11 |
+| With observations | 29/30 | 5/29 | 1.66 m | 6/29 | 5/6 | 0/23 |
+
+The nearest control has the lowest residual and the most wrong IDs. Level
+evidence disambiguates coincident decks, while one 18 m uncertainty
+exceeds the search radius. All remaining errors are on a deck without
+a level observation. This small control cannot estimate field accuracy.
+The comparison changes multiple inputs together. It does not isolate
+the effect of the clock. See [ADR 0057](adr/ADR/0057.md).

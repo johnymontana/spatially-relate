@@ -9,7 +9,7 @@ use crate::{Opts, Street};
 pub use command::Query;
 use geo::{Coord, LineString};
 use relate_geo::network::{
-    matching::{MatchOptions, Matcher},
+    matching::{Fix, MatchOptions, Matcher},
     positions::{self, Alternatives, Candidate, Journey, Leg, Pin, Position},
     Arc, Network, Snapper,
 };
@@ -234,6 +234,12 @@ pub struct TrackRequest {
     ambiguity_m: f64,
     radius_m: Option<f64>,
     headings: Option<Vec<Vec<Option<f64>>>>,
+    times_s: Option<Vec<Vec<f64>>>,
+    accuracy_m: Option<Vec<Vec<Option<f64>>>>,
+    max_gap_s: Option<f64>,
+    max_speed_mps: Option<f64>,
+    levels: Option<Vec<Vec<Option<i32>>>>,
+    segment_levels: Option<std::collections::HashMap<String, i32>>,
 }
 
 impl Default for TrackRequest {
@@ -246,6 +252,83 @@ impl Default for TrackRequest {
             ambiguity_m: opts.ambiguity_m,
             radius_m: None,
             headings: None,
+            times_s: None,
+            accuracy_m: None,
+            max_gap_s: None,
+            max_speed_mps: None,
+            levels: None,
+            segment_levels: None,
+        }
+    }
+}
+
+impl TrackRequest {
+    fn validate_signals(&self, parts: &[LineString]) -> Result<(), String> {
+        fn aligned<T>(rows: &Option<Vec<Vec<T>>>, parts: &[LineString]) -> bool {
+            rows.as_ref().is_none_or(|r| {
+                r.len() == parts.len()
+                    && r.iter()
+                        .zip(parts)
+                        .all(|(values, line)| values.len() == line.0.len())
+            })
+        }
+        if !aligned(&self.headings, parts)
+            || !aligned(&self.times_s, parts)
+            || !aligned(&self.accuracy_m, parts)
+            || !aligned(&self.levels, parts)
+        {
+            return Err("expected one value per sample in each part for headings, timesS, accuracyM and levels".into());
+        }
+        if self.segment_levels.is_some() != self.levels.is_some() {
+            return Err("levels and segmentLevels must be supplied together".into());
+        }
+        if self.times_s.is_none() && (self.max_gap_s.is_some() || self.max_speed_mps.is_some()) {
+            return Err("maxGapS and maxSpeedMps require timesS".into());
+        }
+        if [self.max_gap_s, self.max_speed_mps]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v <= 0.)
+        {
+            return Err("maxGapS and maxSpeedMps must be finite and positive".into());
+        }
+        if self.times_s.iter().flatten().any(|part| {
+            part.windows(2)
+                .any(|p| p[0] >= p[1] || !(p[1] - p[0]).is_finite())
+        }) {
+            return Err("timesS must increase strictly within each part".into());
+        }
+        if self
+            .accuracy_m
+            .iter()
+            .flatten()
+            .flatten()
+            .flatten()
+            .any(|v| !v.is_finite() || *v <= 0.)
+        {
+            return Err("accuracyM must be finite and positive or null".into());
+        }
+        Ok(())
+    }
+
+    fn fix(&self, part: usize, i: usize) -> Fix<'_> {
+        let dt = self
+            .times_s
+            .as_ref()
+            .and_then(|t| i.checked_sub(1).map(|j| t[part][i] - t[part][j]));
+        let time_gap = dt.is_some_and(|seconds| seconds > self.max_gap_s.unwrap_or(60.));
+        Fix {
+            heading: self.headings.as_ref().and_then(|h| h[part][i]),
+            accuracy_m: self.accuracy_m.as_ref().and_then(|a| a[part][i]),
+            level: self
+                .levels
+                .as_ref()
+                .and_then(|a| a[part][i])
+                .zip(self.segment_levels.as_ref()),
+            time_gap,
+            travel_limit_m: dt
+                .filter(|_| !time_gap)
+                .map(|d| d * self.max_speed_mps.unwrap_or(60.)),
         }
     }
 }
@@ -354,18 +437,8 @@ impl Routing<'_> {
         if total == 0 {
             return Err(String::from("no track samples").into());
         }
-        if let Some(headings) = &r.headings {
-            if headings.len() != parts.len()
-                || headings
-                    .iter()
-                    .zip(parts)
-                    .any(|(h, l)| h.len() != l.0.len())
-            {
-                return Err(
-                    String::from("expected one heading or null per sample in each part").into(),
-                );
-            }
-        }
+        r.validate_signals(parts)?;
+        let evidence = r.levels.is_some() || r.times_s.is_some() || r.accuracy_m.is_some();
         let opts = MatchOptions {
             candidates: r.candidates,
             max_jump_m: r.max_jump_m,
@@ -387,7 +460,7 @@ impl Routing<'_> {
                     progress(done, total).await?;
                 }
                 matcher
-                    .push(point, r.headings.as_ref().and_then(|h| h[part][i]))
+                    .push_fix(point, r.fix(part, i))
                     .map_err(|e| e.to_string())?;
                 done += 1;
             }
@@ -398,6 +471,14 @@ impl Routing<'_> {
                 let mut detail = candidate_json(&net, obs.selected);
                 detail["index"] = json!(obs.sample);
                 detail["ambiguous"] = json!(obs.ambiguous);
+                if evidence {
+                    detail["prefixMarginM"] = json!(obs.prefix_margin_m);
+                    detail["reviewReason"] = if obs.ambiguous {
+                        json!("competing-candidates")
+                    } else {
+                        Value::Null
+                    };
+                }
                 detail["alternatives"] = json!(obs
                     .alternatives
                     .iter()
@@ -425,6 +506,13 @@ impl Routing<'_> {
             );
         }
         progress(done, total).await?;
-        Ok(json!({"frame":r.frame,"lengthM":length,"parts":output}))
+        let mut result = json!({"frame":r.frame,"lengthM":length,"parts":output});
+        if evidence {
+            result["scoring"] = json!({"calibrated":false, "score":"prefix-margin-metres",
+                "maxGapS":r.times_s.as_ref().map(|_|r.max_gap_s.unwrap_or(60.)),
+                "maxSpeedMps":r.times_s.as_ref().map(|_|r.max_speed_mps.unwrap_or(60.)),
+                "accuracy":r.accuracy_m.is_some(),"levels":r.levels.is_some()});
+        }
+        Ok(result)
     }
 }
