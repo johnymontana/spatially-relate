@@ -1,0 +1,100 @@
+---
+title: "Spatial contract 0.4 and migration"
+description: "Check stored keys, upgrade a proximity join and roll back both data and readers."
+---
+
+A store is a public interface. Pin the producing extension, Relate
+host, input snapshot, spatial contract and reader together. Start with
+the [runtime matrix](runtime.qmd) and the
+[0.4.0 convention at the browser release](https://github.com/johnymontana/spatially-relate/blob/browser-v0.4.0/docs/conventions.md).
+The [current convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md)
+can describe features that require a newer build.
+
+## Compatibility
+
+| Stored edition | Action for a 0.4 reader | What to check |
+|---|---|---|
+| 0.1 | Reimport the original sources into a new store | Directional keys, ring orientation, areas and run records changed in 0.2 |
+| 0.2 | Read the existing WGS84 properties | Absent fields stay unknown. Reimport to populate optional evidence |
+| 0.3 | Preserve the named local frame and metric units | Check frame equality before a join. Never recast local metres as degrees |
+| 0.4 | Pin the matching host and spatial artifacts | Check directed piece identity, source evidence and ownership of managed results |
+| Main after the release | Review the change list and test the exact build | A proposal may already run here. It supplies no guarantee about older installed binaries |
+
+A missing `SEGMENT` permission is unknown. Use `car = true` for a
+drive arc. Turn, timing and network scope still matter. A stored
+route's endpoints alone cannot identify the graph edition, weight,
+profile or closure set. Keep those inputs with the scenario and replay
+it on the new edition before switching readers.
+
+## Migrate a 100 m inspection join
+
+Suppose a reader uses additive `NEAR` edges and needs removals on
+each refresh. Replacing a feature at the same key does not withdraw
+the previous relationship. A managed derivation owns a complete
+partition and records its input edition. The two forms can coexist.
+Choose one per reader to avoid duplicate results.
+
+1. Pin the old inputs and record the reader, executable versions and
+   query result keyed by both endpoints. Stop writers and take a
+   consistent backup with the store closed. Verify a separate restore.
+2. Stage the same source edition separately. Create an owned
+   `dispatch / near / west` partition with the 100 m threshold and
+   counts for both sides. Confirm that all four pairs and unrounded
+   distances agree before publishing the replacement.
+3. Update only the staged sources. Filter both sides to the new edition,
+   run a dry preview and check the expected revision. Refuse a truncated
+   upload or stale writer. Compare with a clean build before activation.
+4. Switch the reader and store together. Preserve other owners and
+   keep the old snapshot through the rollback window. Continue to
+   record observations independently so they can be replayed.
+
+The old reader still returns four rows after cutover.
+
+```cypher
+MATCH (a:Site)-[r:NEAR]->(b:Site)
+RETURN a.key, b.key, r.distanceM ORDER BY a.key, b.key
+```
+
+The new reader returns B → C and D → E. Decode `evidence` and
+`descriptor` as JSON for the distance and source edition. D → E
+has changed from 55.66 m to 77.92 m.
+
+```cypher
+MATCH (a:Site)-[r:GEO_ASSERTION]->(b:Site), (d:GeoDerivation)
+WHERE d.key = '["dispatch","near","west"]' AND r.scope = d.key
+  AND d.stale = false AND r.predicate = 'NEAR'
+RETURN a.key, b.key, r.evidence, d.descriptor ORDER BY a.key, b.key
+```
+
+Use the [example setup](https://github.com/johnymontana/spatially-relate/tree/main/examples/tools)
+from the repository root. These commands create disposable stores.
+
+```sh
+sh examples/tools/build_data.sh fixtures
+python examples/refresh/migrate_edges.py
+python examples/refresh/replay.py
+```
+
+**Rollback** stops writes, restores the old reader and snapshot
+together, and verifies eight features, four endpoint pairs and their
+distances. Switching only the query would combine new locations
+with obsolete evidence. The [migration test](https://github.com/johnymontana/spatially-relate/blob/main/examples/refresh/migrate_edges.py)
+and [refresh replay](https://github.com/johnymontana/spatially-relate/blob/main/examples/refresh/replay.py)
+exercise both paths. See [notebook 08](notebooks/08-rebuild-a-dataset.qmd)
+for the changed and removed IDs.
+
+## Proposals and deprecation
+
+[The decision index](https://github.com/johnymontana/spatially-relate/tree/main/docs/adr)
+separates review from implementation. A maintainer reviews pending
+records against their source, evidence and migration consequences and
+records the decision and date in the note. A merged implementation
+does not itself mark a proposal accepted.
+
+`NEAR` remains a supported additive query. This example offers an
+opt-in migration with no announced removal. For a future deprecation,
+look for the affected versions, replacement, overlap period, backfill,
+earliest removal and rollback plan in the release notes. Verify missing
+properties with an older store and re-run the
+[parity corpus](https://github.com/johnymontana/spatially-relate/tree/main/tests/parity)
+before retiring a reader.

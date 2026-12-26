@@ -25,6 +25,8 @@ website:
     left:
       - href: index.qmd
         text: Overview
+      - href: compatibility.qmd
+        text: Compatibility
       - href: runtime.qmd
         text: Runtimes
       - text: JavaScript
