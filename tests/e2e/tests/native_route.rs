@@ -212,3 +212,53 @@ fn invalid_flags_and_traces_never_write_a_run_record() {
     }
     assert_eq!(env.count(&db, "MATCH (n:GeoImportRun) RETURN count(n)"), 0);
 }
+
+#[test]
+fn route_diagnostics_identify_bounds_approach_and_one_way_failure() {
+    let Some(env) = lab() else { return };
+    let ask = |snap: &str, stops: &str| {
+        env.run_checked(
+            "geo-route",
+            &env.store("lab"),
+            &[
+                "--mode",
+                "waypoints",
+                "--request",
+                stops,
+                "--profile",
+                "drive",
+                "--snap-mode",
+                snap,
+                "--network-revision",
+                "yard-v2",
+                "--coverage",
+                "clipped",
+                "--max-snap-m",
+                "20",
+            ],
+        )
+    };
+    let request = r#"{"stops":[[100,0],[250,0]]}"#;
+    let ends = ask("junction", request);
+    let edges = ask("edge", request);
+    let d = &ends["details"]["diagnostics"];
+    assert_eq!(d["coverage"], "clipped");
+    assert_eq!(d["revision"], "yard-v2");
+    assert_eq!(d["snap"]["method"], "nearer-end");
+    assert_eq!(d["network"]["weakComponents"], 2);
+    assert_eq!(d["turnRestrictions"], "ignored");
+    assert_eq!(d["approachM"], 250.);
+    assert_eq!(ends["details"]["result"]["cost"], 0.);
+    assert_eq!(edges["details"]["result"]["cost"], 150.);
+    assert_eq!(edges["details"]["diagnostics"]["approachM"], 0.);
+    let far = ask("edge", r#"{"stops":["a",[2500,0]]}"#);
+    assert_eq!(far["details"]["diagnostics"]["outsideExtent"], 1);
+    assert_eq!(far["details"]["diagnostics"]["outcome"], "unsnapped");
+    let reverse = ask("edge", r#"{"stops":["e","d"]}"#);
+    assert_eq!(reverse["details"]["diagnostics"]["outcome"], "unreachable");
+    assert_eq!(reverse["details"]["result"]["leg"], 0);
+    assert_eq!(
+        ask("edge", r#"{"stops":["d","e"]}"#)["details"]["result"]["cost"],
+        100.
+    );
+}

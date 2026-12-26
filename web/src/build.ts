@@ -182,6 +182,7 @@ export class Build {
   /** The store changed: nothing computed before applies any more. */
   reset(): void {
     this.network = null;
+    el("route-assumptions").textContent = "";
     this.pick = null;
     this.whatIf = null;
     this.preview = [];
@@ -206,6 +207,7 @@ export class Build {
     if (kind === this.formFor) return;
     this.formFor = kind;
     this.network = null;
+    el("route-assumptions").textContent = "";
     el("reach-profile").hidden = Boolean(own);
     el<HTMLSelectElement>("reach-weight").value = own ? "distance" : "time";
     el<HTMLInputElement>("reach-bands").value = own ? "10, 20, 30" : "5, 10, 15";
@@ -241,6 +243,11 @@ export class Build {
     await this.ctx.ensureLoaded([own?.edgeType ?? "SEGMENT"]);
     const info = await this.ctx.client.loadNetwork(this.networkOpts());
     this.network = { ...info, key };
+    const { coverage, turnRestrictions, snap } = info.diagnostics;
+    el("route-assumptions").textContent =
+      `Coverage ${coverage}. Turn restrictions ${turnRestrictions}. Points snap within ${snap.maxM} m ` +
+      "of the largest weak component, then use the nearer end. Approach cost is excluded. " +
+      "One-way arcs can block the return. Reach polygons are approximate.";
     // A network read again is the store's: its closures went with the old one.
     this.whatIf = null;
     this.syncClosures();

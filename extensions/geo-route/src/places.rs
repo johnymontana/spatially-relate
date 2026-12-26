@@ -12,6 +12,8 @@ use crate::{exec_keyed, Opts, Outcome, Street, Unsnapped};
 
 /// Snap every place; the unsnapped are tallied, not kept.
 fn snap_all(
+    session: &mut impl Session,
+    street: &Street,
     snapper: &Snapper<'_>,
     places: &[Place],
     unsnapped: &mut Unsnapped,
@@ -21,6 +23,16 @@ fn snap_all(
         match snapper.snap(p.at) {
             Some(s) => out.push((i, s)),
             None => unsnapped.add(&p.key),
+        }
+    }
+    if let Some(d) = session.run().details_mut().get_mut("diagnostics") {
+        let outside = places
+            .iter()
+            .filter(|p| crate::diagnostics::outside(street, p.at.x, p.at.y))
+            .count();
+        d["outsideExtent"] = json!(d["outsideExtent"].as_u64().unwrap_or(0) + outside as u64);
+        for (_, s) in &out {
+            crate::diagnostics::add_approach(d, s.offset_m + s.along_m)
         }
     }
     out
@@ -71,7 +83,7 @@ pub fn snap(
     let started = now_ms();
     let snapper = street.snapper(opts);
     let mut unsnapped = Unsnapped::default();
-    let snapped = snap_all(&snapper, &places, &mut unsnapped);
+    let snapped = snap_all(session, street, &snapper, &places, &mut unsnapped);
     session
         .run()
         .detail("snapMs", now_ms().saturating_sub(started));
@@ -140,7 +152,7 @@ pub fn matrix(
     let places = read_places(session, label, None)?;
     let snapper = street.snapper(opts);
     let mut unsnapped = Unsnapped::default();
-    let snapped = snap_all(&snapper, &places, &mut unsnapped);
+    let snapped = snap_all(session, street, &snapper, &places, &mut unsnapped);
     if snapped.is_empty() && !places.is_empty() {
         return Err(none_snapped(label, opts));
     }
@@ -216,12 +228,12 @@ pub fn nearest_facility(
     }
     let snapper = street.snapper(opts);
     let mut far_facilities = Unsnapped::default();
-    let on_net = snap_all(&snapper, &facilities, &mut far_facilities);
+    let on_net = snap_all(session, street, &snapper, &facilities, &mut far_facilities);
     if on_net.is_empty() {
         return Err(none_snapped(facilities_label, opts));
     }
     let mut unsnapped = Unsnapped::default();
-    let snapped = snap_all(&snapper, &places, &mut unsnapped);
+    let snapped = snap_all(session, street, &snapper, &places, &mut unsnapped);
     let targets: Vec<usize> = on_net.iter().map(|(_, s)| s.node).collect();
     let nearest = net.nearest_targets(&targets, k);
     let mut rows = Vec::new();

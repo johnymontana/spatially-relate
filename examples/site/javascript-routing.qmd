@@ -142,6 +142,17 @@ ignored. For a [warehouse](javascript-data.qmd#local-frames), supply
 `"node-label": "Waypoint", "edge-type": "LANE"` and use x, y in the same
 local frame of metres throughout.
 
+### Read the route assumptions
+
+With the matching checkout package and WASM, inspect `trip.details.diagnostics`
+or `JSON.parse(router.describe()).diagnostics` for a reusable network.
+The npm 0.4.0 release predates this report. Treat an absent object as unknown.
+A coordinate can lie beyond the loaded junction bounds and still snap.
+A weak component offers no guarantee of a return path. Read `approachM` separately
+from cost and check `turnRestrictions` before using a route for decisions.
+A [five-node control](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-route#try-the-same-two-positions)
+shows why two positions 150 m apart can have a reported cost of zero.
+
 ## Test a closure interactively {#router}
 
 A router snapshots the current network. Keep it while dragging a marker.

@@ -36,7 +36,7 @@ OPERATIONS = {
     "surface-from-height": "ground, height, input, limits?",
 }
 ROUTES = ["waypoints", "alternatives", "match-track"]
-ROUTING_FLAGS = "node-label edge-type profile weight speed-mps snap-mode prorate-custom max-snap-m any-component".split()
+ROUTING_FLAGS = "network-revision coverage node-label edge-type profile weight speed-mps snap-mode prorate-custom max-snap-m any-component".split()
 FLAG_TYPES = {
     "integer": {"type": "integer"},
     "string": {"type": "string"},
@@ -70,7 +70,8 @@ def catalogue(sources, releases, allow_writes):
         extra={"operation": {"type": "string", "enum": list(OPERATIONS)}, "request": {"type": "object"}})
     add("geo-route", "Route through ordered stops, find alternatives or match a local track. "
         "Use request.stops (keys or [x,y]), or request.track (GeoJSON or GPX text). "
-        "Optional request.closed lists positions. Use snap-mode edge for segment positions.",
+        "Optional request.closed lists positions. Use snap-mode edge for segment positions. "
+        "Inspect details.diagnostics for caller-declared coverage, omitted access and ignored turns.",
         ROUTING_FLAGS, ["mode", "request"], extra={
             "mode": {"type": "string", "enum": ROUTES}, "request": {"type": "object"}})
     add("geo-describe", "Inspect the store or measure property coverage.",

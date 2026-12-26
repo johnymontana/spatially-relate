@@ -22,6 +22,7 @@
 
 #![deny(unused_must_use)]
 
+pub mod diagnostics;
 pub mod isochrone;
 pub mod load;
 pub mod pairs;
@@ -51,6 +52,12 @@ pub struct Envelope {
     pub mode: String,
     #[serde(default)]
     pub request: String,
+    #[serde(default)]
+    pub network_revision: String,
+    #[serde(default)]
+    pub coverage: String,
+    #[serde(default)]
+    pub service_date: String,
     #[serde(default = "d_edge")]
     pub edge_type: String,
     #[serde(default = "d_node")]
@@ -341,6 +348,9 @@ impl Mode {
 #[derive(Debug)]
 pub struct Opts {
     pub mode: Mode,
+    pub revision: Option<String>,
+    pub coverage: String,
+    pub service_date: Option<String>,
     pub edge_type: String,
     pub node_label: String,
     pub costing: Costing,
@@ -632,7 +642,20 @@ impl Envelope {
             "edge" => true,
             _ => return Err("--snap-mode must be junction or edge".into()),
         };
+        diagnostics::validate(
+            &self.network_revision,
+            &self.coverage,
+            &self.service_date,
+            matches!(mode, Mode::Transit { .. }),
+        )?;
         Ok(Opts {
+            revision: set(&self.network_revision).then(|| self.network_revision.clone()),
+            coverage: if set(&self.coverage) {
+                self.coverage.clone()
+            } else {
+                "unknown".into()
+            },
+            service_date: set(&self.service_date).then(|| self.service_date.clone()),
             mode,
             edge_snap,
             edge_type: self.edge_type.clone(),
@@ -973,6 +996,9 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
     session.run().read_only = query;
     session.run().dry_run = !opts.write && !query;
     session.run().detail("mode", opts.mode.name());
+    session
+        .run()
+        .detail("diagnostics", diagnostics::initial(&opts));
     if let Some(out) = &opts.out {
         session.run().detail("out", out.display().to_string());
     }
@@ -1013,6 +1039,10 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
         // The network's space is the run's: results are stored in it, and
         // the features a mode reads must be in it too.
         opts.frame = street.frame.clone();
+        session.run().detail(
+            "diagnostics",
+            diagnostics::street(&opts, &street, opts.mode.name()),
+        );
         if let Some(frame) = &opts.frame {
             session.run().detail("frame", frame.clone());
         }
@@ -1048,6 +1078,7 @@ pub fn run_opts(session: &mut impl Session, mut opts: Opts) -> Result<(), String
             Mode::Transit { .. } => unreachable!("handled above"),
         }?
     };
+    diagnostics::finish(session, &opts);
     session.finish(&message, &starters).map_err(String::from)
 }
 

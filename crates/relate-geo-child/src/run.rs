@@ -272,6 +272,11 @@ impl Run {
         self.details.insert(name.to_string(), value.into());
     }
 
+    /// Update a structured summary while computing a bounded aggregate.
+    pub fn details_mut(&mut self) -> &mut Map<String, Value> {
+        &mut self.details
+    }
+
     /// Total rows the host accepted across phases.
     pub fn rows_sent(&self) -> u64 {
         self.phases.iter().map(|p| p.rows_sent).sum()

@@ -72,6 +72,7 @@ release tag before relying on a feature in an installed package.
 | [0052](ADR/0052.md) | Examples | Retain source changes outside the working graph | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/history.py) · [Evidence](ADR/0052.md#evidence) |
 | [0053](ADR/0053.md) | Geometry | Compute bounded geometry derivatives without changing stored features | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/derivatives/mod.rs) · [Evidence](ADR/0053.md#evidence) |
 | [0054](ADR/0054.md) | Examples | Export a warehouse graph for simulation only | proposed · maintainer review pending | implemented | [Source](../../examples/tools/warehouse_handoff.py) · [Evidence](ADR/0054.md#evidence) |
+| [0055](ADR/0055.md) | Routing | Report route assumptions and distinguish declared coverage from observed bounds | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-route/src/diagnostics.rs) · [Evidence](ADR/0055.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

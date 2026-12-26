@@ -514,7 +514,19 @@ pub fn run(
     })?;
     let n_calls = calls.len() as u64;
     let n_footpaths = footpaths.len() as u64;
+    let first = calls.iter().map(|c| c.arrives_s.min(c.departs_s)).min();
+    let last = calls.iter().map(|c| c.arrives_s.max(c.departs_s)).max();
     let timetable = Timetable::build(calls, footpaths);
+    let mut diagnostics = crate::diagnostics::initial(opts);
+    diagnostics["outcome"] = json!("ready");
+    diagnostics["unit"] = json!("s");
+    diagnostics["weight"] = json!("earliest-arrival");
+    diagnostics["timetable"] = json!({"serviceDate":opts.service_date,"dateSource":"caller",
+        "stops":locs.len(),"trips":timetable.trip_count(),"calls":n_calls,"callsOmitted":undated,
+        "connections":timetable.connection_count(),"firstS":first,"lastS":last,
+        "departureS":depart_s,"transfers":n_footpaths,"transferPolicy":"minTransferS-else-distance",
+        "walkMps":WALK_MPS,"streetAccess":false,"streetEgress":false});
+    session.run().detail("diagnostics", diagnostics);
     session.run().detail("stopTimes", n_calls);
     session.run().detail("trips", timetable.trip_count() as u64);
     session

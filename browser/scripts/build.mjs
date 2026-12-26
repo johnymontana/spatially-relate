@@ -52,6 +52,7 @@ for (const entry of readdirSync(extensions, {withFileTypes: true}).sort((a, b) =
     if (!Object.hasOwn(types, flag.kind)) throw Error(`Unsupported flag kind ${flag.kind}`);
     const selection = name === "overture-to-graph";
     const type = name === "geo-route" && flag.name === "mode" ? routeModes
+      : name === "geo-route" && flag.name === "coverage" ? '"unknown" | "sampled" | "clipped" | "complete"'
       : name === "geo-route" && flag.name === "snap-mode" ? '"junction" | "edge"'
       : name === "geo-enrich" && flag.name === "predicate" ? "EnrichPredicate | (string & {})"
       : selection && flag.name === "field" ? "readonly OvertureField[]"

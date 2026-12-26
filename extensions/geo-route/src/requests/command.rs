@@ -108,6 +108,30 @@ impl Query {
             street.net = street.net.without_arcs(|arc| closure.matches(arc));
             street.comps = street.net.components();
         }
+        let mut diagnostics = crate::diagnostics::street(opts, street, self.name());
+        diagnostics["closures"] = serde_json::json!(self.closed.len());
+        let outside = |x, y| crate::diagnostics::outside(street, x, y);
+        let n = match &self.job {
+            Job::Waypoints(stops) | Job::Alternatives(AlternativeRequest { stops, .. }) => stops
+                .iter()
+                .filter(|s| {
+                    s[0].as_f64()
+                        .zip(s[1].as_f64())
+                        .is_some_and(|(x, y)| outside(x, y))
+                })
+                .count(),
+            Job::MatchTrack(r, lines) => {
+                diagnostics["snap"]["radiusM"] =
+                    serde_json::json!(r.radius_m.unwrap_or(opts.max_snap_m.min(40.)));
+                lines
+                    .iter()
+                    .flat_map(|l| &l.0)
+                    .filter(|c| outside(c.x, c.y))
+                    .count()
+            }
+        };
+        diagnostics["outsideExtent"] = serde_json::json!(n);
+        session.run().detail("diagnostics", diagnostics);
         let router = Routing { street, opts };
         let progress = |done, total| {
             std::future::ready(

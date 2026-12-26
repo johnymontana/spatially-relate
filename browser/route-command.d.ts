@@ -24,8 +24,8 @@ type Selection = (
   | ({ mode: "snap" } & Street & Place)
   | ({ mode: "matrix" } & Street & Place & Pick<Flags, "k">)
   | ({ mode: "nearest-facility" } & Street & Place & RequiredFlags<"facility-label"> & Pick<Flags, "k">)
-  | ({ mode: "transit" } & Output & RequiredFlags<"from-stop" | "to-stop" | "depart">)
-) & Pick<Flags, "json">;
+  | ({ mode: "transit" } & Output & Pick<Flags, "service-date"> & RequiredFlags<"from-stop" | "to-stop" | "depart">)
+) & Pick<Flags, "json" | "network-revision" | "coverage">;
 
 // Also catch incompatible options when the caller creates a variable first.
 type ForbidOtherFlags<F> = F extends unknown
@@ -65,7 +65,7 @@ interface Modes {
   transit: { stopTimes: number; trips: number; connections: number; footpaths: number } &
     ({ found: true; arriveS: number; transfers: number } | { found: false });
 }
-type Details<M extends RouteMode> = { mode: M } &
+type Details<M extends RouteMode> = { mode: M; diagnostics: import("./routes.js").RouteDiagnostics } &
   (M extends "transit" ? unknown : {
     profile: string; weight: string; unit: CostUnit; frame?: string;
     arcs: number; junctions: number; components: number;

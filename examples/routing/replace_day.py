@@ -39,7 +39,12 @@ def query(db, statement):
 def run(db, tool, *args):
     result = json.loads(subprocess.check_output(
         ["relate", "run", tool, *args, "-d", db, "--json"], text=True))
-    if result["status"] not in ("complete", "window") or result["skipped"] or result["warnings"]:
+    # The probe is stop-to-stop and makes no external coverage assertion.
+    expected = [
+        "Only stored calls and transfers were searched. Street access and egress are excluded.",
+        "Network coverage is unknown. A missing path cannot establish absence outside this extract.",
+    ] if tool == "geo-route" else []
+    if result["status"] not in ("complete", "window") or result["skipped"] or result["warnings"] != expected:
         raise RuntimeError(result["message"] + str(result["warnings"]))
     return result
 

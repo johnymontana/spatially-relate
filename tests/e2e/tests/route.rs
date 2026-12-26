@@ -595,6 +595,7 @@ fn the_node_label_and_edge_type_are_honoured() {
         ],
     );
     assert_eq!(iso["status"], "complete");
+    assert_eq!(iso["details"]["diagnostics"]["approximateHull"], true);
     assert_eq!(
         env.count(
             &store,
@@ -1390,6 +1391,14 @@ fn transit_answers_earliest_arrival() {
     let run = env.run_checked("geo-route", &store, &ask("07:55"));
     assert_eq!(run["status"], "complete");
     assert_eq!(run["details"]["connections"], 5);
+    let mut args = ask("07:55");
+    args.extend(["--coverage", "sampled", "--service-date", "20270112"]);
+    let sample = env.run_checked("geo-route", &store, &args);
+    let d = &sample["details"]["diagnostics"];
+    assert_eq!(d["coverage"], "sampled");
+    assert_eq!(d["timetable"]["serviceDate"], "20270112");
+    assert_eq!(d["timetable"]["streetAccess"], false);
+    assert_eq!(d["timetable"]["connections"], 5);
     let r = env.query(
         &store,
         "MATCH (p:RoutePath) RETURN p.key AS key, p.mode AS mode, p.departS AS departS, \

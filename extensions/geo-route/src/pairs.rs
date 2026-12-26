@@ -208,6 +208,7 @@ pub fn run(
     let mut unreachable = 0u64;
     // Positions outside a framed network's extent: one warning for all.
     let mut outside: Vec<String> = Vec::new();
+    let (mut outside_extent, mut missing, mut unsnapped) = (0u64, 0u64, 0u64);
     for (i, (from, to)) in pairs.iter().enumerate() {
         let n = i + 1;
         // A longitude and latitude on a network in a frame is refused
@@ -215,6 +216,7 @@ pub fn run(
         let mut refused = None;
         for end in [from, to] {
             if let Endpoint::At(c) = end {
+                outside_extent += u64::from(crate::diagnostics::outside(street, c.x, c.y));
                 match street.check_position(&snapper, *c) {
                     Ok(Some(note)) => outside.push(note),
                     Ok(None) => {}
@@ -232,10 +234,23 @@ pub fn run(
         ) {
             (Ok(a), Ok(b)) => (a, b),
             (Err(why), _) | (_, Err(why)) => {
+                if [from, to]
+                    .iter()
+                    .any(|p| matches!(p,Endpoint::Key(key) if net.node(key).is_none()))
+                {
+                    missing += 1
+                } else {
+                    unsnapped += 1
+                }
                 session.run().skip(format!("pair {n}: {why}"));
                 continue;
             }
         };
+        if let Some(d) = session.run().details_mut().get_mut("diagnostics") {
+            for m in [a.approach_m, b.approach_m].into_iter().flatten() {
+                crate::diagnostics::add_approach(d, m);
+            }
+        }
         let missing_key = |pin: &Pin| match pin.position {
             Position::Interior(id, _) => net.arc(id).key.as_deref().is_none_or(str::is_empty),
             Position::Junction(_) => false,
@@ -312,6 +327,14 @@ pub fn run(
             1 => first.clone(),
             n => format!("{n} positions are outside the network's extent; the first: {first}"),
         });
+    }
+    if let Some(d) = session.run().details_mut().get_mut("diagnostics") {
+        d["outsideExtent"] = json!(outside_extent);
+        d["unsnapped"] = json!(unsnapped);
+        d["unknownJunctions"] = json!(missing);
+        if missing > 0 {
+            d["outcome"] = json!("unknown-junction");
+        }
     }
     session.run().detail("pairs", pairs.len() as u64);
     session.run().detail("paths", computed);

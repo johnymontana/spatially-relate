@@ -98,7 +98,35 @@ export interface Router extends Snapshot {
 interface Costing {
   profile: string; weight: string; unit: "m" | "s" | "custom";
 }
+export interface RouteDiagnostics {
+  schema: 1;
+  revision: string | null;
+  coverage: "unknown" | "sampled" | "complete" | "clipped";
+  coverageSource: "caller";
+  outcome: string;
+  turnRestrictions: "ignored" | "not-evaluated";
+  accessIncluded: false;
+  approachM: number | null;
+  approximateHull?: boolean;
+  outsideExtent: number; ambiguous: number; unsnapped: number; unreachable: number;
+  loadMs?: number; gaps?: number; closures?: number; unknownJunctions?: number;
+  network?: {
+    nodeLabel: string; edgeType: string; frame: string;
+    junctions: number; arcs: number; weakComponents: number; directed: true;
+    junctionBounds: [number, number, number, number] | null; load: "all-profile-arcs";
+  };
+  snap?: { method: "edge" | "nearer-end" | "edge-candidates"; maxM: number;
+    coordinateComponents: "largest-weak" | "any"; keyComponents: "any"; radiusM?: number };
+  profile?: string; weight?: string; unit?: string; speedMps?: number | null;
+  timetable?: {
+    serviceDate: string | null; dateSource: "caller"; stops: number; trips: number;
+    calls: number; callsOmitted: number; connections: number; firstS: number; lastS: number;
+    departureS: number; transfers: number; transferPolicy: "minTransferS-else-distance";
+    walkMps: number; streetAccess: false; streetEgress: false;
+  };
+}
 export interface NetworkDescription extends Costing {
+  diagnostics: RouteDiagnostics;
   nodes: number; arcs: number; components: number; frame: string | null;
   snapMode: "edge" | "junction";
 }

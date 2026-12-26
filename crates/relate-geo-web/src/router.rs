@@ -151,6 +151,7 @@ impl Router {
     #[wasm_bindgen(js_name = describe)]
     pub fn describe(&self) -> String {
         json!({
+            "diagnostics": geo_route::diagnostics::street(&self.opts,&self.street,"router"),
             "nodes": self.street.net.node_count(),
             "arcs": self.street.net.arc_count(),
             "components": self.street.comps.count(),
