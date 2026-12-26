@@ -606,7 +606,7 @@ fn run_import(
 /// first pass runs).
 fn inspect_osm(bytes: Vec<u8>) -> Result<String, JsError> {
     use osm_to_graph::pbf::{Flow, Pbf, NODES, RELATIONS, WAYS};
-    let mut pbf = Pbf::from_bytes(bytes);
+    let mut pbf = Pbf::from_bytes(osm_to_graph::xml::normalize(bytes).map_err(js_err)?);
     let (mut nodes, mut ways, mut relations) = (0u64, 0u64, 0u64);
     pbf.scan(NODES | WAYS | RELATIONS, |block| {
         for group in block.groups() {

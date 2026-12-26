@@ -200,7 +200,7 @@ fn network(session: &mut impl Session, opts: &Opts, plan: &mut Plan, inspect: bo
         plan,
         Some(present_columns(
             &segments.schema,
-            transportation::segment_columns(opts),
+            &transportation::segment_columns(opts),
         )),
     )?;
     // The selected segments may reach beyond the caller's clip. Only a

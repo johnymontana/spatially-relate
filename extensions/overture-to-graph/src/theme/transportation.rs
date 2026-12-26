@@ -35,7 +35,7 @@ use std::path::PathBuf;
 
 use super::{feature_row, input_err, present_columns, Input, PathInput};
 use crate::network::{
-    connector_refs, directions, max_speed_kph, road_flags, road_surface, split_using,
+    connector_refs, max_speed_kph, road_flags, road_surface, split_using, traced_directions,
     ConnectorTable, Directions, IdSet, RuleTally,
 };
 use crate::window::in_bbox;
@@ -54,22 +54,66 @@ pub const SEGMENT_COLUMNS: &[&str] = &[
     "road_flags",
 ];
 
-pub fn segment_columns(opts: &Opts) -> &'static [&'static str] {
+pub fn segment_columns(opts: &Opts) -> Vec<&'static str> {
+    let mut columns = SEGMENT_COLUMNS.to_vec();
     if opts.intervals {
-        &[
-            "subtype",
-            "class",
-            "connectors",
-            "access_restrictions",
-            "speed_limits",
-            "names",
-            "road_surface",
-            "road_flags",
-            "width_rules",
-            "level_rules",
-        ]
-    } else {
-        SEGMENT_COLUMNS
+        columns.extend(["width_rules", "level_rules"]);
+    }
+    if opts.audit_limit > 0 {
+        columns.extend(["version", "prohibited_transitions"]);
+    }
+    columns
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Audit {
+    limit: usize,
+    entries: Vec<Value>,
+    total: u64,
+    turns: std::collections::BTreeMap<String, u64>,
+}
+
+impl Audit {
+    fn append(&mut self, other: Self) {
+        self.limit = other.limit;
+        self.total += other.total;
+        self.entries.extend(
+            other
+                .entries
+                .into_iter()
+                .take(self.limit.saturating_sub(self.entries.len())),
+        );
+        for (key, value) in other.turns {
+            self.count_turn(&key, value);
+        }
+    }
+    // Apply the same limit when combining committed chunks. A source
+    // can have a different set of turn types in every chunk.
+    fn count_turn(&mut self, kind: &str, count: u64) {
+        let key = if self.turns.len() < 64 || self.turns.contains_key(kind) {
+            kind
+        } else {
+            "other"
+        };
+        *self.turns.entry(key.to_owned()).or_default() += count;
+    }
+
+    fn segment(&mut self, f: &Feature) {
+        if let Some(turns) = f
+            .props
+            .get("prohibited_transitions")
+            .and_then(Value::as_array)
+        {
+            for turn in turns {
+                let kind = turn
+                    .get("type")
+                    .or_else(|| turn.get("prohibition_type"))
+                    .and_then(Value::as_str)
+                    .filter(|s| s.len() <= 64)
+                    .unwrap_or("unspecified");
+                self.count_turn(kind, 1);
+            }
+        }
     }
 }
 
@@ -92,6 +136,7 @@ fn subtype_of(f: &Feature) -> &str {
 /// What was made of the segments of the chunks that landed.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Tally {
+    audit: Audit,
     pub segments: u64,
     pub pieces: u64,
     /// Pieces nobody may travel in either direction: not written.
@@ -110,6 +155,7 @@ pub struct Tally {
 
 impl Tally {
     fn add(&mut self, o: Tally) {
+        self.audit.append(o.audit);
         self.segments += o.segments;
         self.pieces += o.pieces;
         self.closed_pieces += o.closed_pieces;
@@ -196,7 +242,23 @@ fn build_with_intervals(
         .unwrap_or("unknown");
     let name = flatten::primary_name(&f.props);
 
+    let audit = &mut chunk.tally.audit;
+    let base = audit.entries.len();
+    if audit.limit > 0 {
+        audit.segment(f);
+    }
     let cut = split_using(line, &refs, |id| table.get(id), intervals);
+    if audit.limit > 0 {
+        audit.total += (refs.len() - 1) as u64;
+        for pair in refs.windows(2).take(audit.limit - base) {
+            let missing = pair.iter().any(|r| table.get(&r.id).is_none());
+            audit
+                .entries
+                .push(json!({"segment":key, "version":f.props.get("version"),
+                "from":pair[0].id, "to":pair[1].id,"start":pair[0].at,"end":pair[1].at,
+                "outcome":if missing {"missingReference"}else{"degenerate"}}));
+        }
+    }
     let t = &mut chunk.tally;
     t.lost_pieces += cut.lost as u64;
     t.cut_segments += u64::from(cut.lost > 0);
@@ -229,13 +291,22 @@ fn build_with_intervals(
         let (a, b) = (piece.a, piece.b);
         // Rail and water are in the graph for what they are; nobody
         // walks, cycles or drives along them.
+        let entry = chunk.tally.audit.entries.get_mut(base + piece.ordinal);
+        let mut rules = Vec::new();
+        let mut rule_count = 0;
         let dirs = if road {
-            directions(
+            traced_directions(
                 class,
                 f.props.get("access_restrictions"),
                 a,
                 b,
                 &mut chunk.tally.rules,
+                |index| {
+                    rule_count += 1;
+                    if entry.is_some() && rules.len() < 64 {
+                        rules.push(index);
+                    }
+                },
             )
         } else {
             Directions {
@@ -267,6 +338,22 @@ fn build_with_intervals(
             name,
             extra,
         });
+        if let Some(entry) = entry {
+            entry["outcome"] = json!(if rows.is_empty() { "closed" } else { "written" });
+            entry["directions"] = json!(rows
+                .iter()
+                .map(
+                    |r| if r["key"].as_str().is_some_and(|key| key.ends_with("/r")) {
+                        -1
+                    } else {
+                        1
+                    }
+                )
+                .collect::<Vec<_>>());
+            entry["ruleCount"] = json!(rule_count);
+            entry["rulesTruncated"] = json!(rule_count > rules.len());
+            entry["rules"] = json!(rules);
+        }
         if rows.is_empty() {
             chunk.tally.closed_pieces += 1;
             continue;
@@ -610,7 +697,7 @@ pub fn write<S: Session>(
     let segments_label = segments.label();
 
     let (mut source, schema) = segments.open(opts.bbox, None)?;
-    source.set_columns(Some(present_columns(&schema, segment_columns(opts))));
+    source.set_columns(Some(present_columns(&schema, &segment_columns(opts))));
     let mut written = IdSet::default();
     let mut total = Tally::default();
     let mut chunk = Chunk {
@@ -651,6 +738,7 @@ pub fn write<S: Session>(
                 more = true;
                 break;
             }
+            chunk.tally.audit.limit = opts.audit_limit;
             build_with_intervals(
                 &f,
                 &table,
@@ -708,6 +796,15 @@ pub fn write<S: Session>(
         ));
     }
     let run = session.run();
+    if opts.audit_limit > 0 {
+        let audit = &total.audit;
+        run.detail(
+            "pieceAudit",
+            json!({"entries":audit.entries,"total":audit.total,
+          "truncated":audit.total>audit.entries.len() as u64,"unsupportedTurns":audit.turns,
+          "turnColumn":schema.has_column("prohibited_transitions")}),
+        );
+    }
     run.detail("segmentsWritten", total.segments);
     run.detail("pieces", total.pieces);
     run.detail("closedPieces", total.closed_pieces);
@@ -822,6 +919,34 @@ mod tests {
             &mut chunk,
         );
         chunk
+    }
+
+    #[test]
+    fn audit_limits_span_chunks_and_retain_exact_rule_totals() {
+        let mut total = Audit::default();
+        for i in 0..70 {
+            let mut chunk = Chunk::default();
+            chunk.tally.audit.limit = 1;
+            let f = segment(
+                "road",
+                json!({
+                    "subtype":"road", "class":"secondary",
+                    "connectors":connectors(&[("a",0.),("c",1.)]),
+                    "prohibited_transitions":[{"type":format!("turn-{i}")}],
+                    "access_restrictions":vec![json!({"access_type":"denied"}); 66],
+                }),
+            );
+            build(&f, &table(), &mut IdSet::default(), false, &mut chunk);
+            total.append(chunk.tally.audit);
+        }
+        assert_eq!(total.total, 70);
+        assert_eq!(total.entries.len(), 1);
+        assert_eq!(total.entries[0]["ruleCount"], 66);
+        assert_eq!(total.entries[0]["rulesTruncated"], true);
+        assert_eq!(total.entries[0]["rules"].as_array().unwrap().len(), 64);
+        assert_eq!(total.turns.len(), 65);
+        assert_eq!(total.turns["other"], 6);
+        assert_eq!(total.turns.values().sum::<u64>(), 70);
     }
 
     fn keys(rows: &[Value]) -> Vec<&str> {
@@ -1067,6 +1192,7 @@ mod tests {
             subtypes: vec!["road".into()],
             selection: Default::default(),
             intervals: false,
+            audit_limit: 0,
             segment_nodes: false,
             simplify_m: 0.0,
             max_vertices: 0,

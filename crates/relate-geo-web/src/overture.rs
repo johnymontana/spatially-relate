@@ -156,7 +156,7 @@ pub(crate) async fn transportation(
         |schema| {
             Some(present_columns(
                 schema,
-                transportation::segment_columns(opts),
+                &transportation::segment_columns(opts),
             ))
         },
         &mut budget,
@@ -483,7 +483,7 @@ mod tests {
     fn fetched_from_disk(
         dir: &Path,
         clip: Option<Rect<f64>>,
-        wanted: Option<&'static [&'static str]>,
+        wanted: Option<&[&str]>,
         budget: &mut Budget,
         polygon: Option<geo::Geometry<f64>>,
     ) -> Remote {
@@ -511,6 +511,7 @@ mod tests {
             subtypes: vec!["road".into()],
             selection: Default::default(),
             intervals: false,
+            audit_limit: 0,
             segment_nodes: false,
             simplify_m: 0.0,
             max_vertices: 0,
@@ -527,7 +528,7 @@ mod tests {
         let mut segments = fetched_from_disk(
             &segments_path,
             opts.bbox,
-            Some(transportation::segment_columns(opts)),
+            Some(&transportation::segment_columns(opts)),
             &mut budget,
             polygon,
         );

@@ -10,6 +10,7 @@
     {"kind": "repeatable", "name": "field", "default": []},
     {"kind": "boolean", "name": "provenance", "default": false},
     {"kind": "boolean", "name": "intervals", "default": false},
+    {"kind": "integer", "name": "audit-limit", "default": 0},
     {"kind": "string", "name": "polygon", "default": ""},
     {"kind": "string", "name": "bbox", "default": ""},
     {"kind": "integer", "name": "max-rows", "default": 0},
