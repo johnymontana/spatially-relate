@@ -80,7 +80,7 @@ website:
           - href: notebooks/19-a-spatial-question-benchmark.qmd
             text: "19 — Spatial benchmark design and checks"
           - href: notebooks/20-a-graph-neural-network-on-a-city.qmd
-            text: "20 — A graph neural network on a city"
+            text: "20 — Can a street classifier travel?"
           - href: notebooks/21-roadside-buildings.qmd
             text: "21 — Roadside buildings"
           - href: notebooks/22-route-rehearsal.qmd
