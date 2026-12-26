@@ -416,3 +416,36 @@ def test_equal_size_edit_changes_snapshot(tmp_path):
     assert before["revision"] != after["revision"]
     assert all(p["decodedBytes"] == p["bytes"] for p in after["parts"])
     assert all(len(p["sha256"]) == 64 for p in after["parts"])
+
+
+def test_conflation_includes_the_osm_road_network(tmp_path):
+    # osm-to-graph imports streets even though the story only matches POIs.
+    db = str(tmp_path / "conflation")
+    target = tmp_path / "pack"
+    conn = relate.connect(db)
+    try:
+        conn.execute("CREATE (:Junction {key:'a'})-[:SEGMENT]->(:Junction {key:'b'})")
+        conn.execute("CREATE (:OsmPoi {key:'osm'})-[:CANDIDATE]->(:Place {key:'place'})")
+    finally:
+        conn.close()
+
+    dump_pack.dump(db, str(target), curated=True)
+    original = (target / "manifest.json").read_bytes()
+    info = json.loads(original)["credits"]
+    assert set(info["sources"]) == {"oregon", "places"}
+    assert info["layers"] == {
+        "Junction": ["oregon"],
+        "SEGMENT": ["oregon"],
+        "OsmPoi": ["oregon"],
+        "Place": ["places"],
+        "CANDIDATE": ["oregon", "places"],
+    }
+
+    conn = relate.connect(db)
+    try:
+        conn.execute("CREATE (:Unattributed {key:'new'})")
+    finally:
+        conn.close()
+    with pytest.raises(KeyError, match="conflation.*Unattributed"):
+        dump_pack.dump(db, str(target), curated=True)
+    assert (target / "manifest.json").read_bytes() == original
