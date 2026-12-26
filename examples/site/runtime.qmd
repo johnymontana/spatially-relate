@@ -107,6 +107,7 @@ tools do not expose all these analyses.
 | `corridor`, `substring`, `project` | Store methods with the same names | Ordered line with frame → corridor, measured cut or projected positions |
 | `overlay`, `overlay-windows`, `interior-metres` | `overlay`, `overlayWindows`, `interiorMetres` | Lines and features or encounters → repeated crossings, windows or length inside |
 | `assess-crossing` | `assessCrossing` | Structure evidence → assessment including uncertainty |
+| `buffer`, `union`, `clip`, `difference`, `simplify` | `deriveGeometry` (matching main build, newer than 0.4.0) | [Features and masks](https://github.com/johnymontana/spatially-relate/blob/main/docs/derivatives.md) → derived parts with source IDs, limits and warnings. Requires matching native and MCP versions. |
 | `feature-page` | `featurePage`, `transferList` | Label and optional join → bounded columns, geometry, keys and cursor. Python `to_geoarrow` reads a separate Arrow result |
 | `points`, `profile`, `zones` | Raster methods with the same names | Supplied grid and mask → samples, longitudinal profile or zonal summaries |
 | `surface-from-height`, `visibility` | Raster module `surfaceFromHeight` and raster `visibility` | Ground and height samples or sightlines → surface or visibility evidence |
