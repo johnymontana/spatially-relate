@@ -182,6 +182,7 @@ try {
   await expect(field.locator(".fw-caption")).toHaveText(/Lab-1 · Building import \S+ · Footprint join \S+/);
   await choose("Close a–b");
   await outcome("+600 m outbound");
+  await expect(field.getByRole("status")).toHaveText(/\+600 m outbound.*no driving route back/);
   await expect(field.locator(".fw-insight")).toContainText("no driving route back");
   await expect(insight).toHaveText(/long, shared.*1600 m.*C-01.*leg 1.*Zero round trips/);
   await choose("Reset · open");
@@ -194,6 +195,7 @@ try {
   const remove = field.getByRole("button", {name:"Screen removed"});
   await remove.press("Enter");
   await outcome("First visible at 0 m");
+  await expect(field.getByRole("status")).toHaveText(/First visible at 0 m.*5 positions uncertain/);
   await expect(field.locator(".fw-insight")).toContainText("5 positions uncertain");
   await field.getByRole("link", { name: "Notebook 23" }).click();
   await expect(page.locator("h1")).toContainText("Reading a crossing");
