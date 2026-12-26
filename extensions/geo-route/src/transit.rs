@@ -249,6 +249,16 @@ impl Timetable {
     /// starting out, at once. Footpaths are taken one at a time (the
     /// stored `TRANSFER`s are expected to be closed under "walk again").
     pub fn earliest_arrival(&self, from: &str, to: &str, depart_s: i64) -> Option<Journey> {
+        self.scan(from, to, depart_s, false)
+    }
+
+    /// The caller has already searched from the origin and backwards from
+    /// the destination. Interior transfers remain available between rides.
+    pub(crate) fn platform_journey(&self, from: &str, to: &str, depart_s: i64) -> Option<Journey> {
+        self.scan(from, to, depart_s, true)
+    }
+
+    fn scan(&self, from: &str, to: &str, depart_s: i64, platforms: bool) -> Option<Journey> {
         let (&origin, &target) = (self.by_key.get(from)?, self.by_key.get(to)?);
         let n = self.stops.len();
         // `arrive`: the earliest the rider is at the stop. `ready`: the
@@ -264,17 +274,19 @@ impl Timetable {
 
         arrive[origin as usize] = depart_s;
         ready[origin as usize] = depart_s;
-        self.walk_on(
-            origin,
-            depart_s,
-            None,
-            &mut arrive,
-            &mut ready,
-            &mut via_arrive,
-            &mut via_ready,
-            &mut steps,
-        );
-
+        if !platforms {
+            self.walk_on(
+                origin,
+                None,
+                depart_s,
+                None,
+                &mut arrive,
+                &mut ready,
+                &mut via_arrive,
+                &mut via_ready,
+                &mut steps,
+            );
+        }
         let start = self.connections.partition_point(|c| c.dep < depart_s);
         for (ci, c) in self.connections.iter().enumerate().skip(start) {
             if c.dep >= arrive[target as usize] {
@@ -319,6 +331,7 @@ impl Timetable {
             }
             self.walk_on(
                 c.arr_stop,
+                platforms.then_some(target),
                 c.arr,
                 Some(ride),
                 &mut arrive,
@@ -384,6 +397,7 @@ impl Timetable {
     fn walk_on(
         &self,
         stop: u32,
+        skip: Option<u32>,
         at: i64,
         prev: Option<usize>,
         arrive: &mut [i64],
@@ -393,6 +407,9 @@ impl Timetable {
         steps: &mut Vec<Step>,
     ) {
         for (to, secs) in &self.footpaths[stop as usize] {
+            if Some(*to) == skip {
+                continue;
+            }
             let s = *to as usize;
             let t = at + secs;
             if t >= arrive[s] && t >= ready[s] {

@@ -397,3 +397,12 @@ metres and explicit level hints](../../docs/linear-routing.md#time-accuracy-and-
 to `match-track`. Inspect `details.result.parts[].gaps` as well as the
 uncalibrated prefix margins. The command never bridges a gap. It does
 not extract a clock or level from GPX or other source properties.
+
+### A walk, a transfer and a final walk
+
+The [overnight example](../../docs/recipes/multimodal.md#from-a-plaza-to-a-clinic-after-midnight)
+uses `--mode access` with an optional `transit` object. It checks the
+service-day marker, compares platform routes and returns waits,
+transfer time, directed entrance links and coverage. A recorded GTFS
+Realtime delay changes the connection and the reported arrival. Check
+`details.result.service.freshness` for the source, age and fallback.

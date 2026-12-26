@@ -149,3 +149,135 @@ same stop. If a walking join precedes this query, deduplicate the stop
 before expanding its calls. Use 90,000 seconds for 25:00 on this service
 day. The counts describe the schedule and make no claim about pickup
 permissions, passenger demand or actual service.
+
+## From a plaza to a clinic after midnight
+
+Use the matched checkout's read-only `access` mode for first and last
+walks. The existing `transit` mode continues to answer stop-to-stop
+questions. Load the [entrance graph](entrances.md) and a fictional
+[single service day](../../examples/routing/overnight.cypher) in a fresh
+store. [The request](../../examples/routing/overnight.json) names two
+directed platform connections. No route is inferred from a stop centroid.
+
+```sh
+relate query -d night "$(cat examples/routing/access.cypher)"
+relate query -d night "$(cat examples/routing/overnight.cypher)"
+relate run geo-route -d night --mode access --network-revision civic-1 \
+  --request @examples/routing/overnight.json --json
+```
+
+The `wheelchair` request starts at 23:59 on 11 January 2027. The walk
+takes one minute. The direct ride at 23:59:30 has already departed.
+The rider waits until 24:01 before boarding In. At B, the 90-second
+self-transfer minimum rules out Tight at 24:06.
+
+| Stage | From | Until | Seconds |
+| --- | --- | --- | ---: |
+| North entrance and lift to platform A | 23:59 | 24:00 | 60 |
+| Wait for In | 24:00 | 24:01 | 60 |
+| In from A to B | 24:01 | 24:05 | 240 |
+| Transfer from B to C | 24:05 | 24:07 | 120 |
+| Express from C to D | 24:07 | 24:12 | 300 |
+| Walk from platform D to the clinic | 24:12 | 24:13 | 60 |
+
+That is 840 seconds, one transfer. Change the profile to `walk` and
+remove the wheelchair survey. The stairs cut access to 18 seconds and
+the rider can board Early. There is no transfer and the journey takes
+420 seconds. Blocking the final exit yields `no-egress`. Each endpoint
+walk gets the full `maxWalkS` budget. Each directed transfer walk also
+has that bound. A route must include a ride. No consecutive transfers,
+implicit station walks or walking after a final transfer are inferred.
+
+### Prepare a real schedule
+
+Use a fresh `gtfs-to-graph --time-expanded --date YYYYMMDD` import per
+agency and service day. Finish all windows and check coverage. Apply
+calendar exceptions during import. Add exactly one `ServiceDay` node as
+in the fixture, with the actual agency, service date key, IANA timezone,
+immutable feed revision and declared coverage. Never relabel a mixed
+database. The reader checks the marker and request date. It cannot
+verify that the producer applied all exceptions or included every trip.
+A missing result on sampled calls cannot establish absence of service.
+Run `python examples/routing/check_service.py` for an independent GTFS
+import. The exception removes Express, moving clinic arrival from 08:21
+on Monday to 08:26 on Tuesday, including the last minute on foot.
+
+- Interpret all times as service seconds, possibly beyond 24:00, in
+  the feed's declared timezone. The reader does no civil-time conversion.
+  Prepare any daylight-saving conversion upstream. Timestamps in the
+  optional updates use Unix seconds.
+- Map 1–8 surveyed platform keys to stop keys. For wheelchair journeys
+  supply a named survey identifying eligible trips, including access at
+  their stops and same-stop interchanges, plus eligible directed inter-stop
+  transfers. Missing approvals exclude the trip or transfer. The allowance
+  for unknown links applies only to access and egress. A declared trip
+  list cannot validate actual lift availability or boarding permission.
+- This bounded search accepts 50,000 scheduled calls and 10,000 transfers.
+  Two shortest-path trees find possible platforms. The connection scan
+  compares arrival at the destination after egress for each candidate
+  pair. It respects directed transfers and uses the existing minimum-time
+  or distance rule. No transfer-count optimization is guaranteed.
+- `lengthM` covers the two access walks. `seconds` covers the entire trip,
+  including wait and any uncertainty allowances. Inspect `access`,
+  `egress`, `legs`, `service.boarding`, `service.alighting` and the
+  separate revision and coverage fields. The first and last links use
+  platform IDs. The timetable legs use their mapped stop IDs.
+
+### Replay a recorded delay
+
+The [offline recording](../../examples/routing/delay.json) is an authored
+synthetic GTFS Realtime 2.0 ProtoJSON example, under the repository's
+software terms. No agency data or external fetch is involved. Combine
+it with the scheduled request and run against the same store.
+
+```sh
+jq --slurpfile overlay examples/routing/delay.json \
+  '.transit.realtime = $overlay[0]' examples/routing/overnight.json > /tmp/civic-night.json
+relate run geo-route -d night --mode access --network-revision civic-1 \
+  --request @/tmp/civic-night.json --json
+```
+
+The header is 10 seconds old and the update for In is 20 seconds old.
+A 60-second delay reaches B at 24:06. The walk to C now misses Express.
+Local departs at 24:11 and the final walk ends at 24:20. Repeating the
+request produces the same answer. Remove the overlay or set `ttlS` to 4
+to recover the scheduled result. The stored `StopTime` rows never change.
+
+In a browser use the same two fixture strings and the two parsed JSON
+objects. Use the checkout build. The published 0.4.0 package predates
+this feature. The [text renderer](../../examples/routing/service-report.mjs)
+reports the service edition, coverage, source, age and each leg. Keep
+identifiers private. Use `textContent` to display a local report.
+
+```js
+import { serviceReport } from "./service-report.mjs";
+await store.query(accessCypher);
+await store.query(overnightCypher);
+const request = { ...scheduled, transit: { ...scheduled.transit, realtime: overlay } };
+const report = await store.run("geo-route", {
+  mode: "access", "network-revision": "civic-1", request: JSON.stringify(request)
+});
+document.querySelector("#journey").textContent = serviceReport(report.details.result);
+```
+
+Only full snapshots containing scheduled trip updates or trip cancellations
+are supported. Use the exact fields in the fixture. The outer source,
+agency, revision, clock, TTL and service-day epoch bind the snapshot to the
+schedule. Supply the correct Unix epoch of service second zero. An optional
+event `time` must agree with that epoch plus scheduled time and signed
+`delay`. A stop update needs the actual sequence and stop ID. Apply delays
+to following calls until replaced. Cancellations use `CANCELED` and no
+stop updates. A newer valid timestamp supersedes older records for the same
+trip. Exact repetitions are counted. Conflicting newest records, invalid
+chronology, stale or unmatched records leave scheduled data in effect for
+that trip. Inspect `service.freshness.ignored` and `applied`. Unsupported
+schema fields fail validation. There is no persistence across requests.
+
+The client supplies the full offline snapshot, up to 256 entities and
+2,048 stop updates per request. TTL is 1–3,600 seconds. The general
+32 MiB request bound still applies. No network polling, binary feed
+decoding, incremental merging, added trips, skipped stops or vehicle
+locations are supported. Before using a real feed, check the agency's
+license, caching, attribution, redistribution and rate limits. See the
+[GTFS Realtime reference](https://gtfs.org/documentation/realtime/reference/)
+and [ADR 0059](../adr/ADR/0059.md).

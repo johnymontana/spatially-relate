@@ -76,6 +76,7 @@ release tag before relying on a feature in an installed package.
 | [0056](ADR/0056.md) | Routing | Enforce stored via-node turns across an ordered journey on request | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/network/turns.rs) · [Evidence](ADR/0056.md#evidence) |
 | [0057](ADR/0057.md) | Routing | Use explicit per-fix evidence to bound track transitions | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/network/matching.rs) · [Evidence](ADR/0057.md#evidence) |
 | [0058](ADR/0058.md) | Routing | Keep surveyed entrance links separate from proximity | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-route/src/access.rs) · [Evidence](ADR/0058.md#evidence) |
+| [0059](ADR/0059.md) | Routing | Join bounded entrance walks to a service day with private timetable updates | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-route/src/access/service.rs) · [Evidence](ADR/0059.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

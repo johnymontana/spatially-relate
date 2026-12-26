@@ -126,7 +126,8 @@ export interface RouteDiagnostics {
     complete: false; unsupported: string[]};
   prohibited?: number;
   accessIncluded: boolean;
-  reachedAccessPoints?: number;
+  reachedAccessPoints?: number; egressM?: number | null;
+  service?: import("./route-command.js").ServiceReport;
   approachM: number | null;
   approximateHull?: boolean;
   outsideExtent: number; ambiguous: number; unsnapped: number; unreachable: number;
