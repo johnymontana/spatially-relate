@@ -79,6 +79,7 @@ release tag before relying on a feature in an installed package.
 | [0059](ADR/0059.md) | Routing | Join bounded entrance walks to a service day with private timetable updates | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-route/src/access/service.rs) · [Evidence](ADR/0059.md#evidence) |
 | [0060](ADR/0060.md) | Interoperability | Publish immutable GeoParquet snapshots with a directed relationship table | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/exchange.py) · [Evidence](ADR/0060.md#evidence) |
 | [0061](ADR/0061.md) | Interoperability | Verify municipal collection pages before publishing a GeoJSON snapshot | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/collections.py) · [Evidence](ADR/0061.md#evidence) |
+| [0062](ADR/0062.md) | Interoperability | Stage bounded source revisions and review regional invalidations | proposed · maintainer review pending | implemented | [Source](../../examples/py/spatially_relate/updates.py) · [Evidence](ADR/0062.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

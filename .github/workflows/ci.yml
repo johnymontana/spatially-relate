@@ -107,9 +107,10 @@ jobs:
           .venv/bin/python examples/conversions/rejections.py fixtures/geometry/rejections.csv --page-size 2 --key name --wkt-column shape > "$RUNNER_TEMP/skips.jsonl"
           .venv/bin/python -c 'import json,sys; assert [json.loads(line)["row"] for line in open(sys.argv[1])] == [2,4,5,6]' "$RUNNER_TEMP/skips.jsonl"
           .venv/bin/python examples/conversions/review_repair.py --repair "$RUNNER_TEMP/proposal.json"
-          .venv/bin/pip install -e "examples/py[exchange,collections]"
+          .venv/bin/pip install -e "examples/py[exchange,collections,updates]"
           .venv/bin/python examples/interop/gis/replay.py "$RUNNER_TEMP/gis-review"
           .venv/bin/python examples/interop/collections/replay.py "$RUNNER_TEMP/collections"
+          .venv/bin/python examples/interop/updates/replay.py "$RUNNER_TEMP/updates"
           git diff --exit-code -- fixtures/geometry
       - name: Verify the two-command quick start, embedded reader and read-only MCP transcript
         run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_runtime.py --smoke

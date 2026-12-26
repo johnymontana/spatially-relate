@@ -7,6 +7,7 @@ dependencies = ["relate-db>=1.7.0"]
 
 [project.optional-dependencies]
 # What the functions that return frames and graphs import.
+updates = ["osmium==4.4.0", "shapely>=2.1"]
 collections = ["shapely>=2.1", "pyproj>=3.6"]
 geo = ["geopandas", "shapely>=2", "pandas", "networkx"]
 exchange = ["pyarrow>=16", "shapely>=2", "pyproj>=3.6", "geopandas>=1", "pyogrio>=0.10"]
