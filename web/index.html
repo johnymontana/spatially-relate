@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>spatially-relate</title>
     <!-- An inline icon: the app is static, so no favicon request to miss. -->
     <link
@@ -20,6 +20,7 @@
         <select id="store-select" disabled></select>
       </label>
       <span id="store-meta" class="muted"></span>
+      <button class="compact" id="recenter" title="Fit loaded features or return to the store centre">Fit</button>
       <button id="pack-info" hidden aria-haspopup="dialog">Coverage</button>
       <dialog id="pack-inspector" aria-labelledby="pack-heading">
         <form method="dialog"><button autofocus>Close</button></form>
@@ -59,9 +60,10 @@
     <main class="workspace">
       <!-- The side panel: one pane per tab. -->
       <aside id="panel">
-        <nav class="tabs" role="tablist">
+        <nav class="tabs" role="tablist" aria-label="Map tools">
           <button role="tab" data-tab="stories" aria-selected="true">Stories</button>
           <button role="tab" data-tab="layers" aria-selected="false">Layers</button>
+          <button role="tab" class="compact" data-tab="query" aria-selected="false">Query</button>
           <button role="tab" data-tab="data" aria-selected="false">Add data</button>
           <button role="tab" data-tab="build" aria-selected="false">Build</button>
           <button role="tab" data-tab="time" aria-selected="false">Time</button>
@@ -417,7 +419,7 @@
             </label>
           </div>
           <!-- The inspector: the stored node behind a clicked feature. -->
-          <div id="inspector" class="card">
+          <div id="inspector" class="card" role="region" aria-label="Feature details">
             <p class="inspector-empty">click a feature on the map to inspect it</p>
           </div>
           <!-- The morph: the relationships in view, between geography and
@@ -447,7 +449,7 @@
         <section id="dock">
           <div class="dock-bar">
             <span class="dock-title">Cypher</span>
-            <span id="console-stats" class="muted"></span>
+            <span role="status" id="console-stats" class="muted"></span>
             <span class="spacer"></span>
             <input
               id="find-input"
@@ -461,7 +463,7 @@
             <button id="dock-toggle" title="collapse the console">▾</button>
           </div>
           <div class="dock-body">
-            <textarea id="console-input" rows="3" spellcheck="false">
+            <textarea id="console-input" aria-label="Cypher query" rows="3" spellcheck="false">
 MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea
             >
             <div id="console-results"></div>
@@ -489,13 +491,15 @@ MATCH (n) RETURN labels(n) AS label, count(n) AS nodes</textarea
 
     <!-- The status bar: run messages, load progress, the viewport readout. -->
     <footer id="statusbar">
-      <span id="status">starting…</span>
+      <span id="status" role="status">starting…</span>
       <span id="load-row" hidden>
         <progress id="load-progress" max="1" value="0"></progress>
         <span id="load-label"></span>
       </span>
       <span class="spacer"></span>
       <span id="map-coords"></span>
+      <span class="compact" id="fix-status" title="No device location. Fit uses loaded features.">GPS off</span>
+      <button class="compact" id="sheet-size" aria-label="Change panel height">Expand</button>
     </footer>
 
     <script type="module" src="/src/main.ts"></script>

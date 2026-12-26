@@ -821,6 +821,7 @@ export function fitToFeatures(
     if (f.geometry && "coordinates" in f.geometry) visit(f.geometry.coordinates);
   }
   if (!bounds.isEmpty()) {
-    map.fitBounds(bounds, { padding: 60, maxZoom, duration: 0 });
+    const padding = Math.min(60, Math.floor(map.getContainer().clientHeight / 4));
+    map.fitBounds(bounds, { padding, maxZoom, duration: 0 });
   }
 }

@@ -379,3 +379,20 @@ joins, closed road, GPS gap and visibility with and without the screen. The loca
 Foundation transportation data, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 [Regenerate the layer](scripts/portland.py) from the archived PDX graph.
+
+### Small screens and keyboard navigation
+
+Up to 980 CSS pixels wide or 520 pixels tall, the map takes the full width.
+Use Expand, Hide and Show on the bottom bar. Fit returns to visible layers
+or the store centre. It does not request your location. The top toolbar
+and tab row scroll horizontally. In a tab, use the arrow keys, Home or End
+to change tools. Escape collapses an open tool. Select Query, enter
+`MATCH (b:Building) RETURN b` and press Ctrl+Enter (Cmd+Enter on macOS).
+Tab to a result, press Enter to inspect its first keyed node and Escape to
+return. Shift+Space toggles selection.
+
+`npm run test:smoke -- compact.spec.ts` checks 360, 390, 768 and 1440 px,
+including a short keyboard viewport, rotation and the warehouse store.
+Build the PDX pack for the Portland case. Screenshots use public sample data.
+Browser emulation covers viewport changes. Test a real OS keyboard, safe
+areas and screen reader on the intended device before field deployment.
