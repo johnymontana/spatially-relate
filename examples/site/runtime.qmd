@@ -28,7 +28,7 @@ a visualization library.
 
 **Tested combination** — [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0),
 `relate-db` and `@relate/relate-wasm` 1.7.0, native extensions 0.4.0,
-npm package 0.4.0 and Python helper 0.3.0. The helper is released
+npm package 0.5.0 and Python helper 0.3.0. The helper is released
 independently. Its version describes the notebook API. Check installed commands separately. Use the npm root entry for applications. The generated bridge
 is a contributor interface. Historical plans, audit reports and measured
 recipes describe their named revisions. Use the current manifests and
