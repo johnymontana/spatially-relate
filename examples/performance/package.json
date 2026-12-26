@@ -1,0 +1,8 @@
+{
+  "name": "spatially-relate-performance",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@johnymontana/spatially-relate": "0.4.0"
+  }
+}
