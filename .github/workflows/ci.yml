@@ -392,6 +392,12 @@ jobs:
           path: crates/relate-geo-raster/pkg
           if-no-files-found: error
           retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-wasm
+          path: crates/relate-geo-local/pkg
+          if-no-files-found: error
+          retention-days: 1
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
         run: |
@@ -421,10 +427,15 @@ jobs:
         with:
           name: raster-wasm
           path: crates/relate-geo-raster/pkg
+      - uses: actions/download-artifact@v4
+        with:
+          name: local-wasm
+          path: crates/relate-geo-local/pkg
       # Use the binary built and tested above even if the artifact service
       # preserved a timestamp older than this job's new checkout.
       - run: test -s crates/relate-geo-web/pkg/relate_geo_web_bg.wasm && touch crates/relate-geo-web/pkg/relate_geo_web_bg.wasm
       - run: test -s crates/relate-geo-raster/pkg/relate_geo_raster_bg.wasm && touch crates/relate-geo-raster/pkg/relate_geo_raster_bg.wasm
+      - run: test -s crates/relate-geo-local/pkg/relate_geo_local_bg.wasm && touch crates/relate-geo-local/pkg/relate_geo_local_bg.wasm
       - name: Compare WASM to a fresh CLI import on this commit
         working-directory: browser
         run: |

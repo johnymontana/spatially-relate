@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { newest } from "./bridge.mjs";
 
-export function buildRaster(dir) {
-  const cwd = fileURLToPath(new URL("../../crates/relate-geo-raster", import.meta.url));
-  const built = join(cwd, "pkg", "relate_geo_raster_bg.wasm");
+export function buildKernel(dir, name = 'raster') {
+  const cwd = fileURLToPath(new URL("../../crates/relate-geo-"+name, import.meta.url));
+  const built = join(cwd, "pkg", "relate_geo_"+name+"_bg.wasm");
   const root = join(cwd, "../..");
   if (!existsSync(built) || statSync(built).mtimeMs < Math.max(
     newest(cwd), newest(join(root, "crates/relate-geo")),
@@ -15,7 +15,7 @@ export function buildRaster(dir) {
     execFileSync("wasm-pack", ["build", "--target", "web", "--release", "--", "--locked"],
       { cwd, stdio: "inherit" });
   }
-  for (const name of readdirSync(join(cwd, "pkg"))) {
-    if (name.startsWith("relate_geo_raster")) copyFileSync(join(cwd, "pkg", name), join(dir, name));
+  for (const file of readdirSync(join(cwd, "pkg"))) {
+    if (file.startsWith("relate_geo_"+name)) copyFileSync(join(cwd, "pkg", file), join(dir, file));
   }
 }

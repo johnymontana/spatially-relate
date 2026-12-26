@@ -16,6 +16,8 @@
     ".": { "types": "./index.d.ts", "default": "./index.js" },
     "./ontology": { "types": "./ontology/index.d.ts", "default": "./ontology/index.js" },
     "./analysis": { "types": "./analysis.d.ts", "default": "./analysis.js" },
+    "./local": { "types": "./local.d.ts", "default": "./local.js" },
+    "./local.wasm": "./generated/relate_geo_local_bg.wasm",
     "./bridge": { "types": "./generated/relate_geo_web.d.ts", "default": "./generated/relate_geo_web.js" },
     "./raster": { "types": "./raster.d.ts", "default": "./raster.js" },
     "./raster.wasm": "./generated/relate_geo_raster_bg.wasm",

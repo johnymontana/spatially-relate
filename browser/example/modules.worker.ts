@@ -18,8 +18,19 @@ async function run({ relateWasm, spatialWasm, rasterWasm, port, source }: Messag
       );
       return { nodes: result.nodesCreated, reused: result.details.execution?.reusedBytes };
     }
-    const [part]=await readTrackParts(new Blob([JSON.stringify({type:"LineString", coordinates:[[0,0],[0,0.001]]})]),{format:"geojson",part:0,startM:1,endM:5});
-    if(part.lengthM!==4) throw Error("Track preview");
+    const [part] = await readTrackParts(
+      new Blob([
+        JSON.stringify({
+          type: "LineString",
+          coordinates: [
+            [0, 0],
+            [0, 0.001],
+          ],
+        }),
+      ]),
+      { format: "geojson", part: 0, startM: 1, endM: 5 },
+    );
+    if (part.lengthM !== 4) throw Error("Track preview");
     const before = await store.query("MATCH (n:Section) RETURN count(n) AS n");
     const fixtures = [
       [
@@ -71,6 +82,7 @@ async function run({ relateWasm, spatialWasm, rasterWasm, port, source }: Messag
     const pairs = await store.query(
       "MATCH (a:Section)-[r:NEAR]->(b:Building) RETURN a.key AS a,b.key AS b,r.distanceM AS m",
     );
+    if (!rasterWasm) return pairs.rows;
     const grid = await openRaster(
       {
         source: "test",
