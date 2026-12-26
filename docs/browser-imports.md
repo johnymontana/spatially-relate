@@ -128,3 +128,5 @@ WGS84 uses degrees, local frames use metres. One page holds at most
 associations. Reduce the limit for complex geometries. The buffers are
 copies independent of WASM and remain valid after close. Transferring
 detaches the sender's copies. See the [benchmark and results](column-benchmark.md).
+
+See the [offline source checks and diagnostic table](https://johnymontana.github.io/spatially-relate/javascript-data.html#source-checks) for local alternatives to release reads and reproducible failure cases.

@@ -291,6 +291,8 @@ jobs:
           npm ci --no-audit --no-fund
           npm ci --offline --no-audit --no-fund
           npm run build
+          node ontology.mjs
+          node sources.mjs
           node ../../web/scripts/test-worker-quickstart.mjs
       - name: Check every guided query and build the production app
         working-directory: web

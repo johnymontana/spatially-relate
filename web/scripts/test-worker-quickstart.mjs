@@ -35,6 +35,12 @@ try {
         assert.equal(status, 200);
       }
       console.log(mode, [...wasm], await page.locator("output").innerText());
+      await page.route("**/*.wasm", route =>
+        route.fulfill({ status: 200, contentType: "text/html", body: "<html>Fallback</html>" }));
+      await page.reload();
+      await expect(page.locator("output")).toContainText("200 text/html");
+      await expect(page.locator("output")).toContainText("serve application/wasm");
+      assert.deepEqual(errors, []);
     } finally {
       await page.close();
       await server.close();

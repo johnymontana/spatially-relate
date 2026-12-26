@@ -439,6 +439,33 @@ try {
   returns `ontologyWarning`, its data already committed. Retry metadata
   discovery separately.
 
+### When an observed field goes missing
+
+Discovery describes the data it saw. A missing field is no proof of absence,
+and a type in the profile does not constrain future writes. In the
+[locked example](https://github.com/johnymontana/spatially-relate/blob/main/examples/worker-quickstart/ontology.mjs),
+run `node ontology.mjs` after `npm ci`. Direct Cypher creates 10,001 parcels,
+32 depot links and a chilled parcel held at a locker. The installed document
+stays unchanged until refresh. Check `extensions.custom.discovery`.
+
+| Refresh on this fixture | Parcel.chilled | HELD_AT destinations |
+|---|---|---|
+| Automatic policy, up to 16 per label or type | Unobserved | Depot |
+| `refreshOntology({ exact: true })` | Boolean | Depot, Locker |
+
+Sample membership can change with storage order. An exact scan visits the
+whole graph. Schedule it off the interaction path after bulk edits if a
+form or query builder needs infrequent properties. Later automatic discovery
+can sample again.
+
+The example then simulates failure of the metadata write alone. Check the
+command status, skips, expected kiosk names and run history before retrying.
+When both kiosks are present, retry **only** `refreshOntology`. The script
+checks that one run and all 33 links remain and the profile now includes
+Kiosk. Replaying the import to repair the profile could duplicate work.
+It also installs a user document and checks ownership, then demonstrates
+explicit discovery in a second database with automatic discovery disabled.
+
 ## Render query results in NVL {#visualization}
 
 The playground uses the Neo4j Visualization Library (NVL). It is an
