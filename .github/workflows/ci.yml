@@ -91,7 +91,10 @@ jobs:
         with:
           python-version: "3.13"
       - name: Check example attribution and artwork inventory
-        run: python3 examples/tools/credits.py
+        run: |
+          python3 examples/tools/credits.py
+          python3 examples/field/summarize.py examples/field/desktop.jsonl
+          python3 examples/field/summarize.py examples/field/optimized.jsonl
       - name: Build native reference pack
         run: |
           python3 -m venv .venv

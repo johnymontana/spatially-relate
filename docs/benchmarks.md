@@ -8,6 +8,10 @@ The synthetic 0.4.0 runs include DuckDB Spatial, published Node/WASM and the
 native Relate 1.7.0 host. Compare identical workloads within one environment.
 Point counts alone cannot predict dense output or traversal savings.
 
+For the field viewer, compare [offline restart and recovery results](../examples/field/QUALIFICATION.md)
+with the [native gateway control](../examples/field/GATEWAY.md). These include
+separate timings for load, repeated use and reopen.
+
 ## Historical release observations
 
 Recorded 2026-11-21 on an Apple M4 Max, relate 1.2.0, release builds of the 0.2 packages.
