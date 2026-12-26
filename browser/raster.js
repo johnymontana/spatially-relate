@@ -102,3 +102,4 @@ export function surfaceFromHeight(ground, height) {
   return { values, valid, units: ground.band.units, datum: ground.band.datum,
     sources: [ground.band, height.band] };
 }
+export { cropGrid, registration, planWindows, terrariumReader } from "./grid.js";

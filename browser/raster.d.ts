@@ -79,7 +79,7 @@ export interface View {
 export interface Visibility extends Metadata {
   offset: number; complete: boolean; nextStation: number | null; incompleteM: XY | null;
   completeObstacles: boolean; resolutionM: XY; rays: number;
-  rows: (View & { stationM: number })[];
+  rows: (View & { observerIndex: number; stationM: number })[];
   windows: (View & { startM: number; endM: number; occurrence: number })[];
 }
 export interface Raster {
@@ -94,3 +94,27 @@ export function openRaster(spec: Band, pixels: Pixels | TileReader,
 export function surfaceFromHeight(ground: Samples, height: Samples): {
   values: Float64Array; valid: Uint8Array; units: string; datum: string; sources: Band[];
 };
+
+export type Grid = Pick<Band, "frame"|"width"|"height"|"affine"|"pixel">;
+export interface Window { x:number; y:number; width:number; height:number }
+export function cropGrid<T extends Grid>(parent:T, window:Window, actual?:Grid): T;
+export function registration(grid:Grid, input:{frame:string; controls:readonly {
+  id:string; observed?:XY|null; reference?:XY|null;
+}[]}): {
+  rows:({id:string; reason:"missing"|"outside"} | {
+    id:string; du:number; dv:number; dx:number; dy:number; norm:number; pixels:number
+  })[];
+  count:number; units:"degrees"|"m"; max:number|null; rmse:number|null;
+  pixelMax:number|null; pixelRmse:number|null;
+};
+type Rings = readonly (readonly XY[])[];
+export function planWindows(grid:Grid, geometry:{frame:string} & (
+  {type:"Polygon"; coordinates:Rings} | {type:"MultiPolygon"; coordinates:readonly Rings[]}
+), options:{blockWidth:number; blockHeight:number; maxWork?:number; maxWindows?:number}):{
+  windows:(Window & {id:string; row:number; col:number})[]; atlas:Window|null;
+};
+export type TerrainTile = Window & { datum:string; bytes:Uint8Array|Uint8ClampedArray };
+export function terrariumReader(grid:Band, options:{
+  encoding:"terrarium"; stride:3|4; tileSize:number; maxBytes?:number;
+  read(window:Window & {signal?:AbortSignal}):TerrainTile|null|Promise<TerrainTile|null>;
+}):TileReader;
