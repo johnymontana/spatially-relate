@@ -1,0 +1,13 @@
+{
+  "namespace":"civic-demo", "revision":"2027-01", "srid":4326, "axis":"longitude,latitude",
+  "features":[
+    {"layer":"Region","sourceId":"007","name":"Centre","geometry":{"type":"Polygon","coordinates":[[[-73.58,45.49],[-73.56,45.49],[-73.56,45.51],[-73.58,45.51],[-73.58,45.49]]]}},
+    {"layer":"Asset","sourceId":"007","name":"École","geometry":{"type":"Point","coordinates":[-73.5705,45.5]}},
+    {"layer":"Asset","sourceId":"008","name":"Entrepôt","geometry":{"type":"Point","coordinates":[-73.55,45.5]}},
+    {"layer":"Hub","sourceId":"9007199254740993","name":"Dépôt","geometry":{"type":"Point","coordinates":[-73.57,45.5]}}
+  ],
+  "links":[
+    {"sourceId":"WK1","from":"007","to":"9007199254740993","shift":"AM"},
+    {"sourceId":"WK2","from":"008","to":"9007199254740993","shift":"PM"}
+  ]
+}

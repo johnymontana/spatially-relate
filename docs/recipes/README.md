@@ -8,6 +8,7 @@ the operation you need.
 
 | Goal | Recipe | Input |
 | --- | --- | --- |
+| Migrate spatial layers and graph links | [Neo4j Spatial migration](neo4j-spatial.md) | Offline synthetic polygon, assets and service assignments |
 | Choose layers and audit missing attributes | [Regional imports](regional-imports.md) | [Synthetic Base, building, place and street extracts](../../fixtures/overture/README.md#regional-extracts) and [OSM ways](../../fixtures/osm/README.md) |
 | Preview a read, cancel or resume an import and transfer geometry | [Browser imports](../browser-imports.md) | [Roadside example](../../examples/roadside/README.md) or public release |
 | Compare route costs or replace a service day | [Isolated scenarios](scenarios.md) | Two local networks and a synthetic two-day GTFS feed |
