@@ -246,8 +246,7 @@ build_borders() {
   "$PYTHON" "$ROOT/examples/tools/make_borders.py" "$src" "$DOWNLOADS/countries.geojson"
   fresh_store "$DATA/borders"
   run_ext geo-import "$DOWNLOADS/countries.geojson" --label Country -d "$DATA/borders"
-  run_ext geo-enrich --from Country --predicate touches --props sharedBoundaryM \
-    -d "$DATA/borders"
+  XDG_CONFIG_HOME="$XDG" sh "$ROOT/examples/tools/join_borders.sh" "$DATA/borders"
 }
 
 # --- main --------------------------------------------------------------------

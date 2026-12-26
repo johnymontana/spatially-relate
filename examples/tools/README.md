@@ -222,3 +222,9 @@ cache identifiers. The loader verifies row counts, without authenticating
 the publisher or the payload. Older packs use the legacy counts-and-size
 fingerprint and cannot detect same-size replacements. Rebuild them to
 enable revision checks. See [Coverage](../../web/README.md) for query scope.
+
+The borders pack retains all 177 Natural Earth country outlines. The polar
+outline of Antarctica spans every longitude. The regional topology engine
+requires extents under 180°, so both sides of the border join and the list
+of countries without a recorded border exclude `ATA`. The other 176 outlines
+yield 314 pairs. An untested country has unknown adjacency.
