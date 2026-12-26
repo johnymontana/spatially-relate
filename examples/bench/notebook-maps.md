@@ -9,10 +9,10 @@ and 632 KiB for 14 as PNGs.
 
 | Page | HTML | Gzip | Result check (ms) | Sampled initial JS heap peak |
 |---|---:|---:|---:|---:|
-| 03 before | 16,902,235 | 5,961,205 | 538 | 2,881,064 |
-| 03 after | 67,688 | 15,581 | 222 | 2,090,240 |
-| 14 before | 13,566,062 | 5,611,382 | 390 | 2,025,328 |
-| 14 after | 88,074 | 20,560 | 223 | 2,161,356 |
+| 03 before | 16,902,235 | 5,961,205 | 838 | 2,538,116 |
+| 03 after | 68,716 | 15,761 | 208 | 2,091,048 |
+| 14 before | 13,566,062 | 5,611,382 | 353 | 2,795,808 |
+| 14 after | 88,991 | 20,741 | 237 | 2,166,200 |
 
 One local Linux x86-64 run on AMD EPYC 9V74, Chromium 156 with SwiftShader,
 Quarto 1.11.10, Lonboard 0.17.0, Relate 1.7.0, Node 24.22.3.
@@ -27,10 +27,10 @@ Lonboard module text. The revised documents embed zero copies. Both use
 one 4,390,189-byte module at a shared URL on activation, plus the widget
 manager, local Parquet decoder, scripts, fonts and the chosen scene.
 Resource reuse depends on browser caching. Selecting all scenes in turn
-and unloading each frame gave sampled JS heap peaks of 44,508,740 and
-45,815,012 bytes. Samples at 50 ms intervals can miss short spikes.
+and unloading each frame gave sampled JS heap peaks of 51,811,740 and
+44,587,308 bytes. Samples at 50 ms intervals can miss short spikes.
 DOM, process, WebAssembly and GPU memory are outside that V8 counter.
-The 14 initial heap sample rose slightly even as the document shrank.
+A single heap sample cannot establish a systematic improvement.
 [Notebook 14](../notebooks/14-arrow-all-the-way.qmd) measures Python
 allocations and process memory separately.
 

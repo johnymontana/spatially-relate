@@ -26,7 +26,7 @@ for (const section of document.querySelectorAll(".notebook-map")) {
     frame.title = title;
     frame.src = section.dataset.src;
     frame.width = "100%";
-    frame.height = "530";
+    frame.height = "570";
     section.append(frame);
     const started = performance.now();
     timer = setInterval(() => {

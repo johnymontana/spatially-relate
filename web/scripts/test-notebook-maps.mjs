@@ -110,19 +110,30 @@ async function check(name, scenes, which, before = false) {
           (await page.locator(".cell-output").filter({ hasText: "Inspect the centre ·" }).first().innerText())
             .split("·")[1].trim();
         assert.ok(expected);
-        // Click opens Lonboard's persistent side panel. A hover tooltip
-        // alone would disappear as soon as the pointer moved away.
-        await expect.poll(async () => {
-          const body = frame.locator("body");
-          if (!(await body.innerText()).includes("Feature properties")) {
-            await page.mouse.move(x, y);
-            await page.mouse.click(x, y);
-          }
-          return body.innerText();
-        }, {timeout: 20000, intervals: [1500, 2500]}).toContain("Feature properties");
+        // Check a real pick first. A canvas alone can still be empty.
+        const pick = async () => {
+          const here = await canvas.boundingBox();
+          const cx = here.x + here.width / 2, cy = here.y + here.height / 2;
+          await page.mouse.move(cx - 15, cy);
+          await page.mouse.move(cx, cy);
+          return frame.locator("body").innerText();
+        };
+        await expect.poll(pick, {timeout: 20000}).toContain(expected);
+        console.log("Inspected", expected);
+        const toggle = frame.getByRole("checkbox");
+        await expect(toggle).toBeChecked();
         await page.mouse.move(x - 50, y + box.height / 2 + 12);
-        await expect(frame.locator("body")).toContainText(expected);
-        console.log("Selected", expected);
+        await expect(frame.locator(".lonboard-tooltip")).toBeHidden();
+        const visible = await canvas.screenshot();
+        await toggle.press("Space");
+        await expect(toggle).not.toBeChecked();
+        await expect.poll(async () => (await canvas.screenshot()).equals(visible),
+          {timeout: 15000}).toBe(false);
+        await expect.poll(pick, {timeout: 15000}).not.toContain(expected);
+        await toggle.check();
+        await expect.poll(pick, {timeout: 20000}).toContain(expected);
+        await page.mouse.move(x - 50, y + box.height / 2 + 12);
+        await expect(frame.locator(".lonboard-tooltip")).toBeHidden();
         const drag = async (x1, y1, x2, y2) => {
           await page.mouse.move(x1, y1);
           await page.mouse.down();

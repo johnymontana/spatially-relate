@@ -311,15 +311,18 @@ colour = np.column_stack(
 
 centre = shapely.from_wkb(busiest["geometry"][0].as_py()).representative_point()
 print("Inspect the centre ·", busiest["key"][0].as_py())
-Map(
-    [PolygonLayer(table=busiest, get_fill_color=colour, get_line_color=[80, 80, 80],
-                  line_width_min_pixels=0.5, pickable=True)],
-    basemap=None, show_side_panel=True,
-    view_state={"longitude": centre.x, "latitude": centre.y, "zoom": 16},
-)
+import ipywidgets as widgets
+
+counts_layer = PolygonLayer(table=busiest, get_fill_color=colour, get_line_color=[80, 80, 80],
+                            line_width_min_pixels=0.5, pickable=True)
+visible = widgets.Checkbox(value=True, description="Show counts", indent=False)
+link = widgets.jslink((visible, "value"), (counts_layer, "visible"))
+counts_map = Map(counts_layer, basemap=None, show_tooltip=True,
+                 view_state={"longitude": centre.x, "latitude": centre.y, "zoom": 16})
+widgets.VBox([visible, counts_map])
 ```
 
-Click the centre of the second map to inspect the leading building and its place count.
+Toggle **Show counts** to hide or restore the layer. Hover at the centre of the second map to inspect the leading building and its place count.
 
 ### A check against the graph
 

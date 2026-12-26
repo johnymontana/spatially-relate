@@ -45,6 +45,14 @@ def dependencies(models, root):
                 visit(found[key]["state"])
 
     visit("IPY_MODEL_" + root)
+    # A browser-side jslink points to the checkbox and layer. Neither
+    # endpoint points back to the link itself.
+    for key, model in models.items():
+        if model["model_name"] == "LinkModel" and all(
+            model["state"][end][0].removeprefix("IPY_MODEL_") in found
+            for end in ("source", "target")
+        ):
+            found[key] = model
     return found
 
 

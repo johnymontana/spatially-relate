@@ -196,11 +196,16 @@ reverse = PathLayer.from_geopandas(
     demo[demo.key == "demo/1/r"][["key", "class", "geometry"]],
     get_color=[190, 72, 16], width_min_pixels=6, pickable=True,
 )
-Map([by_mode, reverse], basemap=None, show_side_panel=True,
+import ipywidgets as widgets
+
+visible = widgets.Checkbox(value=True, description="Show synthetic street", indent=False)
+link = widgets.jslink((visible, "value"), (reverse, "visible"))
+access_map = Map([by_mode, reverse], basemap=None, show_tooltip=True,
     view_state={**view, "latitude": 45.519, "pitch": 0, "bearing": 0})
+widgets.VBox([visible, access_map])
 ```
 
-Click the wide orange line at the centre to inspect `demo/1/r`.
+Toggle **Show synthetic street** to compare the two layers. Hover over the wide orange line at the centre to inspect `demo/1/r`.
 That layer is synthetic and exists only on this map. Grey indicates car
 access. Green means car access is absent, which alone does not establish
 permission to walk.
