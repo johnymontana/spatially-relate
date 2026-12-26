@@ -1,0 +1,13 @@
+{
+  "geometryType": "esriGeometryPoint",
+  "spatialReference": {"wkid": 3857},
+  "fields": [
+    {"name":"asset","type":"esriFieldTypeString","length":16},
+    {"name":"purpose","type":"esriFieldTypeString","length":24},
+    {"name":"inspection","type":"esriFieldTypeInteger"}
+  ],
+  "features": [
+    {"attributes":{"asset":"A-01","purpose":"Valve","inspection":2},"geometry":{"x":111319.490793274,"y":0}},
+    {"attributes":{"asset":"A-02","purpose":"Meter","inspection":null},"geometry":{"x":222638.981586548,"y":0}}
+  ]
+}

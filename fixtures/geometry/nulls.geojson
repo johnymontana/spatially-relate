@@ -1,0 +1,8 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","id":"parts","properties":{"reading":null,"tag":"both"},"geometry":{"type":"MultiPolygon","coordinates":[[[[0,0],[0.01,0],[0.01,0.01],[0,0.01],[0,0]]],[[[1,0],[1.01,0],[1.01,0.01],[1,0.01],[1,0]]]]}},
+    {"type":"Feature","id":"missing","properties":{"reading":81},"geometry":null},
+    {"type":"Feature","id":"zero","properties":{"reading":0,"tag":null},"geometry":{"type":"Point","coordinates":[1,2,12.5]}}
+  ]
+}

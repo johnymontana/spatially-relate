@@ -147,6 +147,8 @@ files. Preserve `type=segment/` and `type=connector/` directories for
 transportation, or select uploaded paths through `segments` and `connectors`.
 Division inputs use `type=division/` and `type=division_area/`.
 
+See the [tested source and geometry matrix](https://github.com/johnymontana/spatially-relate/blob/main/docs/source-matrix.md) for sidecars, projected layers and conversions.
+
 Remote reads use credential-free fetch. **Use public URLs without tokens.**
 The source and arguments can appear in stored run records. Cross-origin
 servers must allow CORS. HTTP(S) GeoParquet objects and public `s3://`

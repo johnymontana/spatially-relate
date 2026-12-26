@@ -8,6 +8,8 @@ description: "Turn files, public datasets and transit feeds into a browser graph
 
 Suppose a planner selects a building on a map. Your app needs its zoning
 district, the buildings that share a wall and the nearest public space.
+[Check formats, coordinate handling and conversion losses](https://github.com/johnymontana/spatially-relate/blob/main/docs/source-matrix.md).
+
 Import the features once, compute those relationships, then answer each click
 with a short graph query. [Try the zoning query](javascript.qmd#zoning) or
 build the graph below.

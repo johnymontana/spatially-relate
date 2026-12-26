@@ -3,6 +3,8 @@
 Build spatial knowledge graphs with [Relate](https://relatedb.ai/), an embedded graph database. Run the spatial extensions through the native CLI or use the JavaScript package in a browser.
 
 Import places from CSV, building footprints from GeoJSON or streets from OpenStreetMap.
+[Choose an input format](docs/source-matrix.md) and check how keys, geometry and nulls survive a round trip.
+
 Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
 with `WITHIN`. Cypher can follow stored relationships without recomputing the join.
 You can also measure point distances at query time. Rebuild derived links after changing their source geometry.

@@ -14,7 +14,7 @@ cargo run -p relate-geo-io --example make_fixtures -- fixtures/adversarial
 | `square-with-hole.geojson` | A counter-clockwise 0.004° square with a clockwise 0.002° hole: the already-correct winding. Its stored rings must be unchanged and its area (about 104,200 m²) must subtract the hole |
 | `nested-squares.geojson` | Two squares in one layer, one inside the other, as separate features (not a hole): `within`/`contains` hold one way only, and they do not `touch` |
 | `key-property.geojson` | Properties named `key`, `geom` and `srid`, with a repeated `key` value. The properties are stored as `src_key`, `src_geom`, `src_srid`; the merge key stays the content hash, so a second import creates nothing (F-02) |
-| `antimeridian.geojson` | The same 0.2° × 0.1° area across 180° twice: `taveuni-split` as two polygons either side of the antimeridian, as RFC 7946 §3.1.9 asks, and `taveuni-unsplit` drawn straight across (179.9 → -179.9). Both measure about 236 km². As imported today the unsplit one gets a bbox 359.8° wide and a `loc` at longitude 0, on the other side of the world: the case F-54 is about |
+| `antimeridian.geojson` | The same 0.2° × 0.1° area across 180° twice: `taveuni-split` as two polygons either side of the antimeridian, as RFC 7946 §3.1.9 asks, and `taveuni-unsplit` drawn straight across (179.9 → -179.9). Both measure about 236 km². The unsplit form uses the narrow wrapped interval. F-54 describes the old 359.8° bbox error |
 | `one-bad-feature.geojson` | Four features, the second with a geometry that cannot be decoded: the other three import, the run reports `skipped: 1`, and `--strict` fails instead (F-34) |
 | `leading-zero-ids.csv` | ZIP-like ids with leading zeros (`02134`, `00501`, `007`). They must survive as text, both as the key (`--key zip`) and as a property (F-22) |
 | `nad83.csv` | Portland points to be read with `--srid 4269` (NAD83 lon/lat, a geographic CRS in degrees). They must land within 1e-4° of the input, not at latitude 2608 (F-14) |
@@ -22,7 +22,7 @@ cargo run -p relate-geo-io --example make_fixtures -- fixtures/adversarial
 | `utm10n-unknown-prj.{shp,shx,dbf,prj}` | The same points with a `.prj` nothing can place on the earth (`LOCAL_CS`). The import must fail with a message naming `--srid`, and work with `--srid 32610` |
 | `sites.gpkg` | The same five points as a GeoPackage with two layers: `sites` (WGS 84) and `sites_utm` (EPSG:32610), integer primary keys 10..50, a `BOOLEAN` column. For `--layer`, a per-layer CRS, and `--key`/`--props` on GeoPackage (F-20) |
 | `sites.fgb` | The same five points as an indexed FlatGeobuf with the CRS in its header. For `--key`/`--props` and the indexed bbox read (F-20) |
-| `paused-track.gpx` | Two waypoints, a route, and a track with two `<trkseg>`s 340 m apart. The track must import as a `MultiLineString` of about 221 m, not one line bridging the pause (review §8.9) |
+| `paused-track.gpx` | Two waypoints, a route, and a track with two `<trkseg>`s 340 m apart. The track must import as a `MultiLineString` of about 222.5 m, not one line bridging the pause (review §8.9) |
 | `places.parquet` | 200 synthetic Overture-like places (row `i` at lon `-123 + i × 0.001`, lat 45) in four row groups of 50, with a `float` covering `bbox` struct, a nested `names` struct (with a map inside), list, list-of-struct, dictionary, decimal, timestamp and binary columns. For `--key`/`--props` on GeoParquet, nested values, and row-group pruning (F-11, F-20, F-35) |
 
 The WKB blobs (truncated, and with counts far larger than the input) live as hex in

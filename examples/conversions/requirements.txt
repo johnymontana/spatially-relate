@@ -1,0 +1,4 @@
+# Python 3.13, Linux x86_64. Use wheels with GDAL KML and ESRIJSON support.
+pyogrio==0.13.0
+geopandas==1.2.1
+shapely==2.2.0

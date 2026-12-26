@@ -1,5 +1,7 @@
 # geo-inspect
 
+[Checked format outcomes, geometry losses and conversion examples](../../docs/source-matrix.md)
+
 What is in a file, before importing it: format and layers, the CRS and whether the
 coordinates agree with it, how many features and where, the columns with their types and
 null rates, which column can key the features, how large the rows are, and the `geo-import`

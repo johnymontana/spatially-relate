@@ -1,5 +1,7 @@
 # geo-export
 
+[Checked format outcomes, geometry losses and conversion examples](../../docs/source-matrix.md)
+
 The nodes of a label, or the relationships of a type, back to a file with their properties:
 GeoJSON, newline-delimited GeoJSON, or CSV with a WKT column. Read-only: it writes nothing
 to the store and records no run.
