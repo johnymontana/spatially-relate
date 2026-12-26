@@ -43,8 +43,13 @@ in your JavaScript project. It includes the spatial WebAssembly module and pulls
 `@relate/relate-wasm` for the embedded database.
 
 ```sh
-npm install @johnymontana/spatially-relate
+npm install --save-exact @johnymontana/spatially-relate@0.4.0
 ```
+
+For a ready-to-run project, copy the [Vite worker example](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart),
+run `npm ci` and `npm run dev`, then open `/field/`. The included four
+places should produce **Pioneer Courthouse**. The example also covers
+production builds and an offline reinstall from a prefetched cache.
 
 Run this ES module in your browser app with a bundler that serves WebAssembly assets.
 It creates an in-memory graph in the tab and prints the result in the browser console.

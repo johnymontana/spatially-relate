@@ -9,11 +9,17 @@ spatial WebAssembly module. Its only runtime dependency is
 
 [Read the JavaScript developer guide and try the live queries](https://johnymontana.github.io/spatially-relate/javascript.html).
 
-**Install from npm** after publication with `npm install @johnymontana/spatially-relate`.
-For a local build, install the tarball in your application
-with `npm install ./johnymontana-spatially-relate-0.4.0.tgz`. To build it from source or
-run the [two-store demo](https://github.com/johnymontana/spatially-relate/tree/main/browser/example),
-see [Development](#development).
+**Install from npm**
+
+```sh
+npm install --save-exact @johnymontana/spatially-relate@0.4.0
+```
+
+The [Vite worker quick start](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart)
+includes a lockfile, four places, explicit URLs for both core WASM assets
+and offline installation instructions. Run `npm ci` and `npm run dev`.
+At `/field/`, expect **Pioneer Courthouse**. Raster work loads a separate,
+optional WASM module.
 
 The [native command and MCP guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/regional-workflows.md)
 maps `geo-analyze` to typed store and raster methods. Use `store.plan`,
@@ -252,6 +258,13 @@ scan. Relate stores one document per database. Automatic refresh preserves
 custom documents without the package ownership marker. Use `ontology: false`
 to skip automatic installation and refresh. A successful import with an
 `ontologyWarning` has committed its data. Retry metadata discovery separately.
+
+## Offline archives and local builds
+
+For a local archive, install with
+`npm install ./johnymontana-spatially-relate-0.4.0.tgz`. Keep the pinned
+engine and bundler dependencies in the target machine's npm cache.
+See the [offline install checklist](https://johnymontana.github.io/spatially-relate/javascript.html#offline-install).
 
 ## Development
 
