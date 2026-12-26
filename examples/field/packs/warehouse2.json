@@ -1,0 +1,155 @@
+{
+  "format": 1,
+  "project": "warehouse",
+  "title": "Hall 3",
+  "revision": 2,
+  "date": "2026-01-02",
+  "source": "original fictional survey",
+  "crs": "local:Lab",
+  "projection": "Lab",
+  "origin": null,
+  "frame": "Lab",
+  "displayOffset": 0,
+  "extentM": [
+    -100,
+    -100,
+    1100,
+    600
+  ],
+  "marginM": 100,
+  "coverage": "fixture only",
+  "layers": {
+    "Junction": [
+      [
+        "a",
+        "Depot",
+        "POINT (0 0)"
+      ],
+      [
+        "b",
+        "Gate",
+        "POINT (1000 0)"
+      ],
+      [
+        "c",
+        "Bypass",
+        "POINT (500 500)"
+      ]
+    ],
+    "Building": [
+      [
+        "long",
+        "Ascenseur · 升降机",
+        "POLYGON ((450 30, 550 30, 550 40, 450 40, 450 30))"
+      ],
+      [
+        "shared",
+        "Ångström",
+        "POLYGON ((480 -12, 520 -12, 520 12, 480 12, 480 -12), (490 3, 496 3, 496 8, 490 8, 490 3))"
+      ],
+      [
+        "far",
+        "",
+        "POLYGON ((300 160, 330 160, 330 180, 300 180, 300 160))"
+      ]
+    ],
+    "Section": [
+      [
+        "east",
+        "B",
+        "LINESTRING (500 0, 1000 0)"
+      ],
+      [
+        "west",
+        "A",
+        "LINESTRING (0 0, 500 0)"
+      ]
+    ],
+    "Asset": [
+      [
+        "1",
+        "Entrée",
+        "POINT (1000 0)"
+      ]
+    ],
+    "Rail": [
+      [
+        "1",
+        "",
+        "LINESTRING (0 70, 1000 70)"
+      ],
+      [
+        "2",
+        "",
+        "LINESTRING (0 74, 1000 74)"
+      ]
+    ]
+  },
+  "roads": [
+    [
+      "road/0/f",
+      "a",
+      "b",
+      1000
+    ],
+    [
+      "road/0/r",
+      "b",
+      "a",
+      1000
+    ],
+    [
+      "up",
+      "a",
+      "c",
+      800
+    ],
+    [
+      "down",
+      "c",
+      "b",
+      800
+    ]
+  ],
+  "access": [
+    [
+      "gate",
+      "stairs",
+      0,
+      1,
+      8,
+      false
+    ],
+    [
+      "gate",
+      "lift",
+      0,
+      0,
+      24,
+      true
+    ],
+    [
+      "lift",
+      "stairs",
+      0,
+      1,
+      26,
+      true
+    ]
+  ],
+  "service": {
+    "trip": "Nuit",
+    "depart": "23:59:00",
+    "arrive": "24:13:00"
+  },
+  "expected": {
+    "visits": [
+      "shared"
+    ],
+    "stage": "b",
+    "directM": 1000,
+    "detourM": 1600,
+    "failedLeg": 1,
+    "display": "Ascenseur · 升降机"
+  }
+}
