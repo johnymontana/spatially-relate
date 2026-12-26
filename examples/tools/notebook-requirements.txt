@@ -1,0 +1,18 @@
+# For 20 install torch separately from the CPU wheel index.
+-r path-requirements.txt
+h3==4.5.1
+networkx==3.7
+osmnx==2.2.0
+folium==1.0.0
+contextily==1.7.1
+lonboard==0.17.0
+duckdb==2.0.1
+scikit-learn==1.8.0
+pydeck==0.9.4
+anywidget==0.11.0
+beautifulsoup4==4.15.0
+psutil==7.2.2
+anthropic==2.25.0
+defusedxml==0.7.1
+rasterio==1.5.2
+torch_geometric==2.7.0

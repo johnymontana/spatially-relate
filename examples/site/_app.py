@@ -51,3 +51,4 @@ except Exception as exc:
 
 # Use the same Python environment that executed the notebooks.
 subprocess.run([os.environ.get("QUARTO_PYTHON", sys.executable), os.path.join(SITE, "_maps.py")], check=True)
+subprocess.run([os.environ.get("QUARTO_PYTHON", sys.executable), os.path.join(SITE, "_downloads.py")], check=True)

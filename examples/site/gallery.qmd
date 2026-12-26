@@ -1,253 +1,122 @@
 ---
-title: "Gallery: every notebook"
+title: "Choose a notebook"
 toc: false
+resources:
+  - thumbs/21.jpg
+  - thumbs/22.jpg
+  - thumbs/23.jpg
 ---
 
-Explore 23 executable Python notebooks. Each card names the store or sample it uses.
-Start with [first queries](notebooks/01-first-queries.qmd) or jump to the three
-[offline fieldwork notebooks](#fieldwork). You can also [try the examples in your browser](index.qmd#roadside).
-
-For a field inspection, [start with Roadside buildings](notebooks/21-roadside-buildings.qmd).
-Follow the change from four road associations to one visit, then test the return
-trip in [Route rehearsal](notebooks/22-route-rehearsal.qmd).
-
-:::: {.nb-gallery}
-
-::: {.nb-card}
-[![](thumbs/01.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/01-first-queries.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[01]{.nb-number} [First queries](notebooks/01-first-queries.qmd) [`fixtures`]{.nb-store}
-
-Opening a store with `relate-db`, plain Cypher over the convention's properties, the run records, and the first use of the helper
-:::
-
-::: {.nb-card}
-[![](thumbs/02.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/02-geopandas-shapely-round-trip.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[02]{.nb-number} [GeoPandas/Shapely round-trip](notebooks/02-geopandas-shapely-round-trip.qmd) [`fixtures`]{.nb-store}
-
-Layers as GeoDataFrames, a spatial join checked against the stored `WITHIN` relationships, written to a scratch store and read back
-:::
-
-::: {.nb-card}
-[![](thumbs/03.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/03-lonboard-deckgl-maps.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[03]{.nb-number} [lonboard / deck.gl maps](notebooks/03-lonboard-deckgl-maps.qmd) [`pdx`]{.nb-store}
-
-Downtown's buildings extruded, streets and the walk-shed's places on GPU-rendered maps, coloured by attribute
-:::
-
-::: {.nb-card}
-[![](thumbs/04.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/04-folium-contextily-basemaps.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[04]{.nb-number} [folium + contextily basemaps](notebooks/04-folium-contextily-basemaps.qmd) [`pdx`]{.nb-store}
-
-The walk-shed, the buildings and stops inside it on a Leaflet map, and the streets it reaches as a static figure over basemap tiles
-:::
-
-::: {.nb-card}
-[![](thumbs/05.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/05-h3-networkx-osmnx-analytics.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[05]{.nb-number} [H3 + networkx/osmnx analytics](notebooks/05-h3-networkx-osmnx-analytics.qmd) [`pdx`]{.nb-store}
-
-Places counted per H3 cell; the street network as a networkx graph, its components, and a shortest path with OSMnx
-:::
-
-::: {.nb-card}
-[![](thumbs/06.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/06-duckdb-geoparquet-interchange.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[06]{.nb-number} [DuckDB / GeoParquet interchange](notebooks/06-duckdb-geoparquet-interchange.qmd) [`fixtures`]{.nb-store}
-
-Query results as Arrow in DuckDB, GeoParquet written by GeoPandas and joined in SQL, and the result merged into a store
-:::
-
-::: {.nb-card}
-[![](thumbs/07.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/07-cross-domain-pdx.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[07]{.nb-number} [Cross-domain queries](notebooks/07-cross-domain-pdx.qmd) [`pdx`]{.nb-store}
-
-Parcels, the walk-shed, the county and coffee shops in one statement; the timetable as a graph; the division hierarchy
-:::
-
-::: {.nb-card}
-[![](thumbs/08.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/08-rebuild-a-dataset.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[08]{.nb-number} [Rebuild a dataset yourself](notebooks/08-rebuild-a-dataset.qmd) [a scratch store]{.nb-store}
-
-The build's package commands run by hand through `sr.run`, and the result compared with the built `fixtures` store
-:::
-
-::: {.nb-card}
-[![](thumbs/09.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/09-the-graph-on-the-map.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[09]{.nb-number} [The graph on the map](notebooks/09-the-graph-on-the-map.qmd) [`pdx`]{.nb-store}
-
-Relationships drawn as arcs and a flow map, one node fanned out, and the `GraphMap` widget with a selection a later cell reads
-:::
-
-::: {.nb-card}
-[![](thumbs/10.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/10-a-day-of-transit.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[10]{.nb-number} [A day of transit](notebooks/10-a-day-of-transit.qmd) [`pdx`]{.nb-store}
-
-The stored timetable as vehicles at a moment of the day, then as a space-time cube
-:::
-
-::: {.nb-card}
-[![](thumbs/11.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/11-network-science-on-streets.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[11]{.nb-number} [Network science on streets](notebooks/11-network-science-on-streets.qmd) [`pdx`]{.nb-store}
-
-Which streets carry the shortest paths (the bridges) and which junctions are the only way through, with networkx, written back as properties on a scratch copy
-:::
-
-::: {.nb-card}
-[![](thumbs/12.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/12-a-robots-building.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[12]{.nb-number} [A robot's building](notebooks/12-a-robots-building.qmd) [`warehouse`]{.nb-store}
-
-A scene graph in a local frame of metres, and a three-robot plan stored as a timetable
-:::
-
-::: {.nb-card}
-[![](thumbs/13.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/13-routing-lab.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[13]{.nb-number} [Routing lab](notebooks/13-routing-lab.qmd) [`pdx`]{.nb-store}
-
-`geo-route --no-write` driven by parameters: bands and paths by profile and weight, and a sweep of reachable area against time
-:::
-
-::: {.nb-card}
-[![](thumbs/14.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/14-arrow-all-the-way.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[14]{.nb-number} [Arrow all the way](notebooks/14-arrow-all-the-way.qmd) [`pdx`]{.nb-store}
-
-The engine's Arrow output with GeoArrow points, into lonboard and DuckDB spatial with no GeoPandas; the store's own Parquet files read by DuckDB
-:::
-
-::: {.nb-card}
-[![](thumbs/15.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/15-geo-semantic-search.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[15]{.nb-number} [Hashed lexical search](notebooks/15-geo-semantic-search.qmd) [a scratch copy of `pdx`]{.nb-store}
-
-A vector index over place names and categories combined with walk-shed membership in one statement, with a local lexical embedding (no model)
-:::
-
-::: {.nb-card}
-[![](thumbs/16.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/16-moving-things.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[16]{.nb-number} [Moving things](notebooks/16-moving-things.qmd) [a scratch copy of `pdx`]{.nb-store}
-
-Compare three methods for noisy tracks. Measure wrong edges, competing candidates and gaps on fictional parallel roads.
-:::
-
-::: {.nb-card}
-[![](thumbs/17.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/17-rasters-meet-the-graph.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[17]{.nb-number} [Rasters meet the graph](notebooks/17-rasters-meet-the-graph.qmd) [a scratch copy of `pdx`]{.nb-store}
-
-Elevation from a public cloud-optimised GeoTIFF sampled onto street segments and written back, a slope-aware walk from `geo-route --weight`, and a check against a finer model of what a 30 m raster can and cannot say
-:::
-
-::: {.nb-card}
-[![](thumbs/18.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/18-an-agent-with-a-map.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[18]{.nb-number} [An agent with a map](notebooks/18-an-agent-with-a-map.qmd) [`pdx`]{.nb-store}
-
-Four tools over the store called by hand, then handed to a model when an API key is set
-:::
-
-::: {.nb-card}
-[![](thumbs/19.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/19-a-spatial-question-benchmark.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[19]{.nb-number} [Spatial benchmark design and checks](notebooks/19-a-spatial-question-benchmark.qmd) [`pdx`]{.nb-store}
-
-Questions whose answers Cypher computes, and three ways of asking a model; the model arms have not been measured
-:::
-
-::: {.nb-card}
-[![](thumbs/20.jpg){.nb-thumb alt="" loading="lazy" onerror="this.closest('p').remove()"}](notebooks/20-a-graph-neural-network-on-a-city.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[20]{.nb-number} [Can a street classifier travel?](notebooks/20-a-graph-neural-network-on-a-city.qmd) [`pdx` · `one-way-out`]{.nb-store}
-
-Compare a neighbour vote, a feature model and GraphSAGE across a river, a buffer and a second city.
-:::
-
-::::
-
-## Fieldwork with local data {#fieldwork}
-
-Build the commands once with `sh examples/tools/build_data.sh fixtures`.
-These three notebooks use temporary graphs, so you can change the inputs and
-run them again without modifying a shared store.
-
-:::: {.nb-gallery}
-
-::: {.nb-card}
-[![](thumbs/21.jpg){.nb-thumb alt="" loading="lazy"}](notebooks/21-roadside-buildings.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[21]{.nb-number} [Roadside buildings](notebooks/21-roadside-buildings.qmd) [GeoJSON + GeoParquet]{.nb-store}
-
-Find buildings within 100 m of a road, count each footprint once and replay the join through MCP.
-:::
-
-::: {.nb-card}
-[![](thumbs/22.jpg){.nb-thumb alt="" loading="lazy"}](notebooks/22-route-rehearsal.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[22]{.nb-number} [Route rehearsal](notebooks/22-route-rehearsal.qmd) [Directed streets + track]{.nb-store}
-
-Close a road, place a checkpoint between junctions and find the missing stretch of a recorded drive.
-:::
-
-::: {.nb-card}
-[![](thumbs/23.jpg){.nb-thumb alt="" loading="lazy"}](notebooks/23-reading-a-crossing.qmd){.nb-picture tabindex="-1" aria-hidden="true"}
-
-[23]{.nb-number} [Reading a crossing](notebooks/23-reading-a-crossing.qmd) [Elevation + height grids]{.nb-store}
-
-Reconstruct a bridge deck, check which line is higher and find where a sign comes into view.
-:::
-
-::::
-
-Each picture is a piece of the notebook's own rendered page: a figure or a map where it has
-one, and its first result table where it does not.
-
-## Beyond the Quarto pages
-
-- **Reactive versions.** Notebooks 13 and 15 are also [marimo](https://marimo.io) apps,
-  under `examples/notebooks/marimo/`: sliders and a text box in place of variables.
-
-  ```sh
-  marimo run examples/notebooks/marimo/13_routing_lab.py
-  marimo run examples/notebooks/marimo/15_geo_semantic_search.py
-  ```
-
-- **[Cypher in this page](live.qmd).** A query box on the `fixtures` store that runs in
-  your browser, with no kernel and no server: the engine as WebAssembly, driven by
-  Observable JS cells, with a small map of the rows that have a location.
-- **The [explorer app](app/index.html).** The same stores on a map, with guided stories.
+Read a saved result here, or [set up a Python kernel](#checking-that-a-notebook-runs)
+to change inputs. The [browser experiments](index.qmd#roadside) work without Python.
+
+## Pick a path {#fieldwork}
+
+- **GIS** · [01 Counts](notebooks/01-first-queries.qmd) → [02 Joins](notebooks/02-geopandas-shapely-round-trip.qmd) → [06 Exchange](notebooks/06-duckdb-geoparquet-interchange.qmd) → [07 Cross-domain queries](notebooks/07-cross-domain-pdx.qmd) → [08 Refresh](notebooks/08-rebuild-a-dataset.qmd).
+- **Field and web** · [JavaScript](javascript-fieldwork.qmd) → [21 Roadside buildings](notebooks/21-roadside-buildings.qmd) → [22 Route rehearsal](notebooks/22-route-rehearsal.qmd) → [23 Visibility](notebooks/23-reading-a-crossing.qmd) → [12 Robot handoff](notebooks/12-a-robots-building.qmd).
+- **Research** · [11 Network rank](notebooks/11-network-science-on-streets.qmd) → [15 Search](notebooks/15-geo-semantic-search.qmd) → [16 Matching](notebooks/16-moving-things.qmd) → [19 Controls](notebooks/19-a-spatial-question-benchmark.qmd) → [20 Transfer](notebooks/20-a-graph-neural-network-on-a-city.qmd).
+
+## Browse the collection
+
+Time estimates cover a CPU run with inputs prepared. Sizes refer to local data,
+excluding downloads and dependencies. Expect variation across machines and editions.
+Cards show the published example. Recomputing a value or reading a selection back
+into Python requires a kernel.
+
+```{=html}
+<div id="topic-controls" hidden>
+<label for="topic">Show topic</label>
+<select id="topic"><option value="">All</option></select>
+<span id="topic-count" role="status"></span>
+</div>
+```
+
+{{< include _cards.md >}}
+
+```{=html}
+<script>
+(() => {
+  const cards = [...document.querySelectorAll("article[data-topic]")];
+  const select = document.getElementById("topic");
+  for (const name of new Set(cards.map(c => c.dataset.topic))) select.add(new Option(name, name));
+  const filter = () => {
+    for (const card of cards) card.hidden = !!select.value && card.dataset.topic !== select.value;
+    document.getElementById("topic-count").textContent =
+      cards.filter(c => !c.hidden).length + " notebooks";
+  };
+  select.addEventListener("change", filter);
+  filter();
+  document.getElementById("topic-controls").hidden = false;
+})();
+</script>
+```
 
 ## Checking that a notebook runs
 
-`python examples/tools/run_notebook.py examples/notebooks/NN-*.qmd` executes a notebook's
-Python cells in order, from this directory, without Quarto. It checks that the code runs
-against the built stores; it does not render anything. `quarto render examples/site
---execute` (with `QUARTO_PYTHON` pointing at the Python that has the dependencies) runs
-them for real and writes this site, which is what the deploy workflow does. Two pages are
-heavy because each lonboard map carries the library's own 4.5 MB of JavaScript: notebook
-03 is about 17 MB and notebook 14 about 13 MB. Notebook 17 reads two public elevation
-rasters over the network, and notebook 20 needs `torch` and `torch_geometric`.
+**One offline query.** Download the [first pair pack](downloads/first-pair.zip)
+(Apache-2.0, synthetic). Install `relate-db==1.7.0`, unpack the zip and run
+`python first_pair.py`. The first query in 01 returns `b1` and `z-cx`.
+This two-node example embeds its inputs and requires no external data.
+
+**Full notebooks.** Start at the root of a fresh [checkout used for these pages](https://github.com/johnymontana/spatially-relate/tree/RENDERED_REVISION).
+Use Python 3.12 or 3.13, Relate CLI 1.7.0, Rust stable, Node 22, curl and unzip.
+Download [direct dependency pins](downloads/notebook-requirements.txt) and
+[their base file](downloads/path-requirements.txt) together or use the copies in the checkout.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+# Checks for 01, 21 and 19
+python -m pip install -r examples/tools/path-requirements.txt -e examples/py
+sh examples/tools/build_data.sh fixtures
+# Add for the other notebooks. Torch is needed only for 20.
+python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r examples/tools/notebook-requirements.txt
+```
+
+Use `sh examples/tools/build_data.sh pdx` for Portland, including 19.
+Use the same command with `warehouse` for 12 and add `one-way-out` for 20
+(needs GDAL's `ogr2ogr`). Builds replace their generated stores. See
+[downloads and service date](https://github.com/johnymontana/spatially-relate/blob/RENDERED_REVISION/examples/tools/README.md).
+The PDX build fetches public data. Smoke checks use the pinned benchmark projection
+for scoring and leave changed current counts ungraded.
+
+Save one **clean** file to `examples/notebooks/`. Start `jupyter lab` in the
+activated environment. Open the file, select the Python 3 kernel, then
+**Restart Kernel and Run All Cells**. Leave trial flags unset. A full run
+must finish without an assertion error. Check one result per path.
+
+| Notebook | Expected result |
+|---|---|
+| 01 | 50 distinct nodes and 59 label memberships |
+| 21 | MCP and CLI return `shared` associated with both east and west after refresh |
+| 19 | The oracle scores 66 and the null control scores zero |
+
+**Executed** files include saved outputs. Inspect code before trusting active
+HTML or widgets. A saved widget may need a fresh kernel or internet access.
+Use the static figures if WebGL is unavailable.
+
+**Terms.** Synthetic inputs live in the project. Check permission before
+redistributing samples. Portland combines [Overture](https://docs.overturemaps.org/attribution/)
+(including CDLA-Permissive 2.0 places and ODbL layers),
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+[TriMet](https://developer.trimet.org/) and [Metro RLIS](https://rlisdiscovery.oregonmetro.gov/pages/open-database-license).
+Retain the DEM credits in [17](notebooks/17-rasters-meet-the-graph.qmd).
+Online map providers have separate terms. Do not bulk cache public OSM tiles.
+
+## Beyond the Quarto pages
+
+- [Live Cypher](live.qmd) queries the fixture pack in your browser.
+- [Open the map](app/index.html) for guided stories.
+- For reactive controls, install [marimo](https://marimo.io) and run
+  `marimo run examples/notebooks/marimo/13_routing_lab.py` or
+  `marimo run examples/notebooks/marimo/15_geo_semantic_search.py`.
 
 ## The pictures
 
-The thumbnails are committed in `examples/site/thumbs/`, one `NN.jpg` per notebook, 480
-pixels wide. They are photographs of the rendered pages, taken in Chrome by a script:
-
-```sh
-quarto render examples/site --execute     # the pages to photograph
-node examples/tools/site_thumbs.mjs       # every notebook; or name some: site_thumbs.mjs 17 20
-```
-
-The script needs Playwright from `web/node_modules` (`npm ci` in `web/`) and Chrome.
-Set `CHROME_BIN` to use a specific Chromium executable. A notebook whose page is not in the rendered site is skipped and keeps the picture
-it had. A notebook with no picture yet still gets its card here: the image is left out.
+The field cards use figures from notebooks 21–23. Other previews highlight
+a question or result in readable text. The five interactive views in 03 and
+14 load on demand. Their scripts and data are separate from the first page.
+To refresh the field pictures, run `node examples/tools/site_thumbs.mjs 21 22 23`
+after an executed site build, with Playwright installed in `web` and
+`CHROME_BIN` pointing to Chromium.

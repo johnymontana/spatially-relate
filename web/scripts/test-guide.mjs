@@ -193,6 +193,12 @@ try {
   await page.goto(base + "gallery.html");
   const latest = page.locator(".nb-card").nth(20);
   await expect(page.locator(".nb-card")).toHaveCount(23);
+  const topics = page.getByLabel("Show topic");
+  await topics.selectOption("Field");
+  await expect(page.locator(".nb-card:visible")).toHaveCount(5);
+  await expect(page.getByRole("status").filter({hasText: "5 notebooks"})).toBeVisible();
+  await topics.selectOption("");
+  await expect(page.locator(".nb-card:visible")).toHaveCount(23);
   const thumbnails = page.locator(".nb-card img").last();
   await thumbnails.scrollIntoViewIfNeeded();
   await expect.poll(() => thumbnails.evaluate(img => img.naturalWidth)).toBe(480);
