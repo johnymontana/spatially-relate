@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the optional analysis subpath for directed visits, profiles, observations, itineraries and reviewed revision transfers.
+
 - Report operation-wide window totals, share validated ranges and compiled modules across workers, and preview private GPX and GeoJSON parts before opening a graph.
 
 - Preserve visibility observer identities. Plan raster blocks, check registration and sample numeric Terrarium tiles.

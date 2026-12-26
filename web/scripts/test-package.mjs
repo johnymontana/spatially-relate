@@ -37,6 +37,7 @@ try {
     cpSync(join(pkg, "../examples/predicates", file), join(root, file));
   }
   cpSync(join(pkg, "test/consumer.ts"), join(root, "consumer.ts"));
+  cpSync(join(pkg, "example/review.ts"),join(root,"review.ts"));
   cpSync(join(pkg, "../fixtures"), join(root, "public/fixtures"), { recursive: true });
   if (process.env.SPATIAL_PARITY === "1") {
     cpSync(join(pkg, "../examples/roadside/public"), join(root,"public"), {recursive:true});

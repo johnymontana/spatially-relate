@@ -398,3 +398,98 @@ check source rights and carry required attribution separately.
 Visibility rows include the absolute zero-based observerIndex even after resuming
 at nextStation. Pair it with target for identity. Strictly increasing finite
 stationM values also round-trip exactly across the JSON boundary.
+
+### Reviewing directed routes offline
+
+Import the pure functions from `@johnymontana/spatially-relate/analysis`.
+The [typed review example](example/review.ts) runs in Node 24 and in the
+packed browser worker. These functions never open a store.
+
+- Use `measureAxis(horizontal, driven)` for one connected component at a time.
+  Supply cumulative metres at every vertex starting at zero. Duplicates
+  must repeat on both axes. Interior boundaries belong to the outgoing
+  nonempty edge and the finish to the last nonempty edge. Map projection
+  edge and edgeFraction with at(), both overlay ends with interval(), and
+  convert driven stations with stations() before raster.profile or substring.
+  For [0,30,60] and [0,50,80], 15–45 maps to 25–65. Reverse both arrays by
+  subtracting reversed values from their respective totals.
+- Call `projectionVisits(line, at, store.project(line,[{at}],radius)[0].candidates)`
+  in local metres. Supply a level in the projection request when known.
+  Endpoint minima use incident edges at the same level, with 1e-7 m default
+  tolerance. Adjacent ties favor the earlier edge. Nonadjacent visits remain.
+  The active result minimizes residual or distance to preferredM. Sorting
+  costs O(k log k) plus scanning incident zero-length edges. Raw hits are unchanged.
+- `resolveObservations` accepts visit-local metres. Convert fractions first,
+  mirror [a,b] to [L-b,L-a] on reversal and preserve observation IDs. Fields
+  are partitioned at all endpoints. Pieces include their start and only
+  the last includes its end. Higher numeric priority wins among supported
+  observations. Map to undefined for unsupported, false for explicit negative.
+  Equal-priority disagreement remains a conflict unless resolve selects an ID.
+  Raw observations and provenance survive. Fallback never increases coveredM.
+  On Node 24 in the development Linux container, 10,000 disjoint one-metre
+  observations took about 91 ms in one run. Overlapping evidence increases
+  output in proportion to the active alternatives at each boundary.
+- `analyzeProfile` uses metre heights and increasing stations within a part,
+  or the zero-offset column of a raster profile. Grade is rise/run. Smoothing
+  averages the two interpolated heights half a smoothing distance either
+  side, clipped to contiguous valid samples. Direction +1 means ascent.
+  Compare supportedM with bridgedM. Unknown metres count intervals touching
+  invalid samples. Part gaps contribute neither. Heading changes are degrees
+  clockwise, with the strongest turn retained in each apex neighbourhood.
+- `diverseRoutes` ranks higher scores first with ID tie breaks. Each span
+  supplies the full physical link length and two normalized fractions.
+  Metres are unioned by key and level, independent of direction. Optional share
+  removes common locked metres from both intersection and shorter denominator.
+  Zero optional length counts as full overlap. Minimum unique distance is
+  measured against the union of selections. The three ID lists give counts
+  via length. Limits are 512 routes and 100,000 spans.
+- `directedItinerary` works on a versioned table of already permitted roads.
+  Each source, occurrence and level identifies one full link from fraction
+  0 to 1. Supply forward and backward whole-link costs only where permitted.
+  Use explicit level-separated junction IDs. A stop with just start is an
+  anchor. Adding end locks that directed interval. Exclusions remove both
+  directions and take precedence. Use reverseItinerary to reverse the request
+  under the same permissions. The search enumerates simple connectors in
+  cost order between successive stops and may revisit a link on another leg.
+  It checks physical length separately and never returns a truncated finish.
+  Default budget 50,000 states, with hard caps of 4,096 arcs per path and
+  two million accumulated path entries. Use a worker for cancellation during
+  synchronous search. This table does not model turn-state restrictions.
+
+#### Comparing revisions
+
+Page candidate matches first. For each page, use store.project to inspect
+competing station hits, then sample only reviewed pairs in local metres.
+
+```js
+for (const page of candidatePages) {
+  const {runs} = correspondLines(survey, page, {
+    stepM: 2, radiusM: 5, maxJumpM: 6, maxRuns: 100, maxWork: 200000, signal
+  })
+  for (const run of runs) showForReview(run)
+}
+```
+
+A run spans consecutive samples with strictly monotone target stations.
+The work bound counts samples times target vertices. Gaps and large station
+jumps split runs. Sampling can miss shorter changes. A competing projection
+farther than maxJumpM along the target within ambiguityM of the best residual
+marks ambiguity. Review parallel targets together. Keep incompatible levels
+and unresolved alternatives out of reconcile.
+
+For a located overlay encounter retain the original store.assessCrossing
+result. Supply its source station, source key, visit and frame to
+`transferCrossing`, with reviewed source and target station pairs, target
+visits and signed lateral residuals. Only within matches have intervals.
+Signed overshoot is in target metres. Unknown uncertainty stays unknown.
+Keep structure-only evidence for misses and ambiguous visits. No topology,
+water height or clearance follows from this calculation.
+
+`planEdits` compares two immutable local revisions in metres. Use old source
+fractions, a reference visit and explicit visit or physical scope. For reviewed
+splits provide accepted maps with directed source and target fraction pairs.
+A visit edit needs a contiguous unambiguous sequence. Limit targets to reviewed
+visit IDs to disambiguate. Physical scope retains repeated overlaps. Provide
+locks for required unchanged attributes and keepDirection for one-way edits.
+Review the displacement samples, source coverage and all conflicts before
+rebuilding. Sampling is bounded evidence, never automatic permission to write.
