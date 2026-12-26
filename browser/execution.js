@@ -8,8 +8,18 @@ import { flagsFor, runCommand, bytes, overtureFiles } from "./commands.js";
 function recordWindow(report, result, offset) {
   const page = result.details?.rejections;
   report.skipped = (report.skipped ?? 0) + result.skipped;
-  report.windows.push({run:result.run, status:result.status, nextOffset:result.nextOffset,
-    rowsSent:result.rowsSent, skipped:result.skipped, warningCount:result.warnings.length,
+  const totals = report.totals;
+  const counts = {};
+  for (const key of ["rowsSent","nodesCreated","nodesDeleted","relationshipsCreated",
+                     "relationshipsDeleted","propertiesSet","labelsAdded","skipped"]) {
+    counts[key] = result[key];
+    totals[key] = (totals[key] ?? 0) + result[key];
+  }
+  const pairs = result.details?.pairs;
+  if (typeof pairs === "number") totals.pairs = (totals.pairs ?? 0) + pairs;
+  totals.warningCount += result.warnings.length;
+  report.windows.push({...counts, pairs, warnings:result.warnings, run:result.run, status:result.status, nextOffset:result.nextOffset,
+    warningCount:result.warnings.length,
     ...(page ? {rejections:page.counts} : {})});
   if (!page) return;
   const all = report.rejections ??= {version:1, counts:{}, entries:[], total:0, offset, limit:page.limit};
@@ -22,33 +32,88 @@ function recordWindow(report, result, offset) {
   all.complete = result.status === "complete" && page.complete;
 }
 
+// Keep byte ownership in one realm. A worker receives a port, never the
+// owner's Map. Every lookup obtains a generation before the network read.
 const caches = new WeakMap();
 export class RangeCache {
   constructor(maxBytes = 16 * 1024 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError("Invalid range cache size");
-    caches.set(this, { maxBytes, used: 0, entries: new Map() });
+    caches.set(this, { maxBytes, used: 0, entries: new Map(), generation:0 });
   }
   get size() { return caches.get(this).used; }
-  clear() { const c = caches.get(this); c.entries.clear(); c.used = 0; }
-  evict(url) {
+  clear() {
     const c = caches.get(this);
-    for (const [key, item] of c.entries) if (item.url === String(url)) {
-      c.entries.delete(key);
-      c.used -= item.data.length;
-    }
+    c.generation++;
+    c.entries.clear();
+    c.used = 0;
+  }
+  evict(url) { remove(caches.get(this), String(url)); }
+
+  // Give each trusted disposable worker its own port.
+  connect() {
+    const {port1,port2} = new MessageChannel();
+    port1.onmessage = ({data:{id,request}}) => {
+      let value;
+      try { value = access(caches.get(this),request); } catch { /* miss */ }
+      port1.postMessage({id,value});
+    };
+    return port2;
   }
 }
-
-function remember(cache, key, item) {
-  if (!cache || item.data.length > cache.maxBytes || cache.entries.has(key)) return;
-  const data = item.data.slice();
-  while (cache.used + data.length > cache.maxBytes) {
-    const [first, value] = cache.entries.entries().next().value;
-    cache.used -= value.data.length;
-    cache.entries.delete(first);
+function remove(c,url) {
+  c.generation++;
+  const before = c.used;
+  for (const [key,item] of c.entries) if (item.url === url) {
+    c.entries.delete(key);
+    c.used -= item.data.length;
   }
-  cache.entries.set(key, { ...item, data });
-  cache.used += data.length;
+  return before-c.used;
+}
+function access(c,{op,url,key,generation,item}) {
+  if (op==="evict") return remove(c,url);
+  if (op==="read") return {generation:c.generation,item:c.entries.get(key),maxBytes:c.maxBytes};
+  if (op!=="put" || generation!==c.generation || c.entries.has(key) ||
+      item.data.length>c.maxBytes) return 0;
+  const data = item.data.slice(), before = c.used;
+  while (c.used + data.length > c.maxBytes) {
+    const [first, value] = c.entries.entries().next().value;
+    c.used -= value.data.length;
+    c.entries.delete(first);
+  }
+  const evicted = before-c.used;
+  c.entries.set(key, { ...item, url, data });
+  c.used += data.length;
+  return evicted;
+}
+let requestId = 0;
+async function exchange(cache,request,signal) {
+  signal.throwIfAborted();
+  try {
+    if (caches.has(cache)) return access(caches.get(cache),request);
+    return await new Promise(resolve=>{
+      const id=++requestId;
+      const finish=value=>{
+        clearTimeout(timer);
+        signal.removeEventListener("abort",cancel);
+        cache.removeEventListener("message",receive);
+        resolve(value);
+      };
+      const cancel=()=>finish(undefined);
+      const receive=({data})=>{ if (data.id===id) finish(data.value); };
+      const timer=setTimeout(cancel,1000);
+      signal.addEventListener("abort",cancel,{once:true});
+      cache.addEventListener("message",receive);
+      cache.start();
+      try { cache.postMessage({id,request}); } catch { cancel(); }
+    });
+  } catch { return undefined; }
+}
+async function verified(item,range,total) {
+  try {
+    const expected=interval(range,item.header);
+    return expected.total===total && expected.size===item.data.length &&
+      item.data instanceof Uint8Array && await digest(item.data)===item.digest;
+  } catch { return false; }
 }
 
 function pause(ms, signal) {
@@ -104,20 +169,26 @@ async function body(response, expected, receive) {
 function downloader(options, report, check, progress, guard, tags) {
   const {signal, cache} = options;
   const versions = new Map();
-  const stored = caches.get(cache);
+  const invalidate = async url => {
+    if (cache) report.evictedBytes += await exchange(cache,{op:"evict",url},signal) ?? 0;
+  };
   let reserved = 0, listingPages = 0;
   return async ({url, range, footer}) => {
     const target = new URL(url);
-    const share = stored && range && !target.search && !target.hash && !target.username && !target.password;
+    const share = cache && range && /^https?:$/.test(target.protocol) && !target.search && !target.hash && !target.username && !target.password;
     const index = target.hostname === "stac.overturemaps.org";
     if (target.searchParams.has("list-type") && target.searchParams.get("prefix")?.startsWith("release/")
         && ++listingPages > 32) throw Error("Overture fallback exceeded 32 listing pages");
     const suffix = range?.startsWith("bytes=-");
     const previous = suffix ? null : versions.get(url);
-    const key = JSON.stringify([url, previous?.etag, previous?.total, range]);
-    const hit = share && !suffix && previous?.cacheable && stored.entries.get(key);
+    const key = JSON.stringify([url,report.release,previous?.etag,previous?.total,range]);
+    const lease = share && !suffix && previous?.cacheable
+      ? await exchange(cache,{op:"read",url,key},signal) : null;
+    const hit = lease?.item;
+    const valid = hit && await verified(hit,range,previous.total);
+    if (hit && !valid) await invalidate(url);
     guard();
-    if (hit) {
+    if (valid) {
       report.reusedBytes += hit.data.length;
       return [206, hit.header, hit.data, true];
     }
@@ -144,7 +215,7 @@ function downloader(options, report, check, progress, guard, tags) {
         const declared = length != null && !response.headers.has("content-encoding") ? Number(length) : Infinity;
         if ([429, 500, 502, 503, 504].includes(status)) throw new TypeError("HTTP " + status);
         if (!response.ok || (range && status !== 206 && !(suffix && status === 200 && declared <= Number(range.slice(7))))) {
-          if (range) cache?.evict(url);
+          if (share) await invalidate(url);
           throw Error(range && status === 200 ? "Server ignored Range or source changed" : "HTTP " + status);
         }
         const actual = range && status === 206 ? interval(range, header) : null;
@@ -155,7 +226,7 @@ function downloader(options, report, check, progress, guard, tags) {
         const etag = /^"[^"]*"$/.test(tag) ? tag : null;
         const cacheable = !!(share && etag && !response.redirected &&
           !/no-store|no-cache|private/i.test(response.headers.get("cache-control") || ""));
-        if (range && (!cacheable || previous?.etag !== etag && previous)) cache?.evict(url);
+        if (share && (!cacheable || (previous && (previous.etag !== etag || previous.total !== actual?.total)))) await invalidate(url);
         if (previous && (previous.total !== actual?.total || previous.etag !== etag)) {
           throw Error("Source changed during range read");
         }
@@ -176,8 +247,13 @@ function downloader(options, report, check, progress, guard, tags) {
         if (suffix && etag) tags.set(url.split("?")[0], etag);
         if (actual) {
           versions.set(url, { etag, total: actual.total, cacheable: cacheable && (previous?.cacheable ?? true) });
-          if (cacheable && previous?.cacheable) {
-            try { remember(stored, key, {url, data, header}); } catch { /* Optional cache allocation failed. */ }
+          if (cacheable && lease && data.length<=lease.maxBytes) {
+            try {
+              const item={header,data,digest:await digest(data)};
+              guard();
+              report.evictedBytes += await exchange(cache,{op:"put",url,key,item,generation:lease.generation},signal) ?? 0;
+            } catch { /* Unavailable optional storage */ }
+            guard();
           }
         }
         return [status, header, data, false];
@@ -226,7 +302,7 @@ export async function executeOperation(db, command, flags, input, options = {}, 
   const { signal, limits = {}, onProgress, plan } = options;
   const operationId = ++sequence;
   const report = {operationId, command, files: [], indexes: [], metadataBytes: 0, networkBytes: 0,
-    reusedBytes: 0, indexBytes: 0, uploadBytes: 0, projectedBytes: 0, transferBytes: 0, uncompressedBytes: 0,
+    evictedBytes: 0, reusedBytes: 0, indexBytes: 0, uploadBytes: 0, projectedBytes: 0, transferBytes: 0, uncompressedBytes: 0,
     rowUpperBound: null, unknown: ["peakHeapBytes"], committed: {rowsSent: 0}};
   let failure, stopped = false, decoded = 0, last = -Infinity;
   const stopFetch = new AbortController();
@@ -352,6 +428,7 @@ export async function executeOperation(db, command, flags, input, options = {}, 
       const [limit, cursor] = cursors[command];
       flags[limit] = size;
       report.windows = [];
+      report.totals = {warningCount:0, complete:false};
       do {
         report.resume = { [cursor]:flags[cursor] ?? 0 };
         const offset = flags["report-offset"] ?? 0;
@@ -375,7 +452,10 @@ export async function executeOperation(db, command, flags, input, options = {}, 
       result = await runCommand(handle, command, flags, input);
     }
     guard();
-    if (result.status === "complete") delete report.resume;
+    if (result.status === "complete") {
+      delete report.resume;
+      if (report.totals) report.totals.complete = true;
+    }
     if (planning) throw Error("Import did not supply a plan");
     if (result.details && (remote || options.signal || options.limits || options.onProgress || size || plan)) result.details.execution = report;
     return result;

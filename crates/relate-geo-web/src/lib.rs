@@ -23,6 +23,7 @@ mod columns;
 mod crossings;
 mod linear;
 mod overture;
+mod private_track;
 mod remote;
 mod router;
 mod session;

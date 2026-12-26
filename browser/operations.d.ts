@@ -40,14 +40,16 @@ export interface Execution {
   uploadBytes: number;
   indexBytes: number;
   reusedBytes: number;
+  evictedBytes: number;
   projectedBytes: number;
   transferBytes: number;
   uncompressedBytes: number;
   rowUpperBound: number | null;
   unknown: string[];
   resume?: Record<string,number>;
-  windows?: {run:string; status:string; nextOffset:number|null; skipped:number; warningCount:number;
-    rowsSent:number; rejections?:RejectionPage["counts"]}[];
+  totals?: Partial<Counts> & {complete:boolean; warningCount:number; skipped?:number; pairs?:number};
+  windows?: (Counts & {warnings:string[]; pairs?:number; run:string; status:string; nextOffset:number|null; skipped:number; warningCount:number;
+    rejections?:RejectionPage["counts"]})[];
   skipped?: number;
   rejections?: RejectionPage;
   committed: Partial<Counts> & {rowsSent: number};
@@ -63,6 +65,7 @@ export interface ExecutionError extends Error { execution: Execution }
 export class RangeCache {
   constructor(maxBytes?: number);
   readonly size: number;
+  connect(): MessagePort;
   clear(): void;
   evict(url: URL | string): void;
 }
@@ -71,7 +74,7 @@ export interface ExecutionOptions {
   signal?: AbortSignal;
   onProgress?: (event: Progress) => void;
   limits?: ReadLimits;
-  cache?: RangeCache;
+  cache?: RangeCache | MessagePort;
   plan?: ImportPlan;
 }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report operation-wide window totals, share validated ranges and compiled modules across workers, and preview private GPX and GeoJSON parts before opening a graph.
+
 - Preserve visibility observer identities. Plan raster blocks, check registration and sample numeric Terrarium tiles.
 
 - Mask private source references in new run records. Preserve the original source separately for continuation. Existing history remains private.

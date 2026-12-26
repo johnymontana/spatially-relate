@@ -28,7 +28,7 @@ function progress(phase, signal, onProgress) {
   };
 }
 
-async function trackParts(track) {
+export async function trackParts(track) {
   if (track instanceof Blob) track = await track.text();
   if (typeof track === "string") {
     if (track.trimStart().startsWith("<")) return { frame: "WGS84", text: track.trimStart() };

@@ -1,9 +1,9 @@
 export { decodedRouter } from "./routes.js";
 import { crossings } from "./crossings.js";
 export { interiorMetres } from "./crossings.js";
-import { linear, routing } from "./routes.js";
+import { linear, routing, trackParts } from "./routes.js";
 import initRelate, { RelateDb } from "@relate/relate-wasm";
-import initBridge, { Router, geoPackageLayers, featurePage as readPage } from "./generated/relate_geo_web.js";
+import initBridge, { privateTrack, Router, geoPackageLayers, featurePage as readPage } from "./generated/relate_geo_web.js";
 import { commands as manifests } from "./generated/commands.js";
 import { executeOperation } from "./execution.js";
 export { RangeCache } from "./execution.js";
@@ -144,4 +144,57 @@ export async function openSpatial(options = {}) {
 export function transferList(page) {
   return [...Object.values(page), ...Object.values(page.attributes).flatMap(a => [a.valid, a.values])]
     .filter(ArrayBuffer.isView).map(v => v.buffer);
+}
+
+/** No engine, DB, filename, inferred format, URL or import history. */
+export async function readTrackParts(blob, {
+  format, spatialWasm, signal, maxBytes=8*1024*1024, maxPoints=100000,
+  maxParts=1000, maxTracks=100, part, startM, endM,
+}) {
+  const abort=()=>{ if (signal?.aborted) throw new DOMException("Track read cancelled","AbortError"); };
+  abort();
+  try {
+    if (!(blob instanceof Blob) || !["gpx","geojson"].includes(format) ||
+        ![maxBytes,maxPoints,maxParts,maxTracks].every(n=>Number.isSafeInteger(n) && n>0 && n<=0xffffffff) ||
+        !blob.size || blob.size>maxBytes ||
+        (part!==undefined && (!Number.isSafeInteger(part) || part<0)) ||
+        [startM,endM].some(m=>m!==undefined && (part===undefined || !Number.isFinite(m)))) throw Error();
+    if (!bridge && !(spatialWasm instanceof WebAssembly.Module ||
+        spatialWasm instanceof ArrayBuffer || ArrayBuffer.isView(spatialWasm))) throw Error();
+    await init(undefined, spatialWasm, true);
+    abort();
+    const reader=blob.stream().getReader();
+    const cancel=()=>{void reader.cancel().catch(()=>{});};
+    signal?.addEventListener("abort",cancel,{once:true});
+    const decoder=new TextDecoder("utf-8",{fatal:true});
+    let contents="";
+    try {
+      while(true) {
+        const {value,done}=await reader.read();
+        abort();
+        if(done) break;
+        contents+=decoder.decode(value,{stream:true});
+      }
+      contents+=decoder.decode();
+    } finally {
+      signal?.removeEventListener("abort",cancel);
+      reader.releaseLock();
+    }
+    let text=contents.trimStart();
+    if(format==="geojson") {
+      const input=JSON.parse(text);
+      if ((input.type==="FeatureCollection"?input.features.length:1)>maxTracks) throw Error();
+      const parsed=await trackParts(input);
+      if(parsed.frame!=="WGS84") throw Error();
+      text=parsed.text;
+    } else if(!text.startsWith("<")) throw Error();
+    abort();
+    const result=JSON.parse(privateTrack(text,JSON.stringify({maxTracks,maxParts,maxPoints,part,startM,endM})));
+    await new Promise(resolve=>setTimeout(resolve,0));
+    abort();
+    return result;
+  } catch {
+    abort();
+    throw RangeError("Invalid track, limits or local module");
+  }
 }

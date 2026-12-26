@@ -304,3 +304,71 @@ test("private URL material stays out of retry diagnostics, cancellations and his
   assert.ok(rows.length);
   safe(rows);
 });
+
+test("operation totals retain earlier diagnostics and zero pair windows",async t=>{
+  const s=await open(t);
+  const csv=rows=>new File(["id,lon,lat\n"+rows],"points.csv");
+  for (const [i,size] of [1,2,3].entries()) {
+    const r=await s.run("geo-import",{label:"Section"+i,key:"id"},csv("a,7,44\nb,7.01,44\n"),{windowSize:size});
+    const {totals}=r.details.execution;
+    assert.equal(totals.complete,true);
+    assert.equal(totals.rowsSent,2);
+    assert.equal(totals.nodesCreated,2);
+  }
+  const empty=await s.run("geo-import",{label:"Empty"},csv(""),{windowSize:1});
+  assert.equal(empty.details.execution.totals.rowsSent,0);
+  const bad=await s.run("geo-import",{label:"Point",key:"id"},csv(",7,44\na,7,44\n"),{windowSize:1});
+  const {totals,windows}=bad.details.execution;
+  assert.equal(totals.skipped,1);
+  assert.ok(windows[0].warnings.length);
+  const join=await s.run("geo-enrich",{from:"Section0",to:"Point",predicate:"dwithin","distance-m":1},
+    undefined,{windowSize:1});
+  assert.equal(join.details.execution.totals.pairs,1);
+  assert.equal(join.details.execution.totals.relationshipsCreated,1);
+  assert.equal((await s.query("MATCH (:Section0)-[r:NEAR]->(:Point) RETURN count(r) AS n")).rows[0].n,1);
+});
+
+test("broker survives port replacement and cannot refill a cleared cache from a late read",async t=>{
+  const s=await open(t), owner=new RangeCache();
+  let clear=true;
+  server(t,(_,init)=>{
+    if (clear && !init.headers.Range.startsWith("bytes=-")) owner.clear();
+    return reply(padded,init.headers.Range);
+  });
+  const read=async()=>{
+    const port=owner.connect();
+    try { return (await s.run(run,flags,url,{cache:port})).details.execution; }
+    finally {port.close();}
+  };
+  await read();
+  assert.equal(owner.size,0);
+  clear=false;
+  await read();
+  assert.ok(owner.size);
+  assert.equal((await read()).reusedBytes,owner.size);
+  owner.evict(url);
+  assert.equal(owner.size,0);
+  assert.equal((await read()).reusedBytes,0);
+});
+
+test("a cancelled client and tampered range cannot affect a replacement worker",async t=>{
+  const s=await open(t), cache=new RangeCache();
+  const controller=new AbortController();
+  server(t,(_,init)=>reply(padded,init.headers.Range));
+  const cold=await s.run(run,flags,url,{cache});
+  const port=cache.connect();
+  t.after(()=>port.close());
+  // Simulate corruption after structured clone but before the borrower reads.
+  port.addEventListener("message",({data})=>{
+    const bytes=data.value?.item?.data;
+    if (bytes) bytes[0]^=1;
+  });
+  const repaired=await s.run(run,flags,url,{cache:port});
+  assert.equal(repaired.details.execution.reusedBytes,0);
+  assert.equal(repaired.details.execution.networkBytes,cold.details.execution.networkBytes);
+  const stalled=new MessageChannel();
+  t.after(()=>{stalled.port1.close();stalled.port2.close();});
+  stalled.port1.onmessage=()=>controller.abort();
+  await assert.rejects(s.run(run,flags,url,{cache:stalled.port2,signal:controller.signal}),{name:"AbortError"});
+  assert.equal((await s.run(run,flags,url,{cache})).status,"complete");
+});

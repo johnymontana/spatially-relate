@@ -157,3 +157,69 @@ copies independent of WASM and remain valid after close. Transferring
 detaches the sender's copies. See the [benchmark and results](column-benchmark.md).
 
 See the [offline source checks and diagnostic table](https://johnymontana.github.io/spatially-relate/javascript-data.html#source-checks) for local alternatives to release reads and reproducible failure cases.
+
+### Validating a windowed operation
+
+With `windowSize`, the top-level summary describes only the final run, including
+its run ID, elapsed time and phase counts. Check `details.execution.totals.complete`
+before publishing a result. Use totals for whole-operation host counts, skipped
+records, warningCount and (for joins) pairs. Inspect `execution.windows` in order
+for warning strings and counts by run. An empty final window contributes zero.
+Pairs count matches, including matches that already exist in the store.
+On failure or cancellation, totals cover returned windows only. Use
+`error.execution.committed` for confirmed writes, including in-flight batches,
+and resume at `error.execution.resume`. Do not add committed to totals.
+
+### Replacing a worker
+
+The [page helper](../browser/example/modules.ts) compiles versioned engine, bridge
+and optional raster URLs on demand. The [worker](../browser/example/modules.worker.ts)
+receives structured clones and opens fresh memory and a fresh database each time.
+Use a URL per fixed version. Standalone HTML may supply page-owned blob URLs
+with application/wasm MIME and retain them until all workers finish. A bundler
+must also resolve the worker script and its imports. Check CSP and browser module
+cloning support. The helper retries failed loads on the next call, falls back on
+DataCloneError and accepts byUrl for environments that fail asynchronously.
+
+```ts
+const owner = new RangeCache(8 * 1024 * 1024)
+const start = (signal: AbortSignal) => job(urls, {signal, source: publicParquet, port: owner.connect()})
+const abort = new AbortController()
+const a = start(abort.signal).catch(e => e.name)
+const b = start(new AbortController().signal)
+abort.abort()
+console.log(await a, await b)
+owner.evict(publicParquet)
+owner.clear()
+```
+
+Use one transferred port per trusted worker. Close it when done. Only share
+public, unsigned, versioned objects. The owner retains bounded bytes in RAM
+until cleared or the page exits. No database, files, cursors or track metadata
+are sent through this port. Each operation fetches the suffix, requires an
+unchanged strong validator, size, release and exact range, and checks SHA-256
+before reuse. Private, no-cache, no-store and redirected reads bypass retention.
+Invalidation prevents older pending puts from resurrecting cleared bytes.
+A disconnected owner times out to an uncached read. Account for message copies
+and hashing. The byte cap covers retained payloads. Inspect networkBytes,
+reusedBytes and evictedBytes separately. Logical decode limits still apply.
+
+### Private track preview
+
+```js
+const parts = await readTrackParts(file, { format:"gpx", spatialWasm, signal })
+const [trimmed] = await readTrackParts(file, {
+  format:"gpx", spatialWasm, signal, part:parts[0].part, startM:30, endM:90
+})
+const result = await router.matchTrack(trimmed, { radiusM:20 })
+```
+
+Before opening a store, supply the local bridge bytes or compiled module.
+No engine or network is needed. Inputs are UTF-8 GPX tracks followed by routes,
+or WGS84 GeoJSON lines in feature order. Each returned LineString has per-sample
+metre offsets from its own start. A trim is relative to one original part.
+Default limits are 8 MiB, 100 tracks or features, 1,000 parts and 100,000 points.
+The byte limit bounds the whole-document parsers. Invalid suffixes, exceeded
+limits and invalid coordinates anywhere reject the whole request. Cancellation
+interrupts streaming. Terminate a dedicated worker for immediate cancellation
+during synchronous parsing. Coordinates remain sensitive even without attributes.
