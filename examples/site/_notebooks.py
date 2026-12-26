@@ -28,3 +28,6 @@ for name in sorted(os.listdir(NOTEBOOKS)):
 # Generate the search corpus from the same native manifests as the CLI.
 from _reference import reference
 reference()
+
+from _catalog import cards
+cards()

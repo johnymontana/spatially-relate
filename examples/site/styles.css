@@ -392,3 +392,34 @@ h1.spatial-banner img,
   .navbar .mobile-map { font-size: .8rem; padding-inline: .3rem; }
   .navbar .navbar-toggler { padding-inline: .35rem; }
 }
+
+/* Keep every question and estimate visible at mobile widths. */
+#topic-controls select {
+  margin: 0 .7em;
+  padding: .4em;
+  color: #153449;
+  border: 1px solid #536879;
+  border-radius: .25rem;
+}
+.nb-gallery { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
+.nb-gallery article:not([hidden]) { display: flex; flex-direction: column; }
+.nb-gallery .nb-preview {
+  background: #123952;
+  color: #f5fbff;
+  font-size: 1.15rem;
+  font-weight: 600;
+  padding: 1.3rem 1rem;
+}
+.nb-gallery article:nth-child(3n + 2) .nb-preview { background: #096356; }
+.nb-gallery article:nth-child(3n) .nb-preview { background: #603c70; }
+.nb-gallery .nb-card .nb-number, .nb-facts { color: #47596b; }
+.nb-links { margin-top: auto !important; }
+.nb-summary {
+  padding: .85em 1em;
+  margin: 1rem 0;
+  border-left: .3rem solid #096356;
+  background-color: #f0f7f6;
+}
+.nb-summary p { margin-bottom: .2rem; font-size: .94rem; }
+/* Allow long inline paths to wrap while preserving indentation in code blocks. */
+#quarto-document-content :is(li, p) > code { white-space: normal; overflow-wrap: anywhere; }

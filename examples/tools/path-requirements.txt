@@ -1,0 +1,13 @@
+# Starting checks for notebooks 01, 21 and 19
+relate-db==1.7.0
+jupyter==1.1.1
+geopandas==1.2.1
+shapely==2.2.0
+pandas==2.2.3
+pyarrow==27.0.0
+matplotlib==3.10.8
+numpy==2.3.5
+pyproj==3.8.0
+jupyterlab==4.7.0
+ipykernel==7.4.0
+nbformat==5.11.1

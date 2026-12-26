@@ -353,7 +353,9 @@ jobs:
           retention-days: 1
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Site build
-        run: quarto render examples/site
+        run: |
+          python3 examples/site/_notebooks.py
+          quarto render examples/site
       - name: Run the JavaScript guide examples and query the rendered site in Chrome
         working-directory: web
         run: npm run test:guide
