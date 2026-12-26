@@ -26,7 +26,18 @@ async function derive(store, config) {
   const common = { "node-label": label, "edge-type": edge, "speed-mps": String(speed), profile, weight };
   const run = async (...args) => {
     const report = await store.run(...args);
-    check([report.status, report.skipped, report.warnings], ["complete", 0, []]);
+    check([report.status, report.skipped], ["complete", 0]);
+    if (args[0] === "geo-route" && report.details.diagnostics) {
+      const d = report.details.diagnostics;
+      const hull = args[1].mode === "isochrone";
+      check([d.coverage, d.turnRestrictions, d.approximateHull], ["unknown", "ignored", hull]);
+      const expected = ["Routing follows directed arcs.", ...(hull ? ["Isochrone hulls"] : []),
+        "Network coverage is unknown."];
+      check(report.warnings.length, expected.length);
+      expected.forEach((prefix, i) => check(report.warnings[i].startsWith(prefix), true));
+    } else {
+      check(report.warnings, []);
+    }
   };
   await run("geo-route", { ...common, mode: "pairs", steps: true },
     new File(["fromKey,toKey\na,c\n"], "jobs.csv"));

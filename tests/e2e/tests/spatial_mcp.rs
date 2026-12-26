@@ -156,6 +156,10 @@ fn read_only_analysis_and_routing_reject_host_and_path_overrides() {
                 .all(|t| t["annotations"]["readOnlyHint"] == true)
     );
     assert_eq!(success(&all, 4)["details"]["result"]["values"][0], 3.);
+    assert_eq!(
+        success(&all, 5)["details"]["diagnostics"]["turnRestrictions"],
+        "ignored"
+    );
     assert_eq!(success(&all, 5)["details"]["result"]["lengthM"], 1000.);
     assert!(!success(&all, 6)["details"]["result"]
         .as_array()

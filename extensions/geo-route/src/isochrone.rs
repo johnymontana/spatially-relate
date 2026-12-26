@@ -338,6 +338,15 @@ pub fn run(
                 }
             }
             let origin = one_origin(net, &snapper, end, opts)?;
+            if let Some(d) = session.run().details_mut().get_mut("diagnostics") {
+                if let Some(m) = origin.snap_m {
+                    crate::diagnostics::add_approach(d, m)
+                }
+                if let Endpoint::At(c) = end {
+                    d["outsideExtent"] =
+                        json!(u64::from(crate::diagnostics::outside(street, c.x, c.y)));
+                }
+            }
             let mut batch = Batch::default();
             batch.origins.push(origin.key.clone());
             add_origin(
@@ -396,10 +405,19 @@ pub fn run(
                         }
                     };
                     batch.origins.push(place.key.clone());
+                    if let Some(d) = session.run().details_mut().get_mut("diagnostics") {
+                        if crate::diagnostics::outside(street, place.at.x, place.at.y) {
+                            d["outsideExtent"] =
+                                json!(d["outsideExtent"].as_u64().unwrap_or(0) + 1);
+                        }
+                    }
                     let Some(snap) = snapper.snap(place.at) else {
                         unsnapped.add(&place.key);
                         continue;
                     };
+                    if let Some(d) = session.run().details_mut().get_mut("diagnostics") {
+                        crate::diagnostics::add_approach(d, snap.offset_m + snap.along_m);
+                    }
                     let origin = Origin {
                         key: place.key,
                         node: snap.node,

@@ -73,6 +73,7 @@ export interface Timetable {
 
 /** The in-memory network a routing tool reads once (bridge `Router`). */
 export interface NetworkInfo {
+  diagnostics: { turnRestrictions: string; coverage: string; snap: { maxM: number } };
   nodes: number;
   arcs: number;
   components: number;

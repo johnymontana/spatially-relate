@@ -176,6 +176,8 @@ test("Build: reach is computed in the tab, follows its bands, and stores them", 
   await expect(page.locator("#reach-info")).toContainText("junctions within 300 m", {
     timeout: 60_000,
   });
+  await expect(page.locator("#route-assumptions")).toContainText("Turn restrictions ignored");
+  await expect(page.locator("#route-assumptions")).toContainText("Reach polygons are approximate");
   // Nothing is in the store yet: the bands were only computed.
   const isochrones = () =>
     page.evaluate(() =>

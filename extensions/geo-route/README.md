@@ -285,3 +285,43 @@ are skipped, counted in `skipped` and named in the warnings.
   stops (`WALK` relationships) is not part of the search.
 
 See [isolated network scenarios and GTFS day replacement](../../docs/recipes/scenarios.md) for executable retry and migration checks.
+
+## Interpret an answer
+
+Inspect the run status first. CLI JSON, the JavaScript command and MCP expose
+`details.diagnostics` (schema 1) alongside the original fields. The current
+checkout adds this object. An older release may omit it. Assume unknown coverage
+and unenforced turns in that case.
+
+| Value | Interpretation |
+| --- | --- |
+| `revision`, `coverage`, `coverageSource` | Caller declarations from `--network-revision` and `--coverage`. Use an edition ID up to 128 bytes and one of `unknown` (default), `sampled`, `clipped` or `complete`. Check the manifest before declaring completeness. |
+| `network`, `profile`, `weight`, `speedMps`, `unit`, `loadMs` | All usable directed arcs for the selected profile are loaded. Counts describe the working graph. Bounds describe junction extrema in the named frame, including isolated nodes. A WGS 84 box across the date line can be very wide. |
+| `snap`, `approachM`, `accessIncluded` | Coordinate searches default to the largest weak component. Keys can select any component. The radius limits distance to an arc. Maximum observed approach also includes the distance along the arc to the nearer end for junction snaps. Edge snaps exclude that extra leg. Null means no measured approach. Access cost is omitted. |
+| `turnRestrictions`, `approximateHull` | Check both before using the result. An ignored turn rule can make a returned path illegal. An isochrone can enclose unreachable ground. |
+| `outcome`, `outsideExtent`, `unsnapped`, `unreachable`, `ambiguous`, `gaps` | Counts can overlap. An outside position may snap successfully. A reverse leg can be unreachable inside a weak component. Inspect the original leg index, per-observation candidates, gap reasons and skips. A failed load can report `network-unavailable`. Invalid requests can fail before a report exists. |
+| `timetable` | Observed stop, connection and call counts, time span in service-day seconds, transfer policy, and omitted street legs. Optional `--service-date YYYYMMDD` identifies the declared day. It never filters a feed. Select service at import. A `no-stored-journey` result cannot rule out service beyond this extract. |
+
+### Try the same two positions
+
+Use a fresh local store with the [five-junction example](../../examples/routing/network.cypher).
+Run the following from the checkout with the current extension installed.
+
+```sh
+relate query -d yard "$(cat examples/routing/network.cypher)"
+for snap in junction edge
+do
+  relate run geo-route -d yard --json --mode waypoints --profile drive \
+    --network-revision yard-v2 --coverage clipped --snap-mode "$snap" \
+    --request '{"stops":[[100,0],[250,0]]}'
+done
+relate run geo-route -d yard --json --mode waypoints --profile drive \
+  --request '{"stops":["e","d"]}'
+```
+
+Both positions select the same nearer end. The first run costs zero with a
+250 m maximum approach. The edge run costs 150 m with no approach. On the
+island, d to e costs 100 m. The final command reverses it and identifies
+leg zero as unreachable. There is no proof of a prohibited maneuver from
+this result alone. A restriction check needs an applicable rule and its
+incoming and outgoing arcs.

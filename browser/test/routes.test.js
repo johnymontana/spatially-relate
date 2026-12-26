@@ -246,3 +246,30 @@ test("decoded router borrows the same snapshot without parsing typed methods twi
     raw.free();
   }
 });
+
+test("route reports distinguish clipped coverage, directional failure and snap offsets", async t=>{
+  const store=await open(t);
+  await network(store);
+  const flags={profile:"drive","network-revision":"yard-v2",coverage:"clipped","max-snap-m":20};
+  const router=await store.router(flags);
+  t.after(()=>router.free());
+  const info=JSON.parse(router.describe()).diagnostics;
+  assert.equal(info.coverage,"clipped");
+  assert.equal(info.turnRestrictions,"ignored");
+  assert.equal(info.network.weakComponents,2);
+  const ask=async (stops,mode="junction")=>(await store.run("geo-route",{
+    ...flags,mode:"waypoints","snap-mode":mode,request:JSON.stringify({stops}),
+  })).details;
+  const ends=await ask([[100,0],[250,0]]);
+  const edge=await ask([[100,0],[250,0]],"edge");
+  assert.equal(ends.diagnostics.approachM,250);
+  assert.equal(ends.result.cost,0);
+  assert.equal(edge.diagnostics.approachM,0);
+  assert.equal(edge.result.cost,150);
+  assert.equal((await ask(["d","e"])).result.cost,100);
+  assert.equal((await ask(["e","d"])).diagnostics.outcome,"unreachable");
+  const far=await ask(["a",[2500,0]]);
+  assert.equal(far.diagnostics.outsideExtent,1);
+  assert.equal(far.diagnostics.unsnapped,1);
+  await assert.rejects(store.router({...flags, coverage:"entire"}),/coverage/);
+});
