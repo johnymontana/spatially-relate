@@ -92,7 +92,10 @@ jobs:
           npm run test:smoke -- --grep @generated --workers=2 --retries=1 --forbid-only
 
       - name: Build the site (executes the notebooks)
-        run: QUARTO_PYTHON=$PWD/.venv/bin/python quarto render examples/site --execute
+        run: |
+          .venv/bin/python examples/site/_notebooks.py
+          QUARTO_PYTHON=$PWD/.venv/bin/python quarto render examples/site --execute
+          .venv/bin/python tests/check_reference.py
 
       - name: Require offline examples and screen agent outputs before publishing
         run: .venv/bin/python tests/check_training_output.py
@@ -101,6 +104,7 @@ jobs:
         working-directory: web
         run: |
           node scripts/test-guide.mjs
+          node scripts/test-reference.mjs
           node scripts/test-notebook-maps.mjs
 
       - uses: actions/configure-pages@v5

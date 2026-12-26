@@ -385,3 +385,24 @@ h1.spatial-banner img,
   :is(#spatial-lab, #fieldwork) * { animation: none !important; transition: none !important; }
 }
 .fw-visual svg text.station { font: 700 15px system-ui, sans-serif; }
+.task-label { display: block; font-weight: 600; margin: 1rem 0 .4rem; }
+#task-find {
+  display: block; width: 100%; max-width: 38rem; padding: .65rem .85rem;
+  font: inherit; border: 1px solid #557581; border-radius: .35rem;
+}
+#task-count { min-height: 1.5em; }
+#task-catalog [hidden] { display: none !important; }
+.mobile-map { display: none; }
+@media (max-width: 991.98px) {
+  .navbar .mobile-map {
+    display: inline-flex; align-items: center; min-height: 44px;
+    padding: 0 .55rem; font-size: .9rem; color: var(--bs-navbar-active-color);
+  }
+  .navbar .mobile-map:focus-visible { outline: 2px solid currentColor; }
+  #navbarCollapse a[href*="app/"] { display: none; }
+}
+@media (max-width: 420px) {
+  .navbar .navbar-brand { font-size: .95rem; margin-right: 0; }
+  .navbar .mobile-map { font-size: .8rem; padding-inline: .3rem; }
+  .navbar .navbar-toggler { padding-inline: .35rem; }
+}
