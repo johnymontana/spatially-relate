@@ -2,6 +2,10 @@
 
 [Checked format outcomes, geometry losses and conversion examples](../../docs/source-matrix.md)
 
+For a bounded Python GeoParquet export with directed links, or a portable
+QGIS project and GeoPackage edit round trip, follow the
+[offline GIS exchange](../../examples/interop/gis/README.md).
+
 The nodes of a label, or the relationships of a type, back to a file with their properties:
 GeoJSON, newline-delimited GeoJSON, or CSV with a WKT column. Read-only: it writes nothing
 to the store and records no run.
