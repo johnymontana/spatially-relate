@@ -29,25 +29,50 @@ pub fn geodesic_distance_m(a: Coord<f64>, b: Coord<f64>) -> f64 {
 
 /// The shortest distance in metres between two geometries of any type
 /// (zero when they touch or overlap), measured in a local metric frame
-/// centred between them. Accurate to well under a percent for features
-/// up to tens of kilometres apart, which is the range a radius join
-/// works in; for two points use [`geodesic_distance_m`].
+/// centred between them. Two points use [`geodesic_distance_m`] globally.
+/// Returns None for empty inputs or outside the local projection's range.
 pub fn geometry_distance_m(a: &Geometry<f64>, b: &Geometry<f64>) -> Option<f64> {
     use geo::{BoundingRect, Distance, Euclidean};
     if let (Geometry::Point(pa), Geometry::Point(pb)) = (a, b) {
         return Some(geodesic_distance_m(pa.0, pb.0));
     }
     let (ra, rb) = (a.bounding_rect()?, b.bounding_rect()?);
-    let frame = crate::simplify::LocalFrame::at(
-        (ra.min().x.min(rb.min().x) + ra.max().x.max(rb.max().x)) / 2.0,
-        (ra.min().y.min(rb.min().y) + ra.max().y.max(rb.max().y)) / 2.0,
-    );
-    let to_metric = |g: &Geometry<f64>| {
+    let a_shift = crate::seam::narrower(a, ra);
+    let b_shift = crate::seam::narrower(b, rb);
+    let (a, ra) = a_shift.as_ref().map_or((a, ra), |(g, r)| (g, *r));
+    let (b, rb) = b_shift.as_ref().map_or((b, rb), |(g, r)| (g, *r));
+    let (da, db) = crate::seam::offsets(ra, rb);
+    let w = (ra.min().x + da).min(rb.min().x + db);
+    let e = (ra.max().x + da).max(rb.max().x + db);
+    let (s, n) = (ra.min().y.min(rb.min().y), ra.max().y.max(rb.max().y));
+    let lat = (s + n) * 0.5;
+    // Bound both the span and the east-west scale change. A fixed
+    // degree limit alone becomes unreliable near the poles.
+    let scale = lat.to_radians().cos();
+    if e - w > 2.
+        || n - s > 2.
+        || n > 85.
+        || s < -85.
+        || [s, n]
+            .iter()
+            .any(|y| (y.to_radians().cos() / scale - 1.).abs() > 0.009)
+    {
+        // Intersection is still exact in the shared coordinate interval.
+        use geo::Intersects;
+        let (a, b) = crate::seam::align(a, b, crate::Space::Geographic);
+        return a.intersects(b.as_ref()).then_some(0.);
+    }
+    let frame = crate::simplify::LocalFrame::at((w + e) * 0.5, lat);
+    let to_metric = |g: &Geometry<f64>, offset: f64| {
         let mut m = g.clone();
-        crate::crs::map_coords(&mut m, &mut |c| Ok(frame.forward(c))).ok()?;
+        crate::crs::map_coords(&mut m, &mut |mut c| {
+            c.x += offset;
+            Ok(frame.forward(c))
+        })
+        .ok()?;
         Some(m)
     };
-    Some(Euclidean.distance(&to_metric(a)?, &to_metric(b)?))
+    Some(Euclidean.distance(&to_metric(a, da)?, &to_metric(b, db)?))
 }
 
 /// [`geometry_distance_m`] in `space`: in a local frame the coordinates

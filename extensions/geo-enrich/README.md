@@ -21,10 +21,10 @@ relate run geo-enrich --from <Label> --predicate <name> [flags] -d <store>
 | `--res` | integer | `9` | Resolution for `h3` |
 | `--props` | repeatable | — | Measured properties to write: `overlapAreaM2`, `overlapFraction`, `sharedBoundaryM`, `distanceM` |
 | `--tolerance-m` | string | `0.05` | Boundary tolerance in metres for `touches` and `sharedBoundaryM`. `0` is exact DE-9IM |
-| `--geometry` | boolean | off | `dwithin` measures edge to edge between full geometries instead of between representative points |
+| `--geometry` | boolean | off | `dwithin` measures edge to edge between full geometries instead of between representative points. See [distance limits](#distance) |
 | `--directed` | boolean | off | On a symmetric self-join, write both directions instead of one relationship per pair |
 | `--from-where`, `--to-where` | string | — | A Cypher predicate over `n` applied to that side's read, for example `"n.floors > 10"`. Predicates only: no `;`, comments or writing keywords |
-| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` (`minX,minY,maxX,maxY` in a local frame's metres): only from-side features whose `loc` is inside |
+| `--bbox` | string | — | `minLon,minLat,maxLon,maxLat` (`minX,minY,maxX,maxY` in a local frame's metres): only from-side features whose `loc` is inside. West greater than east wraps in WGS 84 |
 | `--from-cursor` | integer | `0` | Start at this from-node (a previous run's `nextOffset`) |
 | `--from-limit` | integer | `0` (all) | Process at most this many from-nodes, then print how to continue |
 | `--dry-run` | boolean | off | Count what would be written; write and record nothing. `--json` adds `details.samplePairs`: the first 300 pairs found, as `[fromKey, toKey]` (not for `h3`) |
@@ -76,6 +76,30 @@ sphere and are ranked by geodesic distance, so the answer is right at any latitu
 across the antimeridian. `--geometry` makes `dwithin` measure between the full geometries
 (a parcel's edge to a river, not its centroid to the river's midpoint); it reads `geom` on
 both sides.
+
+For two points the full-geometry result is also geodesic. For a line or
+polygon, both shapes enter one local equirectangular projection with WGS
+84 metre scales at the midpoint latitude. The threshold includes equality.
+For example a pin at (−179.9999, 0.0005) is about 22.264 m from the track
+at 179.9999° running from latitude 0 to 0.001. It matches at 100 m and
+misses at 10 m. This fixture agrees with a geodesic perpendicular within
+1 mm. Allow about 1% for local projection distortion in general, plus
+the rounding of stored coordinates, when judging borderline results.
+
+For a positive projected distance the combined candidate box must span
+at most 2° per axis, lie within ±85° latitude and have endpoint cosine
+scales within 0.9% of the midpoint value. Outside these limits a candidate
+pair fails with its keys. Subdivide the features, or omit `--geometry` if
+representative points answer the question. Intersections have distance zero.
+
+### Antimeridian
+
+The [WKT convention](../../docs/conventions.md#node-properties) takes
+the narrow interval across ±180°. `--bbox 179,-1,-179,1` filters source
+locations on both sides. The geometry index splits wrapping extents and
+tests each pair once. If a feature still spans 180° or more the command
+identifies its key and stops. Preview with `--dry-run` first because
+earlier batches can already be committed on a failed write run.
 
 ## Local frames
 

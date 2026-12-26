@@ -114,6 +114,13 @@ const download = new Blob([out], { type: "application/geo+json" });
 application controls downloads, file saving and overwrite prompts. No
 command accesses a native path.
 
+For WGS 84 joins, `bbox: "179,-1,-179,1"` searches source locations on
+both sides of the antimeridian. With `predicate: "dwithin"` and
+`geometry: true`, distances between shapes use a common local projection
+in metres. Check the [extent and latitude limits](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich#distance).
+GeoJSON export cuts narrow crossing lines and polygons into multipart
+features. Use CSV for the original WKT.
+
 ### Public data and routing
 
 ```js

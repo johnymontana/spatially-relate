@@ -1,0 +1,9 @@
+id,wkt
+zone,"POLYGON ((179 -1,-179 -1,-179 1,179 1,179 -1))"
+east,POINT (179.5 0)
+west,POINT (-179.5 0)
+zero,POINT (0 0)
+plus,POINT (180 0)
+minus,POINT (-180 0)
+pin,POINT (-179.9999 0.0005)
+track,"LINESTRING (179.9999 0,179.9999 0.001)"

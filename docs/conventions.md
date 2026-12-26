@@ -37,6 +37,15 @@ Rules:
   never stored.
 - **WKT only.** One encoding, a third the size of GeoJSON on the wire. Use `geo-export` when
   a web map needs GeoJSON.
+- **Longitude seam.** For WGS 84 WKT spanning more than 180° in the
+  ordinary interval, the encoder tries adding 360° to western longitudes.
+  If the resulting span is smaller, the representative point, bbox and
+  `geo-enrich` pair joins use that interval. A ring from 179° to −179°
+  enclosing the seam is two degrees wide. Both signs of 180° identify
+  the same meridian. A split polygon's cut is internal where the two
+  sides meet. Geodesic area follows the short edges. Split a feature
+  into smaller features before a full-shape join if both spans are
+  at least 180°. See [ADR 0048](adr/ADR/0048.md).
 - **One winding.** Polygon rings are stored oriented per RFC 7946 (exterior
   counter-clockwise, holes clockwise) whatever the source used, and areas are measured
   independently of winding.
@@ -359,12 +368,19 @@ Details worth knowing before querying:
 
 ## Cypher patterns
 
-Bbox pre-filter (no WKT parsing):
+For a non-wrapping search window, a bbox pre-filter can use the two
+longitude cases below. A wrapping feature intersects the window if
+either of its two longitude intervals intersects it. For a wrapping
+search window, query [west, 180] and [−180, east] and deduplicate
+feature keys. Include both representations of 180° for a window ending
+exactly on the seam. This only selects candidates. Use `geo-enrich` for
+exact topology.
 
 ```cypher
 MATCH (n:Building)
-WHERE n.bbox[0] <= $maxLon AND n.bbox[2] >= $minLon
-  AND n.bbox[1] <= $maxLat AND n.bbox[3] >= $minLat
+WHERE n.bbox[1] <= $maxLat AND n.bbox[3] >= $minLat
+  AND ((n.bbox[0] <= n.bbox[2] AND n.bbox[0] <= $maxLon AND n.bbox[2] >= $minLon)
+    OR (n.bbox[0] > n.bbox[2] AND (n.bbox[0] <= $maxLon OR n.bbox[2] >= $minLon)))
 RETURN n.key
 ```
 

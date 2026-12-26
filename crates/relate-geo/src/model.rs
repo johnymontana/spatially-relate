@@ -372,34 +372,21 @@ impl StoredGeometry {
     pub fn encode_in(geom: &Geometry<f64>, space: Space) -> Result<Self> {
         use geo::BoundingRect;
         let geom = &normalize_in(geom, space)?;
-        let mut rep = representative_point(geom)?;
-        let mut rect = geom
+        let rect = geom
             .bounding_rect()
             .ok_or_else(|| Error::EmptyGeometry(wkt_io::geom_type_name(geom).into()))?;
-        // A geometry that crosses the antimeridian has longitudes on both
-        // sides of ±180, so its naive box spans most of the globe and its
-        // naive centre lands near longitude 0. Measure it with western
-        // longitudes shifted east by 360 instead whenever that box is the
-        // narrower one, and store the bbox the RFC 7946 way: west edge
-        // greater than east edge.
-        let mut east_wrap = 0.0;
-        if space == Space::Geographic && rect.max().x - rect.min().x > 180.0 {
-            let mut shifted = geom.clone();
-            crate::crs::map_coords(&mut shifted, &mut |c| {
-                Ok(Coord {
-                    x: if c.x < 0.0 { c.x + 360.0 } else { c.x },
-                    y: c.y,
-                })
-            })?;
-            if let Some(r) = shifted.bounding_rect() {
-                if r.max().x - r.min().x < rect.max().x - rect.min().x {
-                    rect = r;
-                    east_wrap = 360.0;
-                    let p = representative_point(&shifted)?;
-                    rep = Point::new(if p.x() > 180.0 { p.x() - 360.0 } else { p.x() }, p.y());
-                }
-            }
-        }
+        let shifted = if space == Space::Geographic {
+            crate::seam::narrower(geom, rect)
+        } else {
+            None
+        };
+        let (rep, rect, east_wrap) = if let Some((shifted, r)) = shifted {
+            let p = representative_point(&shifted)?;
+            let lon = if p.x() > 180.0 { p.x() - 360.0 } else { p.x() };
+            (Point::new(lon, p.y()), r, 360.)
+        } else {
+            (representative_point(geom)?, rect, 0.)
+        };
         let m = space.measures(geom);
         Ok(Self {
             lon: space.round(rep.x()),

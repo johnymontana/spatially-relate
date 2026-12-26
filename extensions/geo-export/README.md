@@ -131,9 +131,14 @@ $ relate run geo-import buildings.geojson --label Building --key key -d ./copy
 
 What does not come back identical, and why:
 
+- **Antimeridian.** GeoJSON and GeoJSON Lines cut narrow WGS 84 lines
+  and polygons crossing ±180° into multipart features under the same key.
+  Reimport preserves containment on both sides. Extra vertices and cut
+  edges can change the representative point, geodesic measures and
+  geometry type. Export CSV to preserve the original WKT.
 - **Convention names in the file.** The exported `key`, the measures and any `h3r<res>`
   property are convention names, so `geo-import` stores them as `src_key`, `src_areaM2`, …
-  beside the values it computes itself (which equal the originals), and warns once per
+  beside the values it computes itself (which match for an unchanged geometry), and warns once per
   name. Export with `--props` naming only your own properties to keep the measures out; a
   `src_key` copy of the key remains either way.
 - **JSON strings stay strings.** A nested source value that `geo-import` stored as a JSON

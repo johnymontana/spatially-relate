@@ -131,10 +131,14 @@ pub(super) fn propose(
     let mut geoms = vec![];
     for row in session.read_paged(&stmt, 512)? {
         let row = row?;
-        geoms.push(decode_node(&row, &opts.to, Need::Geometries)?.geom.unwrap());
+        geoms.push(
+            decode_node(&row, &opts.to, Need::Geometries, opts.space)?
+                .geom
+                .unwrap(),
+        );
         targets.push(row);
     }
-    let index = SpatialIndex::bulk_load(&geoms);
+    let index = SpatialIndex::bulk_load_in(&geoms, opts.space);
     let stmt = statements::paged_read(&opts.from, COLUMNS, opts.filter_from().as_deref())
         .map_err(|e| e.to_string())?;
     let mut after = opts.from_cursor - 1;
@@ -144,7 +148,7 @@ pub(super) fn propose(
     'pages: loop {
         let (page, next) = session.read_page(&stmt, after, limit + 1)?;
         for row in page {
-            let node = decode_node(&row, &opts.from, Need::Geometries)?;
+            let node = decode_node(&row, &opts.from, Need::Geometries, opts.space)?;
             if output.len() == limit || bytes > 512 * 1024 {
                 session.continue_from("from-cursor", node.id);
                 break 'pages;
@@ -159,17 +163,23 @@ pub(super) fn propose(
                 if row["id"] == other["id"] {
                     continue;
                 }
-                let target = &geoms[j];
-                let Some(distance) = measure::geometry_distance_in(&geom, target, opts.space)
-                    .filter(|d| *d <= radius)
-                else {
+                let (left, right) = relate_geo::seam::align(&geom, &geoms[j], opts.space);
+                let (geom, target) = (left.as_ref(), right.as_ref());
+                let distance = full_distance(
+                    geom,
+                    target,
+                    opts,
+                    &node.key,
+                    other["key"].as_str().unwrap_or_default(),
+                )?;
+                if distance > radius {
                     continue;
-                };
+                }
                 let compatible = ["level", "layer", "bridge", "tunnel"]
                     .iter()
                     .all(|k| agreement(&row, other, k) != Some(false));
-                let Some((score, components)) = footprint(&geom, target, opts.space)
-                    .or_else(|| road(&geom, target, opts, agreement(&row, other, "ref")))
+                let Some((score, components)) = footprint(geom, target, opts.space)
+                    .or_else(|| road(geom, target, opts, agreement(&row, other, "ref")))
                 else {
                     continue;
                 };

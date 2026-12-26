@@ -300,3 +300,54 @@ test("a reverse-only polygon match measures overlap from the canonical start", a
   assert.deepEqual([rows[0].a, rows[0].b], ["A", "Z"]);
   assert.ok(Math.abs(rows[0].fraction - 1) < 1e-7);
 });
+
+test("antimeridian containment and distance agree across WKT, split GeoJSON and export", async t => {
+  const graph = await open(t, { ontology: false });
+  const load = (label, input) => run(graph, "geo-import", { label, key: "id" }, input);
+  await load("Site", file("antimeridian.csv"));
+  await load("Cut", file("antimeridian-cut.geojson"));
+  const { out } = await run(graph, "geo-export", { label: "Site", format: "geojson", where: "n.key = 'zone'" });
+  assert.equal(JSON.parse(out).features[0].geometry.type, "MultiPolygon");
+  await load("Back", new File([out], "back.geojson"));
+  const preview = async flags => (await run(graph, "geo-enrich", { ...flags, "dry-run": true })).details.samplePairs;
+  const points = "n.key IN ['east','west','zero','plus','minus']";
+  const zone = "n.key = 'zone'";
+  const expected = ["east", "minus", "plus", "west"].map(key => [key, "zone"]);
+  for (const target of ["Site", "Cut", "Back"]) {
+    const within = { from: "Site", to: target, predicate: "within", "from-where": points, "to-where": zone };
+    assert.deepEqual((await preview(within)).sort(), expected);
+    assert.deepEqual((await preview({ ...within, bbox: "179,-1,-179,1" })).sort(), expected);
+    const covers = { from: target, to: "Site", predicate: "covers", "from-where": zone, "to-where": points };
+    assert.deepEqual((await preview(covers)).map(([a, b]) => [b, a]).sort(), expected);
+    await run(graph, "geo-enrich", within);
+    await run(graph, "geo-enrich", covers);
+    const { rows } = await graph.query("MATCH (a:Site)-[:WITHIN]->(b:" + target +
+      ")-[:COVERS]->(a) RETURN a.key AS a, b.key AS b ORDER BY a.key");
+    assert.deepEqual(rows.map(({ a, b }) => [a, b]), expected);
+  }
+  for (const [a, b] of [["pin", "track"], ["track", "pin"]]) {
+    const flags = { from: "Site", predicate: "dwithin", "distance-m": 100, geometry: true,
+      directed: true, props: ["distanceM"], "from-where": "n.key = '" + a + "'", "to-where": "n.key = '" + b + "'" };
+    assert.deepEqual(await preview({ ...flags, "distance-m": 10 }), []);
+    assert.deepEqual(await preview(flags), [[a, b]]);
+    await run(graph, "geo-enrich", flags);
+  }
+  const near = await graph.query("MATCH (a)-[r:NEAR]->(b) RETURN a.key AS a, b.key AS b, r.distanceM AS m ORDER BY a.key");
+  assert.deepEqual(near.rows.map(({ a, b }) => [a, b]), [["pin", "track"], ["track", "pin"]]);
+  for (const { m } of near.rows) assert.ok(Math.abs(m - 22.263898) < 0.001);
+});
+
+test("full geometry refuses ambiguous geographic extents and keeps local metres", async t => {
+  const graph = await open(t, { ontology: false });
+  await graph.query("CREATE (:Large {key:'wide', geom:'LINESTRING(-90 0,90 0)'})");
+  await assert.rejects(graph.run("geo-enrich", { from: "Large", predicate: "intersects" }), /wide.*180/);
+  await graph.query("CREATE (:Polar {key:'ice', geom:'LINESTRING(0 86,0 86.001)'}), " +
+    "(:Buoy {key:'buoy', geom:'POINT(0.0001 86)'})");
+  const flags = { from: "Polar", to: "Buoy", predicate: "dwithin", "distance-m": 10, geometry: true };
+  await assert.rejects(graph.run("geo-enrich", flags), /ice.*buoy.*85/);
+  const csv = 'id,wkt\na,"LINESTRING(180 0,180 5)"\nb,POINT(190 2)\nc,POINT(-180 2)\n';
+  await run(graph, "geo-import", { label: "Indoor", frame: "Hall", key: "id" }, new File([csv], "hall.csv"));
+  const local = { ...flags, from: "Indoor", to: "Indoor", "dry-run": true };
+  assert.deepEqual((await run(graph, "geo-enrich", local)).details.samplePairs, [["a", "b"]]);
+  await assert.rejects(graph.run("geo-enrich", { ...local, bbox: "179,-1,-179,1" }), /minX/);
+});

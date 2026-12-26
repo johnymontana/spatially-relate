@@ -25,14 +25,14 @@
 mod matching;
 mod reconcile;
 
-use geo::{BoundingRect, Coord, Geometry, Rect};
+use geo::{BoundingRect, Coord, Geometry};
 use relate_geo::grid;
 use relate_geo::index::{PointIndex, SpatialIndex};
-use relate_geo::measure;
 use relate_geo::predicate::{self, Predicate};
 use relate_geo::wire;
 use relate_geo::wkt_io;
 use relate_geo::Space;
+use relate_geo::{measure, seam};
 use relate_geo_child::{check_fragment, statements, Session, SessionError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -243,8 +243,7 @@ impl Envelope {
         let bbox = if self.bbox.is_empty() {
             None
         } else {
-            let r = parse_bbox(&self.bbox)?;
-            Some([r.min().x, r.min().y, r.max().x, r.max().y])
+            Some(parse_bbox(&self.bbox)?)
         };
         if self.from_cursor < 0 || self.from_limit < 0 {
             return Err("--from-cursor and --from-limit must be non-negative".into());
@@ -298,7 +297,7 @@ impl Envelope {
     }
 }
 
-fn parse_bbox(s: &str) -> Result<Rect<f64>, String> {
+fn parse_bbox(s: &str) -> Result<[f64; 4], String> {
     let parts: Vec<f64> = s
         .split(',')
         .map(|p| {
@@ -313,19 +312,10 @@ fn parse_bbox(s: &str) -> Result<Rect<f64>, String> {
              got '{s}'"
         ));
     }
-    if parts[0] > parts[2] || parts[1] > parts[3] {
+    if parts[1] > parts[3] {
         return Err(format!("--bbox min exceeds max in '{s}'"));
     }
-    Ok(Rect::new(
-        Coord {
-            x: parts[0],
-            y: parts[1],
-        },
-        Coord {
-            x: parts[2],
-            y: parts[3],
-        },
-    ))
+    Ok([parts[0], parts[1], parts[2], parts[3]])
 }
 
 /// What a side needs in memory.
@@ -356,7 +346,7 @@ struct Node {
     point: Option<Coord<f64>>,
 }
 
-fn decode_node(row: &Value, label: &str, need: Need) -> Result<Node, String> {
+fn decode_node(row: &Value, label: &str, need: Need, space: Space) -> Result<Node, String> {
     let id = row
         .get("id")
         .and_then(Value::as_i64)
@@ -380,6 +370,7 @@ fn decode_node(row: &Value, label: &str, need: Need) -> Result<Node, String> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!(":{label} node '{key}' has no geom"))?;
             let g = wkt_io::parse(wkt).map_err(|e| format!(":{label} node '{key}': {e}"))?;
+            let g = seam::prepare(g, space).map_err(|e| format!(":{label} node '{key}': {e}"))?;
             (Some(g), None)
         }
     };
@@ -424,7 +415,7 @@ fn read_side(
         .map_err(|e: SessionError| e.to_string())?
     {
         let row = row.map_err(String::from)?;
-        let node = decode_node(&row, label, need)?;
+        let node = decode_node(&row, label, need, space)?;
         if let Some(eligible) = &mut side.eligible {
             eligible.push(
                 row["eligible"]
@@ -443,7 +434,7 @@ fn read_side(
     }
     match need {
         Need::Points => side.sphere = PointIndex::bulk_load_in(&side.points, space),
-        Need::Geometries => side.boxes = SpatialIndex::bulk_load(&side.geoms),
+        Need::Geometries => side.boxes = SpatialIndex::bulk_load_in(&side.geoms, space),
     }
     Ok(side)
 }
@@ -492,6 +483,9 @@ pub fn enrich(session: &mut impl Session, envelope: Envelope) -> Result<(), Stri
     // Refuse a join across two spaces before anything is read or written.
     opts.frame = spaces(session, &opts)?;
     if let Some(frame) = &opts.frame {
+        if opts.bbox.is_some_and(|b| b[0] > b[2]) {
+            return Err("--bbox minX exceeds maxX in a local frame".into());
+        }
         opts.space = Space::Planar;
         session.run().detail("frame", frame.clone());
     }
@@ -599,6 +593,9 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
             let candidates = if tolerant {
                 to.boxes
                     .candidates_near(&abox, opts.tolerance_m, opts.space)
+            } else if opts.space == Space::Geographic {
+                to.boxes
+                    .candidates_wrapping(abox.min().x, abox.min().y, abox.max().x, abox.max().y)
             } else {
                 to.boxes.candidates(&abox).collect()
             };
@@ -606,7 +603,8 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
                 if to.ids[j] == a.id {
                     continue; // never relate a feature to itself
                 }
-                let gb = &to.geoms[j];
+                let (left, right) = seam::align(ga, &to.geoms[j], opts.space);
+                let (ga, gb) = (left.as_ref(), right.as_ref());
                 let holds = if tolerant {
                     predicate::touches_within_in(ga, gb, opts.tolerance_m, opts.space)
                 } else {
@@ -632,9 +630,7 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
                 if to.ids[j] == a.id {
                     continue;
                 }
-                let Some(d) = measure::geometry_distance_in(ga, &to.geoms[j], opts.space) else {
-                    continue;
-                };
+                let d = full_distance(ga, &to.geoms[j], opts, &a.key, &to.keys[j])?;
                 if d <= radius {
                     out.push((j, distance_props(opts, d, None)));
                 }
@@ -662,6 +658,18 @@ fn matches_for(a: &Node, to: &Side, opts: &Opts) -> Result<Vec<Match>, String> {
         _ => unreachable!("lattice and mesh modes do not pair"),
     }
     Ok(out)
+}
+
+fn full_distance(
+    a: &Geometry,
+    b: &Geometry,
+    opts: &Opts,
+    from: &str,
+    to: &str,
+) -> Result<f64, String> {
+    measure::geometry_distance_in(a,b,opts.space).ok_or_else(|| format!(
+        "cannot measure :{} '{from}' to :{} '{to}' in one local projection. Split large features or use loc. Full geometry requires at most 2° per axis, latitude within ±85° and longitude scale variation within 0.9%",
+        opts.from,opts.to))
 }
 
 fn distance_props(opts: &Opts, d: f64, rank: Option<usize>) -> Map<String, Value> {
@@ -772,7 +780,7 @@ fn run_pairs(
                 limit_hit = true;
                 break;
             }
-            let a = decode_node(row, &opts.from, need)?;
+            let a = decode_node(row, &opts.from, need, opts.space)?;
             from_nodes += 1;
             last_id = a.id;
             // When both orientations qualify, only the smaller source
@@ -912,7 +920,12 @@ fn run_h3(session: &mut impl Session, opts: &Opts) -> Result<(String, Vec<String
     let mut cells: BTreeSet<String> = BTreeSet::new();
     let mut edges: Vec<(String, String)> = Vec::new();
     for row in session.read_paged(&from_stmt, 1024).map_err(String::from)? {
-        let node = decode_node(&row.map_err(String::from)?, &opts.from, Need::Points)?;
+        let node = decode_node(
+            &row.map_err(String::from)?,
+            &opts.from,
+            Need::Points,
+            opts.space,
+        )?;
         let cell =
             grid::cell_of(node.point.expect("points were read"), res).map_err(|e| e.to_string())?;
         cells.insert(cell.clone());
