@@ -1,0 +1,182 @@
+---
+title: "Choose a runtime"
+description: "Compare the native extensions, npm, notebooks, map and read-only clients."
+toc: true
+---
+
+## Choose a starting point
+
+| Goal | Start here | Where the data lives and what needs a connection |
+|---|---|---|
+| Try a query | [Map](app/index.html?store=fixtures) → Console → `MATCH (n) RETURN count(n)` | A browser worker loads a curated pack into origin-private file system storage (OPFS). The committed fixtures pack has 50 nodes. Check **Coverage** before interpreting counts. First use needs the app and data files. Tiles and optional models can request more. |
+| Build a browser app | [JavaScript quick start](javascript.qmd) with a WASM-aware bundler and `openSpatial()` | Starts in memory. To persist, open `opfs://…` in a dedicated worker on HTTPS or localhost. Serve the engine and spatial WASM locally for local files. Remote reads need CORS and sometimes byte ranges. Close the handle. |
+| Prepare a store | [Native quick start](https://github.com/johnymontana/spatially-relate#on-device-with-relate-extensions) with the Relate CLI, Rust 1.99+, a C compiler and a checkout | Local directory selected by `-d`. Once installed, the CSV example needs no network. Imports from URLs and remote releases still fetch data. Expect one neighbour, Pioneer Courthouse. |
+| Inspect an existing store | [Python notebook 01](notebooks/01-first-queries.qmd) or the read-only client below | Python 3.10+ and `relate-db` read a local directory in process. The optional notebook helper converts rows to data frames, graphs and Arrow. Widget scripts and basemaps may contact CDNs. |
+| Give an agent a constrained tool | [MCP transcript](https://github.com/johnymontana/spatially-relate/blob/main/mcp/README.md) | Python 3.10+, one configured store and installed commands. The local stdio adapter starts a CLI process per call. Source access is configured separately. A remote model can receive tool inputs and results. |
+
+[spatially-relate](https://github.com/johnymontana/spatially-relate) maintains the spatial extensions,
+npm wrapper, examples and Python helper. Report spatial issues in
+[the project tracker](https://github.com/johnymontana/spatially-relate/issues).
+[Relate](https://relatedb.ai/) provides the embedded database, Cypher implementation,
+CLI, Python binding and database WASM. Check [upstream](https://github.com/relatedb/relate)
+for host behavior. Running the examples requires no Neo4j server or account.
+The Cypher examples exercise Relate's dialect. Neo4j Visualization Library
+is a UI dependency for the showcase graph view. Analysis does not require
+a visualization library.
+
+**Tested combination** — [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0),
+`relate-db` and `@relate/relate-wasm` 1.7.0, native extensions 0.4.0,
+npm package 0.4.0 and Python helper 0.3.0. The helper is released
+independently. Its version describes the notebook API. Check installed commands separately. Use the npm root entry for applications. The generated bridge
+is a contributor interface. Historical plans, audit reports and measured
+recipes describe their named revisions. Use the current manifests and
+this guide for installation.
+
+## From two commands to ten
+
+The four-place walkthrough only installs `geo-import` and `geo-enrich`.
+Run this from the same checkout to add the other eight. Start with
+[all ten](https://github.com/johnymontana/spatially-relate#install-all-ten-extensions)
+on a new host. Confirm the host prints `Relate v1.7.0` before proceeding.
+
+```sh
+relate --version
+relate extension list
+cargo build --release --locked --workspace
+for name in geo-inspect overture-to-graph osm-to-graph gtfs-to-graph \
+            geo-route geo-analyze geo-export geo-describe; do
+  mkdir -p "dist/$name"
+  cp "extensions/$name/package/extension.json" "target/release/$name" "dist/$name/"
+  relate extension check "./dist/$name" &&
+    relate extension install "$name" --from "./dist/$name" || exit 1
+done
+relate extension list
+python3 mcp/server.py --database ./pdx < examples/mcp/analysis.jsonl
+```
+
+The final response contains `recorded: false` and a three-metre substring
+from 3 to 6 metres along a ten-metre line. The MCP adapter is read-only
+by default. Its source plans require an allowlisted source. To actually
+import through MCP, opt in with `--allow-writes` and `plan: false`.
+The upstream Cypher MCP endpoint serves a different purpose.
+
+## Tasks and outputs
+
+For the Python helper, install from a checkout with
+`python -m pip install -e "examples/py[geo]"`. Add `arrow` for Arrow columns
+or `widget` for notebook maps. The read-only client only needs the binding.
+
+The first column names the extension after `relate run`. For the nine
+browser commands, use `await graph.run(name, flags, input)` with the same
+flag names without leading dashes. File inputs use browser files or bytes.
+The Python column uses `run` for
+`spatially_relate.run(name, store, ...)`, which **launches Relate**.
+Converters such as `layer` only read an existing graph. A dash means no
+corresponding operation on that surface. The map column names a visible
+workflow, which can cover a subset of the flags.
+
+| Native command and starting option | Input → result and side effect | Browser | Python | Map | Default MCP |
+|---|---|---|---|---|---|
+| `geo-inspect` FILE | File → schema, extent and sample, read only | `run`, `layers` for GeoPackage | `run` | — | Configured file |
+| `geo-import` FILE `--label` | CSV or vector features → keyed nodes and run report | `run`, `plan` | `run`, then `layer` | Import | Plan |
+| `overture-to-graph` `--theme` | Extract or release → selected features or network and report | `run`, `plan` | `run` | Import | Plan |
+| `osm-to-graph` FILE `--network drive` | PBF → junctions and directed segments, optional POIs and report | `run`, `plan` | `run`, then `to_networkx` | Import | Plan |
+| `gtfs-to-graph` FILE `--date` | Feed → service-day graph and report | `run`, `plan` | `run`, then `trips` | Import, Time | Plan |
+| `geo-enrich` `--from` `--predicate` | Two layers → spatial links or cells and report. `match` compares sources. `--dry-run` previews | `run`, `reconcile` | `run`, then `relationships` | Build | Match |
+| `geo-route` `--mode` | Network → pairs, snap, isochrone, matrix, nearest facility or transit results. Use `--no-write` where supported to avoid storing results | `run`, `router` | `run`, `routes`, `isochrones` | Build, Time | Only the searches below |
+| `geo-analyze` `--operation` | JSON request → read-only operation result under `details.result` | Typed APIs below, no command | `run` | — | Analysis |
+| `geo-export` `--label` | Stored features or links → file via `--out`, read-only graph | `run` → `out` string | `run` with output path | Export | — |
+| `geo-describe` `--runs 5` | Store → summary and run history, read only | `run` → `details` | `run`, `labels` | Lineage | Describe |
+
+[Import, export and joins](javascript-data.qmd) ·
+[Routing](javascript-routing.qmd) ·
+[CLI flags and package references](https://github.com/johnymontana/spatially-relate#packages)
+
+### Read-only analysis
+
+Use `geo-analyze --operation NAME --request @request.json --json` with
+the [native request examples](https://github.com/johnymontana/spatially-relate/blob/main/extensions/geo-analyze/README.md).
+Only the first row uses `geo-route --mode`. The same names work through
+the respective MCP tool with a JSON object for `request`. Python can send
+the serialized request through `run`. The map's regular route and layer
+tools do not expose all these analyses.
+
+| Native names | Browser entry | Data → returned value |
+|---|---|---|
+| `waypoints`, `alternatives`, `match-track` | Router `waypoints`, `alternatives`, `matchTrack` | Stops or a trace → journey, alternatives, failed leg or track candidates |
+| `corridor`, `substring`, `project` | Store methods with the same names | Ordered line with frame → corridor, measured cut or projected positions |
+| `overlay`, `overlay-windows`, `interior-metres` | `overlay`, `overlayWindows`, `interiorMetres` | Lines and features or encounters → repeated crossings, windows or length inside |
+| `assess-crossing` | `assessCrossing` | Structure evidence → assessment including uncertainty |
+| `feature-page` | `featurePage`, `transferList` | Label and optional join → bounded columns, geometry, keys and cursor. Python `to_geoarrow` reads a separate Arrow result |
+| `points`, `profile`, `zones` | Raster methods with the same names | Supplied grid and mask → samples, longitudinal profile or zonal summaries |
+| `surface-from-height`, `visibility` | Raster module `surfaceFromHeight` and raster `visibility` | Ground and height samples or sightlines → surface or visibility evidence |
+
+See [Roads, routes and visibility](javascript-fieldwork.qmd) for data
+shapes. Browser raster work loads a second WASM module. Supplying pixels
+requires no network. A tile reader can fetch remote data.
+
+## Read without launching a process
+
+On a preparation host, finish the [four-place import](index.qmd#quick-start)
+and close the writer. Transfer the complete directory to a compatible
+host with the Python binding already installed. Keep all files together.
+The reader can run with no Relate executable or extensions on its PATH.
+
+```sh
+python3 -m pip install relate-db==1.7.0
+python3 examples/tools/read_prepared.py ./pdx
+```
+
+Expected output from the [reader](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/read_prepared.py)
+
+```json
+{"origin": "Pioneer Square", "nearby": ["Pioneer Courthouse"]}
+```
+
+The snapshot opens with `read_only=True`. A bound key follows the stored
+`NEAR` edge in either direction. Requesting `--operation compute-routes`
+returns an explicit unavailable error. Refresh the prepared data externally,
+close the old snapshot and reopen after a controlled replacement.
+
+### What has been tested
+
+| Deployment | Local computation | Persistent storage | Fresh launch without connectivity | Recoverable updates |
+|---|---|---|---|---|
+| Linux x86-64, Python 3.12.14 | Stored traversal with process-launch functions blocked | Reopened read-only directory | Local input, installed binding, no network calls in reader | Reopen tested. Rollback unverified |
+| Linux x86-64, command extensions | CLI starts a T3 child using stdio for each command | Directory store | Installed binaries and local input tested | Reruns depend on command and stable keys. Atomic replacement unverified |
+| Chromium on Linux, npm | Memory graph and worker execution | OPFS needs a dedicated worker | Local assets can be served from localhost. A disconnected installed app is unverified | Explicitly release a snapshot and reopen. Eviction recovery unverified |
+| Hosted map, Chromium on Linux | Warm tab queries loaded rows | OPFS reload tested | Fresh open still fetches the manifest and application | A changed pack replaces curated data. Backup and rollback unverified |
+| Physical ARM64 Linux, Android Chrome or WebView, iOS, iPadOS and managed kiosks | Unverified | Unverified | Unverified | Unverified |
+
+A live browser tab running without a network does not establish a successful
+cold start. Test the intended OS, browser, storage quota and update path
+before relying on field availability.
+
+### Launch cost and snapshot reuse
+
+On a Linux x86-64 cloud host (AMD EPYC 9V74, four CPU quota, 16 GiB
+memory limit), we measured the local four-node, one-edge store with the
+versions above and a debug `geo-analyze` build. Each path ran once and
+then 30 times, sequentially, with no cache flush or remote fetch. Each CLI
+call started a fresh host. Python timings exclude interpreter startup.
+These elapsed times apply only to this fixture and host.
+
+| Path | First | Median of next 30 | Maximum of next 30 |
+|---|---:|---:|---:|
+| New CLI query process | 8.6373 | 5.0676 | 12.9278 |
+| Open, traverse and close a Python snapshot | 3.5482 | 1.2238 | 3.2161 |
+| Same traversal on an open Python snapshot | 0.3113 | 0.0216 | 0.1173 |
+| Fresh CLI and extension, four-feature page | 18.0219 | 8.1715 | 15.2393 |
+
+The first three paths returned the same ID. The last includes startup,
+column construction and serialization of four features. It does not isolate
+process overhead. Reproduce with `python examples/tools/measure_embedding.py ./pdx`
+on a preparation host with the CLI and `geo-analyze` installed.
+[Recorded output](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/embedding-linux.json)
+
+For repeated traversal, reuse the existing read-only binding. The extension
+wire protocol sends commands through a host process, and an open reader
+cannot compute new spatial links. This small measurement does not justify
+introducing a new native ABI. Revisit if representative field workloads
+show the process boundary dominates the required analysis on a target
+that can support the upstream host lifecycle.

@@ -19,12 +19,14 @@ execute:
 
 website:
   title: "spatially-relate"
-  description: "Developer tooling for building spatial knowledge graphs entirely in the browser or on device, based on Neo4j’s Relate embedded graph database."
+  description: "Spatial extensions, browser tools and examples for the Relate embedded graph database."
   page-navigation: true
   navbar:
     left:
       - href: index.qmd
         text: Overview
+      - href: runtime.qmd
+        text: Runtimes
       - text: JavaScript
         menu:
           - href: javascript.qmd

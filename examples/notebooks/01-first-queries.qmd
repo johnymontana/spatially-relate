@@ -8,7 +8,7 @@ execute:
   warning: false
 ---
 
-The showcase stores are ordinary [Relate](https://relate.run) directory stores, written by
+The showcase stores are ordinary [Relate](https://relatedb.ai/) directory stores, written by
 this repository's spatial extension packages following the geometry-as-properties
 convention (`docs/conventions.md`). The Python package [`relate-db`](https://pypi.org/project/relate-db/)
 (import name `relate`) opens one in-process: there is no server to start.

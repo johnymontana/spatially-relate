@@ -27,6 +27,7 @@ test("only a new release on main emits the version and its notes", (t) => {
     mkdirSync(resolve(cwd, path, ".."), { recursive: true });
     write(path, "johnymontana-spatially-relate-0.4.0.tgz");
   }
+  write("../examples/site/runtime.qmd", "npm package 0.4.0 and Python helper 0.3.0");
   write("CHANGELOG.md", "# Changes\n\n## Unreleased\n\n- First release\n");
   run("git", "init", "-q");
   run("git", "add", "CHANGELOG.md");
@@ -54,5 +55,6 @@ test("only a new release on main emits the version and its notes", (t) => {
   assert.equal(read(env.GITHUB_OUTPUT), "version=0.4.1\n");
   assert.equal(read("../dist/browser-v0.4.1/notes.md"), "- Fix\n");
   assert.equal(read("README.md"), "johnymontana-spatially-relate-0.4.1.tgz");
+  assert.equal(read("../examples/site/runtime.qmd"), "npm package 0.4.1 and Python helper 0.3.0");
   assert.ok(read("CHANGELOG.md").includes("- First release"));
 });

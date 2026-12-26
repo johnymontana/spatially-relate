@@ -10,17 +10,17 @@ body-classes: showcase
 # ![spatially-relate](images/banner.svg) {.spatial-banner .unnumbered .unlisted}
 
 ::: {.spatial-lead}
-Developer tooling for building spatial knowledge graphs entirely in the browser or on device, based on Neo4j’s [Relate](https://relate.run) embedded graph database.
+Build spatial knowledge graphs with [Relate](https://relatedb.ai/), an embedded graph database. Run the spatial extensions through the native CLI or use the JavaScript package in a browser.
 
 Import places from CSV, building footprints from GeoJSON or streets from OpenStreetMap.
 Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
-with `WITHIN`. Each time you query the graph, Cypher follows the stored relationships
-without repeating the spatial calculations.
+with `WITHIN`. Cypher can follow stored relationships without recomputing the join.
+You can also measure point distances at query time. Rebuild derived links after changing their source geometry.
 
 :::
 
 ::: {.spatial-actions}
-[Get started](#quick-start) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
+[Get started](#quick-start) [Choose a runtime](runtime.qmd) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
 :::
 
 ## Quick start {#quick-start}
@@ -226,7 +226,7 @@ and a graph layout.
 
 ## Example stores
 
-These five core stores share the [Relate](https://relate.run) spatial convention.
+These five core stores share this project's spatial property convention on [Relate](https://relatedb.ai/).
 The example scripts also build four [guided story stores](https://github.com/johnymontana/spatially-relate/tree/main/examples/tools).
 
 | Store | What it contains |

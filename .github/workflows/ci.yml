@@ -86,6 +86,8 @@ jobs:
           .venv/bin/pip install -r examples/tools/requirements.txt
           PYTHON="$PWD/.venv/bin/python" sh examples/tools/build_data.sh fixtures
           test -s web/public/stores/fixtures/manifest.json
+      - name: Verify the two-command quick start, embedded reader and read-only MCP transcript
+        run: XDG_CONFIG_HOME="$PWD/examples/data/xdg" .venv/bin/python tests/check_runtime.py --smoke
       - name: Execute the offline fieldwork notebooks with the installed extensions
         run: |
           .venv/bin/pip install -e "examples/py[geo]" matplotlib
@@ -169,6 +171,8 @@ jobs:
       - uses: ./.github/actions/install-relate
         with:
           version: ${{ env.RELATE_VERSION }}
+      - name: Check the runtime guide against package metadata
+        run: python3 tests/check_runtime.py
       - name: Check the Markdown decision vault
         run: python3 tests/check_adr.py
       - name: Test store packs, ontology installation, Python helpers and the benchmark
@@ -229,6 +233,9 @@ jobs:
         env:
           PREVIOUS_SHA: ${{ github.event.before }}
         run: node scripts/release.mjs check
+      - name: Check published onboarding links before npm publication
+        if: steps.release.outputs.version
+        run: python3 tests/check_runtime.py --published
       - name: Check that the release tag is available
         if: steps.release.outputs.version
         env:
