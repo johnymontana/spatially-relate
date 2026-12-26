@@ -17,8 +17,20 @@ Linux Chromium, synthetic fixtures, warehouse and the example Portland graph
 passed the 12 map checks at 360, 390, 768 and 1440 CSS pixels, including a
 shorter viewport to simulate keyboard space. The rendered guide passed with
 both screen positions and the route closure. These checks exercise browser
-semantics. Screen reader output, real 200% browser zoom, display glare and
-hardware keyboards need a device session.
+semantics. A separate `npm run test:zoom` run passed on Debian 13 with
+Chromium 156.0.8078.79 using the current 86-page Quarto build. When
+using Chromium set `CHROME_BIN` to the executable. The default is
+installed Chrome. The test applies the browser zoom preference only to
+a disposable profile, verifies a 1280 px viewport becomes 640 CSS pixels
+at device pixel ratio 2 and visual viewport scale 1, and checks for
+page overflow. It uses reduced motion and only local page requests.
+
+Keyboard selection of Pioneer Tower, leaving the picker with Tab,
+the 36 m and 0 m screen outcomes, five uncertain samples and the 600 m
+detour with no return were verified. The fixture map opened at step
+one. The test also reads the accessibility tree for the selected tower,
+uncertainty and route. Screen reader speech, glare and hardware keyboard
+behavior still need the manual session below.
 
 ## Manual procedure
 
