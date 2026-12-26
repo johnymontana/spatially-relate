@@ -346,6 +346,11 @@ jobs:
           node ontology.mjs
           node sources.mjs
           node ../../web/scripts/test-worker-quickstart.mjs
+      - name: Verify the field package and restart a disconnected browser
+        run: |
+          node web/scripts/field-pack.mjs build "$RUNNER_TEMP/crew"
+          node web/scripts/field-pack.mjs verify "$RUNNER_TEMP/crew"
+          node web/scripts/test-field.mjs "$RUNNER_TEMP/crew" 2
       - name: Check text and column worker transfers and Cache Storage reopen
         working-directory: examples/performance
         run: |
