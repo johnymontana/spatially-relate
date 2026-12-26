@@ -43,3 +43,6 @@ try:
 except Exception as exc:
     print(f"copying the app bundle failed: {exc}", file=sys.stderr)
     sys.exit(1)
+
+# Use the same Python environment that executed the notebooks.
+subprocess.run([os.environ.get("QUARTO_PYTHON", sys.executable), os.path.join(SITE, "_maps.py")], check=True)

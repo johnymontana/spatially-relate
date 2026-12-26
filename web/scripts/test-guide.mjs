@@ -177,6 +177,22 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
   }
   assert.deepEqual(errors, []);
+
+  // A missing image used to remove itself from the card, hiding a Pages 404.
+  const stories = await browser.newPage();
+  const cover = base + "app/gallery/h3-fusion.jpg";
+  const failures = [];
+  stories.on("response", response => {
+    if (response.url() === cover && !response.ok()) failures.push(response.status());
+  });
+  await stories.goto(base + "app/?store=fixtures");
+  const image = stories.locator('[data-tour="h3-fusion"] .tour-thumb');
+  await expect(image, "Missing " + cover + " on " + stories.url()).toBeAttached({ timeout: 30000 });
+  await image.scrollIntoViewIfNeeded();
+  await expect.poll(() => image.evaluate(img => [img.currentSrc, img.naturalWidth, img.naturalHeight]))
+    .toEqual([cover, 480, 300]);
+  assert.deepEqual(failures, [], stories.url() + " → " + cover);
+  await stories.close();
   console.log("Rendered JavaScript guide passed in Chrome with five databases, NVL overlays and three fieldwork experiments.");
 } finally {
   await browser?.close();

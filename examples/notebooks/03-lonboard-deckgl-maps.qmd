@@ -8,13 +8,16 @@ execute:
   warning: false
 ---
 
-[lonboard](https://developmentseed.org/lonboard/) renders GeoDataFrames as GPU-accelerated
-[deck.gl](https://deck.gl) layers, and it takes tens of thousands of features without
-slowing down. That makes it the map for a real store, so this notebook runs on `pdx`
-(downtown Portland; `sh examples/tools/build_data.sh pdx`), not on the toy fixtures.
+How many streets disappear if we draw only forward arcs?
+Use [lonboard](https://developmentseed.org/lonboard/) with deck.gl to compare
+the physical network, access flags and place categories in downtown Portland.
+The graph retains its directed arcs for routing.
 
-Dependencies: `relate-db`, `geopandas`, `lonboard`, `numpy`, and the `spatially_relate`
-helper (`pip install -e examples/py`).
+Build the `pdx` store with `sh examples/tools/build_data.sh pdx`.
+Install `relate-db==1.7.0`, `geopandas`, `lonboard==0.17.0`, `numpy`,
+`matplotlib` and `pip install -e examples/py`. Restart the kernel and run in
+order from `examples/notebooks`. The published figures and tables work without
+a GPU. Load a map to run its local widget in WebGL. Only one runs at a time.
 
 ```{python}
 import relate
@@ -32,7 +35,7 @@ query of your own.
 ```{python}
 buildings = sr.layer(conn, "Building")
 streets = sr.relationships(conn, "SEGMENT")
-places = sr.features(conn, "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone) RETURN p")
+places = sr.features(conn, "MATCH (p:Place)-[:IN_WALKSHED]->(:Isochrone {band: 900.0}) RETURN DISTINCT p")
 len(buildings), len(streets), len(places)
 ```
 
@@ -40,26 +43,96 @@ len(buildings), len(streets), len(places)
 found by following the `IN_WALKSHED` relationships `geo-enrich` wrote: no geometry is
 tested to pick them.
 
-A two-way street is two `SEGMENT` relationships, one per direction of travel, with the
-same line reversed. For drawing, one is enough. The forward arc's key ends in `/f`:
+## Draw one line per piece
+
+A split piece has a street ID, a split index and a final direction suffix.
+Remove **only** that suffix to group the two directions. Prefer `/f` and
+keep `/r` when it is the only arc. Leave the selected geometry in its stored
+order. Never group by endpoint pair, which would merge parallel streets.
 
 ```{python}
-streets = streets[streets["key"].str.endswith("/f")]
-len(streets)
-```
-
-lonboard ships its data inside the page, so the maps below take the core of downtown, not
-the whole extract; that saves about 4 MB. (Most of this page's weight is not data: each
-lonboard map also carries the library's own 4.5 MB of JavaScript, three times over here.)
-
-```{python}
+import geopandas as gpd
 import shapely
+from shapely.geometry import LineString
 
-core = shapely.box(-122.693, 45.508, -122.662, 45.531)
-buildings = buildings[buildings.intersects(core)]
-streets = streets[streets.intersects(core)]
-len(buildings), len(streets)
+def display_lines(arcs):
+    fields = arcs.key.str.rsplit("/", n=1, expand=True)
+    assert fields[1].isin(["f", "r"]).all() and arcs.key.is_unique
+    return (arcs.assign(piece=fields[0], direction=fields[1])
+            .sort_values(["piece", "direction"])
+            .drop_duplicates(subset="piece").copy())
+
+# A synthetic strip for inspection, in a separate layer.
+keys = ["demo/0/f", "demo/1/r", "two/0/f", "two/0/r", "parallel/0/r"]
+paths = [LineString([(-122.682, y), (-122.677, y)])
+         for y in (45.520, 45.519, 45.518, 45.518, 45.518)]
+fixture = gpd.GeoDataFrame({"key": keys, "class": "synthetic"}, crs=4326,
+    geometry=[line.reverse() if k.endswith("/r") else line for k, line in zip(keys, paths)])
+demo = display_lines(fixture)
+assert sorted(demo.key) == sorted([keys[i] for i in (0, 1, 2, 4)])
+assert demo.loc[demo.key == "demo/1/r"].geometry.iloc[0].equals_exact(paths[1].reverse(), 0)
+print("Fixture · five arcs → four pieces", *demo.key)
 ```
+
+```{python}
+directed = streets
+streets = display_lines(directed)
+forward = int(directed.key.str.endswith("/f").sum())
+assert len(streets) == forward + (streets.direction == "r").sum()
+print(f"{len(directed):,} directed arcs · {forward:,} forward-only filter · "
+      f"{len(streets):,} physical pieces · {len(streets) - forward:,} recovered")
+assert conn.execute("MATCH ()-[s:SEGMENT]->() RETURN count(s) AS n").single()["n"] == len(directed)
+```
+
+A snapshot may have zero reverse-only pieces. The fixture above exercises
+that case even then. The connection is read-only. All filtering happens in
+a separate display copy, leaving the graph and its routing weights untouched.
+
+For a smaller scene, select features intersecting the core. Set `full=True`
+in a live kernel to compare the entire prepared extract. Intersecting features
+can extend past the box. The walk-shed layer contains distinct places in
+the 900-second hull, an approximation of access.
+
+```{python}
+full = False
+core = shapely.box(-122.693, 45.508, -122.662, 45.531)
+if not full:
+    buildings = buildings[buildings.intersects(core)].copy()
+    streets = streets[streets.intersects(core)].copy()
+    places = places[places.intersects(core)].copy()
+print("Display ·", len(buildings), "buildings ·", len(streets), "pieces ·", len(places), "places")
+```
+
+```{python}
+#| code-fold: true
+#| fig-alt: "Downtown Portland street grid. Teal lines are selected forward pieces. Orange indicates a retained reverse-only piece. The inset is synthetic."
+import matplotlib.pyplot as plt
+
+fig, (ax, inset) = plt.subplots(1, 2, figsize=(9, 4), width_ratios=[2, 1])
+for frame, panel in [(streets, ax), (demo, inset)]:
+    projected = frame.to_crs(32610)
+    for direction, colour in [("f", "#156962"), ("r", "#bd501b")]:
+        subset = projected[projected.direction == direction]
+        if len(subset):
+            subset.plot(ax=panel, linewidth=0.6 if panel is ax else 3, color=colour)
+    panel.set_axis_off()
+ax.set_title("Portland · one line per piece")
+inset.set_title("Synthetic · two-way and parallel overlap")
+inset.text(0.5, -0.16, "Orange · reverse-only demo/1/r in middle", ha="center",
+           transform=inset.transAxes, fontsize=9)
+plt.show()
+```
+
+Teal shows a selected forward arc and orange a reverse-only arc. The parallel
+control shares the lower line with the two-way piece. The inset is synthetic.
+Source · [Overture Maps](https://docs.overturemaps.org/attribution/), including
+© OpenStreetMap contributors. Display projection · UTM zone 10N.
+
+| Display rule | What it preserves |
+|---|---|
+| One-way forward or reverse | Original key and orientation |
+| Both directions | Forward line, both arcs still routable under their access rules |
+| Parallel or split pieces | Separate keys, even where the lines coincide |
 
 ## One map
 
@@ -92,7 +165,7 @@ place_layer = ScatterplotLayer.from_geopandas(
     radius_min_pixels=2,
 )
 view = {"longitude": -122.6794, "latitude": 45.5189, "zoom": 14.5, "pitch": 50, "bearing": 20}
-m = Map([street_layer, building_layer, place_layer], view_state=view)
+m = Map([street_layer, building_layer, place_layer], view_state=view, basemap=None)
 m
 ```
 
@@ -119,8 +192,18 @@ colour = np.where(
 by_mode = PathLayer.from_geopandas(
     streets[["key", "class", "geometry"]], get_color=colour, width_min_pixels=1.5
 )
-Map([by_mode], view_state={**view, "pitch": 0, "bearing": 0})
+reverse = PathLayer.from_geopandas(
+    demo[demo.key == "demo/1/r"][["key", "class", "geometry"]],
+    get_color=[190, 72, 16], width_min_pixels=6, pickable=True,
+)
+Map([by_mode, reverse], basemap=None, show_side_panel=True,
+    view_state={**view, "latitude": 45.519, "pitch": 0, "bearing": 0})
 ```
+
+Click the wide orange line at the centre to inspect `demo/1/r`.
+That layer is synthetic and exists only on this map. Grey indicates car
+access. Green means car access is absent, which alone does not establish
+permission to walk.
 
 And the walk-shed's places by their broad category, the six most common in colour:
 
@@ -147,7 +230,7 @@ by_category = ScatterplotLayer.from_geopandas(
     get_radius=8,
     radius_min_pixels=3,
 )
-Map([street_layer, by_category], view_state={**view, "pitch": 0, "bearing": 0, "zoom": 15})
+Map([street_layer, by_category], basemap=None, view_state={**view, "pitch": 0, "bearing": 0, "zoom": 15})
 ```
 
 ```{python}
