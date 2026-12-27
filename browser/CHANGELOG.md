@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-27
+
 - `readTrackParts` rejects unsupported or conflicting GeoJSON frames and coordinate systems on collections, features and geometries (#250).
 - `planWindows` includes touching blocks when inverse affine rounding puts an edge just across a block boundary (#251).
 - Set `includeVertices: true` in `planEdits` to check bends on both revisions. Supply `vertexFractions` per visit for a custom source distance scale (#252).
