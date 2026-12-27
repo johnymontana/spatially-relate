@@ -127,8 +127,11 @@ export function directedItinerary(
     }
     if (current !== s.end) return { routes: [], reason: "lock", stop: i, source: s.source, expanded: 0 };
   }
-  // Uniform-cost search over simple connectors. Reset visited nodes at
-  // each stop, so a deliberate return or repeated lock is still legal.
+  // With no length bounds or alternatives, every suffix is independent
+  // of the prefix. Run Dijkstra to the next stop, tracking each junction's
+  // heap index (-1 once settled). Otherwise enumerate simple connectors
+  // in cost order.
+  const positions = count === 1 && minM === 0 && maxM === Infinity ? new Map() : null;
   const pending = [],
     routes = [];
   let entries = 0,
@@ -136,39 +139,51 @@ export function directedItinerary(
     expanded = 0,
     furthest = 0,
     limited = false;
+  function place(i, state) {
+    pending[i] = state;
+    positions?.set(state.at, i);
+  }
   function push(state) {
-    if (++queued > maxStates || (entries += state.arcs.length) > 2000000)
-      throw RangeError("Itinerary search budget exceeded");
-    let i = pending.length;
+    let i = positions?.get(state.at) ?? pending.length;
+    if (i < 0 || (i < pending.length && compare(pending[i], state) <= 0)) return;
+    check(state.depth <= 4096, "Itinerary path limit");
+    // A shortest-path label stores one predecessor and improves in
+    // place. Enumeration also copies the visited junctions on each branch.
+    if (i === pending.length) {
+      entries += positions ? 1 : state.depth;
+      check(++queued <= maxStates && entries <= 2000000, "Itinerary search budget exceeded");
+    }
     while (i > 0) {
       const p = (i - 1) >> 1;
       if (compare(pending[p], state) <= 0) break;
-      pending[i] = pending[p];
+      place(i, pending[p]);
       i = p;
     }
-    pending[i] = state;
+    place(i, state);
   }
   function pop() {
     const root = pending[0],
       tail = pending.pop();
+    positions?.set(root.at, -1);
     if (pending.length) {
       let i = 0;
       while (2 * i + 1 < pending.length) {
         let j = 2 * i + 1;
         if (j + 1 < pending.length && compare(pending[j + 1], pending[j]) < 0) j++;
         if (compare(tail, pending[j]) <= 0) break;
-        pending[i] = pending[j];
+        place(i, pending[j]);
         i = j;
       }
-      pending[i] = tail;
+      place(i, tail);
     }
     return root;
   }
   push({
     at: tasks[0].at,
     next: 1,
-    visited: new Set([tasks[0].at]),
-    arcs: [],
+    visited: positions ? null : new Set([tasks[0].at]),
+    path: null,
+    depth: 0,
     cost: 0,
     lengthM: 0,
     lockedM: 0,
@@ -182,31 +197,40 @@ export function directedItinerary(
       visited = s.visited;
     while (tasks[next] && !tasks[next].lock && tasks[next].at === s.at) {
       next++;
-      visited = new Set([s.at]);
+      if (!positions) visited = new Set([s.at]);
     }
     if (!tasks[next]) {
       if (s.lengthM < minM) {
         limited = true;
         continue;
       }
-      routes.push({ arcs: s.arcs, cost: s.cost, lengthM: s.lengthM, lockedM: s.lockedM });
+      const arcs = [];
+      for (let p = s.path; p; p = p.previous) arcs.push(p.arc);
+      routes.push({ arcs: arcs.reverse(), cost: s.cost, lengthM: s.lengthM, lockedM: s.lockedM });
       continue;
     }
     const { stop, lock } = tasks[next];
+    if (positions && (next !== s.next || lock)) {
+      // The first arrival settles this connector. Start fresh for a
+      // return trip, including a required lock back to the same node.
+      pending.length = 0;
+      positions.clear();
+      if (!lock) positions.set(s.at, -1);
+    }
     furthest = Math.max(stop, furthest);
     for (const arc of lock ? [lock] : (graph.get(s.at) ?? [])) {
-      if (!lock && visited.has(arc.to)) continue;
+      if (!lock && visited?.has(arc.to)) continue;
       const lengthM = s.lengthM + arc.lengthM;
       if (lengthM > maxM) {
         limited = true;
         continue;
       }
-      check(s.arcs.length < 4096, "Itinerary path limit");
       push({
         at: arc.to,
         next: lock ? next + 1 : next,
-        visited: lock ? new Set([arc.to]) : new Set(visited).add(arc.to),
-        arcs: [...s.arcs, { ...arc, locked: !!lock }],
+        visited: positions ? null : lock ? new Set([arc.to]) : new Set(visited).add(arc.to),
+        path: { previous: s.path, arc: { ...arc, locked: !!lock } },
+        depth: s.depth + 1,
         cost: s.cost + arc.cost,
         lengthM,
         lockedM: s.lockedM + (lock ? arc.lengthM : 0),

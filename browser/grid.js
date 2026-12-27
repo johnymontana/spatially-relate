@@ -59,9 +59,15 @@ export function registration(grid, {frame,controls}) {
     pixelRmse:count ? Math.sqrt(pixelSum/count) : null, pixelMax:count ? pixelMax : null};
 }
 
+// Allow a few units of floating-point roundoff in inverse pixel coordinates.
+// Use the same allowance for candidate selection and closed-edge clipping.
+const roundoff = n => 4 * Number.EPSILON * Math.max(1, Math.abs(n));
+
 // Closed rectangle contact. Clip each edge parametrically. In the absence
 // of boundary contact, parity at any one corner decides the entire block.
 function touches(rings,x,y,right,bottom) {
+  x -= roundoff(x); y -= roundoff(y);
+  right += roundoff(right); bottom += roundoff(bottom);
   let inside = false;
   for (const ring of rings) for (let i=1; i<ring.length; i++) {
     const [u,v] = ring[i-1], [s,t] = ring[i];
@@ -103,8 +109,10 @@ export function planWindows(grid, geometry, {blockWidth:w,blockHeight:h,maxWork=
         return [x,y];
       });
     });
-    const col0=Math.max(0,Math.ceil(left/w)-1), col1=Math.min(Math.ceil(grid.width/w)-1,Math.floor(right/w));
-    const row0=Math.max(0,Math.ceil(top/h)-1), row1=Math.min(Math.ceil(grid.height/h)-1,Math.floor(bottom/h));
+    const col0=Math.max(0,Math.ceil((left-roundoff(left))/w)-1);
+    const col1=Math.min(Math.ceil(grid.width/w)-1,Math.floor((right+roundoff(right))/w));
+    const row0=Math.max(0,Math.ceil((top-roundoff(top))/h)-1);
+    const row1=Math.min(Math.ceil(grid.height/h)-1,Math.floor((bottom+roundoff(bottom))/h));
     if (col1<col0 || row1<row0) continue;
     work += (row1-row0+1)*(col1-col0+1)*vertices;
     if (work>maxWork) throw RangeError("Work limit");

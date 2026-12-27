@@ -58,9 +58,31 @@ export function measureAxis(horizontal, driven) {
   };
 }
 
+// Compare adjacent hits in traversal order, before ranking by preferred
+// station. A right angle or a turn back starts a separate choice.
+function picks(visits) {
+  function adjacent(a, b) {
+    if (!a || !b || a.component !== b.component || a.level !== b.level || b.edge !== a.edge + 1)
+      return false;
+    const turn = Math.abs(a.headingDeg - b.headingDeg);
+    return turn < 90 || turn > 270;
+  }
+  const result = [];
+  for (let i = 0; i < visits.length; ) {
+    const first = visits[i], before = visits[i - 1];
+    // An equal-residual plateau has one representative at its first station.
+    while (adjacent(visits[i], visits[i + 1]) && visits[i + 1].residualM === first.residualM) i++;
+    const last = visits[i], after = visits[++i];
+    if ((!adjacent(before, first) || before.residualM > first.residualM) &&
+        (!adjacent(last, after) || after.residualM > first.residualM)) result.push(first);
+  }
+  return result;
+}
+
 // The exhaustive projection contains an endpoint for every adjacent edge
 // whose minimum is clamped. Reject it when a neighbouring edge descends.
-export function projectionVisits(line, point, candidates, { preferredM, toleranceM = 1e-7 } = {}) {
+export function projectionVisits(line, point, candidates, { preferredM, toleranceM = 1e-7, mode = "all" } = {}) {
+  check(mode === "all" || mode === "pick", "Invalid projection mode");
   check(
     name(line.frame) &&
       line.frame !== "WGS84" &&
@@ -82,6 +104,8 @@ export function projectionVisits(line, point, candidates, { preferredM, toleranc
       const { component, edge, edgeFraction: t, level } = hit,
         coordinates = parts[component];
       check(coordinates?.[edge + 1] && fraction(t) && nonnegative(hit.distanceM), "Invalid projection");
+      if (mode === "pick")
+        check(nonnegative(hit.residualM) && Number.isFinite(hit.headingDeg), "Invalid projection");
       if (t > 0 && t < 1) return true;
       const vertex = edge + t,
         p = coordinates[vertex];
@@ -110,8 +134,9 @@ export function projectionVisits(line, point, candidates, { preferredM, toleranc
       v.distanceM - p.distanceM > toleranceM
     );
   });
+  const choices = mode === "pick" ? picks(unique) : unique;
   const rank = (v) => (preferredM == null ? v.residualM : Math.abs(v.distanceM - preferredM));
-  return { visits: unique, active: unique.reduce((a, b) => (!a || rank(b) < rank(a) ? b : a), null) };
+  return { visits: choices, active: choices.reduce((a, b) => (!a || rank(b) < rank(a) ? b : a), null) };
 }
 
 export function resolveObservations(

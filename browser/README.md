@@ -303,16 +303,21 @@ persistence. Use `/local` for small collections of already decoded geometry.
 It loads no database, raster module, network reader or map service.
 
 ```ts
-import { openLocal } from "@johnymontana/spatially-relate/local";
+import { openLocal, fromWkt } from "@johnymontana/spatially-relate/local";
 
 const geo = await openLocal();
 const frame = "yard";
-const parent = { id: "hall", frame, geom: "POLYGON((0 0,20 0,20 20,0 20,0 0))" };
-const route = { id: "road", frame, geom: "LINESTRING(-5 -2,25 -2,-5 -2)" };
-const visits = geo.proximity({ route, targets: [parent], radiusM: 2, toleranceM: 1e-7 });
-const footprint = geo.partition({ parent, parts: [
+const parent = { id: "hall", geometry: fromWkt("POLYGON((0 0,20 0,20 20,0 20,0 0))") };
+const route = {
+  id: "road", geometry: { type: "LineString", coordinates: [[-5, -2], [25, -2], [-5, -2]] }
+} as const;
+const visits = geo.proximity({ frame, route, targets: [parent], radiusM: 2, toleranceM: 1e-7 });
+const footprint = geo.partition({ frame, parent, includeGeometry: true, parts: [
   { id: "wing", frame, priority: 2, geom: "POLYGON((0 0,10 0,10 20,0 20,0 0))" }
 ] });
+for (const face of footprint.faces) {
+  for (const [exterior, ...holes] of face.geometry.coordinates) console.log(face.owner, exterior, holes);
+}
 ```
 
 Copy the [dedicated worker](https://github.com/johnymontana/spatially-relate/blob/main/browser/example/local.worker.ts)
@@ -339,8 +344,14 @@ worker.postMessage({});
   for planar XY. Supply the same rounded coordinates as the graph for parity.
   Tests compare the full geometry distance kernel within 0.00001 m. Cost is
   proportional to the Cartesian product and the geometry work per pair.
-- `proximity` and `partition` need valid WKT in a named local metre frame.
-  A visit is a closed interval at distance at most the radius, including
+- `proximity` and `partition` accept `{ id, geometry }` in a named local
+  metre frame. Set `frame` on the query or on the route or parent. You can
+  mix these rows with existing `{ id, frame, geom }` WKT rows. Frames must
+  agree. Parts also need `priority`. The synchronous `toWkt(geometry)` and
+  `fromWkt(wkt)` exports from `/local` convert the five shapes listed for
+  `join` without opening a store or starting WASM. They write and read
+  nonempty XY WKT. Keep rings closed. No reprojection takes place.
+- A `proximity` visit is a closed interval at distance at most the radius, including
   endpoint contact, tangencies and zero-distance interiors. This measures
   proximity independently of visibility. The route is an ordered LineString
   or MultiLineString. Stations accumulate across components without gap
@@ -351,8 +362,11 @@ worker.postMessage({});
   component. Exact distance ties favor the smaller route XY then target XY.
 - `partition` clips polygonal parts to one polygonal parent, preserving holes.
   Higher signed integer priority wins, then smaller ID. A face may have
-  several disconnected pieces. Its WKT, square metres, owner, other claims
-  and a flag for tied top priority remain available. Unclaimed faces belong
+  several disconnected pieces. Set `includeGeometry: true` to add a
+  `MultiPolygon` in `face.geometry` with each shell followed by its holes.
+  The arrays use the same precision as `face.geom` and count toward `maxBytes`.
+  The WKT, square metres, owner, other claims and a flag for tied top
+  priority remain available by default. Unclaimed faces belong
   to the parent. Global overlap counts multiply claimed area once. Per-part
   overlap counts intersections with earlier claims. Zero-area contacts are
   orphans. Keep provenance and heights keyed by ID in the caller. Recompute
@@ -535,8 +549,14 @@ packed browser worker. These functions never open a store.
 - Call `projectionVisits(line, at, store.project(line,[{at}],radius)[0].candidates)`
   in local metres. Supply a level in the projection request when known.
   Endpoint minima use incident edges at the same level, with 1e-7 m default
-  tolerance. Adjacent ties favor the earlier edge. Nonadjacent visits remain.
-  The active result minimizes residual or distance to preferredM. Sorting
+  tolerance. Adjacent ties favor the earlier edge. The default `mode: "all"`
+  keeps interior projections even on consecutive edges of a smooth bend.
+  For interactive picking, pass `{ mode: "pick", preferredM }` as the fourth
+  argument. This keeps local residual minima across consecutive edges in
+  the same component and level whose headings differ by less than 90°.
+  Equal minima favor the earliest station. Nonadjacent returns remain.
+  The active result minimizes residual or, if supplied, distance to
+  `preferredM` among the remaining visits. Sorting
   costs O(k log k) plus scanning incident zero-length edges. Raw hits are unchanged.
 - `resolveObservations` accepts visit-local metres. Convert fractions first,
   mirror [a,b] to [L-b,L-a] on reversal and preserve observation IDs. Fields
@@ -568,12 +588,17 @@ packed browser worker. These functions never open a store.
   Use explicit level-separated junction IDs. A stop with just start is an
   anchor. Adding end locks that directed interval. Exclusions remove both
   directions and take precedence. Use reverseItinerary to reverse the request
-  under the same permissions. The search enumerates simple connectors in
-  cost order between successive stops and may revisit a link on another leg.
-  It checks physical length separately and never returns a truncated finish.
-  Default budget 50,000 states, with hard caps of 4,096 arcs per path and
-  two million accumulated path entries. Use a worker for cancellation during
-  synchronous search. This table does not model turn-state restrictions.
+  under the same permissions. With one route and no length bounds (the
+  default), Dijkstra's algorithm settles each junction at most once per
+  connector. Ties go to the shorter route, then to the lexicographically
+  smaller sequence of encoded link keys and fractions. Requesting alternatives
+  or setting a length bound enumerates simple connectors in cost order.
+  Either search can revisit a link on another leg. Both require the route
+  to reach the finish. The default budget covers 50,000 queued states across all
+  legs. Improving a queued junction in place costs no extra state. Hard
+  caps are 4,096 arcs per path and two million accumulated path entries.
+  Use a worker for cancellation during synchronous search. This table
+  does not model turn-state restrictions.
 
 #### Comparing revisions
 
@@ -610,5 +635,17 @@ splits provide accepted maps with directed source and target fraction pairs.
 A visit edit needs a contiguous unambiguous sequence. Limit targets to reviewed
 visit IDs to disambiguate. Physical scope retains repeated overlaps. Provide
 locks for required unchanged attributes and keepDirection for one-way edits.
+
+By default the drift check samples each piece at its endpoints and regular
+intervals based on `stepM` (10 m by default). Set `includeVertices: true` to
+also check each bend on either revision inside the mapped span. Coincident
+samples within a piece count once against `maxSamples` (100,000 across all
+edits). Each piece lists `driftM` in increasing old source fraction order.
+By default source fractions vary linearly with distance along a visit. For
+a different calibration, supply `vertexFractions` on the visit, one per
+`xy` point. They must start and end at the visit's `fractions` and advance
+in that direction, repeating only at consecutive identical points. The
+planner interpolates each edge using those fractions even for partial edits.
+
 Review the displacement samples, source coverage and all conflicts before
 rebuilding. Sampling is bounded evidence, never automatic permission to write.

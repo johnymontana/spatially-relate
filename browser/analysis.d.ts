@@ -17,7 +17,7 @@ export function projectionVisits(
   line: OrderedLine,
   point: RoutePoint,
   candidates: readonly ProjectedPoint[],
-  options?: { preferredM?: number; toleranceM?: number },
+  options?: { preferredM?: number; toleranceM?: number; mode?: "all" | "pick" },
 ): { visits: ProjectedPoint[]; active: ProjectedPoint | null };
 type Visit = { id: string; lengthM: number };
 export type Observation = Interval & {
@@ -166,6 +166,8 @@ export type Revision = {
     level?: number;
     fractions: Pair;
     xy: readonly RoutePoint[];
+    /** Source fractions aligned with xy, in the direction of fractions. */
+    vertexFractions?: readonly number[];
     attributes?: Record<string, unknown>;
   }[];
 };
@@ -186,6 +188,8 @@ export function planEdits(
   options: {
     maxDriftM: number;
     stepM?: number;
+    /** Also compare both revisions' mapped vertices. Defaults to false. */
+    includeVertices?: boolean;
     signal?: AbortSignal;
     maxSamples?: number;
     matches?: readonly { accepted: true; source: string; target: string; from: Pair; to: Pair }[];

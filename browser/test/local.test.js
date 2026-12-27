@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openSpatial } from "../index.js";
-import { openLocal, exclusionIndex } from "../local.js";
+import { openLocal, exclusionIndex, fromWkt, toWkt } from "../local.js";
 const assets = { localWasm: readFileSync(new URL("../generated/relate_geo_local_bg.wasm", import.meta.url)) };
 const shape = (id, geom, priority = 1) => ({ frame: "yard", id, geom, priority });
 const parent = shape("lodge", "POLYGON((0 0,20 0,20 20,0 20,0 0),(8 8,8 12,12 12,12 8,8 8))");
@@ -11,6 +11,82 @@ const parts = [
   shape("b", "POLYGON((6 0,14 0,14 20,6 20,6 0))"),
   shape("orphan", "POLYGON((20 0,22 0,22 5,20 5,20 0))"),
 ];
+test("local XY conversions preserve nesting and reject malformed or unsupported shapes", () => {
+  for (const wkt of [
+    "POINT(0.00001 -2)",
+    "LINESTRING(1 0,2 0)",
+    "MULTILINESTRING((1 0,2 0),(3 0,2 0))",
+    parent.geom,
+    "MULTIPOLYGON(((0 0,4 0,4 4,0 4,0 0)),((8 0,10 0,10 2,8 2,8 0)))",
+  ]) assert.equal(toWkt(fromWkt(wkt)), wkt);
+  assert.deepEqual(fromWkt(" point ( .5 -2E-7 ) "), { type: "Point", coordinates: [0.5, -2e-7] });
+  for (const invalid of [
+    "MULTIPOINT((0 1))", "POINT EMPTY", "POINT(1 2 3)", "POINT(0 0)junk", "POINT(1e500 2)",
+    "LINESTRING(0 1)", "POLYGON((0 0,1 1,1 2,0 1))", "MULTIPOLYGON((0 0,1 1,1 2,0 0))",
+  ]) assert.throws(() => fromWkt(invalid));
+  assert.throws(() => toWkt({ type: "Point", coordinates: [0, NaN] }));
+  assert.throws(() => toWkt({ type: "MultiPoint", coordinates: [[0, 1]] }));
+  assert.throws(() => toWkt({ type: "Polygon", coordinates: [[[0, 0], [1, 1], [1, 2], [0, 1]]] }));
+});
+
+test("one strip leaves two pieces with one courtyard, with the same visits as WKT", async () => {
+  const geo = await openLocal(assets);
+  const ring = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]];
+  const courtyard = ring(3, 2, 4, 4).reverse();
+  const parent = { id: "lodge", geometry: { type: "Polygon", coordinates: [ring(0, 0, 20, 20), courtyard] } };
+  const parts = [{ id: "strip", priority: 1, geometry: { type: "Polygon", coordinates: [ring(0, 8, 20, 4)] } }];
+  const frame = "yard";
+  const options = { frame, parent, parts };
+  const baseline = geo.partition(options);
+  const result = geo.partition({ ...options, includeGeometry: true });
+  assert.deepEqual(result.faces.map(({ geometry, ...row }) => row), baseline.faces);
+  assert.deepEqual(result.faces.map((f) => [f.owner, f.areaM2]), [["lodge", 304], ["strip", 80]]);
+  const pieces = result.faces[0].geometry.coordinates;
+  assert.equal(pieces.length, 2);
+  assert.equal(pieces.filter((rings) => rings.length === 1).length, 1);
+  const hole = pieces.find((rings) => rings.length === 2)[1];
+  assert.deepEqual(new Set(hole.map(String)), new Set(courtyard.map(String)));
+  for (const face of result.faces) {
+    assert.equal(face.geometry.type, "MultiPolygon");
+    assert.equal(toWkt(face.geometry), face.geom);
+  }
+  const maxBytes = Buffer.byteLength(JSON.stringify(result)) - 1;
+  assert.deepEqual(geo.partition({ ...options, maxBytes }), baseline);
+  assert.throws(() => geo.partition({ ...options, maxBytes, includeGeometry: true }), /byte limit/);
+  assert.throws(() => geo.partition({ ...options, maxVertices: 4 }), /limit/);
+  assert.throws(() => geo.partition({ ...options, parts: [{ ...parts[0], priority: undefined }] }), /priority/);
+  const route = { id: "road", geometry: { type: "LineString", coordinates: [[-5, -2], [25, -2], [-5, -2]] } };
+  const visits = geo.proximity({ frame, route, targets: [parent], radiusM: 2 });
+  assert.equal(visits.length, 2);
+  assert.deepEqual(visits, geo.proximity({
+    route: shape("road", "LINESTRING(-5 -2,25 -2,-5 -2)"),
+    targets: [shape("lodge", "POLYGON((0 0,20 0,20 20,0 20,0 0),(3 2,3 6,7 6,7 2,3 2))")],
+    radiusM: 2,
+  }));
+});
+
+test("local shapes require an unambiguous frame and geometry", async () => {
+  const geo = await openLocal(assets);
+  const geometry = fromWkt(parent.geom);
+  const item = { id: parent.id, geometry };
+  const frame = "yard";
+  const partition = (parent, options) => geo.partition({ frame, parent, parts: [], ...options });
+  for (const invalid of [undefined, "", "WGS84"]) assert.throws(() => partition(item, { frame: invalid }), /frame/);
+  assert.throws(() => partition({ ...item, geom: parent.geom }), /geom/);
+  assert.throws(() => partition({ ...item, frame: "other" }), /frame/);
+  assert.throws(() => partition(item, { signal: AbortSignal.abort() }), { name: "AbortError" });
+  const collection = { type: "FeatureCollection", features: [{ ...item, type: "Feature" }] };
+  for (const bad of [{ frame: "other" }, { crs: { type: "name" } }]) {
+    const nested = { ...item, geometry: { ...geometry, ...bad } };
+    assert.throws(() => partition(nested), /frame/);
+    for (const left of [
+      { ...collection, ...bad },
+      { ...collection, features: [{ ...collection.features[0], ...bad }] },
+      { ...collection, features: [{ ...nested, type: "Feature" }] },
+    ]) assert.throws(() => geo.join({ frame, left, right: collection, radiusM: 1 }), /frame/);
+  }
+});
+
 test("disjoint partition preserves a courtyard, outside area, ties and orphans", async () => {
   const geo = await openLocal(assets);
   const result = geo.partition({ parent, parts });

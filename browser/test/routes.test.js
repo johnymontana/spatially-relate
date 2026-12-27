@@ -499,6 +499,31 @@ test("bounded track preview preserves part identity, trims privately and rejects
   await assert.rejects(read(xml,{signal:AbortSignal.abort("secret")}),{name:"AbortError"});
 });
 
+test("private preview checks every GeoJSON frame and CRS before dropping metadata", async () => {
+  const { readTrackParts } = await import("../index.js");
+  const read = value => readTrackParts(new File([JSON.stringify(value)], "secret.geojson"),
+    { spatialWasm: assets.spatialWasm, format: "geojson" });
+  const line = { type: "LineString", coordinates: [[0,0],[1,0]] };
+  const feature = { type: "Feature", properties: { frame: "secret", crs: "secret" }, geometry: line };
+  const collection = { type: "FeatureCollection", features: [feature], frame: "WGS84" };
+  const named = name => ({ type: "name", properties: { name } });
+  const parts = await read(line);
+  assert.ok(Math.abs(parts[0].lengthM - 111319.49) < 0.01);
+  assert.deepEqual(await read({ ...collection, crs: named("urn:ogc:def:crs:OGC:1.3:CRS84"),
+    features: [{ ...feature, frame: "WGS84", geometry: { ...line, crs: named("EPSG:4326") } }] }), parts);
+  for (const declaration of [
+    { frame: "local" }, { frame: null }, { crs: named("urn:ogc:def:crs:EPSG::3857") },
+    { crs: named("secret:CRS84") }, { crs: null }, { crs: { type: "link", properties: { href: "secret" } } },
+  ]) {
+    const invalid = { ...line, ...declaration };
+    for (const input of [invalid, { ...feature, geometry: invalid }, { ...collection, ...declaration },
+      { ...collection, features: [feature, { ...feature, ...declaration }] },
+      { ...collection, features: [feature, { ...feature, geometry: invalid }] }]) {
+      await assert.rejects(read(input), { name: "RangeError", message: "Invalid track, limits or local module" });
+    }
+  }
+});
+
 test("bounded transportation diagnostics separate closures, losses, directions and unsupported turns",async t=>{
   const s=await open(t);
   const files=["segment","connector"].map(type=>{

@@ -1,15 +1,28 @@
 import type { InitInput } from "./generated/relate_geo_local.js";
 import type { EncounterFeature } from "./crossings.js";
 import type { RoutePoint } from "./routes.js";
+export type LocalGeometry = {
+  type: "Point" | "LineString" | "MultiLineString" | "Polygon" | "MultiPolygon";
+  coordinates: readonly unknown[];
+};
+type FaceGeometry = { type: "MultiPolygon"; coordinates: RoutePoint[][][] };
+export function toWkt(geometry: LocalGeometry): string;
+export function fromWkt(wkt: string):
+  | { type: "Point"; coordinates: RoutePoint }
+  | { type: "LineString"; coordinates: RoutePoint[] }
+  | { type: "MultiLineString" | "Polygon"; coordinates: RoutePoint[][] }
+  | FaceGeometry;
+type LocalFeature =
+  | (EncounterFeature & { geometry?: never })
+  | { id: string; geometry: LocalGeometry; frame?: string; geom?: never };
+// The named frame may come from the query or its route/parent.
+type FrameFor<K extends string> = { frame: string } | ({ frame?: never } & Record<K, { frame: string }>);
 export type LocalFeatures = {
   type: "FeatureCollection";
   features: readonly {
     type: "Feature";
     id: string;
-    geometry: {
-      type: "Point" | "LineString" | "MultiLineString" | "Polygon" | "MultiPolygon";
-      coordinates: readonly unknown[];
-    };
+    geometry: LocalGeometry;
     properties?: unknown;
   }[];
 };
@@ -34,24 +47,27 @@ export interface Local {
     options: Limits & { left: LocalFeatures; right: LocalFeatures; radiusM: number; frame?: string },
   ): { from: string; to: string; distanceM: number }[];
   proximity(
-    options: Limits & {
-      route: EncounterFeature;
-      targets: readonly EncounterFeature[];
+    options: Limits & FrameFor<"route"> & {
+      route: LocalFeature;
+      targets: readonly LocalFeature[];
       radiusM: number;
       toleranceM?: number;
     },
   ): Approach[];
-  partition(
-    options: Limits & {
-      parent: EncounterFeature;
-      parts: readonly (EncounterFeature & { priority: number })[];
+  partition<Include extends boolean = false>(
+    options: Limits & FrameFor<"parent"> & {
+      parent: LocalFeature;
+      parts: readonly (LocalFeature & { priority: number })[];
+      includeGeometry?: Include;
     },
   ): {
     areaM2: number;
     unclaimedM2: number;
     overlapM2: number;
     parts: { id: string; clippedM2: number; outsideM2: number; overlapM2: number; orphan: boolean }[];
-    faces: { owner: string; competing: string[]; ambiguous: boolean; geom: string; areaM2: number }[];
+    faces: ({
+      owner: string; competing: string[]; ambiguous: boolean; geom: string; areaM2: number;
+    } & (Include extends true ? { geometry: FaceGeometry } : { geometry?: never }))[];
   };
 }
 export function openLocal(options?: { localWasm?: InitInput }): Promise<Local>;

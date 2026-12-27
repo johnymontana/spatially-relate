@@ -1,4 +1,4 @@
-import { openLocal, exclusionIndex } from "@johnymontana/spatially-relate/local";
+import { openLocal, exclusionIndex, fromWkt } from "@johnymontana/spatially-relate/local";
 
 async function run({ localWasm, pairOnly = false }: { localWasm?: string; pairOnly?: boolean } = {}) {
   const local = await openLocal({ localWasm });
@@ -37,14 +37,18 @@ async function run({ localWasm, pairOnly = false }: { localWasm?: string; pairOn
     return;
   }
   const frame = "yard";
-  const parent = { id: "lodge", frame, geom: "POLYGON((0 0,20 0,20 20,0 20,0 0),(8 8,8 12,12 12,12 8,8 8))" };
+  const parent = {
+    id: "lodge",
+    geometry: fromWkt("POLYGON((0 0,20 0,20 20,0 20,0 0),(8 8,8 12,12 12,12 8,8 8))"),
+  };
   const parts = [
     { id: "a", frame, priority: 1, geom: "POLYGON((-2 0,10 0,10 20,-2 20,-2 0))" },
     { id: "b", frame, priority: 1, geom: "POLYGON((6 0,14 0,14 20,6 20,6 0))" },
   ];
-  const footprint = local.partition({ parent, parts });
+  const footprint = local.partition({ frame, parent, parts, includeGeometry: true });
   const visits = local.proximity({
-    route: { id: "road", frame, geom: "LINESTRING(-5 -2,25 -2,-5 -2)" },
+    frame,
+    route: { id: "road", geometry: { type: "LineString", coordinates: [[-5, -2], [25, -2], [-5, -2]] } },
     targets: [parent],
     radiusM: 2,
   });
@@ -76,6 +80,7 @@ async function run({ localWasm, pairOnly = false }: { localWasm?: string; pairOn
       area: footprint.areaM2,
       overlap: footprint.overlapM2,
       owner: footprint.faces.find((f) => f.ambiguous)?.owner,
+      faces: footprint.faces.map(({ owner, geometry }) => ({ owner, coordinates: geometry.coordinates })),
       visits: visits.map((v) => [Math.round(v.startM), Math.round(v.endM)]),
       blocked,
     },
