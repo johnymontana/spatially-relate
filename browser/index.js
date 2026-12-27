@@ -183,7 +183,7 @@ export async function readTrackParts(blob, {
     let text=contents.trimStart();
     if(format==="geojson") {
       const input=JSON.parse(text);
-      if ((input.type==="FeatureCollection"?input.features.length:1)>maxTracks) throw Error();
+      if (typeof input!=="object" || (input.type==="FeatureCollection"?input.features.length:1)>maxTracks) throw Error();
       const parsed=await trackParts(input);
       if(parsed.frame!=="WGS84") throw Error();
       text=parsed.text;

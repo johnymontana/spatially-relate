@@ -44,13 +44,13 @@ export function review() {
     version: "one",
     frame: "yard",
     units: "m",
-    visits: [{ id: "first", source: "A", fractions: [0, 1], xy: source.xy }],
+    visits: [{ id: "first", source: "A", fractions: [0, 1], vertexFractions: [0, 1], xy: source.xy }],
   } as const;
   const [plan] = planEdits(
     old,
     { ...old, version: "two" },
     [{ id: "gravel", source: "A", visit: "first", scope: "visit", fractions: [0.1, 0.3] }],
-    { maxDriftM: 1 },
+    { maxDriftM: 1, includeVertices: true },
   );
   const road = { source: "A", level: 1, occurrence: 0, from: "a", to: "b", lengthM: 60, forward: 10 };
   const result = directedItinerary(

@@ -96,7 +96,7 @@ async function smoke() {
   const road = { frame: "Lab", geometry: { type: "LineString", coordinates: [[0,0],[1000,0]] } } as const;
   const cut = other.substring(road, 0.75, 0.25, "fraction");
   const points = other.project(road, [{ at: [250,4] }, { at: [750,-2] }], 10);
-  if (projectionVisits(road,[250,4],points[0].candidates).active?.distanceM!==250 ||
+  if (projectionVisits(road,[250,4],points[0].candidates,{mode:"pick"}).active?.distanceM!==250 ||
       JSON.stringify(review())!==JSON.stringify([25,65,40,80,"within",true,30,30])) throw Error("Route analysis mismatch");
   const gap = other.substring({ frame: "Lab", geometry: { type: "MultiLineString",
     coordinates: [[[0,0],[10,0]], [[70,0],[80,0]]] } }, 8, 12);

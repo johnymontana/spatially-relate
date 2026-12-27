@@ -56,6 +56,61 @@ test("local minima discard artificial clamps but retain returns and level hints"
   assert.equal(both.active.distanceM, 200);
   assert.equal(pick([0, 120, 0], [1, 2], 1).visits.length, 1);
 });
+test("picking uses local residual minima before station preference on a sampled bend", async (t) => {
+  const s = await openSpatial({
+    ontology: false,
+    relateWasm: readFileSync(new URL(import.meta.resolve("@relate/relate-wasm/relate_bg.wasm"))),
+    spatialWasm: readFileSync(new URL("../generated/relate_geo_web_bg.wasm", import.meta.url)),
+  });
+  t.after(() => s.close());
+  const at = [0, 1];
+  for (const length of [64, 256]) {
+    const coordinates = Array.from({ length }, (_, i) => {
+      const angle = i * Math.PI / (length - 1);
+      return [20 * Math.cos(angle), 20 * Math.sin(angle)];
+    });
+    const line = { frame: "local", geometry: { type: "LineString", coordinates } };
+    const [{ candidates }] = s.project(line, [{ at }], 25);
+    const raw = structuredClone(candidates);
+    const all = projectionVisits(line, at, candidates);
+    if (length === 64) assert.equal(all.visits.length, 21);
+    const { visits, active } = projectionVisits(line, at, candidates, { mode: "pick", preferredM: 0 });
+    assert.deepEqual(visits, [all.active]);
+    assert.equal(active.edge, length / 2 - 1);
+    assert.ok(Math.abs(active.distanceM - 10 * Math.PI) < 0.01);
+    assert.deepEqual(candidates, raw);
+  }
+  const pick = (coordinates, levels, type = "LineString") => {
+    const line = { frame: "local", geometry: { type, coordinates }, levels };
+    const [{ candidates }] = s.project(line, [{ at }], 2);
+    return projectionVisits(line, at, candidates, { mode: "pick", preferredM: 100 });
+  };
+  const fold = pick([[-5, 0], [5, 0], [-5, 0]]);
+  assert.deepEqual(fold.visits.map(v => v.distanceM), [5, 15]);
+  assert.equal(fold.active.distanceM, 15);
+  const crossing = pick([[-5, -4], [5, 6], [-5, 6], [5, -4]]);
+  assert.deepEqual(crossing.visits.map(v => v.edge), [0, 2]);
+  const bend = [[-1, -4], [0, 0], [1, -4]];
+  const decks = pick([[-4, 0], [0, -1], [4, 0]], [1, 2]);
+  assert.deepEqual(decks.visits.map(v => v.level), [1, 2]);
+  const split = pick([bend, bend], undefined, "MultiLineString");
+  assert.deepEqual(split.visits.map(v => v.component), [0, 1]);
+  assert.throws(() => projectionVisits({}, at, [], { mode: "invalid" }), /mode/);
+});
+test("picking keeps separate local minima and breaks plateau ties by station across north", () => {
+  const line = { frame: "local", geometry: {
+    type: "LineString", coordinates: [[0,0], [-1,5], [0,10], [1,15], [0,20], [1,25]],
+  } };
+  const candidates = [1, 1, 3, 3, 2].map((residualM, edge) => ({
+    component: 0, edge, edgeFraction: 0.5, distanceM: edge * 5 + 2.5, level: null,
+    headingDeg: [349, 11, 11, 349, 11][edge], residualM,
+  }));
+  const { visits, active } = projectionVisits(line, [0, 10], candidates.toReversed(), {
+    mode: "pick", preferredM: 23,
+  });
+  assert.deepEqual(visits, [candidates[0], candidates[4]]);
+  assert.equal(active, candidates[4]);
+});
 test("partition observations, retain unsupported values and expose conflicts", () => {
   const visits = [
     { id: "a", lengthM: 20 },
@@ -264,6 +319,88 @@ test("edit review rejects drift, branch order, ambiguity and lock changes", () =
   assert.ok(run(split.toReversed(), maps).conflicts.includes("order"));
   assert.ok(run(split).conflicts.includes("gap"));
   assert.ok(run(split.slice(1), maps).conflicts.includes("gap"));
+});
+test("edit drift includes either revision's bends once, within the shared budget", () => {
+  const edit = { id: "e", visit: "v", source: "r", scope: "visit", fractions: [0, 1] };
+  const revision = (version, y) => ({
+    version, frame: "local", units: "m",
+    visits: [{
+      id: "v", source: "r", fractions: [0, 1],
+      xy: y ? [[2, 0], [6, y], [10, 0]] : [[2, 0], [10, 0]],
+    }],
+  });
+  const run = (a, b, options = {}, edits = [edit]) =>
+    planEdits(revision("a", a), revision("b", b), edits, { maxDriftM: 2, ...options })[0];
+  assert.deepEqual(run(3, -3).pieces[0].driftM, [0, 0]);
+  const options = { includeVertices: true, maxSamples: 3 };
+  for (const stepM of [10, 5]) {
+    const result = run(3, -3, { ...options, stepM });
+    assert.deepEqual(result.conflicts, ["drift"]);
+    assert.deepEqual(result.pieces[0].driftM, [0, 6, 0]);
+  }
+  for (const [a, b] of [[0, 3], [3, 0]]) {
+    const result = run(a, b, options);
+    assert.equal(result.accepted, false);
+    assert.deepEqual(result.pieces[0].driftM, [0, 3, 0]);
+  }
+  assert.throws(() => run(0, 3, { ...options, maxSamples: 2 }), /Sample limit/);
+  assert.throws(() => run(0, 3, { ...options, maxSamples: 5 }, [edit, edit]), /Sample limit/);
+});
+test("edit drift maps calibrated vertices through a clipped, reversed correspondence", () => {
+  const old = {
+    version: "one", frame: "yard", units: "m",
+    visits: [{
+      id: "v", source: "a", fractions: [0, 1],
+      xy: [[0, 0], [1, 0], [2, 0], [4, 0], [8, 0], [10, 0]],
+      vertexFractions: [0, 0.125, 0.25, 0.5, 0.75, 1],
+    }],
+  };
+  const target = {
+    id: "w", source: "b", fractions: [0, 1],
+    xy: [[8, 0], [5, 4], [2, 0]], vertexFractions: [0, 0.25, 1],
+  };
+  const run = (v) => planEdits(
+    old,
+    { ...old, version: "two", visits: [v] },
+    [{ id: "e", source: "a", visit: "v", scope: "visit", fractions: [0.25, 0.75] }],
+    {
+      includeVertices: true, maxSamples: 4, maxDriftM: 4,
+      matches: [{ accepted: true, source: "a", target: "b", from: [0.25, 0.75], to: [1, 0] }],
+    },
+  )[0];
+  for (const v of [target, {
+    ...target, fractions: [1, 0], xy: target.xy.toReversed(), vertexFractions: [1, 0.25, 0],
+  }]) {
+    const result = run(v);
+    const [piece] = result.pieces;
+    assert.deepEqual(result.conflicts, ["drift"]);
+    assert.deepEqual(piece.from, [2, 8]);
+    assert.deepEqual(piece.to, v === target ? [10, 0] : [0, 10]);
+    assert.deepEqual(piece.driftM.map((d) => d.toFixed(3)), ["0.000", "2.667", "4.123", "0.000"]);
+  }
+  for (const vertexFractions of [[0, 1], [0, NaN, 1], [0, 0, 1], [0, 2, 1], [1, 0.25, 0]])
+    assert.throws(() => run({ ...target, vertexFractions }), /Invalid vertex fractions/);
+});
+test("edit drift counts a repeated midpoint once even with roundoff on a reversed span", () => {
+  const visit = {
+    id: "v", source: "r", fractions: [0.2, 0.8],
+    xy: [[0, 0], [3, 0], [3, 0], [6, 0]],
+    vertexFractions: [0.2, 0.5, 0.5, 0.8],
+  };
+  const old = { version: "a", frame: "local", units: "m", visits: [visit] };
+  const reverse = {
+    ...visit,
+    fractions: visit.fractions.toReversed(),
+    xy: visit.xy.toReversed(),
+    vertexFractions: visit.vertexFractions.toReversed(),
+  };
+  const [plan] = planEdits(
+    old,
+    { ...old, version: "b", visits: [reverse] },
+    [{ id: "e", source: "r", visit: "v", scope: "visit", fractions: visit.fractions }],
+    { maxDriftM: 0, includeVertices: true, stepM: 3, maxSamples: 3 },
+  );
+  assert.deepEqual(plan.pieces[0].driftM, [0, 0, 0]);
 });
 import { directedItinerary, reverseItinerary } from "../analysis.js";
 test("pinned anchors, locks and closures survive ties and reversal", () => {

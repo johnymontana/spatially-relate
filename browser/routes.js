@@ -28,6 +28,20 @@ function progress(phase, signal, onProgress) {
   };
 }
 
+// Only legacy named CRSs with known longitude/latitude semantics can
+// accompany geographic track coordinates. Never follow a CRS link.
+const geographicNames = new Set([
+  "EPSG:4326", "URN:OGC:DEF:CRS:EPSG::4326",
+  "OGC:CRS84", "URN:OGC:DEF:CRS:OGC:1.3:CRS84", "URN:OGC:DEF:CRS:OGC::CRS84",
+]);
+function checkTrackFrame({ frame, crs }, expected) {
+  if (frame !== undefined && frame !== expected) throw Error("Track contains mixed frames");
+  if (crs === undefined) return;
+  const name = crs?.properties?.name;
+  if (expected !== "WGS84" || crs?.type !== "name" || typeof name !== "string" ||
+      !geographicNames.has(name.toUpperCase())) throw Error("Unsupported track CRS");
+}
+
 export async function trackParts(track) {
   if (track instanceof Blob) track = await track.text();
   if (typeof track === "string") {
@@ -37,9 +51,12 @@ export async function trackParts(track) {
   }
   const frame = track.frame ?? "WGS84";
   const lines = [];
-  for (const feature of track.type === "FeatureCollection" ? track.features : [track]) {
-    if (feature.frame != null && feature.frame !== frame) throw Error("Track contains mixed frames");
+  const collection = track.type === "FeatureCollection";
+  if (collection) checkTrackFrame(track, frame);
+  for (const feature of collection ? track.features : [track]) {
+    checkTrackFrame(feature, frame);
     const geom = feature.geometry ?? feature;
+    if (geom !== feature) checkTrackFrame(geom, frame);
     if (geom.type === "LineString") lines.push(geom.coordinates);
     else if (geom.type === "MultiLineString") lines.push(...geom.coordinates);
     else throw Error("Expected a track of LineString or MultiLineString geometries");

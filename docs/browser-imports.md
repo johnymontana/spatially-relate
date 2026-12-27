@@ -216,7 +216,11 @@ const result = await router.matchTrack(trimmed, { radiusM:20 })
 
 Before opening a store, supply the local bridge bytes or compiled module.
 No engine or network is needed. Inputs are UTF-8 GPX tracks followed by routes,
-or WGS84 GeoJSON lines in feature order. Each returned LineString has per-sample
+or WGS84 GeoJSON lines in feature order. Use longitude, latitude throughout.
+On a collection, feature or geometry, omit `frame` or set it to `"WGS84"`.
+Omit `crs` or use a legacy named EPSG:4326 or OGC:CRS84 declaration.
+Unknown or conflicting declarations reject the whole preview without
+reprojection. Feature properties are ignored. Each returned LineString has per-sample
 metre offsets from its own start. A trim is relative to one original part.
 Default limits are 8 MiB, 100 tracks or features, 1,000 parts and 100,000 points.
 The byte limit bounds the whole-document parsers. Invalid suffixes, exceeded

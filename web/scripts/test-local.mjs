@@ -69,6 +69,7 @@ export async function testLocal(config, page, pkg) {
       [35, 55],
     ]);
     assert.deepEqual([first.area, first.overlap, first.owner, first.blocked], [384, 72, "a", [1]]);
+    assert.ok(first.faces.some((face) => face.owner === "a" && face.coordinates[0][0].length >= 4));
     assert.ok(first.pairs[0].distanceM > 10 && first.pairs[0].distanceM < 12);
     assert.deepEqual(
       await page.evaluate(async (url) => {

@@ -20,6 +20,20 @@ test("closed contact, holes, disjoint visits, clipped atlas and budgets", () => 
   assert.throws(()=>plan([shape],{maxWork:20}),/limit/);
   assert.throws(()=>plan([shape],{maxWindows:1}),/limit/);
 });
+test("inverse rounding at shared block edges keeps contact on either side, but not gaps", () => {
+  for (const pitch of [0.1,0.125,0.35]) for (const transpose of [false,true]) {
+    const band = { ...grid, width:2560, height:2560,
+      affine:transpose ? [0,0.25,0,-pitch,0,50] : [0.25,0,0,0,-pitch,50] };
+    const plan = (a,b) => planWindows(band, { frame:grid.frame, type:"Polygon",
+      coordinates:[[[a,40],[a,30],[b,30],[b,40],[a,40]]] },
+      { blockWidth:256, blockHeight:256 }).windows.map(w => w.id);
+    const ids = transpose ? ["2,0","3,0"] : ["0,2","0,3"];
+    assert.deepEqual(plan(192,197), ids);
+    assert.deepEqual(plan(187,192), ids);
+    assert.deepEqual(plan(192+1e-9,197), [ids[1]]);
+    assert.deepEqual(plan(187,192-1e-9), [ids[0]]);
+  }
+});
 test("signed rotated, rectangular and north-up controls survive cropping", () => {
   for (const affine of [grid.affine,[0,2,5,3,0,9],[2,-1,1,1,2,3]]) {
     const [a,b,c,d,e,f]=affine, parent={...grid,affine,pixel:"center"};

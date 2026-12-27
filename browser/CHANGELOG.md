@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `readTrackParts` rejects unsupported or conflicting GeoJSON frames and coordinate systems on collections, features and geometries (#250).
+- `planWindows` includes touching blocks when inverse affine rounding puts an edge just across a block boundary (#251).
+- Set `includeVertices: true` in `planEdits` to check bends on both revisions. Supply `vertexFractions` per visit for a custom source distance scale (#252).
+- `directedItinerary` now uses shortest paths between stops for a single route without length bounds (#253).
+- Pass coordinate arrays to `/local` proximity and partition queries. Request `includeGeometry: true` for partition faces or convert shapes with `toWkt` and `fromWkt` (#254).
+- Use `mode: "pick"` in `projectionVisits` to select locally closest projections on a smooth bend before applying a preferred station (#255).
+
 ## 0.5.0 - 2026-12-26
 
 ### Geometry and spatial joins

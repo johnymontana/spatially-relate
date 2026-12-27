@@ -9,6 +9,17 @@ const between = (x, a, b) => x >= Math.min(a, b) && x <= Math.max(a, b);
 const lerp = (x, a, b, c, d) => c + ((x - a) * (d - c)) / (b - a);
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const validRange = ([a, b]) => finite(a) && finite(b) && a !== b && Math.min(a, b) >= 0;
+function edgeAt(axis, x) {
+  const increasing = axis[0] < axis.at(-1);
+  let i = 0,
+    j = axis.length - 1;
+  while (j - i > 1) {
+    const k = (i + j) >> 1;
+    if (increasing ? axis[k] <= x : axis[k] >= x) i = k;
+    else j = k;
+  }
+  return i;
+}
 function line(ref, frame) {
   requireValue(
     id(frame) &&
@@ -30,14 +41,8 @@ function line(ref, frame) {
   requireValue(finite(length) && length > 0);
   const at = (x) => {
     if (x >= length) return ref.xy.at(-1);
-    let i = 0,
-      j = m.length - 1;
-    while (j - i > 1) {
-      const k = (i + j) >> 1;
-      if (m[k] <= x) i = k;
-      else j = k;
-    }
-    return ref.xy[i].map((v, d) => lerp(x, m[i], m[j], v, ref.xy[j][d]));
+    const i = edgeAt(m, x);
+    return ref.xy[i].map((v, d) => lerp(x, m[i], m[i + 1], v, ref.xy[i + 1][d]));
   };
   return { ...ref, length, at, m };
 }
@@ -202,11 +207,62 @@ export function transferCrossing(hit, spans, { uncertaintyM, nearM = 0 } = {}) {
   return { source: hit.source, visit: hit.visit, state, candidates };
 }
 
+function station(v, f) {
+  const [a, b] = v.fractions;
+  if (a < b ? f <= a : f >= a) return 0;
+  if (a < b ? f >= b : f <= b) return v.length;
+  const axis = v.vertexFractions;
+  if (!axis) return lerp(f, a, b, 0, v.length);
+  const i = edgeAt(axis, f);
+  return lerp(f, axis[i], axis[i + 1], v.m[i], v.m[i + 1]);
+}
+
+// A span is linear in source fraction. Without calibration it's also linear in metres.
+function driftSpan(v, fractions) {
+  const metres = fractions.map((f) => station(v, f));
+  const axis = v.vertexFractions ?? v.m;
+  const [start, end] = v.vertexFractions ? fractions : metres;
+  return {
+    metres,
+    at(t) {
+      const x = t === 1 ? end : start + t * (end - start);
+      return v.at(v.vertexFractions ? station(v, x) : x);
+    },
+    *vertices() {
+      // Walk just the clipped interval, in the order of the original source fractions.
+      const step = (end > start) === (axis.at(-1) > axis[0]) ? 1 : -1;
+      let i = edgeAt(axis, start) + (step === 1 ? 1 : 0);
+      for (; i > 0 && i < axis.length - 1; i += step) {
+        const t = (axis[i] - start) / (end - start);
+        if (t >= 1) break;
+        if (t > 0) yield t;
+      }
+    },
+  };
+}
+
+// Merge the three ordered streams without allocating the full set before checking the budget.
+function* driftSamples(n, source, target, includeVertices) {
+  const left = source.vertices(),
+    right = target.vertices();
+  let a = includeVertices ? left.next().value : undefined,
+    b = includeVertices ? right.next().value : undefined;
+  for (let i = 0; i <= n; ) {
+    const t = Math.min(i / n, a ?? Infinity, b ?? Infinity);
+    // Mapping a breakpoint to [0, 1] from the other end can round it differently.
+    const limit = t + 8 * Number.EPSILON;
+    if (i / n <= limit) yield i++ / n;
+    else yield t;
+    while (a <= limit) a = left.next().value;
+    while (b <= limit) b = right.next().value;
+  }
+}
+
 export function planEdits(
   previous,
   next,
   edits,
-  { matches = [], maxDriftM, stepM = 10, signal, maxSamples = 100000 },
+  { matches = [], maxDriftM, stepM = 10, includeVertices = false, signal, maxSamples = 100000 },
 ) {
   signal?.throwIfAborted();
   requireValue(
@@ -219,6 +275,7 @@ export function planEdits(
       maxDriftM >= 0 &&
       finite(stepM) &&
       stepM > 0 &&
+      typeof includeVertices === "boolean" &&
       Number.isSafeInteger(maxSamples) &&
       maxSamples > 0,
     "Invalid versions, frames, units or limits",
@@ -230,7 +287,23 @@ export function planEdits(
         id(v.source) && !seen.has(v.id) && validRange(v.fractions) && Math.max(...v.fractions) <= 1,
       );
       seen.add(v.id);
-      return { ...line({ ...v, version: revision.version, frame: revision.frame }, revision.frame), index };
+      const visit = line({ ...v, version: revision.version, frame: revision.frame }, revision.frame);
+      const axis = v.vertexFractions;
+      if (axis !== undefined) {
+        const [a, b] = v.fractions;
+        requireValue(
+          Array.isArray(axis) && axis.length === v.xy.length && axis[0] === a && axis.at(-1) === b,
+          "Invalid vertex fractions",
+        );
+        for (let i = 1; i < axis.length; i++) {
+          const direction = visit.m[i] === visit.m[i - 1] ? 0 : Math.sign(b - a);
+          requireValue(
+            finite(axis[i]) && Math.sign(axis[i] - axis[i - 1]) === direction,
+            "Invalid vertex fractions",
+          );
+        }
+      }
+      return { ...visit, index };
     });
   }
   const old = visits(previous),
@@ -269,7 +342,6 @@ export function planEdits(
       conflicts.add("source");
       return result(0);
     }
-    const station = (v, f) => lerp(f, ...v.fractions, 0, v.length);
     const maps = matches.filter((m) => m.source === edit.source);
     if (!maps.length) maps.push({ target: edit.source, from: [0, 1], to: [0, 1] });
     for (const v of current)
@@ -279,8 +351,10 @@ export function planEdits(
         const a = Math.max(start, Math.min(...back), Math.min(...m.from)),
           b = Math.min(end, Math.max(...back), Math.max(...m.from));
         if (b <= a) continue;
-        const from = [a, b].map((f) => station(original, f)),
-          to = [a, b].map((f) => station(v, lerp(f, ...m.from, ...m.to)));
+        const source = driftSpan(original, [a, b]),
+          target = driftSpan(v, [a, b].map((f) => lerp(f, ...m.from, ...m.to)));
+        const from = source.metres,
+          to = target.metres;
         const direction = Math.sign((to[1] - to[0]) * (from[1] - from[0]));
         if (edit.keepDirection && direction < 0) conflicts.add("direction");
         if (original.level !== v.level) conflicts.add("level");
@@ -291,12 +365,13 @@ export function planEdits(
           1,
           Math.ceil(Math.max(Math.abs(from[1] - from[0]), Math.abs(to[1] - to[0])) / stepM),
         );
-        requireValue((count += n + 1) <= maxSamples, "Sample limit");
+        requireValue(count + n + 1 <= maxSamples, "Sample limit");
         const driftM = [];
-        for (let i = 0; i <= n; i++) {
+        for (const t of driftSamples(n, source, target, includeVertices)) {
           signal?.throwIfAborted();
-          const [x, y] = original.at(lerp(i, 0, n, ...from)),
-            [u, w] = v.at(lerp(i, 0, n, ...to));
+          requireValue(++count <= maxSamples, "Sample limit");
+          const [x, y] = source.at(t),
+            [u, w] = target.at(t);
           const d = Math.hypot(x - u, y - w);
           driftM.push(d);
           if (d > maxDriftM) conflicts.add("drift");
