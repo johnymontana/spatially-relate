@@ -197,7 +197,9 @@ partition, dataset versions and expected revision before publishing.
   features, not for a planet.
 - No reprojection grids: datum shifts such as NAD27 to WGS 84 are approximate.
 - Isochrone polygons are hulls of the reached junctions, not buffers of the streets.
-- Turn restrictions are stored by `osm-to-graph` but not honoured by `geo-route`.
+- Turn restrictions are stored by `osm-to-graph --turn-restrictions` and ignored by `geo-route`
+  unless you pass `--turns`, which covers via-node rules in `pairs`, `waypoints` and
+  `alternatives` only.
 - Transit routing finds the earliest arrival for one service day; it does not minimise
   transfers.
 - Private S3 buckets are not supported; remote reads are anonymous.

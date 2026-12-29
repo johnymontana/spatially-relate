@@ -57,6 +57,9 @@ index and run `python3 tests/check_adr.py`.
   the packed module with TypeScript, Vite and Chrome.
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI
   bar.
+- Docs: a new `docs/*.md` guide joins `CONCEPTS` in `examples/site/_reference.py`. Every
+  manifest flag needs a meaning in `skills/spatially-relate/flags.md` or the site build
+  fails. `examples/site/_llms.py` publishes `llms.txt` and Markdown twins after a render.
 
 ## Hard rules
 

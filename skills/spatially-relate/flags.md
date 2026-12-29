@@ -23,6 +23,10 @@ nothing.
 | `--full` | Scan everything instead of a sample |
 | `--bbox` | Inspect only features inside `minLon,minLat,maxLon,maxLat` |
 | `--wkt-column`, `--lon-column`, `--lat-column`, `--types` | CSV handling, as in `geo-import` |
+| `--key` | Check this property as the stable key: missing values are reported as rejections |
+| `--validate` | Also check geometry topology and encoding, and reject invalid features |
+| `--report-offset`, `--report-limit` | Page through the rejection report in `details.rejections`: start (from 0) and page size (1 to 100, default 20). Not the feature `--offset` |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 ## geo-import `<FILE>`
 
@@ -50,6 +54,11 @@ glob, `s3://`/`https://` GeoParquet) to nodes of one label.
 | `--no-point-index` | Do not create the point index on `loc` |
 | `--strict` | Fail on the first feature that cannot be imported instead of skipping it |
 | `--allow-full-remote` | Allow a remote read with no `--bbox` |
+| `--plan` | Read-only preflight: estimate transfer, decoded bytes and features. Writes nothing and records no run |
+| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). Pass the same values to the plan and the execution. A refusal never advances the source cursor |
+| `--validate` | Also check geometry topology and encoding, and reject invalid features |
+| `--report-offset`, `--report-limit` | Page through the rejection report in `details.rejections`: start (from 0) and page size (1 to 100, default 20). Not the feature `--offset` |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 ## overture-to-graph `[PATH_OR_URL]`
 
@@ -72,6 +81,10 @@ Overture Maps themes, from a local extract or straight from the public bucket.
 | `--segments`, `--connectors` | Transportation: the two inputs, when they are separate local files |
 | `--segment-nodes` | Transportation: also write each segment as a `(:Segment)` node |
 | `--simplify-m`, `--max-vertices` | Buildings and divisions: as in `geo-import` (default: no cap) |
+| `--audit-limit` | Transportation: report up to this many (at most 1000) omitted connector pairs of the current window (default 0: no report) |
+| `--plan` | Read-only preflight: estimate transfer, decoded bytes and features. Writes nothing and records no run |
+| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). Pass the same values to the plan and the execution. A refusal never advances the source cursor |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 ## osm-to-graph `<FILE.osm.pbf>`
 
@@ -85,8 +98,11 @@ An OpenStreetMap extract as a street network.
 | `--pois` | Also write tagged nodes as `(:Place)` |
 | `--tags` | Repeatable tag key (`amenity`, `shop`): which nodes become places (implies `--pois`) |
 | `--way-tag` | Repeat a way tag to retain on directed SEGMENT relationships |
-| `--turn-restrictions` | Also store turn restrictions (experimental; routing ignores them) |
+| `--turn-restrictions` | Also store turn restrictions as `NO_TURN` / `ONLY_TURN` (experimental). Routing ignores them unless you pass `geo-route --turns` |
 | `--max-ways`, `--offset` | Import a window of ways |
+| `--plan` | Read-only preflight: estimate transfer, decoded bytes and features. Writes nothing and records no run |
+| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). Pass the same values to the plan and the execution. A refusal never advances the source cursor |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 ## gtfs-to-graph `<FEED.zip or directory>`
 
@@ -100,6 +116,9 @@ One service day of a transit feed.
 | `--walk-to` | The street-network label stops are joined to with `WALK` (default `Junction`; empty to skip) |
 | `--walk-max-m` | Do not join a stop farther than this from the network (default 250) |
 | `--max-trips`, `--offset` | A window of trips for the timetable (only with `--time-expanded`) |
+| `--plan` | Read-only preflight: estimate transfer, decoded bytes and features. Writes nothing and records no run |
+| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). Pass the same values to the plan and the execution. A refusal never advances the source cursor |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 ## geo-enrich
 
@@ -124,6 +143,7 @@ Relate two labels spatially. Needs `--from` and `--predicate`.
 | `--bbox` | Only from-side features whose `loc` is in the box |
 | `--from-limit`, `--from-cursor` | Process a window of from-side nodes; the summary prints the continuation |
 | `--dry-run` | Count what would be written (`details.pairs`); write nothing |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 Both labels must be in one space: WGS 84, or the same local frame (then every distance is
 the frame's metres). A join across two spaces is refused; so is `h3` in a frame.
@@ -136,6 +156,7 @@ Read-only command. Use [geometry and terrain examples](../../extensions/geo-anal
 | --- | --- |
 | `--operation` | `corridor`, `substring`, `project`, `overlay`, `overlay-windows`, `interior-metres`, `assess-crossing`, `feature-page`, `points`, `profile`, `zones`, `visibility` or `surface-from-height` |
 | `--request` | Inline JSON or an explicit `@file`. Read the reply from `details.result` with `--json`. |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 ## geo-route
 
@@ -166,6 +187,11 @@ Routing over a street network already in the store. Needs `--mode`.
 | `--node-label`, `--edge-type` | The network's label and relationship type, when not `Junction`/`SEGMENT` |
 | `--out` | Also write the results to this GeoJSON file |
 | `--no-write` | Write only the file, nothing to the store (needs `--out`) |
+| `--turns` | `pairs`, `waypoints`, `alternatives`: honour stored `NO_TURN` / `ONLY_TURN` via-node rules (off by default). Check `details.diagnostics.turnCoverage` |
+| `--turn-penalties` | A JSON array of extra costs for a turn from one directed arc to another through a shared junction |
+| `--network-revision`, `--coverage` | Declare which edition of the network this is, and whether it is `unknown` (default), `sampled`, `clipped` or `complete`. Echoed in the result; changes no route |
+| `--service-date` | `YYYYMMDD` label for the timetable day in the result. It never filters a feed: select service at import |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 ## geo-export
 
@@ -182,6 +208,7 @@ Write a label (or relationships with geometry) to a file. Writes nothing to the 
 | `--bbox`, `--limit` | Restrict what is exported |
 | `--rels-as-lines` | With `--rel-type`: draw relationships without `geom` as straight lines between their endpoints |
 | `--overwrite` | Replace an existing file |
+| `--json` | Print the run summary as one JSON object and nothing else |
 
 A label in a local frame exports to CSV in the frame's metres. To GeoJSON it is converted
 to WGS 84 if its frame is georeferenced (`geo-import --frame-origin --frame-bearing`) and
@@ -197,3 +224,4 @@ refused if not.
 | `--inferred-field` | Boolean property marking estimates |
 | `--length-weighted` | Also count measured physical road metres, deduplicating reverse directions |
 | `--runs` | How many recent runs to list (default 10) |
+| `--json` | Print the run summary as one JSON object and nothing else |

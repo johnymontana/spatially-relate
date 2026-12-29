@@ -4,7 +4,10 @@ project:
   # Copy the notebooks in before render and the built app in after it
   # (D10): `quarto render examples/site` is self-sufficient.
   pre-render: _notebooks.py
-  post-render: _app.py
+  # _llms.py then writes Markdown twins, llms.txt and robots.txt for agents.
+  post-render:
+    - _app.py
+    - _llms.py
   # The notebooks' store paths (`../data/…`) are relative to the project
   # root either way — `examples/site/../data` is the same `examples/data/`
   # the notebooks' own directory resolves to.
@@ -20,6 +23,8 @@ execute:
 website:
   title: "spatially-relate"
   description: "Spatial extensions, browser tools and examples for the Relate embedded graph database."
+  # Enables sitemap.xml and absolute links in llms.txt.
+  site-url: https://johnymontana.github.io/spatially-relate/
   page-navigation: true
   search:
     location: navbar
@@ -31,6 +36,8 @@ website:
         menu:
           - href: index.qmd#quick-start
             text: First spatial join
+          - href: reference/concepts.qmd
+            text: Concepts and vocabulary
           - href: counting.qmd
             text: Learn Cypher
           - href: runtime.qmd
@@ -53,14 +60,26 @@ website:
             text: Spatial contract
           - href: javascript.qmd
             text: "Getting started and live queries"
-          - href: predicates.qmd
-            text: "Spatial predicates and coordinates"
+          - href: reference/flags.qmd
+            text: Every flag
           - href: javascript-data.qmd
             text: "Import and enrich"
           - href: javascript-routing.qmd
             text: "Route and export"
           - href: javascript-fieldwork.qmd
             text: "Roads, routes and visibility"
+      - text: Agents
+        menu:
+          - href: agents.qmd
+            text: Use with a coding agent
+          - href: reference/agent-skill.qmd
+            text: Agent skill
+          - href: reference/mcp.qmd
+            text: MCP adapter
+          - href: reference/recipe-mcp-agent.qmd
+            text: Query a store over MCP
+          - href: notebooks/19-a-spatial-question-benchmark.qmd
+            text: Agent benchmark
       - text: Examples
         menu:
           - href: gallery.qmd

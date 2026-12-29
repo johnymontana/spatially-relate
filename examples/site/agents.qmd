@@ -1,0 +1,106 @@
+---
+title: "Use with a coding agent"
+description: "Machine-readable docs, the agent skill, JSON summaries and the read-only MCP adapter."
+toc: true
+---
+
+An agent can read these docs as Markdown, follow a skill that states the
+rules, run commands that answer in JSON and reach a store through MCP.
+Choose the part that matches what your agent can do.
+
+| Your agent can | Give it |
+|---|---|
+| Fetch URLs | [`llms.txt`](llms.txt), then the Markdown pages it lists |
+| Load skills and run a shell | The [agent skill](reference/agent-skill.qmd) and [flag guide](reference/flags.qmd) |
+| Call MCP tools | The [local MCP adapter](reference/mcp.qmd) for the spatial commands, or Relate's own endpoint for [schema and Cypher](reference/recipe-mcp-agent.qmd) |
+
+## Read the docs as Markdown
+
+- [`llms.txt`](llms.txt) indexes every guide, command page and recipe.
+- [`llms-full.txt`](llms-full.txt) holds the core pages in one file. It covers the
+  concepts, the skill, every flag, the stored convention, the task list,
+  predicates, sources, runtimes and troubleshooting.
+- Each page has a Markdown twin. Replace `.html` with `.md` in its address.
+  For example, `reference/geo-enrich.md`.
+- [`sitemap.xml`](sitemap.xml) lists the HTML pages and [`search.json`](search.json)
+  holds the site search index.
+
+Notebook pages are served as HTML only, because their content is executed output.
+
+## Install the skill
+
+The [skill](reference/agent-skill.qmd) is two Markdown files. `SKILL.md` gives the
+loop, the rules that prevent wrong answers and a question-to-command table.
+`flags.md` explains every flag, because `--help` lists only names and types.
+
+Copy the folder to wherever your agent loads skills. For Claude Code, use a
+project or personal skills directory.
+
+```sh
+git clone https://github.com/johnymontana/spatially-relate.git
+mkdir -p .claude/skills
+cp -r spatially-relate/skills/spatially-relate .claude/skills/
+```
+
+The skill assumes the agent can already run `relate` and write Cypher. The
+commands need the [installed extensions](runtime.qmd).
+
+## Read results as JSON
+
+Every command accepts `--json` and prints one object. An agent should
+decide what to do next from these fields.
+
+| Field | Use |
+|---|---|
+| `status` | `complete` is done. `window` means run the `continuation` command. `capacity` means the store is full. `dry-run` wrote nothing. `failed` stopped with earlier batches committed |
+| `nodesCreated`, `relationshipsCreated`, `rowsSent` | The database's own counts. A repeated import sends rows and creates nothing. That is success |
+| `skipped`, `warnings` | Source records that were not imported, and why |
+| `details` | Command-specific facts, such as `details.pairs` for a dry run and `details.result` for a route or analysis |
+| `starters` | Ready-to-run Cypher for what the command just wrote. Read these to learn the stored shapes |
+
+```sh
+relate run geo-enrich --from Building --to Zoning --predicate within --dry-run --json -d ./store
+```
+
+The [concepts page](reference/concepts.qmd) defines each term.
+
+## Connect over MCP
+
+Relate has two MCP surfaces. They do different jobs.
+
+- **Relate's own endpoint** gives an agent schema and Cypher tools
+  over a store. It does not run the spatial commands. Follow the
+  [MCP recipe](reference/recipe-mcp-agent.qmd).
+- **The local adapter** in this repository exposes the spatial commands as
+  tools. It starts read-only. Imports are plans until you start it with
+  `--allow-writes` or scope one source to one label with `--allow-import`.
+  It needs Python 3.10 or newer, a checkout and the installed extensions.
+
+```json
+{
+  "mcpServers": {
+    "spatially-relate": {
+      "command": "python3",
+      "args": ["/path/to/spatially-relate/mcp/server.py", "--database", "/path/to/store"]
+    }
+  }
+}
+```
+
+See the [adapter guide](reference/mcp.qmd) for the tool list, source
+aliases, progress and cancellation.
+
+## What an agent should tell the user
+
+- An isochrone polygon is a hull around reached junctions. A place inside
+  it can still have a longer walk to its entrance.
+- Anything outside the imported bounding box does not exist in the store.
+  Import a box larger than the question.
+- `within` requires the whole geometry inside. Use `intersects` to include
+  features that straddle an edge.
+- Routing ignores turn restrictions unless `--turns` is passed.
+
+The skill lists the [full set of limits](reference/agent-skill.qmd#limits-to-tell-the-user-about).
+The [benchmark notebook](notebooks/19-a-spatial-question-benchmark.qmd)
+describes a question set for comparing agents with and without stored
+relationships. It checks the harness only. No model accuracy has been measured.

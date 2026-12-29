@@ -10,17 +10,20 @@ body-classes: showcase
 # ![spatially-relate](images/banner.svg) {.spatial-banner .unnumbered .unlisted}
 
 ::: {.spatial-lead}
-Build spatial knowledge graphs with [Relate](https://relatedb.ai/), an embedded graph database. Run the spatial extensions through the native CLI or use the JavaScript package in a browser.
+**Turn spatial data into a graph you can traverse.** spatially-relate adds spatial
+imports, joins, routing and analysis to [Relate](https://relatedb.ai/), an embedded
+graph database. It runs from the Relate CLI or in a browser tab, with no database server.
 
-Import places from CSV, building footprints from GeoJSON or streets from OpenStreetMap.
-Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
-with `WITHIN`. Cypher can follow stored relationships without recomputing the join.
-You can also measure point distances at query time. Rebuild derived links after changing their source geometry.
+**Compute a spatial relationship once, store it as a graph relationship, then
+answer questions with ordinary Cypher.** Import places from CSV, building footprints
+from GeoJSON or streets from OpenStreetMap. Use `geo-enrich` to connect nearby
+places with `NEAR` or link a building to its zone with `WITHIN`. Change the
+question without repeating the join. [Learn the concepts](reference/concepts.qmd).
 
 :::
 
 ::: {.spatial-actions}
-[Get started](#quick-start) [Find a task](tasks.qmd) [Choose a runtime](runtime.qmd) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
+[Get started](#quick-start) [Find a task](tasks.qmd) [Use with an agent](agents.qmd) [Choose a runtime](runtime.qmd) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
 :::
 
 ## Quick start {#quick-start}
@@ -120,17 +123,25 @@ The graph stores one `NEAR` relationship per pair, so the query matches it in ei
 direction. To measure walking distance along streets, use `geo-route` with a street network.
 :::
 
-## Can the inspection crew get home?
+## Combine a join with a route
+
+**Which buildings does a road crew inspect, and can the crew drive home if a road closes?**
+This example uses small synthetic files included in the checkout.
+
+1. A spatial join links each of two road sections to the building footprints
+   within 100 m. Two buildings qualify. Their keys are `long` and `shared`.
+2. An assignment links each section to the junction where its crew stages.
+   Both crews stage at junction `b` of a three-junction street network (`a`, `b`, `c`).
+3. A route tests the drive from `a` to `b` and back, with road a–b open and closed.
 
 [Try the closure in the browser](#detour). Select **Close a–b**, then **Reset · open**.
-The Lab-1 exercise uses only bundled files. For the same offline CLI replay,
-[install the extensions](https://github.com/johnymontana/spatially-relate/blob/main/README.md#install-all-ten-extensions) and run `python3 examples/routing/inspect_shift.py`
-from the checkout. The [script](https://github.com/johnymontana/spatially-relate/blob/main/examples/routing/inspect_shift.py) shows every command and checks the results.
+To replay it with the CLI, [install the extensions](https://github.com/johnymontana/spatially-relate/blob/main/README.md#install-all-ten-extensions) and run
+`python3 examples/routing/inspect_shift.py` from the checkout. The
+[script](https://github.com/johnymontana/spatially-relate/blob/main/examples/routing/inspect_shift.py) shows every command and checks the results.
 
-Two building footprints lie within 100 m of both road sections. Each section’s
-crew stages at junction **b**. The work assignment connects geographic sections
-to a synthetic network in local metres. No coordinate conversion or driveway
-access is implied. Follow the stored links and count each building once.
+The work list follows stored links. The sections are geographic and the
+network is in local metres, so the assignment connects them without any
+coordinate conversion. Count each building once.
 
 ```cypher
 MATCH (b:Building)<-[:NEAR]-(s:Section)-[:STAGED_AT]->(j:Junction)
@@ -141,16 +152,20 @@ ORDER BY building
 | Driving from a | Within 100 m | Reachable at b | Can return to a |
 |---|---|---|---|
 | Open | `long`, `shared` | Both in 1,000 m | Both, 2,000 m round trip |
-| Closure C-01 | `long`, `shared` | Both via c in 1,600 m | Neither. Leg 1 (b → a) fails |
+| Road a–b closed | `long`, `shared` | Both via c in 1,600 m | Neither. The return leg b → a fails |
 
-The fork runs one way. Keep the import and join run IDs shown with the result
-to identify the source of the work list. Changing the route leaves that list
-intact. If a footprint changes, refresh the spatial links.
+The detour through `c` is one-way, so the crew can arrive but cannot return.
+The closure changes the route and leaves the work list intact, because the
+join and the route are stored separately. Keep the import and join run IDs
+the script prints to identify where the work list came from. If a footprint
+changes, refresh the spatial links.
 
-Use indexed point distance for a one-off radius filter on points. Store a
-spatial join when repeated questions follow relationships such as assignments
-and road directions. Spatial SQL suits set-based overlays and aggregation.
-Use a specialist router when you need turn restrictions or live traffic.
+| The question | Use |
+| --- | --- |
+| A one-off radius filter on points | `point.distance` in Cypher. No join needed |
+| Repeated questions that follow relationships, such as assignments and road directions | A stored spatial join |
+| Set-based overlays and aggregation over whole tables | Spatial SQL such as DuckDB or PostGIS |
+| Conditional turns, via-way restrictions or live traffic | A specialist router |
 
 ## How it works
 
@@ -161,13 +176,13 @@ all reads and writes to the local store. Neither path needs a database server.
 
 [![](images/architecture.nifdi.svg){.spatial-flow alt="JavaScript calls spatial WebAssembly and RelateDb. The CLI runs native extensions against a Relate store."}](images/architecture.nifdi.svg)
 
-The [graph convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md) describes
+The [graph convention](reference/conventions.qmd) describes
 the properties you can query, from a point (`loc`) to a full polygon (`geom`).
 You can also store the result of one calculation and use it in another.
 For example, `geo-route` can draw the area reachable on foot as an `Isochrone`
 node. Then `geo-enrich` links places inside it to that node.
 
-[Browse the command reference](https://github.com/johnymontana/spatially-relate#packages) · [See worked recipes](https://github.com/johnymontana/spatially-relate/tree/main/docs/recipes)
+[Browse the command reference](reference/index.qmd) · [See worked recipes](reference/recipe-readme.qmd)
 
 ## Try an interactive example
 
@@ -237,10 +252,10 @@ before treating area membership as proof of access.
 | [22 · Route rehearsal](notebooks/22-route-rehearsal.qmd) | Compare alternatives, snap a checkpoint to the middle of a road and find a gap in a GPS track. |
 | [23 · Reading a crossing](notebooks/23-reading-a-crossing.qmd) | Rebuild a bridge deck from two grids. Check how high the road sits above the creek and when a driver can see a sign. |
 
-The [native commands and MCP tools](https://github.com/johnymontana/spatially-relate/blob/main/docs/regional-workflows.md)
+The [native commands and MCP tools](reference/regional-workflows.qmd)
 use the same algorithms. For an agent, start the
-[local MCP adapter](https://github.com/johnymontana/spatially-relate/tree/main/mcp)
-against one database. It starts in read-only mode.
+[local MCP adapter](reference/mcp.qmd) against one database. It starts in
+read-only mode. See [use with a coding agent](agents.qmd).
 
 ## Explore the example graphs
 

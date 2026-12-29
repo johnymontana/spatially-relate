@@ -15,11 +15,42 @@ JS = {
     "geo-route": "javascript-routing", "geo-analyze": "runtime",
 }
 CONCEPTS = (
-    "conventions", "source-matrix", "linear-routing", "regional-workflows", "rejections",
+    "concepts", "conventions", "source-matrix", "linear-routing", "regional-workflows", "rejections",
     "native-releases", "npm-releases", "browser-imports", "derivatives", "native-geometry",
     "native-routing", "native-imports", "native-planning", "native-terrain", "terrain",
     "native-cache", "benchmarks", "column-benchmark",
 )
+# Pages written for coding agents, published so a crawler finds them on the site.
+AGENT = {"skills/spatially-relate/SKILL.md": "agent-skill", "skills/spatially-relate/flags.md": "flags",
+         "mcp/README.md": "mcp"}
+TITLES = {"agent-skill": "Agent skill: the loop and the rules", "flags": "Every flag of every command"}
+# Reference index sections. Anything unlisted falls under Guides or Recipes.
+SECTIONS = {
+    "Start here": ("concepts", "conventions", "source-matrix", "regional-workflows"),
+    "For agents": ("agent-skill", "flags", "mcp", "recipe-mcp-agent"),
+}
+
+
+def markdown(path):
+    """Return a page's Markdown without YAML front matter. A skill gains its name as a title."""
+    source = path.read_text().strip()
+    if source.startswith("---\n"):
+        source = source.split("\n---\n", 1)[1].strip()
+    return source
+
+
+def meanings():
+    """Read each flag's meaning from the skill's flag guide, keyed by command then flag."""
+    found, command = {}, None
+    for line in (ROOT/"skills/spatially-relate/flags.md").read_text().splitlines():
+        heading = re.match(r"## ([a-z-]+)", line)
+        if heading:
+            command = heading[1]
+        row = re.match(r"\| (`--[^|]+) \| (.+) \|$", line)
+        if command and row:
+            for flag in re.findall(r"`--([a-z0-9-]+)`", row[1]):
+                found.setdefault(command, {}).setdefault(flag, row[2].strip())
+    return found
 
 
 def reference():
@@ -31,6 +62,8 @@ def reference():
         rev = "main"  # unpacked sources without git metadata
     pages = {p: "recipe-" + p.stem.lower() for p in (ROOT/"docs/recipes").glob("*.md")}
     pages.update({ROOT/"docs"/(name + ".md"): name for name in CONCEPTS})
+    pages.update({ROOT/path: name for path, name in AGENT.items()})
+    meaning = meanings()
     commands = {}
     for manifest in sorted((ROOT/"extensions").glob("*/package/extension.json")):
         data = json.loads(manifest.read_text())
@@ -66,10 +99,9 @@ def reference():
         "|---|---|---|",
     ]
     for path, name in pages.items():
-        source = path.read_text()
-        title, body = source.strip().split("\n", 1)
+        title, body = markdown(path).split("\n", 1)
         assert title.startswith("# "), path
-        title = title[2:].strip().replace("`", "")
+        title = TITLES.get(name, title[2:].strip().replace("`", ""))
         text = ["---", "title: " + json.dumps(title), "execute:", "  enabled: false", "---", "",
                 f"[Reference](index.qmd) · [Source at {rev[:8]}]({WEB}/blob/{rev}/{path.relative_to(ROOT)})",
                 "· [Versions and limits](../compatibility.qmd)", ""]
@@ -82,18 +114,26 @@ def reference():
                      "Check the guide for browser-specific flags and file inputs.", "",
                      "::: {.callout-note collapse=\"true\"}", "## Manifest flags", "",
                      "Empty defaults can require input in specific modes. Check the examples below.", "",
-                     "| Option | Type | Declared default |", "|---|---|---|"]
+                     "| Option | Type | Declared default | Meaning |", "|---|---|---|---|"]
             for flag in cmd["flags"]:
+                assert flag["name"] in meaning.get(name, {}), f"Describe --{flag['name']} of {name} in flags.md"
                 default = json.dumps(flag["default"]) if "default" in flag else "required"
-                text.append(f"| `--{flag['name']}` | {flag['kind']} | `{default}` |")
+                note = meaning.get(name, {}).get(flag["name"], "").replace("|", "\\|")
+                text.append(f"| `--{flag['name']}` | {flag['kind']} | `{default}` | {note} |")
             text += [":::", ""]
         body = re.sub(r"\]\(([^)\s]+)\)", lambda m: resolve(path, m), body)
         (out / f"{name}.qmd").write_text("\n".join(text) + "\n" + body + "\n")
-    index += ["", "## Concepts and recipes", ""]
-    for path, name in sorted(pages.items()):
-        if name not in commands:
-            title = path.read_text().splitlines()[0][2:].strip()
-            index.append(f"- [{title}]({name}.qmd)")
+    titles = {name: TITLES.get(name, markdown(path).splitlines()[0][2:].strip().replace("`", ""))
+              for path, name in pages.items() if name not in commands}
+    groups = dict(SECTIONS)
+    placed = {name for names in groups.values() for name in names}
+    rest = sorted(set(titles) - placed, key=lambda name: titles[name].lower())
+    groups["Guides"] = [name for name in rest if not name.startswith("recipe-")]
+    groups["Recipes"] = ["recipe-readme"] + [name for name in rest
+                                             if name.startswith("recipe-") and name != "recipe-readme"]
+    for heading, names in groups.items():
+        index += ["", "## " + heading, ""]
+        index += [f"- [{titles[name]}]({name}.qmd)" for name in names]
     (out/"index.qmd").write_text("\n".join(index)+"\n")
 
 
