@@ -173,7 +173,10 @@ fn the_first_graph_tutorial_shows_what_it_says() {
         said.starts_with("exported 4 features from :Building"),
         "{said}"
     );
-    assert!(said.contains("(GeoJSON, 1192 bytes)"), "{said}");
+    // The byte count is not shown: a measure's last digit differs by platform.
+    assert!(said.contains("(GeoJSON, "), "{said}");
+    let file: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    assert_eq!(file["features"].as_array().unwrap().len(), 4);
 }
 
 /// `docs/tutorials/first-route.md`.

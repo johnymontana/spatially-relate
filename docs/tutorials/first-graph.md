@@ -134,7 +134,7 @@ You should see six rows, all with status `complete`.
 
 ```console
 $ relate run geo-export --label Building --out buildings.geojson -d ./town
-exported 4 features from :Building to buildings.geojson (GeoJSON, 1192 bytes)
+exported 4 features from :Building to buildings.geojson (GeoJSON, …)
 ```
 
 Open `buildings.geojson` in any map tool.
