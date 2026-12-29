@@ -90,6 +90,7 @@ release tag before relying on a feature in an installed package.
 | [0070](ADR/0070.md) | Interoperability | Constrain the native gateway rehearsal to an immutable local projection | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-route/examples/field_gateway.rs) · [Evidence](ADR/0070.md#evidence) |
 | [0071](ADR/0071.md) | Browser | Require a known persistence state and explicit assisted training for volatile storage | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/capabilities.mjs) · [Evidence](ADR/0071.md#evidence) |
 | [0072](ADR/0072.md) | Interoperability | Carry software notices within the closed host format and record example provenance | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-child/src/session.rs) · [Evidence](ADR/0072.md#evidence) |
+| [0073](ADR/0073.md) | Import | Import Overture addresses as Address points matched exactly | proposed · maintainer review pending | implemented | [Source](../../extensions/overture-to-graph/src/flatten.rs) · [Evidence](ADR/0073.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

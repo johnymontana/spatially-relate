@@ -11,6 +11,7 @@ nodes with flat, queryable properties, and the transportation theme as the stree
 
 ```sh
 relate run overture-to-graph places.parquet        --theme places         -d city.db
+relate run overture-to-graph addresses.parquet     --theme addresses      -d city.db
 relate run overture-to-graph buildings.parquet     --theme buildings      -d city.db
 relate run overture-to-graph divisions/            --theme divisions      -d city.db
 relate run overture-to-graph transportation/       --theme transportation -d city.db
@@ -74,7 +75,7 @@ a theme directory, the missing `theme=<theme>/type=<type>/` levels are appended 
 | Flag | Kind | Default | Themes | Meaning |
 | --- | --- | --- | --- | --- |
 | `PATH_OR_URL` | positional | required unless `--release` | all | Where the theme's data is. See [Paths](#paths). Optional for `transportation` when both `--segments` and `--connectors` are given |
-| `--theme` | string | required | | `base`, `places`, `buildings`, `divisions` or `transportation`. Anything else is an error that lists these |
+| `--theme` | string | required | | `base`, `places`, `addresses`, `buildings`, `divisions` or `transportation`. Anything else is an error that lists these |
 | `--type` | repeatable | required for Base, otherwise `building` | base, buildings | Select `infrastructure`, `water`, `land`, `land_cover`, `land_use`, or for buildings select `building` and/or `building_part` |
 | `--parts` | string | none | buildings | Path to a separate parts extract alongside a parent extract |
 | `--polygon` | string | none | base, places, buildings | Exact intersection with a WGS84 GeoJSON Polygon or MultiPolygon |
@@ -109,6 +110,7 @@ below).
 | Theme | What the positional may be |
 | --- | --- |
 | `places` | A file, a directory of part files, or a glob. A directory that has a `type=place/` inside it (a theme directory), or `theme=places/type=place/` (a release root), is read from there |
+| `addresses` | The same as `places`, with `type=address/` |
 | `buildings` | The same, with `type=building/` by default. Include `--type building --type building_part` to read both directories |
 | `divisions` | A directory with `type=division_area/` and/or `type=division/` inside it; or a single file, directory or glob of one of the two, told apart by its columns (areas have `division_id`, divisions have `parent_division_id`) |
 | `transportation` | A directory with `type=segment/` **and** `type=connector/` inside it. Otherwise name the two with `--segments` and `--connectors` (each a file, a directory or a glob); a flag wins over the directory for its own type |
@@ -140,6 +142,26 @@ empty list.
 | `confidence` | `confidence` |
 | `source` | the `dataset` of the first of `sources` |
 | `operatingStatus` | `operating_status` |
+
+### Addresses → `(:Address)`
+
+One point per address ([ADR 0073](../../docs/adr/ADR/0073.md)). Use it to turn a typed
+address into a coordinate. See the [address recipe](../../docs/recipes/addresses.md).
+
+| Property | From |
+| --- | --- |
+| `number`, `street`, `unit`, `postcode`, `country` | the columns of the same name |
+| `postalCity` | `postal_city` |
+| `levels` | every `address_levels[].value`, largest area first, as the source orders them |
+| `region` | the first level, when there are at least two |
+| `locality` | the last level |
+| `address` | `number`, `street` and `unit` joined by spaces, for matching one typed line |
+| `source` | the `dataset` of the first of `sources` |
+
+What a level means differs by country. In the United States the two levels are the
+state and the city. `levels` keeps them all, so query it when `region` and `locality`
+do not fit a country. Coverage varies by country and release. A missing address is
+not evidence that a building has none.
 
 ### Buildings → `(:Building)`
 
@@ -377,9 +399,8 @@ On that network, with no further flags, `geo-route --mode isochrone --origin
 - **Connectors not on a segment this run writes are not imported**, so a road-only import
   has no junctions for rail-only connectors, and connectors left over in an extract are
   ignored (9,212 of the 31,289 in the Portland extract are on no segment of it).
-- **Buildings are `type=building` only**; `building_part` is not read. `addresses` and
-  `base` are not themes of this package: `geo-import` reads any GeoParquet file as plain
-  features.
+- **Addresses are matched exactly.** There is no fuzzy matching, abbreviation expansion
+  or interpolation between house numbers. Normalise the typed text in your query.
 - **Remote reads** go through the reader and need `--bbox`; they are not exercised by this
   package's tests.
 

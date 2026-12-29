@@ -292,6 +292,7 @@ and for driving the posted limit or a default by class. The table lives in
 | Label | Properties beyond the geometry convention |
 | --- | --- |
 | `Place` | `name`, `category`, `categoriesAlternate`, `basic_category`, `address`, `locality`, `region`, `postcode`, `country`, `brand`, `website`, `phone`, `email`, `confidence`, `source`, `operatingStatus` |
+| `Address` | `number`, `street`, `unit`, `postcode`, `postalCity`, `country`, `levels` (administrative areas, largest first), `region` (the first level of two or more), `locality` (the last level), `address` (number, street and unit on one line), `source`. A point ([ADR 0073](adr/ADR/0073.md)) |
 | `Building` | `name`, `source`, and the source's scalar columns in camelCase (`height`, `numFloors`, `class`, `subtype`, `roofShape`, …) |
 | `BuildingPart` | `buildingId` references the parent GERS ID. Optional `height` and `minHeight` in metres, floor, roof and facade fields. `(part)-[:PART_OF]->(building)` only when the parent is present |
 | `Infrastructure`, `Water`, `Land`, `LandCover`, `LandUse` | Selected Base types with available `class`, `subtype`, `name`, `source` and other scalar columns in camelCase |
@@ -300,7 +301,7 @@ and for driving the posted limit or a default by class. The table lives in
 
 `--raw-props` also keeps each nested source column whole as `raw_<column>`.
 
-For places, buildings and Base, `--field` selects specific mapped properties.
+For places, addresses, buildings and Base, `--field` selects specific mapped properties.
 `--provenance` retains `sourceId`, `sourceVersion`, `sourceRelease` when known
 and ordered `sourcesJson`. The [regional recipe](recipes/regional-imports.md)
 covers windows, field selection, matching parts and missing values

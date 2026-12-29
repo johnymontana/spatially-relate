@@ -1,4 +1,7 @@
 {
+  "addresses": [
+    "sources.dataset", "country", "postcode", "street", "number", "unit", "postal_city"
+  ],
   "places": [
     "names.primary", "sources.dataset", "categories.primary", "categories.alternate",
     "taxonomy.primary", "taxonomy.alternates", "taxonomy.hierarchy", "basic_category",

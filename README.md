@@ -346,7 +346,7 @@ Read its document with `CALL db.ontology.get('json')`.
 | --- | --- |
 | [`geo-inspect`](extensions/geo-inspect/README.md) | Check a file and choose a key before importing. |
 | [`geo-import`](extensions/geo-import/README.md) | Load GeoJSON, CSV with WKT or coordinates, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX. |
-| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Import selected Base layers, places, buildings and parts, divisions or streets. Optionally retain source provenance and road attribute intervals. |
+| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Import selected Base layers, places, addresses, buildings and parts, divisions or streets. Optionally retain source provenance and road attribute intervals. |
 | [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network from a PBF extract. Select way tags for directed arcs independently of points of interest. |
 | [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | Import a service day with stops, routes, frequencies, transfers and an optional timetable. |
 | [`geo-enrich`](extensions/geo-enrich/README.md) | Join nearby or intersecting features, review possible matches, refresh derived links, or compute H3 cells and mesh adjacency. |

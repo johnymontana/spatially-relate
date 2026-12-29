@@ -144,6 +144,19 @@ export const nodes = {
   Segment: feature("Optional full Overture source line before splitting at connectors. Use directed SEGMENT relationships for routing.", {
     name, subtype, class: text("Road or transport class of the source line."),
   }),
+  Address: feature("An Overture address point identified by its GERS id. Matching is exact. Coverage varies by country.", {
+    ...lineage, source,
+    number: text("House or building number, as text."),
+    street: text("Street name."),
+    unit: text("Unit, suite or apartment."),
+    postcode: text("Postal code."),
+    postalCity: text("City used for mail when it differs from the administrative locality."),
+    country: text("ISO 3166-1 alpha-2 country code."),
+    levels: strings("Administrative areas from the largest to the smallest, as the source orders them."),
+    region: text("First administrative level when at least two are present."),
+    locality: text("Last administrative level."),
+    address: text("Number, street and unit on one line."),
+  }),
   Place: feature("An Overture GERS place or tagged OpenStreetMap point. OSM tag keys vary by source.", {
     ...osm, ...lineage, source, nameNorm,
     category: text("Primary Overture category."),

@@ -72,7 +72,7 @@ Overture Maps themes, from a local extract or straight from the public bucket.
 | `--field` | Repeat selected source paths for Base, places or buildings. Incompatible with raw properties |
 | `--provenance` | Keep source identity, release and ordered source records when available |
 | `--intervals` | Preserve road evidence per directed connector piece |
-| `--theme` | `base`, `places`, `buildings`, `divisions` or `transportation` (required) |
+| `--theme` | `base`, `places`, `addresses`, `buildings`, `divisions` or `transportation` (required) |
 | `--release` | Read from the public bucket: a release id (`2026-11-18.0`) or `latest`. Needs `--bbox`. Instead of a path |
 | `--bbox` | `minLon,minLat,maxLon,maxLat` |
 | `--max-rows`, `--offset` | A window of features (segments for transportation); not for divisions |

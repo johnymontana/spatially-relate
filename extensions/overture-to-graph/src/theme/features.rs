@@ -1,4 +1,4 @@
-//! Places, buildings, parts and Base layers: one node per GERS id,
+//! Places, addresses, buildings, parts and Base layers: one node per GERS id,
 //! carrying the geometry convention and the theme's flattened properties.
 
 use relate_geo::Feature;
@@ -50,6 +50,28 @@ pub const PLACES: Kind = Kind {
          RETURN p.name, p.category, p.address, p.locality LIMIT 25",
         "MATCH (p:Place) WHERE p.brand IS NOT NULL \
          RETURN p.brand AS brand, count(*) AS places ORDER BY places DESC LIMIT 20",
+    ],
+};
+
+/// `(:Address)` from `theme=addresses/type=address`.
+pub const ADDRESSES: Kind = Kind {
+    theme: Theme::Addresses,
+    type_name: "address",
+    label: "Address",
+    phase: "addresses",
+    one: "address",
+    flatten: flatten::address,
+    columns: Some(flatten::ADDRESS_COLUMNS),
+    nested: &[],
+    polygons: false,
+    starters: &[
+        "MATCH (a:Address) WHERE a.street IS NOT NULL \
+         RETURN a.street AS street, count(*) AS addresses ORDER BY addresses DESC LIMIT 20",
+        "MATCH (a:Address) WHERE a.address IS NOT NULL \
+         RETURN a.address, a.locality, a.postcode, a.loc.longitude AS lon, a.loc.latitude AS lat \
+         LIMIT 25",
+        "MATCH (a:Address) RETURN a.postcode AS postcode, count(*) AS addresses \
+         ORDER BY addresses DESC LIMIT 20",
     ],
 };
 
@@ -135,6 +157,7 @@ const fn base(type_name: &'static str, label: &'static str) -> Kind {
 
 const CATALOG: &[Kind] = &[
     PLACES,
+    ADDRESSES,
     BUILDINGS,
     PART,
     base("infrastructure", "Infrastructure"),
@@ -594,6 +617,45 @@ mod tests {
         assert_eq!((&row["lon"], &row["lat"]), (&json!(-122.68), &json!(45.52)));
         assert_eq!(row["geomType"], "Point");
         assert!(json_props.is_empty());
+    }
+
+    /// An address point: the parts, the levels in source order and one
+    /// line to match a typed address against.
+    #[test]
+    fn an_address_row_keeps_its_parts_and_a_lookup_line() {
+        let f = feature(
+            "addr-03",
+            "POINT(-122.6791 45.5202)",
+            json!({
+                "country": "TL", "postcode": "97200", "street": "Main St", "number": "120",
+                "unit": "Apt 2", "postal_city": null,
+                "address_levels": [{"value": "TL-NR"}, {"value": "Rivertown"}],
+                "sources": [{"dataset": "OpenAddresses"}], "version": 1,
+            }),
+        );
+        let mut o = opts(false);
+        o.theme = Theme::Addresses;
+        let row = ADDRESSES.row(f, &o, &mut BTreeSet::new()).unwrap();
+        assert_eq!(
+            row["props"],
+            json!({"number": "120", "street": "Main St", "unit": "Apt 2", "postcode": "97200",
+                   "country": "TL", "region": "TL-NR", "locality": "Rivertown",
+                   "levels": ["TL-NR", "Rivertown"], "address": "120 Main St Apt 2",
+                   "source": "OpenAddresses"})
+        );
+        assert_eq!(row["geomType"], "Point");
+
+        // One level names the locality only; none leaves both absent.
+        let one = flatten::address(
+            json!({"address_levels": [{"value": "Rivertown"}]})
+                .as_object()
+                .unwrap(),
+        );
+        assert_eq!(one["locality"], "Rivertown");
+        assert!(one.get("region").is_none() && one.get("address").is_none());
+        assert!(flatten::address(&Map::new()).is_empty());
+        assert!(crate::theme::features::validate_field(Theme::Addresses, "postal_city").is_ok());
+        assert!(crate::theme::features::validate_field(Theme::Addresses, "names.primary").is_err());
     }
 
     #[test]

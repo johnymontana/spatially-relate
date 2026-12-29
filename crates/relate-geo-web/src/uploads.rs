@@ -247,7 +247,7 @@ impl Release {
 fn run<S: Session>(session: &mut S, release: &Release, opts: &Opts) -> Result<(), String> {
     session.run().detail("theme", opts.theme.name());
     let (headline, starters) = match opts.theme {
-        Theme::Places | Theme::Buildings | Theme::Base => {
+        Theme::Places | Theme::Addresses | Theme::Buildings | Theme::Base => {
             let mut layers = Vec::new();
             let mut selected = std::collections::BTreeSet::new();
             for kind in features::kinds(opts) {

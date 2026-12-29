@@ -519,6 +519,62 @@ pub fn places() -> Vec<Table> {
     ]
 }
 
+/// Six address points along Main St, each inside the building footprint
+/// of the same index except `addr-05`, which is on the street. `addr-03`
+/// is a unit of `addr-02`'s building, `addr-04` has no number and
+/// `addr-05` has no levels.
+pub fn addresses() -> Table {
+    let address = |i: usize, id: &'static str, number: Option<&str>, unit: Option<&str>| {
+        row(
+            id,
+            point(i as f64 * 0.4 + 0.1, if i == 5 { 0.05 } else { 0.2 }),
+            json!({
+                "country": "TL",
+                "postcode": "97200",
+                "street": "Main St",
+                "number": number,
+                "unit": unit,
+                "address_levels": if i == 5 {
+                    Value::Null
+                } else {
+                    json!([{"value": "TL-NR"}, {"value": "Rivertown"}])
+                },
+                "postal_city": if i.is_multiple_of(2) { json!("Rivertown PO") } else { Value::Null },
+                "sources": source("OpenAddresses"),
+                "version": 1,
+            }),
+        )
+    };
+    Table {
+        path: "addresses/part-00000.parquet",
+        theme: "addresses",
+        feature_type: "address",
+        columns: vec![
+            ("country", Ty::Text),
+            ("postcode", Ty::Text),
+            ("street", Ty::Text),
+            ("number", Ty::Text),
+            ("unit", Ty::Text),
+            (
+                "address_levels",
+                list(Ty::Struct(vec![("value", Ty::Text)])),
+            ),
+            ("postal_city", Ty::Text),
+            ("sources", sources()),
+            ("version", Ty::Int),
+        ],
+        rows: vec![
+            address(0, "addr-00", Some("100"), None),
+            address(1, "addr-01", Some("110"), None),
+            address(2, "addr-02", Some("120"), None),
+            address(2, "addr-03", Some("120"), Some("Apt 2")),
+            address(4, "addr-04", None, None),
+            address(5, "addr-05", Some("150"), None),
+        ],
+        row_group: 3,
+    }
+}
+
 /// Six building footprints along Main St.
 pub fn buildings() -> Table {
     let building = |i: usize, id: &'static str, props: Value| {
@@ -1151,6 +1207,7 @@ pub fn all() -> Vec<Table> {
     let mut tables = places();
     tables.extend(regional());
     tables.extend([
+        addresses(),
         buildings(),
         divisions(),
         division_areas(),

@@ -50,7 +50,7 @@ pub struct Envelope {
         skip_serializing_if = "Option::is_none"
     )]
     pub path_or_url: Option<String>,
-    /// `places`, `buildings`, `base`, `divisions` or `transportation`.
+    /// `places`, `addresses`, `buildings`, `base`, `divisions` or `transportation`.
     #[serde(default)]
     pub theme: String,
     /// Base layers or building/part selection, in canonical order after validation.
@@ -141,19 +141,27 @@ fn default_subtypes() -> String {
 pub enum Theme {
     Base,
     Places,
+    Addresses,
     Buildings,
     Divisions,
     Transportation,
 }
 
 impl Theme {
-    pub const NAMES: &'static [&'static str] =
-        &["places", "buildings", "divisions", "transportation", "base"];
+    pub const NAMES: &'static [&'static str] = &[
+        "places",
+        "addresses",
+        "buildings",
+        "divisions",
+        "transportation",
+        "base",
+    ];
 
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
             "base" => Ok(Self::Base),
             "places" => Ok(Self::Places),
+            "addresses" => Ok(Self::Addresses),
             "buildings" => Ok(Self::Buildings),
             "divisions" => Ok(Self::Divisions),
             "transportation" => Ok(Self::Transportation),
@@ -174,6 +182,7 @@ impl Theme {
         match self {
             Self::Base => "base",
             Self::Places => "places",
+            Self::Addresses => "addresses",
             Self::Buildings => "buildings",
             Self::Divisions => "divisions",
             Self::Transportation => "transportation",
@@ -185,6 +194,7 @@ impl Theme {
         match self {
             Self::Base => &["infrastructure", "water", "land", "land_cover", "land_use"],
             Self::Places => &["place"],
+            Self::Addresses => &["address"],
             Self::Buildings => &["building", "building_part"],
             Self::Divisions => &["division_area", "division"],
             Self::Transportation => &["segment", "connector"],
@@ -279,7 +289,8 @@ impl Envelope {
             && (!self.field.is_empty() || self.provenance || !self.polygon.is_empty())
         {
             return Err(
-                "--field, --provenance and --polygon apply to places, buildings and base".into(),
+"--field, --provenance and --polygon apply to places, addresses, buildings and base"
+                    .into(),
             );
         }
         if !self.field.is_empty() && self.raw_props {
@@ -378,7 +389,7 @@ impl Envelope {
         }
         if transport && self.raw_props {
             return Err(
-                "--raw-props applies to places, buildings, base and divisions; a SEGMENT arc keeps \
+                "--raw-props applies to places, addresses, buildings, base and divisions; a SEGMENT arc keeps \
                  the properties the network contract names"
                     .into(),
             );
@@ -559,7 +570,9 @@ pub fn import(session: &mut impl Session, mut envelope: Envelope) -> Result<(), 
     session.run().window = envelope.window_label();
     session.run().detail("theme", opts.theme.name());
     let (headline, starters) = match opts.theme {
-        Theme::Places | Theme::Buildings | Theme::Base => theme::features::run(session, &opts),
+        Theme::Places | Theme::Addresses | Theme::Buildings | Theme::Base => {
+            theme::features::run(session, &opts)
+        }
         Theme::Divisions => theme::divisions::run(session, &opts),
         Theme::Transportation => theme::transportation::run(session, &opts),
     }?;
@@ -675,13 +688,13 @@ mod tests {
         let e = envelope(json!({})).opts().unwrap_err();
         assert!(e.contains("--theme is required"), "{e}");
         assert!(
-            e.contains("places, buildings, divisions, transportation"),
+            e.contains("places, addresses, buildings, divisions, transportation"),
             "{e}"
         );
-        let e = envelope(json!({"theme": "addresses"})).opts().unwrap_err();
-        assert!(e.contains("unknown --theme 'addresses'"), "{e}");
+        let e = envelope(json!({"theme": "foundation"})).opts().unwrap_err();
+        assert!(e.contains("unknown --theme 'foundation'"), "{e}");
         assert!(
-            e.contains("places, buildings, divisions, transportation"),
+            e.contains("places, addresses, buildings, divisions, transportation"),
             "{e}"
         );
     }

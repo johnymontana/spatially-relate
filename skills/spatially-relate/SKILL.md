@@ -104,6 +104,7 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | What is in this store? | `geo-describe` (add `--label X` for one label's properties) |
 | Load a GeoJSON / CSV / Shapefile / GeoPackage / FlatGeobuf / GeoParquet / GPX file | `geo-import <file> --label X [--key col] [--srid N]` |
 | Load places, buildings, streets or admin areas for an area | `overture-to-graph --theme places\|buildings\|transportation\|divisions --release latest --bbox …` |
+| Where is this street address? | `overture-to-graph --theme addresses --release <id> --bbox …`, then `MATCH (a:Address {number: '110', street: 'Main St'}) RETURN a.loc`. Matching is exact: no fuzzy search |
 | Inspect selected Base features | `overture-to-graph --theme base --type water --type infrastructure --release <id> --bbox …` |
 | How much road length has a known surface? | Import transportation with `--intervals`, then `geo-describe --rel-type SEGMENT --field roadSurface --length-weighted --json` |
 | Compare two footprint datasets | `geo-enrich --from Building --to Survey --predicate match --json`. Review ties and source versions before accepting any value |
@@ -175,6 +176,9 @@ walk to: isochrones `--origins-from Place --origins-where "n.category IN [...]"`
   - `confidence` is Overture's 0-to-1 belief that the place exists. Nothing is filtered on
     import; for counts of real, current businesses consider `WHERE p.confidence >= 0.8`,
     and say so.
+- `Address`: `number`, `street`, `unit`, `postcode`, `postalCity`, `country`, `levels`
+  (administrative areas, largest first), `region`, `locality`, `address` (number, street
+  and unit on one line). Coverage varies by country: say so when a lookup finds nothing.
 - `Building`: `name`, `height` (metres), `numFloors`, `class`, `subtype`. Many buildings
   have no `height`. Request both `--type building --type building_part`
   for `(part:BuildingPart)-[:PART_OF]->(parent:Building)`. Use the source
