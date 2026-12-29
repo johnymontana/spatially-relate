@@ -174,6 +174,67 @@ pub fn place(props: &Map<String, Value>) -> Map<String, Value> {
     out
 }
 
+/// The columns [`address`] reads (the reader's projection).
+pub const ADDRESS_COLUMNS: &[&str] = &[
+    "country",
+    "postcode",
+    "street",
+    "number",
+    "unit",
+    "address_levels",
+    "postal_city",
+    "sources",
+];
+
+/// An address point's properties: `number`, `street`, `unit`, `postcode`,
+/// `postalCity`, `country`, the administrative `levels` from the largest
+/// to the smallest as the source orders them, `region` (the first level,
+/// when there are at least two), `locality` (the last level), a one-line
+/// `address` of number, street and unit, and `source`. Each is written
+/// only when the source has it.
+///
+/// What a level means differs by country: in the United States the two
+/// levels are the state and the city. `levels` keeps them all.
+pub fn address(props: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (name, column) in [
+        ("number", "number"),
+        ("street", "street"),
+        ("unit", "unit"),
+        ("postcode", "postcode"),
+        ("postalCity", "postal_city"),
+        ("country", "country"),
+    ] {
+        put_text(&mut out, name, props.get(column));
+    }
+    let levels: Vec<Value> = props
+        .get("address_levels")
+        .and_then(Value::as_array)
+        .map(|levels| {
+            levels
+                .iter()
+                .filter_map(|level| text(level.get("value")))
+                .map(|s| Value::String(s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if levels.len() > 1 {
+        put_text(&mut out, "region", levels.first());
+    }
+    put_text(&mut out, "locality", levels.last());
+    put_list(&mut out, "levels", levels);
+    let line = ["number", "street", "unit"]
+        .iter()
+        .filter_map(|name| out.get(*name).and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !line.is_empty() {
+        out.insert("address".into(), Value::String(line));
+    }
+    put_text(&mut out, "source", first_source(props));
+    out
+}
+
 /// A building's properties: `name`, `source`, and every scalar column
 /// under its camelCase name (`height`, `numFloors`, `class`, `subtype`,
 /// `roofShape`, `isUnderground`, …).

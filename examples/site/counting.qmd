@@ -1,4 +1,5 @@
 ---
+diataxis: how-to
 title: "Counting features and links"
 description: "Read Cypher from a GIS perspective. See when one physical feature produces two query rows."
 ---

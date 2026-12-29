@@ -38,6 +38,7 @@ use relate_geo_child::statements::{self, export as stmts};
 use relate_geo_child::{check_fragment, Session};
 use relate_geo_io::csv_writer::CsvWriter;
 use relate_geo_io::geojson_writer::{Framing, GeoJsonWriter};
+use relate_geo_io::geoparquet_writer::{FileCrs, GeoParquetWriter};
 use relate_geo_io::Window;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -94,6 +95,8 @@ pub enum Format {
     GeoJsonLines,
     /// `key`, `geom` (WKT) and one column per property.
     Csv,
+    /// `key`, a WKB `geometry` column and one typed column per property.
+    GeoParquet,
 }
 
 impl Format {
@@ -103,7 +106,14 @@ impl Format {
             Self::GeoJson => "geojson",
             Self::GeoJsonLines => "geojsonl",
             Self::Csv => "csv",
+            Self::GeoParquet => "geoparquet",
         }
+    }
+
+    /// A table: its columns are named before the first row, and a local
+    /// frame's metres are written as they are stored.
+    fn tabular(self) -> bool {
+        matches!(self, Self::Csv | Self::GeoParquet)
     }
 
     fn label(self) -> &'static str {
@@ -111,6 +121,7 @@ impl Format {
             Self::GeoJson => "GeoJSON",
             Self::GeoJsonLines => "newline-delimited GeoJSON",
             Self::Csv => "CSV",
+            Self::GeoParquet => "GeoParquet",
         }
     }
 
@@ -119,6 +130,7 @@ impl Format {
             "geojson" | "json" => Self::GeoJson,
             "geojsonl" | "geojsonseq" | "ndjson" | "jsonl" | "ndgeojson" => Self::GeoJsonLines,
             "csv" => Self::Csv,
+            "geoparquet" | "parquet" => Self::GeoParquet,
             _ => return None,
         })
     }
@@ -126,7 +138,7 @@ impl Format {
     /// The format `--format` names, else the one the `--out` extension
     /// names.
     pub fn resolve(flag: &str, out: &Path) -> Result<Self, String> {
-        const KNOWN: &str = "geojson, geojsonl or csv";
+        const KNOWN: &str = "geojson, geojsonl, csv or geoparquet";
         if !flag.is_empty() {
             return Self::parse(flag)
                 .ok_or_else(|| format!("unknown --format '{flag}' (expected {KNOWN})"));
@@ -135,8 +147,8 @@ impl Format {
             .and_then(|e| Self::parse(&e.to_string_lossy()))
             .ok_or_else(|| {
                 format!(
-                    "cannot tell the format from '{}': name the file .geojson, .geojsonl or \
-                     .csv, or pass --format ({KNOWN})",
+                    "cannot tell the format from '{}': name the file .geojson, .geojsonl, \
+                     .csv or .parquet, or pass --format ({KNOWN})",
                     out.display()
                 )
             })
@@ -459,17 +471,36 @@ impl Drop for Partial {
 }
 
 /// The format-specific writer behind one `write`.
-enum Sink<W: Write> {
+enum Sink<W: Write + Send> {
     GeoJson(GeoJsonWriter<W>),
     Csv(Box<CsvWriter<W>>),
+    GeoParquet(Box<GeoParquetWriter<W>>),
 }
 
-impl<W: Write> Sink<W> {
-    fn new(w: W, format: Format, columns: &[String]) -> io::Result<Self> {
+/// What a finished sink could not keep.
+#[derive(Default)]
+struct Lost {
+    /// Property names a table had no column for.
+    dropped: Vec<String>,
+    /// Typed columns with values written as null: column, type, count.
+    misfits: Vec<(String, &'static str, u64)>,
+}
+
+impl<W: Write + Send> Sink<W> {
+    fn new(w: W, format: Format, columns: &[String], framed: bool) -> io::Result<Self> {
         Ok(match format {
             Format::GeoJson => Self::GeoJson(GeoJsonWriter::new(w, Framing::Collection)?),
             Format::GeoJsonLines => Self::GeoJson(GeoJsonWriter::new(w, Framing::Lines)?),
             Format::Csv => Self::Csv(Box::new(CsvWriter::new(w, columns)?)),
+            Format::GeoParquet => Self::GeoParquet(Box::new(GeoParquetWriter::new(
+                w,
+                columns,
+                if framed {
+                    FileCrs::Undefined
+                } else {
+                    FileCrs::Wgs84
+                },
+            ))),
         })
     }
 
@@ -481,6 +512,7 @@ impl<W: Write> Sink<W> {
                 &f.props,
             ),
             Self::Csv(w) => w.write(f.key.as_deref(), &f.geometry, &f.props),
+            Self::GeoParquet(w) => w.write(f.key.as_deref(), &f.geometry, &f.props),
         }
     }
 
@@ -489,17 +521,34 @@ impl<W: Write> Sink<W> {
         match self {
             Self::GeoJson(w) => w.written(),
             Self::Csv(w) => w.written(),
+            Self::GeoParquet(w) => w.written(),
         }
     }
 
     /// Finish the document; returns the writer and any property names a
     /// tabular format had no column for.
-    fn finish(self) -> io::Result<(W, Vec<String>)> {
+    fn finish(self) -> io::Result<(W, Lost)> {
         match self {
-            Self::GeoJson(w) => Ok((w.finish()?, Vec::new())),
+            Self::GeoJson(w) => Ok((w.finish()?, Lost::default())),
             Self::Csv(w) => {
                 let dropped = w.dropped();
-                Ok((w.finish()?, dropped))
+                Ok((
+                    w.finish()?,
+                    Lost {
+                        dropped,
+                        ..Lost::default()
+                    },
+                ))
+            }
+            Self::GeoParquet(w) => {
+                let (out, report) = w.finish()?;
+                Ok((
+                    out,
+                    Lost {
+                        dropped: report.dropped,
+                        misfits: report.misfits,
+                    },
+                ))
             }
         }
     }
@@ -578,7 +627,7 @@ fn coordinates<S: Session>(session: &mut S, opts: &Opts) -> Result<Coordinates, 
     else {
         return Ok(Coordinates::Wgs84);
     };
-    if opts.format == Format::Csv {
+    if opts.format.tabular() {
         return Ok(Coordinates::Frame(frame));
     }
     let rows = session
@@ -655,6 +704,13 @@ pub fn export_memory<S: Session>(
 ) -> Result<(), String> {
     session.run().read_only = true;
     let opts = envelope.opts()?;
+    if opts.format == Format::GeoParquet {
+        return Err(
+            "GeoParquet is a binary file and this export returns text: use geojson, geojsonl \
+             or csv here, or geo-export in the Relate CLI for a .parquet file"
+                .into(),
+        );
+    }
     session.run().source = opts.target.pattern();
     session.run().window = window_label(&opts);
     let written = export_sink(session, &opts, &mut *output)?;
@@ -695,7 +751,7 @@ fn finish_export<S: Session>(
 /// written, whether `--limit` stopped the scan, and what coordinates the
 /// file holds. `geo-export` writes a file; the wasm bridge writes an
 /// in-memory buffer.
-pub fn export_sink<S: Session, W: Write>(
+pub fn export_sink<S: Session, W: Write + Send>(
     session: &mut S,
     opts: &Opts,
     out: W,
@@ -731,7 +787,7 @@ pub fn export_sink<S: Session, W: Write>(
     // the property names up front (one aggregate read), so no property
     // is lost to a header guessed from the first rows.
     let mut columns: Vec<String> = Vec::new();
-    if opts.format == Format::Csv {
+    if opts.format.tabular() {
         let names_stmt = names_stmt.map_err(|e| e.to_string())?;
         let names = session
             .read_rows(&names_stmt, json!({}))
@@ -752,7 +808,7 @@ pub fn export_sink<S: Session, W: Write>(
     }
 
     let io_err = |e: io::Error| format!("cannot write {}: {e}", opts.out.display());
-    let mut sink = Sink::new(out, opts.format, &columns).map_err(io_err)?;
+    let mut sink = Sink::new(out, opts.format, &columns, cartesian).map_err(io_err)?;
 
     let mut rows_read = 0u64;
     let mut other_space = 0u64;
@@ -846,7 +902,7 @@ pub fn export_sink<S: Session, W: Write>(
     }
 
     let written = sink.written();
-    let (mut w, dropped) = sink.finish().map_err(io_err)?;
+    let (mut w, Lost { dropped, misfits }) = sink.finish().map_err(io_err)?;
     w.flush().map_err(io_err)?;
     drop(w);
 
@@ -907,6 +963,13 @@ pub fn export_sink<S: Session, W: Write>(
             dropped.join(", ")
         ));
     }
+    for (column, kind, count) in misfits {
+        session.run().warn(format!(
+            "{count} values of {column} are not {kind} like the first rows of that column and \
+             were written as null: a GeoParquet column has one type (export CSV or GeoJSON to \
+             keep them)"
+        ));
+    }
 
     let run = session.run();
     run.detail("features", written);
@@ -934,7 +997,7 @@ pub fn export_sink<S: Session, W: Write>(
         Target::Label(l) => run.detail("label", l.clone()),
         Target::RelType(r) => run.detail("relType", r.clone()),
     }
-    if opts.format == Format::Csv {
+    if opts.format.tabular() {
         run.detail("columns", json!(columns));
     }
 
@@ -977,9 +1040,9 @@ mod tests {
         assert_eq!(f("geojsonl", "a.geojson").unwrap(), Format::GeoJsonLines);
         assert!(f("", "a.txt").unwrap_err().contains("--format"));
         assert!(f("", "noext").unwrap_err().contains("--format"));
-        assert!(f("parquet", "a.parquet")
-            .unwrap_err()
-            .contains("unknown --format"));
+        assert_eq!(f("", "a.parquet").unwrap(), Format::GeoParquet);
+        assert_eq!(f("geoparquet", "a.bin").unwrap(), Format::GeoParquet);
+        assert!(f("fgb", "a.fgb").unwrap_err().contains("unknown --format"));
     }
 
     #[test]
@@ -1258,20 +1321,38 @@ mod tests {
         let Row::Feature(f) = node_row(&building(), &Select::All) else {
             panic!("a feature");
         };
-        let mut sink =
-            Sink::new(Vec::new(), Format::Csv, &["name".into(), "floors".into()]).unwrap();
+        let mut sink = Sink::new(
+            Vec::new(),
+            Format::Csv,
+            &["name".into(), "floors".into()],
+            false,
+        )
+        .unwrap();
         sink.write(&f).unwrap();
         sink.write(&f).unwrap();
         assert_eq!(sink.written(), 2);
-        let (buf, dropped) = sink.finish().unwrap();
+        let (buf, Lost { dropped, .. }) = sink.finish().unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(text.starts_with("key,geom,name,floors\n"), "{text}");
         assert!(text.contains("b1,\"POLYGON((0 0,1 0,1 1,0 1,0 0))\",Pioneer Tower,42"));
         assert!(dropped.contains(&"height".to_string()));
-        let mut sink = Sink::new(Vec::new(), Format::GeoJsonLines, &[]).unwrap();
+        // A typed table: the same columns, and a property without one is named.
+        let mut sink = Sink::new(
+            Vec::new(),
+            Format::GeoParquet,
+            &["name".into(), "floors".into()],
+            false,
+        )
+        .unwrap();
         sink.write(&f).unwrap();
         assert_eq!(sink.written(), 1);
-        let (buf, dropped) = sink.finish().unwrap();
+        let (buf, lost) = sink.finish().unwrap();
+        assert_eq!(&buf[..4], b"PAR1");
+        assert!(lost.dropped.contains(&"height".to_string()) && lost.misfits.is_empty());
+        let mut sink = Sink::new(Vec::new(), Format::GeoJsonLines, &[], false).unwrap();
+        sink.write(&f).unwrap();
+        assert_eq!(sink.written(), 1);
+        let (buf, Lost { dropped, .. }) = sink.finish().unwrap();
         assert!(dropped.is_empty());
         let v: Value = serde_json::from_slice(&buf).unwrap();
         assert_eq!(v["id"], "b1");

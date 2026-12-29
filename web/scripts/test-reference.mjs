@@ -18,7 +18,7 @@ try {
   await page.goto(base + "reference/geo-route.html");
   const toggle = page.locator(".navbar-toggler");
   await toggle.press("Enter");
-  const tasks = page.locator("#nav-menu-tasks");
+  const tasks = page.locator("#nav-menu-how-to-guides");
   await tasks.press("Enter");
   await page.keyboard.press("ArrowDown");
   await expect(page.locator(".dropdown-item:focus")).toHaveText("Find a task");

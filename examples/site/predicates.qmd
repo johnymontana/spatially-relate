@@ -1,4 +1,5 @@
 ---
+diataxis: reference
 title: "Which features qualify?"
 description: "Choose containment, boundary contact, point distance, footprint distance, snapping or actual travel using one yard in metres."
 toc: true

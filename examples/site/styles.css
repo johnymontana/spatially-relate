@@ -437,3 +437,8 @@ h1.spatial-banner img,
 .nb-summary p { margin-bottom: .2rem; font-size: .94rem; }
 /* Allow long inline paths to wrap while preserving indentation in code blocks. */
 #quarto-document-content :is(li, p) > code { white-space: normal; overflow-wrap: anywhere; }
+
+/* A wide table scrolls inside itself on a phone instead of widening the page. */
+@media (max-width: 767.98px) {
+  main.content table.table { display: block; max-width: 100%; overflow-x: auto; }
+}

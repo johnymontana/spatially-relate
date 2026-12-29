@@ -57,6 +57,13 @@ index and run `python3 tests/check_adr.py`.
   the packed module with TypeScript, Vite and Chrome.
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI
   bar.
+- Docs: the site follows Diátaxis. Each page is a tutorial, a how-to guide, reference or
+  explanation, and `examples/site/_diataxis.py` places it in one section. A new `docs/*.md`
+  guide joins `CONCEPTS` in `examples/site/_reference.py` and a section there. Run
+  `python3 examples/site/_notebooks.py`, commit `examples/site/_sidebar.yml`, then
+  `python3 tests/check_diataxis.py`. Every
+  manifest flag needs a meaning in `skills/spatially-relate/flags.md` or the site build
+  fails. `examples/site/_llms.py` publishes `llms.txt` and Markdown twins after a render.
 
 ## Hard rules
 
@@ -73,7 +80,9 @@ index and run `python3 tests/check_adr.py`.
 - **Commit policy is `per-batch` everywhere; never `whole-import`.** A per-batch session has
   no whole-run byte cap (relate >= 1.2.0), so there is no byte budget. The session stops
   cleanly when the store runs out of capacity and reports status `capacity`.
-- All writes `MERGE` on a stable `key`. A package that windows its input (`--limit`,
+- All writes `MERGE` on a stable `key`. The one exception is `geo-import --attach`, which
+  matches stored nodes by `key` and sets properties without creating anything
+  ([ADR 0074](docs/adr/ADR/0074.md)). A package that windows its input (`--limit`,
   `--offset`, `--max-*`, `--from-cursor`) uses one cursor unit, ends a partial run with
   `Session::continue_from`, and a windowed sequence must equal one full run. Exceptions to
   "every package accepts `--bbox`/`--limit`/`--offset`": `geo-enrich` windows its from-side
@@ -161,7 +170,7 @@ and holds an in-memory router; ADR 0015). Curated stores reach the browser as pa
 (ADR 0016). Deliberately deferred, with the deferral noted in the relevant package docs:
 contraction hierarchies (`fast_paths`), OSM boundary relations (ring assembly) and
 multipolygon relations, turn restrictions in routing (stored, not honoured),
-`geo-enrich-py` (docs/geo-enrich-py.md is the design), GeoParquet/FlatGeobuf *writers*.
+`geo-enrich-py` (docs/geo-enrich-py.md is the design), a FlatGeobuf *writer* (`geo-export` writes GeoParquet natively; the browser export is text only).
 Release automation exists but is untested until the first tag.
 
 `relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent

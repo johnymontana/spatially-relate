@@ -45,6 +45,24 @@ pub fn merge_feature(label: &str, with_h3: bool) -> Result<String, relate_geo::E
     merge_feature_labelled(label, &[], with_h3)
 }
 
+/// Which of `$keys` name a node of `label` (the attach step's match).
+pub fn keys_present(label: &str) -> Result<String, relate_geo::Error> {
+    let l = ident(label)?;
+    Ok(format!(
+        "UNWIND $keys AS k MATCH (n:{l} {{key: k}}) RETURN DISTINCT k AS key"
+    ))
+}
+
+/// Set a table row's properties on the node it names. Nothing is created:
+/// a row whose key matches no node writes nothing. The row builder renames
+/// convention names, so a column cannot overwrite the key or the geometry.
+pub fn attach_props(label: &str) -> Result<String, relate_geo::Error> {
+    let l = ident(label)?;
+    Ok(format!(
+        "UNWIND $rows AS row MATCH (n:{l} {{key: row.key}}) SET n += row.props"
+    ))
+}
+
 /// [`merge_feature`] that also sets extra labels on the node (the merge
 /// itself stays on the first label and the key).
 pub fn merge_feature_labelled(

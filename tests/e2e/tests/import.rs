@@ -1122,3 +1122,192 @@ fn flags_and_sources() {
     assert!(runs.len() >= 2);
     assert_eq!(env.count(&parts, "MATCH (n:Part) RETURN count(n) AS c"), 4);
 }
+
+/// `--attach`: a table with no geometry sets its values on the features
+/// its rows name. Nothing is created, the geometry is untouched, a row
+/// that names no node is skipped and counted, and windows equal one run.
+#[test]
+fn a_table_attaches_to_stored_features_by_key() {
+    let Some((_serial, env)) = env() else { return };
+    let table = fixture("downtown-building-stats.csv");
+    let attach = |store: &Path, extra: &[&str]| {
+        let mut args = vec![
+            table.as_str(),
+            "--label",
+            "Building",
+            "--attach",
+            "--key",
+            "building_id",
+            "--types",
+            "zip:string",
+        ];
+        args.extend(extra);
+        env.run_checked(PKG, store, &args)
+    };
+    const SHAPE: &str = "MATCH (b:Building) RETURN b.key AS key, b.name AS name, \
+                         b.residents AS residents, b.median_rent AS rent, b.zip AS zip, \
+                         b.built AS built, b.geom AS geom, b.areaM2 AS area ORDER BY key";
+    let read = |store: &Path| env.query(store, SHAPE);
+
+    let store = env.store("attach");
+    env.run_checked(
+        PKG,
+        &store,
+        &[
+            &fixture("downtown-buildings.geojson"),
+            "--label",
+            "Building",
+        ],
+    );
+    let before = read(&store);
+    let s = attach(&store, &[]);
+    assert_eq!(s["status"], "complete", "{s}");
+    assert_eq!(s["nodesCreated"], 0, "nothing is created");
+    assert_eq!(s["rowsSent"], 3);
+    assert_eq!(s["details"]["attached"], 3);
+    assert_eq!(s["details"]["unmatched"], 1, "b9 names no building");
+    assert_eq!(s["details"]["unreadable"], 1, "one row has no key");
+    assert_eq!(s["skipped"], 2);
+    assert_eq!(
+        s["propertiesSet"], 11,
+        "the host's count: an empty cell sets nothing"
+    );
+    let after = read(&store);
+    assert_eq!(after.as_array().unwrap().len(), 4);
+    for (b, a) in before
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(after.as_array().unwrap())
+    {
+        for kept in ["key", "name", "geom", "area"] {
+            assert_eq!(b[kept], a[kept], "{kept} is untouched");
+        }
+    }
+    assert_eq!(after[0]["residents"], 310);
+    assert_eq!(after[0]["zip"], "97204", "--types keeps the text");
+    assert_eq!(after[1]["residents"], 0);
+    assert_eq!(
+        after[1]["rent"],
+        Value::Null,
+        "an empty cell is no property"
+    );
+    assert_eq!(after[2]["rent"], 1675.5);
+    assert_eq!(after[3]["residents"], Value::Null, "b4 has no row");
+
+    // Windows, in rows of the table, add up to the one run.
+    let windowed = env.store("attach-windowed");
+    env.run_checked(
+        PKG,
+        &windowed,
+        &[
+            &fixture("downtown-buildings.geojson"),
+            "--label",
+            "Building",
+        ],
+    );
+    let (mut offset, mut runs) = (0, 0);
+    loop {
+        let s = attach(
+            &windowed,
+            &["--limit", "2", "--offset", &offset.to_string()],
+        );
+        runs += 1;
+        match s["nextOffset"].as_i64() {
+            Some(next) if s["status"] == "window" && runs < 10 => offset = next,
+            _ => break,
+        }
+    }
+    assert!(runs >= 3, "five rows two at a time: {runs} runs");
+    assert_eq!(read(&windowed), after);
+
+    // A later row for the same key wins, and the run says so.
+    let repeated = env.path("repeated.csv");
+    std::fs::write(&repeated, "id,residents\nb1,1\nb1,2\n").unwrap();
+    let s = env.run_checked(
+        PKG,
+        &store,
+        &[
+            repeated.to_str().unwrap(),
+            "--label",
+            "Building",
+            "--attach",
+            "--key",
+            "id",
+        ],
+    );
+    assert!(
+        s["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("repeat the key"),
+        "{s}"
+    );
+    assert_eq!(read(&store)[0]["residents"], 2);
+
+    // Refusals: geometry flags, a missing key column, and --strict.
+    for (extra, needle) in [
+        (&["--bbox", "0,0,1,1"][..], "--bbox does not apply"),
+        (&["--strict"][..], "--strict"),
+    ] {
+        let mut args = vec![
+            table.as_str(),
+            "--label",
+            "Building",
+            "--attach",
+            "--key",
+            "building_id",
+        ];
+        args.extend(extra);
+        let out = env.run_raw(PKG, &store, &args, &[]);
+        assert!(!out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(needle), "{err}");
+    }
+    let out = env.run_raw(
+        PKG,
+        &store,
+        &[
+            table.as_str(),
+            "--label",
+            "Building",
+            "--attach",
+            "--key",
+            "geoid",
+        ],
+        &[],
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is not a column"));
+}
+
+/// A GBFS `station_information` feed is a JSON file of stations with
+/// `lat` and `lon`: each becomes a point keyed on its `station_id`, and an
+/// entry with no position is not a feature.
+#[test]
+fn a_gbfs_station_feed_imports_as_keyed_points() {
+    let Some((_serial, env)) = env() else { return };
+    let store = env.store("gbfs");
+    let feed = fixture("gbfs/station_information.json");
+    let s = env.run_checked(PKG, &store, &[&feed, "--label", "Station"]);
+    assert_eq!(s["nodesCreated"], 4, "{s}");
+    assert_eq!(
+        s["skipped"], 0,
+        "no position is no geometry, not a bad record"
+    );
+    let rows = env.query(
+        &store,
+        "MATCH (s:Station) RETURN s.key AS key, s.capacity AS capacity, s.geomType AS type, \
+         s.loc.longitude AS lon, s.loc.latitude AS lat, s.rental_methods AS methods ORDER BY key",
+    );
+    assert_eq!(rows[0]["key"], "hub-alder");
+    assert_eq!(rows[2]["key"], "hub-pioneer");
+    assert_eq!(rows[2]["capacity"], 18);
+    assert_eq!(rows[2]["type"], "Point");
+    assert_eq!(rows[2]["lon"], -122.6775);
+    assert_eq!(rows[2]["lat"], 45.5185);
+    assert_eq!(rows[2]["methods"][1], "creditcard");
+    // The feed is refreshed in place: a re-run merges on the station ids.
+    let again = env.run_checked(PKG, &store, &[&feed, "--label", "Station"]);
+    assert_eq!(again["nodesCreated"], 0);
+    assert_eq!(again["rowsSent"], 4);
+}

@@ -367,7 +367,7 @@ async fn overture_source(
         Theme::Divisions => {
             return overture::divisions(db, v, &opts, window, resolved, clip, traffic).await
         }
-        Theme::Places | Theme::Buildings | Theme::Base => {}
+        Theme::Places | Theme::Addresses | Theme::Buildings | Theme::Base => {}
     }
     // Plan all selected directories together before fetching any data ranges.
     let mut budget = remote::Budget::unbounded();

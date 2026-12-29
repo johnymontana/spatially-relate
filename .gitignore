@@ -76,3 +76,6 @@ examples/site/app/
 /browser/*.tgz
 /web/public/ontologies/
 examples/site/reference/
+examples/site/tutorials/
+examples/site/how-to/
+examples/site/explanation/

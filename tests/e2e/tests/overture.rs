@@ -357,6 +357,81 @@ fn windows_over_part_files_equal_one_run() {
     assert_eq!(a, b, "the windows wrote something else than one run");
 }
 
+/// Every address of a store, as comparable lines.
+fn address_lines(env: &Env, store: &Path) -> Vec<String> {
+    sorted_strings(collected(
+        env,
+        store,
+        "MATCH (a:Address) RETURN collect(a.key + ' ' + coalesce(a.address, '-') + ' ' + \
+         coalesce(a.locality, '-') + ' ' + a.geom) AS rows",
+    ))
+}
+
+/// The addresses theme: one point per address with its parts, and a
+/// typed address resolved to a coordinate by an ordinary query.
+#[test]
+fn addresses_are_points_a_query_can_look_up() {
+    let Some(env) = Env::new() else { return };
+    install(&env, PKG);
+    let store = env.store("addresses");
+    let source = fixture("overture/addresses");
+    let s = env.run_checked(PKG, &store, &[&source, "--theme", "addresses"]);
+    assert_eq!(s["status"], "complete", "{s}");
+    assert_eq!(s["nodesCreated"], 6, "{s}");
+    assert_eq!(s["skipped"], 0, "{s}");
+    assert_eq!(phase(&s, "addresses")["nodesCreated"], 6);
+    let full = address_lines(&env, &store);
+    assert_eq!(full.len(), 6);
+    assert!(
+        full.contains(&"addr-03 120 Main St Apt 2 Rivertown POINT(-122.6791 45.5202)".to_string()),
+        "{full:?}"
+    );
+    // No number: the line is the street. No levels: no locality.
+    assert!(
+        full.iter()
+            .any(|l| l.starts_with("addr-04 Main St Rivertown ")),
+        "{full:?}"
+    );
+    assert!(
+        full.iter().any(|l| l.starts_with("addr-05 150 Main St - ")),
+        "{full:?}"
+    );
+
+    // Geocoding is a lookup on stored parts.
+    let hit = env.query(
+        &store,
+        "MATCH (a:Address {number: '110', street: 'Main St'}) \
+         RETURN a.key AS key, a.loc.longitude AS lon, a.loc.latitude AS lat, a.levels AS levels, \
+                a.postcode AS postcode, a.source AS source",
+    );
+    assert_eq!(
+        hit,
+        json!([{"key": "addr-01", "lon": -122.6795, "lat": 45.5202,
+                "levels": ["TL-NR", "Rivertown"], "postcode": "97200", "source": "OpenAddresses"}])
+    );
+
+    // A re-run merges; windows equal the full run.
+    let again = env.run_checked(PKG, &store, &[&source, "--theme", "addresses"]);
+    assert_eq!(again["nodesCreated"], 0, "{again}");
+    let windowed = env.store("addresses-windowed");
+    let runs = run_to_completion(
+        &env,
+        &windowed,
+        &[&source, "--theme", "addresses", "--max-rows", "4"],
+    );
+    assert_eq!(runs.len(), 2);
+    assert_eq!(address_lines(&env, &windowed), full);
+
+    // A polygon theme's flag is refused, not ignored.
+    let out = env.run_raw(
+        PKG,
+        &env.store("addresses-refused"),
+        &[&source, "--theme", "addresses", "--simplify-m", "5"],
+        &[],
+    );
+    assert!(!out.status.success());
+}
+
 #[test]
 fn buildings_keep_their_attributes() {
     let Some(env) = Env::new() else {
@@ -1305,10 +1380,10 @@ fn what_cannot_be_done_is_refused_in_words() {
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
     // An unknown theme names the ones there are.
-    let e = refused(&[&places(), "--theme", "addresses"]);
+    let e = refused(&[&places(), "--theme", "foundation"]);
     assert!(
-        e.contains("unknown --theme 'addresses'")
-            && e.contains("places, buildings, divisions, transportation"),
+        e.contains("unknown --theme 'foundation'")
+            && e.contains("places, addresses, buildings, divisions, transportation"),
         "{e}"
     );
     let e = refused(&[&places()]);

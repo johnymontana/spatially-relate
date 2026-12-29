@@ -74,6 +74,7 @@ to distinguish an indexed selection from a fallback listing.
 | Format | Extensions | Native feature id | CRS comes from | Layers |
 | --- | --- | --- | --- | --- |
 | GeoJSON | `.geojson`, `.json` | the feature `id` | RFC 7946: WGS 84. A legacy `crs` member that precedes `features` is honoured | no |
+| GBFS | `.json` | `station_id`, `bike_id` or `vehicle_id` | always WGS 84 | no |
 | CSV | `.csv` | none | undeclared (WGS 84 is assumed; pass `--srid`) | no |
 | Shapefile | `.shp` (+ `.dbf`, `.shx`, `.prj`) | none | the `.prj` sidecar; undeclared without one | no |
 | FlatGeobuf | `.fgb` | none | the header CRS; undeclared without one | no |
@@ -81,8 +82,15 @@ to distinguish an indexed selection from a fallback listing.
 | GeoPackage | `.gpkg` | the integer primary key | `gpkg_spatial_ref_sys` | yes (`--layer`) |
 | GPX | `.gpx` | none | always WGS 84 | no |
 
+**GBFS.** A bike or scooter share feed is recognised by its content: a `.json` file with no
+top-level `type` and a `data.stations`, `data.bikes` or `data.vehicles` list. Each entry
+with `lat` and `lon` becomes a point keyed on its id, and its other members become
+properties. `geo-import station_information.json --label Station` imports the stations.
+An entry with no position is not a feature. Download the feed first: live polling and
+`station_status` counts are not read. `geo-inspect` reports the file as GeoJSON.
+
 Every format streams: memory is one record (one record batch for GeoParquet, one page of
-1,000 rows for GeoPackage), not the file. GPX is the exception — its document is parsed
+1,000 rows for GeoPackage), not the file. GPX and GBFS are the exceptions: their documents are parsed
 whole.
 
 Format notes:
@@ -151,6 +159,7 @@ the space (`--bbox -122.70,45.50,-122.64,45.54`). Repeatable flags are given onc
 | `--label` | string | `Feature` | The node label |
 | `--layer` | string | first layer | The GeoPackage layer. An error for a format without layers |
 | `--key` | string | — | The property to use as the merge key (else the native id, else a content hash). An error if the source declares its columns and has none by that name |
+| `--attach` | flag | off | FILE is a CSV table with no geometry. Set each row's values on the stored `--label` node whose key is the row's `--key` cell. See [Attach a table](#attach-a-table) |
 | `--srid` | integer | — | The source CRS as an EPSG code; overrides what the file declares |
 | `--frame` | string | — | Import into the local frame of this key (see below). Not with `--srid` or `--h3` |
 | `--floor` | string | — | With `--frame`: the storey (a whole number) of every feature of the file |
@@ -171,6 +180,34 @@ the space (`--bbox -122.70,45.50,-122.64,45.54`). Repeatable flags are given onc
 | `--report-limit` | integer | 20 | Retain 1–100 structured rejection entries |
 | `--report-offset` | integer | 0 | Skip this many rejection entries in the report, independent of the input cursor |
 | `--json` | boolean | off | Print the run summary as one JSON object |
+
+## Attach a table
+
+Statistics often arrive apart from the boundaries they describe. `--attach`
+joins them inside the store:
+
+```console
+$ relate run geo-import tract-population.csv --label Tract --attach --key GEOID -d ./city
+set 9 properties on 3 :Tract nodes from tract-population.csv (matched on GEOID); …
+```
+
+- Each row sets its non-empty cells on the `:Tract` whose `key` equals the
+  row's `GEOID`. Nothing is created. Geometry and measures are untouched.
+- The key column is matched as text, so `06001` keeps its zero. Other columns
+  are typed like CSV properties. `--types` forces one and `--props` keeps
+  only the named columns.
+- A row with no key, or whose key names no node, is skipped, counted and
+  named. `--strict` stops the run instead.
+- A later row for the same key overwrites the earlier one, with a warning.
+- `--limit` and `--offset` count rows of the table.
+- A column named like a convention property is stored as `src_<name>`.
+- Flags about geometry or space (`--srid`, `--bbox`, `--frame`, `--h3` and
+  the rest) are refused. The table is a local `.csv` file.
+
+`--json` adds `details.attached`, `details.unmatched`, `details.unreadable`,
+`details.propertiesSet` and `details.columns`. The
+[attributes recipe](../../docs/recipes/attributes.md) is a recorded run.
+See [ADR 0074](../../docs/adr/ADR/0074.md).
 
 ## Local frames
 

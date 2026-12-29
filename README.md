@@ -1,30 +1,58 @@
 # ![spatially-relate](examples/site/images/banner.svg)
 
-Build spatial knowledge graphs with [Relate](https://relatedb.ai/), an embedded graph database. Run the spatial extensions through the native CLI or use the JavaScript package in a browser.
-
-Import places from CSV, building footprints from GeoJSON or streets from OpenStreetMap.
-[Choose an input format](docs/source-matrix.md) and check how keys, geometry and nulls survive a round trip.
-
-Use `geo-enrich` to connect nearby places with `NEAR` or link a building to its zone
-with `WITHIN`. Cypher can follow stored relationships without recomputing the join.
-You can also measure point distances at query time. [Refresh derived links after a move](examples/refresh/README.md).
-Replaying a join can leave old edges in place, even when it finds zero pairs.
+**Turn spatial data into a graph you can traverse.** spatially-relate adds spatial
+imports, joins, routing and analysis to [Relate](https://relatedb.ai/), an embedded
+graph database. It runs from the Relate CLI or in a browser tab, with no database server.
 
 [![CI](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/johnymontana/spatially-relate/actions/workflows/ci.yml)
 [![Relate 1.7.0](https://img.shields.io/badge/Relate-1.7.0-106354)](https://github.com/relatedb/relate/releases/tag/v1.7.0)
 [![Spatial extensions 0.4.0](https://img.shields.io/badge/spatial_extensions-0.4.0-164562)](#packages)
 
-[Documentation](https://johnymontana.github.io/spatially-relate/) · [**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Native analysis and MCP](#native-analysis-and-mcp) · [Browser package](#browser-package) · [Packages](#packages) · [Recipes](docs/recipes/README.md) · [Architecture](#architecture) · [Decisions](docs/adr/README.md)
+[Documentation](https://johnymontana.github.io/spatially-relate/) · [**Open the map**](https://johnymontana.github.io/spatially-relate/app/) · [Try live Cypher](https://johnymontana.github.io/spatially-relate/live.html) · [Quick start](#quick-start) · [Commands](#packages) · [Recipes](docs/recipes/README.md) · [For agents](#for-coding-agents)
 
-[Choose a runtime](https://johnymontana.github.io/spatially-relate/runtime.html) ·
-[Read a prepared graph without starting commands](examples/tools/read_prepared.py) ·
-[Software license](LICENSE) · [Example data and artwork rights](docs/attribution.md)
+## The idea
+
+**Compute a spatial relationship once, store it as a graph relationship, then
+answer questions with ordinary Cypher.** Relate measures point distances at
+query time but has no spatial join. These tools test the shapes and write
+the result into the graph.
+
+```cypher
+// Which zone has the tallest building? WITHIN was computed once by geo-enrich.
+MATCH (b:Building)-[:WITHIN]->(z:Zoning)
+RETURN z.zone, max(b.floors) AS tallest
+```
+
+1. **Import** files, [Overture Maps](extensions/overture-to-graph/README.md), [OpenStreetMap](extensions/osm-to-graph/README.md) streets or a [GTFS](extensions/gtfs-to-graph/README.md) transit feed as nodes. [Choose an input format](docs/source-matrix.md).
+2. **Enrich** with `geo-enrich`. It links nearby places with `NEAR` or a building to its zone with `WITHIN`.
+3. **Query** the stored links with Cypher. Change the question without repeating the join.
+4. **Route and analyze** with `geo-route` and `geo-analyze`. A walk-shed is stored as a node that other features relate to.
+
+### Why use it
+
+- **No server.** The same Rust code runs as native CLI extensions and as WebAssembly in a tab. Data stays on the device.
+- **Spatial answers join the rest of your graph.** A containment or a route result is a relationship beside assignments, ownership and schedules.
+- **Counts you can check.** Each writing run stores a record with the database's own write counts, warnings and status.
+- **Repeatable.** Every write merges on a stable key, so repeating an import updates in place.
+- **Usable by agents.** Commands answer in JSON, and the project ships an agent skill, a read-only MCP adapter and Markdown docs.
+
+### When to use something else
+
+| The question | Use |
+| --- | --- |
+| A one-off radius filter on points | `point.distance` in Cypher. No join needed |
+| Set-based overlays and aggregation over whole tables | Spatial SQL such as DuckDB or PostGIS |
+| Conditional turns, via-way restrictions or live traffic | A specialist router |
+
+A stored link records the geometry as it was. [Refresh derived links](examples/refresh/README.md)
+after a feature moves. New here? Follow the [first tutorial](docs/tutorials/first-graph.md), then read [why relationships are stored](docs/why-relationships.md). See [concepts and vocabulary](docs/concepts.md) for the terms
+and the four version numbers these docs use, and [limits](#limits-to-keep-in-mind) before you rely on a result.
 
 This project maintains the spatial tools, examples and notebook helper.
-[Upstream Relate](https://github.com/relatedb/relate) maintains the engine and host.
-The examples run on Relate's Cypher implementation. See the [offline Neo4j Spatial migration](docs/recipes/neo4j-spatial.md) for a worked example with existing source IDs and directed links.
-See the [compatibility matrix](examples/site/runtime.qmd) for tested combinations,
-optional integrations and support boundaries.
+[Upstream Relate](https://github.com/relatedb/relate) maintains the engine, the CLI host and its Cypher implementation.
+[Choose a runtime](https://johnymontana.github.io/spatially-relate/runtime.html) lists tested combinations and support boundaries.
+Coming from Neo4j Spatial? See the [offline migration](docs/recipes/neo4j-spatial.md).
+[Software license](LICENSE) · [Example data and artwork rights](docs/attribution.md)
 
 ## Quick start
 
@@ -119,17 +147,25 @@ relate query -d ./pdx "
 
 For routing, inspection and the other commands, [install all ten extensions](#install-all-ten-extensions).
 
-## Can the inspection crew get home?
+## Combine a join with a route
+
+**Which buildings does a road crew inspect, and can the crew drive home if a road closes?**
+This example uses small synthetic files included in the checkout.
+
+1. A spatial join links each of two road sections to the building footprints
+   within 100 m. Two buildings qualify. Their keys are `long` and `shared`.
+2. An assignment links each section to the junction where its crew stages.
+   Both crews stage at junction `b` of a three-junction street network (`a`, `b`, `c`).
+3. A route tests the drive from `a` to `b` and back, with road a–b open and closed.
 
 [Try the closure in the browser](https://johnymontana.github.io/spatially-relate/#detour). Select **Close a–b**, then **Reset · open**.
-The Lab-1 exercise uses only bundled files. For the same offline CLI replay,
-[install the extensions](#install-all-ten-extensions) and run `python3 examples/routing/inspect_shift.py`
-from the checkout. The [script](examples/routing/inspect_shift.py) shows every command and checks the results.
+To replay it with the CLI, [install the extensions](#install-all-ten-extensions) and run
+`python3 examples/routing/inspect_shift.py` from the checkout. The
+[script](examples/routing/inspect_shift.py) shows every command and checks the results.
 
-Two building footprints lie within 100 m of both road sections. Each section’s
-crew stages at junction **b**. The work assignment connects geographic sections
-to a synthetic network in local metres. No coordinate conversion or driveway
-access is implied. Follow the stored links and count each building once.
+The work list follows stored links. The sections are geographic and the
+network is in local metres, so the assignment connects them without any
+coordinate conversion. Count each building once.
 
 ```cypher
 MATCH (b:Building)<-[:NEAR]-(s:Section)-[:STAGED_AT]->(j:Junction)
@@ -140,16 +176,13 @@ ORDER BY building
 | Driving from a | Within 100 m | Reachable at b | Can return to a |
 |---|---|---|---|
 | Open | `long`, `shared` | Both in 1,000 m | Both, 2,000 m round trip |
-| Closure C-01 | `long`, `shared` | Both via c in 1,600 m | Neither. Leg 1 (b → a) fails |
+| Road a–b closed | `long`, `shared` | Both via c in 1,600 m | Neither. The return leg b → a fails |
 
-The fork runs one way. Keep the import and join run IDs shown with the result
-to identify the source of the work list. Changing the route leaves that list
-intact. If a footprint changes, refresh the spatial links.
-
-Use indexed point distance for a one-off radius filter on points. Store a
-spatial join when repeated questions follow relationships such as assignments
-and road directions. Spatial SQL suits set-based overlays and aggregation.
-Use a specialist router when you need conditional turns, via-way restrictions or live traffic.
+The detour through `c` is one-way, so the crew can arrive but cannot return.
+The closure changes the route and leaves the work list intact, because the
+join and the route are stored separately. Keep the import and join run IDs
+the script prints to identify where the work list came from. If a footprint
+changes, refresh the spatial links.
 
 ## Which zone has the tallest building?
 
@@ -239,6 +272,15 @@ The [MCP adapter](mcp/README.md) defaults to read-only tools. Its
 [roadside example](examples/mcp/roadside.jsonl) demonstrates explicit
 access to two inputs and a writable graph.
 
+## For coding agents
+
+- **Read the docs as Markdown.** The site serves [`llms.txt`](https://johnymontana.github.io/spatially-relate/llms.txt), [`llms-full.txt`](https://johnymontana.github.io/spatially-relate/llms-full.txt) and a `.md` twin of every guide page.
+- **Load the skill.** [`skills/spatially-relate`](skills/spatially-relate/SKILL.md) gives the loop, the rules that prevent wrong answers and [what every flag means](skills/spatially-relate/flags.md).
+- **Parse JSON.** Every command accepts `--json`. Check `status`, `skipped` and `warnings`, and read `starters` for ready-to-run Cypher.
+- **Connect over MCP.** The [adapter](mcp/README.md) exposes the commands as tools and starts read-only.
+
+See [use with a coding agent](https://johnymontana.github.io/spatially-relate/agents.html).
+
 ## Browser package
 
 [JavaScript developer guide and editable Cypher examples](https://johnymontana.github.io/spatially-relate/javascript.html) · [Import and enrich](https://johnymontana.github.io/spatially-relate/javascript-data.html) · [Route and export](https://johnymontana.github.io/spatially-relate/javascript-routing.html)
@@ -304,13 +346,13 @@ Read its document with `CALL db.ontology.get('json')`.
 | --- | --- |
 | [`geo-inspect`](extensions/geo-inspect/README.md) | Check a file and choose a key before importing. |
 | [`geo-import`](extensions/geo-import/README.md) | Load GeoJSON, CSV with WKT or coordinates, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX. |
-| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Import selected Base layers, places, buildings and parts, divisions or streets. Optionally retain source provenance and road attribute intervals. |
+| [`overture-to-graph`](extensions/overture-to-graph/README.md) | Import selected Base layers, places, addresses, buildings and parts, divisions or streets. Optionally retain source provenance and road attribute intervals. |
 | [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network from a PBF extract. Select way tags for directed arcs independently of points of interest. |
 | [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | Import a service day with stops, routes, frequencies, transfers and an optional timetable. |
 | [`geo-enrich`](extensions/geo-enrich/README.md) | Join nearby or intersecting features, review possible matches, refresh derived links, or compute H3 cells and mesh adjacency. |
 | [`geo-analyze`](extensions/geo-analyze/README.md) | Buffer, cut and project lines, inspect encounters and crossings, query supplied terrain grids or page joined features. |
 | [`geo-route`](extensions/geo-route/README.md) | Snap locations to junctions or street edges, route via ordered stops, compare alternatives, match tracks, compute isochrones and cost matrices, or find the earliest transit arrival. |
-| [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON or CSV. |
+| [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON, CSV or GeoParquet. |
 | [`geo-describe`](extensions/geo-describe/README.md) | Inspect layers and runs, audit missing fields and measure the physical road length covered by an attribute. |
 
 [Choose a predicate](examples/site/predicates.qmd) using a gate on a wall, a road two metres away and a bridge on a separate level. The guide includes both runtimes, coordinate order and distance limits.
@@ -348,7 +390,7 @@ Read the [full convention](docs/conventions.md) before writing your own Cypher. 
 
 ### Limits to keep in mind
 
-OSM imports skip multipolygon and boundary relations. Routing ignores turn restrictions by default. The checkout supports [opt-in via-node rules](extensions/geo-route/README.md#apply-stored-turns-and-costs) on ordered paths. Transit optimizes earliest arrival and can require substantial memory for a full timetable. Remote reads require anonymous access. Datum grid shifts are unavailable, and GeoParquet and FlatGeobuf support is read-only.
+OSM imports skip multipolygon and boundary relations. Routing ignores turn restrictions by default. The checkout supports [opt-in via-node rules](extensions/geo-route/README.md#apply-stored-turns-and-costs) on ordered paths. Transit optimizes earliest arrival and can require substantial memory for a full timetable. Remote reads require anonymous access. Datum grid shifts are unavailable. FlatGeobuf is read-only, and the browser exports text formats only.
 
 ## Architecture
 
@@ -377,35 +419,10 @@ The [research](relate-spatial-extension-research.md), [original plan](relate-spa
 
 ```sh
 cargo test --locked --workspace --exclude e2e
-cargo build --locked --workspace
-cargo test --locked -p e2e
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-python3 tests/check_adr.py
 ```
 
-The end-to-end tests use `RELATE_BIN` or `relate` on your path. Locally they skip
-without a compatible host. CI requires the pinned CLI and a nightly run also
-checks the newest stable CLI tag. See [AGENTS.md](AGENTS.md) for dependency pins.
-
-### What runs on a pull request
-
-| Suite | What it checks |
-| --- | --- |
-| Native | Formatting, Clippy, unit and integration tests on Linux and macOS, all ten extension handshakes, CLI workflows and MCP round trips |
-| Live data | Public S3 range reads, Overture imports, and routing on a real OpenStreetMap extract |
-| WebAssembly | [Bridge tests](crates/relate-geo-web/tests/web.rs) compiled for wasm32 and run with the embedded database in Node |
-| JavaScript | [Unit and integration tests](browser/test/), a fresh tarball install, TypeScript checks and a dedicated Chrome worker using OPFS |
-| Browser | Every [Playwright spec](web/test/), including live imports and four generated stories, plus guided queries and the production build |
-| Examples | Python helpers, native ontology installation, [benchmark graphs](examples/bench/fixtures/README.md), the ADR vault and Quarto rendering |
-
-The [workflow](.github/workflows/ci.yml) rebuilds the native fixtures pack and
-compares it to a browser import from the same revision. The comparison covers
-keys, properties, geometry, directed endpoints and relationship properties.
-The [offline road and building comparison](tests/parity/README.md) also
-replays a join and a route in both the CLI and a worker using the packed
-JavaScript library, with full and windowed imports.
-The [browser guide](browser/README.md#development) and [app checks](web/README.md#checks)
-give the local commands.
-
-Edit the [README diagrams](examples/site/images/) in [Nifdi](https://nifdi.app/) or with its local MCP server (`npx -y @nifdi/mcp`). Keep the `.nifdi.svg` extension and embedded model so each SVG stays editable.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checks, what runs on a
+pull request and how to edit the diagrams. [AGENTS.md](AGENTS.md) lists the
+hard rules and dependency pins.

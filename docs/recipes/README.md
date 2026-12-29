@@ -39,6 +39,8 @@ on 2026-11-21 with Relate 1.2.0, the 0.2 packages and Overture release
 | [buildings-and-zoning.md](buildings-and-zoning.md) | Import, adjacency, containment, proximity on four buildings | `fixtures/` | Run; also an e2e test |
 | [walkshed.md](walkshed.md) | A routing result becomes a node everything else relates to | Overture | Run |
 | [fifteen-minute-city.md](fifteen-minute-city.md) | Score every building by the amenities within a walk | Overture | Run |
+| [addresses.md](addresses.md) | A typed street address becomes a coordinate, a building and a nearest place by exact match on stored address points | `fixtures/` | Run on 2026-12-29 (0.4.0 packages, Relate 1.7.0); also an e2e test |
+| [attributes.md](attributes.md) | A statistics table with no geometry joins stored boundaries by key, then aggregates over a spatial relationship | `fixtures/` | Run on 2026-12-29 (0.4.0 packages, Relate 1.7.0); also an e2e test |
 | [containment.md](containment.md) | Place → neighbourhood → city → county → state as a traversal | Overture | Run |
 | [multimodal.md](multimodal.md) | A transit feed and a street network in one store; earliest arrival | Overture + TriMet GTFS | Run |
 | [h3-fusion.md](h3-fusion.md) | Datasets with no shared schema compared on one hexagon grid | Overture | Run |

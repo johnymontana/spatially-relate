@@ -1,4 +1,5 @@
 ---
+diataxis: reference
 title: "Spatial contract 0.4 and migration"
 description: "Check stored keys, upgrade a proximity join and roll back both data and readers."
 ---

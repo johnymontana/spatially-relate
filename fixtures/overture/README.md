@@ -17,6 +17,7 @@ has something to prune.
 | File | Rows | Contents |
 | --- | --- | --- |
 | `places/part-00000.parquet`, `places/part-00001.parquet` | 5 + 6 | Ten places west to east (`place-00` … `place-09`) with names, a category taxonomy and an address; the even ones also have a brand, two websites, a phone and an e-mail. `place-07` has no address. The second file also holds `place-bad`, whose geometry is not WKB |
+| `addresses/part-00000.parquet` | 6 | Address points `addr-00` … `addr-05` on Main St, each inside the footprint of the same index except `addr-05`. `addr-03` is a unit of `addr-02`'s building, `addr-04` has no number and `addr-05` has no levels |
 | `buildings.parquet` | 6 | Square footprints `bldg-00` … `bldg-05`; three are named, some lack a height or a class |
 | `divisions/type=division/part-00000.parquet` | 6 | Label points and the hierarchy (below) |
 | `divisions/type=division_area/part-00000.parquet` | 5 | The polygons (below) |

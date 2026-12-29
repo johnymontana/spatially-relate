@@ -96,6 +96,8 @@ pub mod geojson_writer;
 pub mod geopackage;
 #[cfg(feature = "geoparquet")]
 pub mod geoparquet;
+#[cfg(feature = "geoparquet")]
+pub mod geoparquet_writer;
 #[cfg(feature = "gpx")]
 pub mod gpx;
 pub mod linear;

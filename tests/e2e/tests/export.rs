@@ -603,11 +603,19 @@ fn the_round_trip_reproduces_keys_geometries_and_properties() {
                          n.areaM2 AS areaM2 ORDER BY key";
     let read = |store: &Path, label: &str| rows(&env, store, &format!("MATCH (n:{label}) {SHAPE}"));
 
-    for (format, file) in [("geojson", "rt.geojson"), ("csv", "rt.csv")] {
+    for (format, file) in [
+        ("geojson", "rt.geojson"),
+        ("csv", "rt.csv"),
+        ("geoparquet", "rt.parquet"),
+    ] {
         let back = env.store(&format!("back-{format}"));
         for label in ["Building", "Poi"] {
             let out = env.path(&format!("{label}-{file}"));
-            export(&env, &store, &out, &["--label", label]);
+            let summary = export(&env, &store, &out, &["--label", label]);
+            assert_eq!(
+                summary["details"]["format"], format,
+                "chosen by the extension"
+            );
             let mut args = vec![out.to_str().unwrap(), "--label", label, "--key", "key"];
             if format == "csv" {
                 // CSV has no types of its own: say which text is text.
@@ -633,6 +641,12 @@ fn the_round_trip_reproduces_keys_geometries_and_properties() {
                 // them (the README's round-trip caveats).
                 assert_eq!(x["listed"], y["listed"]);
                 assert_eq!(x["tags"], y["tags"]);
+            } else if format == "geoparquet" {
+                // Typed columns keep a boolean; a list is JSON text.
+                assert_eq!(x["listed"], y["listed"]);
+                if x["key"] == "b2" {
+                    assert_eq!(y["tags"], "[\"shop\",\"office\"]");
+                }
             } else if x["key"] == "b2" {
                 assert_eq!(y["listed"], "true");
                 assert_eq!(y["tags"], "[\"shop\",\"office\"]");

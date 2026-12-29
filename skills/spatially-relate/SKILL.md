@@ -103,7 +103,10 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | What is in this file? | `geo-inspect <file>` |
 | What is in this store? | `geo-describe` (add `--label X` for one label's properties) |
 | Load a GeoJSON / CSV / Shapefile / GeoPackage / FlatGeobuf / GeoParquet / GPX file | `geo-import <file> --label X [--key col] [--srid N]` |
+| Load bike or scooter share stations (GBFS) | `geo-import station_information.json --label Station` (download the feed first) |
+| Join a statistics table (census, sales) to stored boundaries | `geo-import table.csv --label X --attach --key <id column>` |
 | Load places, buildings, streets or admin areas for an area | `overture-to-graph --theme places\|buildings\|transportation\|divisions --release latest --bbox …` |
+| Where is this street address? | `overture-to-graph --theme addresses --release <id> --bbox …`, then `MATCH (a:Address {number: '110', street: 'Main St'}) RETURN a.loc`. Matching is exact: no fuzzy search |
 | Inspect selected Base features | `overture-to-graph --theme base --type water --type infrastructure --release <id> --bbox …` |
 | How much road length has a known surface? | Import transportation with `--intervals`, then `geo-describe --rel-type SEGMENT --field roadSurface --length-weighted --json` |
 | Compare two footprint datasets | `geo-enrich --from Building --to Survey --predicate match --json`. Review ties and source versions before accepting any value |
@@ -122,6 +125,7 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | Nearest hospital by road, for every place | `geo-route --mode nearest-facility --snap-label Place --facility-label Hospital` |
 | Earliest arrival by transit | `geo-route --mode transit --from-stop K --to-stop K --depart HH:MM` (needs `gtfs-to-graph --time-expanded`) |
 | Make a map file | `geo-export --label X --out x.geojson` (or `--rel-type SEGMENT`) |
+| Hand a layer to DuckDB or GeoPandas | `geo-export --label X --out x.parquet` (GeoParquet, typed columns) |
 
 [flags.md](flags.md) explains every flag of every package.
 
@@ -175,6 +179,9 @@ walk to: isochrones `--origins-from Place --origins-where "n.category IN [...]"`
   - `confidence` is Overture's 0-to-1 belief that the place exists. Nothing is filtered on
     import; for counts of real, current businesses consider `WHERE p.confidence >= 0.8`,
     and say so.
+- `Address`: `number`, `street`, `unit`, `postcode`, `postalCity`, `country`, `levels`
+  (administrative areas, largest first), `region`, `locality`, `address` (number, street
+  and unit on one line). Coverage varies by country: say so when a lookup finds nothing.
 - `Building`: `name`, `height` (metres), `numFloors`, `class`, `subtype`. Many buildings
   have no `height`. Request both `--type building --type building_part`
   for `(part:BuildingPart)-[:PART_OF]->(parent:Building)`. Use the source
@@ -197,7 +204,9 @@ partition, dataset versions and expected revision before publishing.
   features, not for a planet.
 - No reprojection grids: datum shifts such as NAD27 to WGS 84 are approximate.
 - Isochrone polygons are hulls of the reached junctions, not buffers of the streets.
-- Turn restrictions are stored by `osm-to-graph` but not honoured by `geo-route`.
+- Turn restrictions are stored by `osm-to-graph --turn-restrictions` and ignored by `geo-route`
+  unless you pass `--turns`, which covers via-node rules in `pairs`, `waypoints` and
+  `alternatives` only.
 - Transit routing finds the earliest arrival for one service day; it does not minimise
   transfers.
 - Private S3 buckets are not supported; remote reads are anonymous.

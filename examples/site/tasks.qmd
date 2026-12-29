@@ -1,4 +1,5 @@
 ---
+diataxis: how-to
 title: "Find a spatial task"
 description: "Five local exercises for containment, GPS, walking, updates and offline processing."
 ---
@@ -42,7 +43,7 @@ relate run geo-route -d "$db" --mode match-track --request @examples/routing/seg
 
 Expect two track parts. **Limit** — A nearest junction does not establish
 a route. Keep recording breaks and inspect competing candidates in
-[track matching](reference/native-routing.qmd#local-recordings).
+[track matching](how-to/native-routing.qmd#local-recordings).
 
 ## Walk time {#walk-time}
 

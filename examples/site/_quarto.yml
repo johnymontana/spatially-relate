@@ -4,7 +4,10 @@ project:
   # Copy the notebooks in before render and the built app in after it
   # (D10): `quarto render examples/site` is self-sufficient.
   pre-render: _notebooks.py
-  post-render: _app.py
+  # _llms.py then writes Markdown twins, llms.txt and robots.txt for agents.
+  post-render:
+    - _app.py
+    - _llms.py
   # The notebooks' store paths (`../data/…`) are relative to the project
   # root either way — `examples/site/../data` is the same `examples/data/`
   # the notebooks' own directory resolves to.
@@ -20,6 +23,8 @@ execute:
 website:
   title: "spatially-relate"
   description: "Spatial extensions, browser tools and examples for the Relate embedded graph database."
+  # Enables sitemap.xml and absolute links in llms.txt.
+  site-url: https://johnymontana.github.io/spatially-relate/
   page-navigation: true
   search:
     location: navbar
@@ -27,66 +32,71 @@ website:
     show-item-context: true
   navbar:
     left:
-      - text: Start
+      - text: Tutorials
         menu:
-          - href: index.qmd#quick-start
-            text: First spatial join
-          - href: counting.qmd
-            text: Learn Cypher
-          - href: runtime.qmd
-            text: Choose a runtime
-      - text: Tasks
+          - href: tutorials/first-graph.qmd
+            text: Build your first spatial graph
+          - href: tutorials/first-route.qmd
+            text: Your first route and walk-shed
+          - href: javascript.qmd
+            text: JavaScript in the browser
+          - href: tutorials/index.qmd
+            text: All tutorials
+      - text: How-to guides
         menu:
           - href: tasks.qmd
             text: Find a task
-          - href: reference/recipe-readme.qmd
+          - href: how-to/recipe-readme.qmd
             text: Recipes
-          - href: predicates.qmd
-            text: Predicates and coordinates
           - href: troubleshooting.qmd
             text: Troubleshooting
-      - text: API and CLI
+          - href: agents.qmd
+            text: Use with a coding agent
+          - href: how-to/index.qmd
+            text: All how-to guides
+      - text: Reference
         menu:
           - href: reference/index.qmd
-            text: Command reference
+            text: Commands
+          - href: reference/flags.qmd
+            text: Every flag
           - href: reference/conventions.qmd
             text: Spatial contract
-          - href: javascript.qmd
-            text: "Getting started and live queries"
           - href: predicates.qmd
-            text: "Spatial predicates and coordinates"
-          - href: javascript-data.qmd
-            text: "Import and enrich"
-          - href: javascript-routing.qmd
-            text: "Route and export"
-          - href: javascript-fieldwork.qmd
-            text: "Roads, routes and visibility"
+            text: Predicates and coordinates
+          - href: reference/source-matrix.qmd
+            text: Data and formats
+          - href: compatibility.qmd
+            text: Limits and upgrades
+      - text: Explanation
+        menu:
+          - href: explanation/why-relationships.qmd
+            text: Why relationships are stored
+          - href: explanation/concepts.qmd
+            text: Concepts and vocabulary
+          - href: explanation/how-it-works.qmd
+            text: How it works
+          - href: runtime.qmd
+            text: Choose a runtime
+          - href: explanation/decisions.qmd
+            text: Decisions
       - text: Examples
         menu:
           - href: gallery.qmd
             text: Notebook gallery
           - href: live.qmd
             text: Live Cypher
-          - href: reference/source-matrix.qmd
-            text: Data and formats
-          - href: reference/benchmarks.qmd
-            text: Benchmarks
-      - text: Deploy
-        menu:
-          - href: offline.qmd
-            text: Offline deployment
-          - href: compatibility.qmd
-            text: Limits and upgrades
-          - href: reference/native-releases.qmd
-            text: Native releases
-          - href: reference/npm-releases.qmd
-            text: npm releases
       - href: app/index.html
         text: Open map
     right:
       - href: https://github.com/johnymontana/spatially-relate
         icon: github
         aria-label: "Source repository"
+
+# The sidebars, one per Diátaxis kind, written by the pre-render hook from
+# _diataxis.py. The file is committed so the configuration loads before it runs.
+metadata-files:
+  - _sidebar.yml
 
 format:
   html:
