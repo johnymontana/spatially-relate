@@ -1,4 +1,5 @@
 ---
+diataxis: tutorials
 body-classes: js-guide
 title: "JavaScript in the browser"
 description: "Import spatial data, query a local graph with Cypher and visualize the results. No database server or API key required."

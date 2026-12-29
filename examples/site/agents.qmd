@@ -1,4 +1,5 @@
 ---
+diataxis: how-to
 title: "Use with a coding agent"
 description: "Machine-readable docs, the agent skill, JSON summaries and the read-only MCP adapter."
 toc: true
@@ -12,7 +13,7 @@ Choose the part that matches what your agent can do.
 |---|---|
 | Fetch URLs | [`llms.txt`](llms.txt), then the Markdown pages it lists |
 | Load skills and run a shell | The [agent skill](reference/agent-skill.qmd) and [flag guide](reference/flags.qmd) |
-| Call MCP tools | The [local MCP adapter](reference/mcp.qmd) for the spatial commands, or Relate's own endpoint for [schema and Cypher](reference/recipe-mcp-agent.qmd) |
+| Call MCP tools | The [local MCP adapter](reference/mcp.qmd) for the spatial commands, or Relate's own endpoint for [schema and Cypher](how-to/recipe-mcp-agent.qmd) |
 
 ## Read the docs as Markdown
 
@@ -62,7 +63,7 @@ decide what to do next from these fields.
 relate run geo-enrich --from Building --to Zoning --predicate within --dry-run --json -d ./store
 ```
 
-The [concepts page](reference/concepts.qmd) defines each term.
+The [concepts page](explanation/concepts.qmd) defines each term.
 
 ## Connect over MCP
 
@@ -70,7 +71,7 @@ Relate has two MCP surfaces. They do different jobs.
 
 - **Relate's own endpoint** gives an agent schema and Cypher tools
   over a store. It does not run the spatial commands. Follow the
-  [MCP recipe](reference/recipe-mcp-agent.qmd).
+  [MCP recipe](how-to/recipe-mcp-agent.qmd).
 - **The local adapter** in this repository exposes the spatial commands as
   tools. It starts read-only. Imports are plans until you start it with
   `--allow-writes` or scope one source to one label with `--allow-import`.

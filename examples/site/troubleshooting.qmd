@@ -1,4 +1,5 @@
 ---
+diataxis: how-to
 title: "Troubleshooting local and browser runs"
 ---
 
@@ -17,7 +18,7 @@ Expect four rows. Confirm the actual input layer, longitude before
 latitude, EPSG code or local frame, metres, boundary policy and window.
 Preview a [two-layer join](tasks.qmd#point-in-polygon) and compare
 keys before writing. For rejected features, inspect the
-[validation page](reference/rejections.qmd).
+[validation page](how-to/rejections.qmd).
 
 ## A route ends unexpectedly
 

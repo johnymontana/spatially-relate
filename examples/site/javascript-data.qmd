@@ -1,4 +1,5 @@
 ---
+diataxis: how-to
 body-classes: js-guide
 title: "Import and enrich spatial data"
 description: "Turn files, public datasets and transit feeds into a browser graph. Check a projection, resume a window and turn spatial tests into Cypher traversals."

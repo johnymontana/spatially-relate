@@ -32,80 +32,71 @@ website:
     show-item-context: true
   navbar:
     left:
-      - text: Start
+      - text: Tutorials
         menu:
-          - href: index.qmd#quick-start
-            text: First spatial join
-          - href: reference/concepts.qmd
-            text: Concepts and vocabulary
-          - href: counting.qmd
-            text: Learn Cypher
-          - href: runtime.qmd
-            text: Choose a runtime
-      - text: Tasks
+          - href: tutorials/first-graph.qmd
+            text: Build your first spatial graph
+          - href: tutorials/first-route.qmd
+            text: Your first route and walk-shed
+          - href: javascript.qmd
+            text: JavaScript in the browser
+          - href: tutorials/index.qmd
+            text: All tutorials
+      - text: How-to guides
         menu:
           - href: tasks.qmd
             text: Find a task
-          - href: reference/recipe-readme.qmd
+          - href: how-to/recipe-readme.qmd
             text: Recipes
-          - href: predicates.qmd
-            text: Predicates and coordinates
           - href: troubleshooting.qmd
             text: Troubleshooting
-      - text: API and CLI
-        menu:
-          - href: reference/index.qmd
-            text: Command reference
-          - href: reference/conventions.qmd
-            text: Spatial contract
-          - href: javascript.qmd
-            text: "Getting started and live queries"
-          - href: reference/flags.qmd
-            text: Every flag
-          - href: javascript-data.qmd
-            text: "Import and enrich"
-          - href: javascript-routing.qmd
-            text: "Route and export"
-          - href: javascript-fieldwork.qmd
-            text: "Roads, routes and visibility"
-      - text: Agents
-        menu:
           - href: agents.qmd
             text: Use with a coding agent
-          - href: reference/agent-skill.qmd
-            text: Agent skill
-          - href: reference/mcp.qmd
-            text: MCP adapter
-          - href: reference/recipe-mcp-agent.qmd
-            text: Query a store over MCP
-          - href: notebooks/19-a-spatial-question-benchmark.qmd
-            text: Agent benchmark
+          - href: how-to/index.qmd
+            text: All how-to guides
+      - text: Reference
+        menu:
+          - href: reference/index.qmd
+            text: Commands
+          - href: reference/flags.qmd
+            text: Every flag
+          - href: reference/conventions.qmd
+            text: Spatial contract
+          - href: predicates.qmd
+            text: Predicates and coordinates
+          - href: reference/source-matrix.qmd
+            text: Data and formats
+          - href: compatibility.qmd
+            text: Limits and upgrades
+      - text: Explanation
+        menu:
+          - href: explanation/why-relationships.qmd
+            text: Why relationships are stored
+          - href: explanation/concepts.qmd
+            text: Concepts and vocabulary
+          - href: explanation/how-it-works.qmd
+            text: How it works
+          - href: runtime.qmd
+            text: Choose a runtime
+          - href: explanation/decisions.qmd
+            text: Decisions
       - text: Examples
         menu:
           - href: gallery.qmd
             text: Notebook gallery
           - href: live.qmd
             text: Live Cypher
-          - href: reference/source-matrix.qmd
-            text: Data and formats
-          - href: reference/benchmarks.qmd
-            text: Benchmarks
-      - text: Deploy
-        menu:
-          - href: offline.qmd
-            text: Offline deployment
-          - href: compatibility.qmd
-            text: Limits and upgrades
-          - href: reference/native-releases.qmd
-            text: Native releases
-          - href: reference/npm-releases.qmd
-            text: npm releases
       - href: app/index.html
         text: Open map
     right:
       - href: https://github.com/johnymontana/spatially-relate
         icon: github
         aria-label: "Source repository"
+
+# The sidebars, one per Diátaxis kind, written by the pre-render hook from
+# _diataxis.py. The file is committed so the configuration loads before it runs.
+metadata-files:
+  - _sidebar.yml
 
 format:
   html:

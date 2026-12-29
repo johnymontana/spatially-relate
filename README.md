@@ -45,7 +45,7 @@ RETURN z.zone, max(b.floors) AS tallest
 | Conditional turns, via-way restrictions or live traffic | A specialist router |
 
 A stored link records the geometry as it was. [Refresh derived links](examples/refresh/README.md)
-after a feature moves. See [concepts and vocabulary](docs/concepts.md) for the terms
+after a feature moves. New here? Follow the [first tutorial](docs/tutorials/first-graph.md), then read [why relationships are stored](docs/why-relationships.md). See [concepts and vocabulary](docs/concepts.md) for the terms
 and the four version numbers these docs use, and [limits](#limits-to-keep-in-mind) before you rely on a result.
 
 This project maintains the spatial tools, examples and notebook helper.

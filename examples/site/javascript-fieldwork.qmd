@@ -1,4 +1,5 @@
 ---
+diataxis: how-to
 body-classes: js-guide
 title: "Fieldwork in the browser"
 description: "Use JavaScript to plan a roadside inspection, test a detour and check what a driver can see."

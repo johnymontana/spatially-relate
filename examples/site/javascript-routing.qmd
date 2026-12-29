@@ -1,4 +1,5 @@
 ---
+diataxis: how-to
 body-classes: js-guide
 title: "Route and export"
 description: "Build a route planner with @johnymontana/spatially-relate. Compare street closures, find the next bus and export results from a browser tab."

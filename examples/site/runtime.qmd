@@ -1,4 +1,5 @@
 ---
+diataxis: explanation
 title: "Choose a runtime"
 description: "Compare the native extensions, npm, notebooks, map and read-only clients."
 toc: true

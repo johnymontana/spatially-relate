@@ -44,6 +44,20 @@ Edit the [README diagrams](examples/site/images/) in [Nifdi](https://nifdi.app/)
 
 ## Documentation
 
+The site follows [Diátaxis](https://diataxis.fr/). Decide what a page is for before writing it:
+
+| Kind | The reader wants to | Write it as |
+| --- | --- | --- |
+| Tutorial | Learn by doing | A lesson that always works on the fixtures, with the output to expect. No options, little explanation |
+| How-to guide | Finish a task | Steps towards one result, for someone who knows the basics |
+| Reference | Look something up | Facts in a fixed shape: flags, properties, limits |
+| Explanation | Understand why | Reasons, trade-offs and alternatives. No steps |
+
+`examples/site/_diataxis.py` lists every page under one kind. That list drives the sidebars,
+the section index pages and `llms.txt`. `python3 tests/check_diataxis.py` fails when a page is
+unplaced, listed twice or declares another kind. Tutorials live in `docs/tutorials/`, recipes
+in `docs/recipes/`, and their output is recorded from a real run.
+
 - `docs/*.md`, the recipes and each command's `README.md` are also site pages.
   [`examples/site/_reference.py`](examples/site/_reference.py) renders them.
   Add a new guide to its `CONCEPTS` list.

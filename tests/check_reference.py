@@ -17,7 +17,8 @@ def page(path):
 
 def check():
     errors = set()
-    for path in [*(SITE/"reference").glob("*.html"), *SITE.glob("*.html")]:
+    sections = ("tutorials", "how-to", "reference", "explanation")
+    for path in [*(q for name in sections for q in (SITE/name).glob("*.html")), *SITE.glob("*.html")]:
         for anchor in page(path).select("main a[href], nav a[href]"):
             href = urlsplit(anchor["href"])
             if href.scheme or href.netloc:

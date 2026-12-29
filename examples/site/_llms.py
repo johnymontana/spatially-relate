@@ -22,15 +22,11 @@ CONFIG = yaml.safe_load((SITE / "_quarto.yml").read_text())["website"]
 URL = CONFIG["site-url"].rstrip("/") + "/"
 
 # The pages an agent needs first, in reading order. llms-full.txt holds these.
-CORE = ["reference/concepts", "reference/agent-skill", "reference/flags", "reference/conventions",
-        "tasks", "predicates", "reference/source-matrix", "runtime", "troubleshooting",
-        "compatibility", "reference/mcp"]
-SECTIONS = {
-    "Start here": ["index", "reference/concepts", "tasks", "runtime", "reference/conventions",
-                   "predicates", "troubleshooting", "compatibility"],
-    "For agents": ["reference/agent-skill", "reference/flags", "reference/mcp", "reference/recipe-mcp-agent"],
-    "JavaScript": ["javascript", "javascript-data", "javascript-routing", "javascript-fieldwork", "offline"],
-}
+CORE = ["explanation/why-relationships", "explanation/concepts", "reference/agent-skill", "reference/flags",
+        "reference/conventions", "tasks", "predicates", "reference/source-matrix", "runtime",
+        "troubleshooting", "compatibility", "reference/mcp"]
+from _diataxis import KINDS, SECTIONS, href  # noqa: E402
+
 COMMANDS = sorted(path.parent.parent.name for path in (SITE.parents[1] / "extensions").glob("*/package/extension.json"))
 
 
@@ -57,7 +53,7 @@ def twin(path):
 
 def publish():
     pages = {}
-    for path in [*SITE.glob("*.qmd"), *(SITE / "reference").glob("*.qmd")]:
+    for path in [*SITE.glob("*.qmd"), *(q for kind in KINDS for q in (SITE / kind).glob("*.qmd"))]:
         name = path.relative_to(SITE).with_suffix("").as_posix()
         if not (OUT / (name + ".html")).is_file():
             continue
@@ -77,16 +73,14 @@ def publish():
         "Every page listed here is plain Markdown. " + f"[llms-full.txt]({URL}llms-full.txt) holds the core pages in one file. "
         "Commands print one JSON object with `--json`. Check its `status` before acting on a result.", "",
     ]
-    listed = set()
-    groups = dict(SECTIONS)
-    groups["Commands"] = ["reference/" + name for name in COMMANDS]
-    for group in groups.values():
-        listed.update(group)
-    rest = sorted(set(pages) - listed, key=lambda name: pages[name][0].lower())
-    groups["Recipes"] = [name for name in rest if name.startswith("reference/recipe-")]
-    groups["Guides"] = [name for name in rest if name.startswith("reference/") and name not in groups["Recipes"]
-                        and name != "reference/index"]
-    groups["Optional"] = [name for name in rest if not name.startswith("reference/")]
+    # The four Diátaxis kinds, in the order and groups of the site's sidebars.
+    groups = {"Start here": ["index", "explanation/why-relationships", "tutorials/first-graph",
+                             "reference/agent-skill", "reference/flags"]}
+    for kind, sections in SECTIONS.items():
+        names = [href(entry, COMMANDS)[:-4] for _, entries in sections for entry in entries]
+        groups[f"{KINDS[kind][0]}: {KINDS[kind][1].split('.')[0].lower()}"] = [kind + "/index"] + names
+    listed = {name for names in groups.values() for name in names}
+    groups["Optional"] = sorted(set(pages) - listed, key=lambda name: pages[name][0].lower())
     for heading, names in groups.items():
         lines += ["## " + heading, ""] + [entry(name) for name in names if name in pages] + [""]
     lines += [f"- [Notebook gallery]({URL}gallery.html): 23 executed Python notebooks",

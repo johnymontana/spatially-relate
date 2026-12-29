@@ -18,13 +18,22 @@ graph database. It runs from the Relate CLI or in a browser tab, with no databas
 answer questions with ordinary Cypher.** Import places from CSV, building footprints
 from GeoJSON or streets from OpenStreetMap. Use `geo-enrich` to connect nearby
 places with `NEAR` or link a building to its zone with `WITHIN`. Change the
-question without repeating the join. [Learn the concepts](reference/concepts.qmd).
+question without repeating the join. [Learn the concepts](explanation/concepts.qmd).
 
 :::
 
 ::: {.spatial-actions}
 [Get started](#quick-start) [Find a task](tasks.qmd) [Use with an agent](agents.qmd) [Choose a runtime](runtime.qmd) [Try Live Cypher](live.qmd) [Compare scenarios](#fieldwork) [Open the map explorer](app/index.html)
 :::
+
+## Find your way
+
+| You want to | Go to |
+| --- | --- |
+| **Learn** by building a small graph step by step | [Tutorials](tutorials/index.qmd): [your first spatial graph](tutorials/first-graph.qmd), then [your first route](tutorials/first-route.qmd) |
+| **Finish a task** such as a walk-shed, a census join or a GPS match | [How-to guides](how-to/index.qmd) and [find a task](tasks.qmd) |
+| **Look up** a command, a flag or a stored property | [Reference](reference/index.qmd) |
+| **Understand** why joins are stored and when that fits | [Explanation](explanation/index.qmd) |
 
 ## Quick start {#quick-start}
 
@@ -182,7 +191,7 @@ You can also store the result of one calculation and use it in another.
 For example, `geo-route` can draw the area reachable on foot as an `Isochrone`
 node. Then `geo-enrich` links places inside it to that node.
 
-[Browse the command reference](reference/index.qmd) · [See worked recipes](reference/recipe-readme.qmd)
+[Browse the command reference](reference/index.qmd) · [See worked recipes](how-to/recipe-readme.qmd)
 
 ## Try an interactive example
 
@@ -252,7 +261,7 @@ before treating area membership as proof of access.
 | [22 · Route rehearsal](notebooks/22-route-rehearsal.qmd) | Compare alternatives, snap a checkpoint to the middle of a road and find a gap in a GPS track. |
 | [23 · Reading a crossing](notebooks/23-reading-a-crossing.qmd) | Rebuild a bridge deck from two grids. Check how high the road sits above the creek and when a driver can see a sign. |
 
-The [native commands and MCP tools](reference/regional-workflows.qmd)
+The [native commands and MCP tools](how-to/regional-workflows.qmd)
 use the same algorithms. For an agent, start the
 [local MCP adapter](reference/mcp.qmd) against one database. It starts in
 read-only mode. See [use with a coding agent](agents.qmd).

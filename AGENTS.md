@@ -57,7 +57,11 @@ index and run `python3 tests/check_adr.py`.
   the packed module with TypeScript, Vite and Chrome.
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are the CI
   bar.
-- Docs: a new `docs/*.md` guide joins `CONCEPTS` in `examples/site/_reference.py`. Every
+- Docs: the site follows Diátaxis. Each page is a tutorial, a how-to guide, reference or
+  explanation, and `examples/site/_diataxis.py` places it in one section. A new `docs/*.md`
+  guide joins `CONCEPTS` in `examples/site/_reference.py` and a section there. Run
+  `python3 examples/site/_notebooks.py`, commit `examples/site/_sidebar.yml`, then
+  `python3 tests/check_diataxis.py`. Every
   manifest flag needs a meaning in `skills/spatially-relate/flags.md` or the site build
   fails. `examples/site/_llms.py` publishes `llms.txt` and Markdown twins after a render.
 

@@ -248,6 +248,8 @@ jobs:
         run: python3 tests/check_runtime.py
       - name: Check the Markdown decision vault
         run: python3 tests/check_adr.py
+      - name: Check that every site page has one Diátaxis kind
+        run: python3 tests/check_diataxis.py
       - name: Test store packs, ontology installation, Python helpers and the benchmark
         run: |
           python3 -m venv .venv
