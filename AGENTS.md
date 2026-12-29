@@ -164,7 +164,7 @@ and holds an in-memory router; ADR 0015). Curated stores reach the browser as pa
 (ADR 0016). Deliberately deferred, with the deferral noted in the relevant package docs:
 contraction hierarchies (`fast_paths`), OSM boundary relations (ring assembly) and
 multipolygon relations, turn restrictions in routing (stored, not honoured),
-`geo-enrich-py` (docs/geo-enrich-py.md is the design), GeoParquet/FlatGeobuf *writers*.
+`geo-enrich-py` (docs/geo-enrich-py.md is the design), a FlatGeobuf *writer* (`geo-export` writes GeoParquet natively; the browser export is text only).
 Release automation exists but is untested until the first tag.
 
 `relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent

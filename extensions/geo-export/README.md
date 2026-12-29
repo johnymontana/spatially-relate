@@ -7,7 +7,7 @@ QGIS project and GeoPackage edit round trip, follow the
 [offline GIS exchange](../../examples/interop/gis/README.md).
 
 The nodes of a label, or the relationships of a type, back to a file with their properties:
-GeoJSON, newline-delimited GeoJSON, or CSV with a WKT column. Read-only: it writes nothing
+GeoJSON, newline-delimited GeoJSON, CSV with a WKT column, or GeoParquet. Read-only: it writes nothing
 to the store and records no run.
 
 ```
@@ -27,7 +27,7 @@ exported 13043 features from :Buildings to buildings.geojson (GeoJSON, 12342103 
 | `--rel-type` | string | — | Export the relationships of this type that carry a `geom` (street `SEGMENT` arcs), as lines |
 | `--out` | string | required | The file to write. An existing file is refused unless `--overwrite` |
 | `--overwrite` | boolean | off | Replace `--out` if it exists |
-| `--format` | string | from the `--out` extension | `geojson` (`.geojson`, `.json`), `geojsonl` (`.geojsonl`, `.ndjson`, `.jsonl`) or `csv` (`.csv`). The flag wins over the extension |
+| `--format` | string | from the `--out` extension | `geojson` (`.geojson`, `.json`), `geojsonl` (`.geojsonl`, `.ndjson`, `.jsonl`) `csv` (`.csv`) or `geoparquet` (`.parquet`). The flag wins over the extension |
 | `--props` | repeatable | all | Export only these properties (and `key`): `--props name --props floors` |
 | `--no-props` | boolean | off | Export the geometry and `key` only |
 | `--where` | string | — | A Cypher predicate over `n` (nodes) or `r` (relationships; the endpoints are `a` and `b`): `--where "n.floors > 10"` |
@@ -75,6 +75,7 @@ frame's origin, not longitude and latitude. What the file holds depends on the f
 | Format | A framed label |
 | --- | --- |
 | CSV | Written as stored: the `geom` column is WKT in the frame's metres, and `frame` is a column. `geo-import <file> --frame <key> --wkt-column geom` reads it back unchanged |
+| GeoParquet | Written as stored, like CSV. The file declares `"crs": null`, GeoParquet's undefined CRS, so a reader does not mistake metres for degrees. Re-import with `--frame <key>` |
 | GeoJSON, GeoJSON Lines | Converted to WGS 84 when the frame is georeferenced (its `(:Frame)` has `origin` and `bearingDeg`, set with `geo-import --frame-origin --frame-bearing`). Refused otherwise: GeoJSON is longitude and latitude by RFC 7946, and metres from an unplaced origin are not |
 
 The headline says which happened, and `--json` adds `details.frame` and
@@ -94,6 +95,13 @@ its label is left out and named in the warnings.
   the selected nodes carry (one extra read), so a property that only the last node has
   still gets its column. Lists are written as JSON text; an absent property is an empty
   cell.
+- **GeoParquet** (`geoparquet`): `key`, a WKB `geometry` column, then one typed column
+  per property, with GeoParquet 1.1 `geo` metadata (geometry types and bounding box) and
+  zstd compression. For DuckDB, GeoPandas, QGIS and other columnar tools. Columns are
+  named up front as for CSV. A column's type comes from the first 8,192 rows: boolean,
+  integer, number, else text. Lists and nested values are JSON text. A later value that
+  does not fit its column is written as null, counted and named in a warning. The CLI
+  writes this format. The browser export returns text and refuses it.
 
 ## Examples
 
@@ -154,6 +162,8 @@ What does not come back identical, and why:
   `--types zip:string` forces a column). Booleans come back as the text `true`/`false`
   unless `--types flag:bool` is given, lists as their JSON text, and a property holding an
   empty string as no property at all. GeoJSON keeps all of these.
+- **GeoParquet keeps scalar types.** Numbers, booleans and strings such as `02134` come
+  back as they were with `geo-import <file> --key key`. Lists come back as JSON text.
 - **Relationships do not round-trip.** A relationship export is a set of line features;
   importing it creates nodes with a `LineString` geometry, not relationships.
 - **Hand-written geometry.** A `geom` written outside the importers with more than 7

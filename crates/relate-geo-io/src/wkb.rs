@@ -105,6 +105,81 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Encode a geometry as little-endian, two-dimensional ISO WKB.
+pub fn to_wkb(g: &Geometry<f64>) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_geometry(&mut out, g);
+    out
+}
+
+fn put_header(out: &mut Vec<u8>, code: u32) {
+    out.push(1);
+    out.extend(code.to_le_bytes());
+}
+
+fn put_count(out: &mut Vec<u8>, n: usize) {
+    out.extend((n as u32).to_le_bytes());
+}
+
+fn put_coords<'a>(out: &mut Vec<u8>, coords: impl ExactSizeIterator<Item = &'a geo::Coord<f64>>) {
+    put_count(out, coords.len());
+    for c in coords {
+        out.extend(c.x.to_le_bytes());
+        out.extend(c.y.to_le_bytes());
+    }
+}
+
+fn put_polygon(out: &mut Vec<u8>, p: &geo::Polygon<f64>) {
+    put_header(out, 3);
+    put_count(out, 1 + p.interiors().len());
+    put_coords(out, p.exterior().0.iter());
+    for ring in p.interiors() {
+        put_coords(out, ring.0.iter());
+    }
+}
+
+fn put_line(out: &mut Vec<u8>, l: &geo::LineString<f64>) {
+    put_header(out, 2);
+    put_coords(out, l.0.iter());
+}
+
+fn put_point(out: &mut Vec<u8>, p: &geo::Point<f64>) {
+    put_header(out, 1);
+    out.extend(p.x().to_le_bytes());
+    out.extend(p.y().to_le_bytes());
+}
+
+fn write_geometry(out: &mut Vec<u8>, g: &Geometry<f64>) {
+    match g {
+        Geometry::Point(p) => put_point(out, p),
+        Geometry::Line(l) => put_line(out, &geo::LineString::from(*l)),
+        Geometry::LineString(l) => put_line(out, l),
+        Geometry::Polygon(p) => put_polygon(out, p),
+        Geometry::Rect(r) => put_polygon(out, &r.to_polygon()),
+        Geometry::Triangle(t) => put_polygon(out, &t.to_polygon()),
+        Geometry::MultiPoint(m) => {
+            put_header(out, 4);
+            put_count(out, m.0.len());
+            m.0.iter().for_each(|p| put_point(out, p));
+        }
+        Geometry::MultiLineString(m) => {
+            put_header(out, 5);
+            put_count(out, m.0.len());
+            m.0.iter().for_each(|l| put_line(out, l));
+        }
+        Geometry::MultiPolygon(m) => {
+            put_header(out, 6);
+            put_count(out, m.0.len());
+            m.0.iter().for_each(|p| put_polygon(out, p));
+        }
+        Geometry::GeometryCollection(c) => {
+            put_header(out, 7);
+            put_count(out, c.0.len());
+            c.0.iter().for_each(|g| write_geometry(out, g));
+        }
+    }
+}
+
 /// Parse one WKB or EWKB geometry from the front of `bytes`.
 pub fn parse_wkb(bytes: &[u8]) -> io::Result<Geometry<f64>> {
     let mut r = Reader::new(bytes);
@@ -225,6 +300,23 @@ fn polygon(r: &mut Reader<'_>, dims: usize) -> io::Result<Polygon<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every geometry type survives encode then parse.
+    #[test]
+    fn what_is_encoded_parses_back() {
+        for wkt in [
+            "POINT(1 2)",
+            "LINESTRING(0 0,1 1,2 0)",
+            "POLYGON((0 0,4 0,4 4,0 4,0 0),(1 1,1 2,2 2,2 1,1 1))",
+            "MULTIPOINT((0 0),(1 1))",
+            "MULTILINESTRING((0 0,1 1),(2 2,3 3))",
+            "MULTIPOLYGON(((0 0,1 0,1 1,0 0)),((5 5,6 5,6 6,5 5)))",
+            "GEOMETRYCOLLECTION(POINT(1 2),LINESTRING(0 0,1 1))",
+        ] {
+            let g = relate_geo::wkt_io::parse(wkt).unwrap();
+            assert_eq!(parse_wkb(&to_wkb(&g)).unwrap(), g, "{wkt}");
+        }
+    }
 
     fn le_point(x: f64, y: f64) -> Vec<u8> {
         let mut b = vec![1u8];

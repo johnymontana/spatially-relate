@@ -352,7 +352,7 @@ Read its document with `CALL db.ontology.get('json')`.
 | [`geo-enrich`](extensions/geo-enrich/README.md) | Join nearby or intersecting features, review possible matches, refresh derived links, or compute H3 cells and mesh adjacency. |
 | [`geo-analyze`](extensions/geo-analyze/README.md) | Buffer, cut and project lines, inspect encounters and crossings, query supplied terrain grids or page joined features. |
 | [`geo-route`](extensions/geo-route/README.md) | Snap locations to junctions or street edges, route via ordered stops, compare alternatives, match tracks, compute isochrones and cost matrices, or find the earliest transit arrival. |
-| [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON or CSV. |
+| [`geo-export`](extensions/geo-export/README.md) | Export nodes or relationships to GeoJSON, newline-delimited GeoJSON, CSV or GeoParquet. |
 | [`geo-describe`](extensions/geo-describe/README.md) | Inspect layers and runs, audit missing fields and measure the physical road length covered by an attribute. |
 
 [Choose a predicate](examples/site/predicates.qmd) using a gate on a wall, a road two metres away and a bridge on a separate level. The guide includes both runtimes, coordinate order and distance limits.
@@ -390,7 +390,7 @@ Read the [full convention](docs/conventions.md) before writing your own Cypher. 
 
 ### Limits to keep in mind
 
-OSM imports skip multipolygon and boundary relations. Routing ignores turn restrictions by default. The checkout supports [opt-in via-node rules](extensions/geo-route/README.md#apply-stored-turns-and-costs) on ordered paths. Transit optimizes earliest arrival and can require substantial memory for a full timetable. Remote reads require anonymous access. Datum grid shifts are unavailable, and GeoParquet and FlatGeobuf support is read-only.
+OSM imports skip multipolygon and boundary relations. Routing ignores turn restrictions by default. The checkout supports [opt-in via-node rules](extensions/geo-route/README.md#apply-stored-turns-and-costs) on ordered paths. Transit optimizes earliest arrival and can require substantial memory for a full timetable. Remote reads require anonymous access. Datum grid shifts are unavailable. FlatGeobuf is read-only, and the browser exports text formats only.
 
 ## Architecture
 

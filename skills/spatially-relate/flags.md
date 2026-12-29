@@ -200,8 +200,8 @@ Write a label (or relationships with geometry) to a file. Writes nothing to the 
 | Flag | Meaning |
 | --- | --- |
 | `--label` or `--rel-type` | What to export: nodes of a label, or relationships of a type that carry `geom` (street `SEGMENT`s). Exactly one |
-| `--out` | The file to write (required). `.geojson`, `.geojsonl` or `.csv` picks the format |
-| `--format` | `geojson`, `geojsonl` or `csv`, when the extension does not say |
+| `--out` | The file to write (required). `.geojson`, `.geojsonl`, `.csv` or `.parquet` picks the format |
+| `--format` | `geojson`, `geojsonl`, `csv` or `geoparquet`, when the extension does not say |
 | `--props` | Repeatable: export only these properties (default: all) |
 | `--no-props` | Geometry and key only |
 | `--where` | A Cypher predicate over `n` (or `r`) |

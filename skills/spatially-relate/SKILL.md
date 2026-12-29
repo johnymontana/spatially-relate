@@ -123,6 +123,7 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | Nearest hospital by road, for every place | `geo-route --mode nearest-facility --snap-label Place --facility-label Hospital` |
 | Earliest arrival by transit | `geo-route --mode transit --from-stop K --to-stop K --depart HH:MM` (needs `gtfs-to-graph --time-expanded`) |
 | Make a map file | `geo-export --label X --out x.geojson` (or `--rel-type SEGMENT`) |
+| Hand a layer to DuckDB or GeoPandas | `geo-export --label X --out x.parquet` (GeoParquet, typed columns) |
 
 [flags.md](flags.md) explains every flag of every package.
 
