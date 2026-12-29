@@ -74,6 +74,7 @@ to distinguish an indexed selection from a fallback listing.
 | Format | Extensions | Native feature id | CRS comes from | Layers |
 | --- | --- | --- | --- | --- |
 | GeoJSON | `.geojson`, `.json` | the feature `id` | RFC 7946: WGS 84. A legacy `crs` member that precedes `features` is honoured | no |
+| GBFS | `.json` | `station_id`, `bike_id` or `vehicle_id` | always WGS 84 | no |
 | CSV | `.csv` | none | undeclared (WGS 84 is assumed; pass `--srid`) | no |
 | Shapefile | `.shp` (+ `.dbf`, `.shx`, `.prj`) | none | the `.prj` sidecar; undeclared without one | no |
 | FlatGeobuf | `.fgb` | none | the header CRS; undeclared without one | no |
@@ -81,8 +82,15 @@ to distinguish an indexed selection from a fallback listing.
 | GeoPackage | `.gpkg` | the integer primary key | `gpkg_spatial_ref_sys` | yes (`--layer`) |
 | GPX | `.gpx` | none | always WGS 84 | no |
 
+**GBFS.** A bike or scooter share feed is recognised by its content: a `.json` file with no
+top-level `type` and a `data.stations`, `data.bikes` or `data.vehicles` list. Each entry
+with `lat` and `lon` becomes a point keyed on its id, and its other members become
+properties. `geo-import station_information.json --label Station` imports the stations.
+An entry with no position is not a feature. Download the feed first: live polling and
+`station_status` counts are not read. `geo-inspect` reports the file as GeoJSON.
+
 Every format streams: memory is one record (one record batch for GeoParquet, one page of
-1,000 rows for GeoPackage), not the file. GPX is the exception — its document is parsed
+1,000 rows for GeoPackage), not the file. GPX and GBFS are the exceptions: their documents are parsed
 whole.
 
 Format notes:

@@ -349,6 +349,51 @@ fn project(mut f: Feature, opts: &ReadOptions) -> Feature {
     f
 }
 
+/// The list a GBFS feed carries and the member that identifies each entry:
+/// `station_information` has `data.stations` keyed on `station_id`,
+/// `free_bike_status` has `data.bikes` (`bike_id`) and `vehicle_status`
+/// has `data.vehicles` (`vehicle_id`). A feed has no top-level `type`, so
+/// it cannot be taken for GeoJSON.
+fn gbfs_list(doc: &Value) -> Option<(&Vec<Value>, &'static str)> {
+    if doc.get("type").is_some() {
+        return None;
+    }
+    let data = doc.get("data")?.as_object()?;
+    [
+        ("stations", "station_id"),
+        ("bikes", "bike_id"),
+        ("vehicles", "vehicle_id"),
+    ]
+    .into_iter()
+    .find_map(|(list, id)| Some((data.get(list)?.as_array()?, id)))
+}
+
+/// One GBFS entry as a point feature: its id is the key and every other
+/// member a property. An entry with no position (a docked vehicle, or a
+/// `station_status` row) has no geometry.
+fn gbfs_feature(row: Value, id: &str) -> Result<Option<Feature>, String> {
+    let Value::Object(mut props) = row else {
+        return Err("not an object".into());
+    };
+    let (Some(lon), Some(lat)) = (props.remove("lon"), props.remove("lat")) else {
+        return Ok(None);
+    };
+    let (Some(lon), Some(lat)) = (lon.as_f64(), lat.as_f64()) else {
+        return Err("lat and lon are not numbers".into());
+    };
+    let key = match props.remove(id) {
+        Some(Value::String(s)) => s,
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    props.retain(|_, v| !v.is_null());
+    Ok(Some(Feature {
+        key,
+        geometry: geo::Geometry::Point(geo::Point::new(lon, lat)),
+        props,
+    }))
+}
+
 impl FeatureSource for GeoJsonSource {
     fn schema(&mut self) -> io::Result<Schema> {
         let crs = match &self.opts.assume_crs {
@@ -391,8 +436,29 @@ impl FeatureSource for GeoJsonSource {
             if pre.ty.as_deref() == Some("FeatureCollection") {
                 return Ok(Box::new(std::iter::empty()));
             }
-            let doc = geojson::GeoJson::from_reader(self.input.reader()?)
+            let doc: Value = serde_json::from_reader(self.input.reader()?)
                 .map_err(|e| fatal(format!("not GeoJSON: {e}")))?;
+            if let Some((list, id)) = gbfs_list(&doc) {
+                // A GBFS feed: stations or vehicles with `lat` and `lon`.
+                let rows = list.clone();
+                return Ok(Box::new(rows.into_iter().filter_map(move |row| {
+                    stats.rows_scanned += 1;
+                    match gbfs_feature(row, id) {
+                        Ok(Some(f)) => Some(Ok(project(f, opts))),
+                        Ok(None) => {
+                            stats.rows_without_geometry += 1;
+                            None
+                        }
+                        Err(e) => Some(Err(bad_record(format!(
+                            "{} {}: {e}",
+                            id.trim_end_matches("_id"),
+                            stats.rows_scanned
+                        )))),
+                    }
+                })));
+            }
+            let doc: geojson::GeoJson =
+                serde_json::from_value(doc).map_err(|e| fatal(format!("not GeoJSON: {e}")))?;
             let feats = match doc {
                 geojson::GeoJson::FeatureCollection(fc) => fc.features,
                 geojson::GeoJson::Feature(f) => vec![f],
@@ -528,6 +594,43 @@ mod tests {
             "a \"quoted\" } ] string"
         );
         assert_eq!(rows[1].as_ref().unwrap().key, "2");
+    }
+
+    #[test]
+    fn a_gbfs_feed_reads_as_points_keyed_on_its_ids() {
+        let rows = read(
+            r#"{"last_updated":1700000000,"ttl":60,"version":"2.3","data":{"stations":[
+              {"station_id":"hub-1","name":"Main & 1st","lat":45.52,"lon":-122.67,
+               "capacity":15,"rental_methods":["key","creditcard"],"address":null},
+              {"station_id":"hub-2","name":"Virtual","capacity":0},
+              {"station_id":"hub-3","name":"Bad","lat":"north","lon":-122.6},
+              {"station_id":7,"name":"Numbered","lat":45.5,"lon":-122.6}
+            ]}}"#,
+        );
+        assert_eq!(rows.len(), 3, "an entry with no position is not a feature");
+        let a = rows[0].as_ref().unwrap();
+        assert_eq!(a.key, "hub-1");
+        assert_eq!(
+            a.geometry,
+            geo::Geometry::Point(geo::Point::new(-122.67, 45.52))
+        );
+        assert_eq!(a.props["capacity"], 15);
+        assert_eq!(a.props["rental_methods"][1], "creditcard");
+        assert!(!a.props.contains_key("lat") && !a.props.contains_key("address"));
+        assert!(rows[1]
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("station 3"));
+        assert_eq!(rows[2].as_ref().unwrap().key, "7");
+        // Free-floating vehicles, under either name.
+        let rows = read(
+            r#"{"data":{"bikes":[{"bike_id":"b9","lat":1.0,"lon":2.0,"is_reserved":false}]}}"#,
+        );
+        assert_eq!(rows[0].as_ref().unwrap().key, "b9");
+        // A GeoJSON object with a `data` member is still GeoJSON.
+        let rows = read(r#"{"type":"Point","coordinates":[3,4],"data":{"stations":[]}}"#);
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]

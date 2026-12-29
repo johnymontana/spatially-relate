@@ -103,6 +103,7 @@ MATCH (n:Building) WHERE n.bbox[0] <= $east AND n.bbox[2] >= $west
 | What is in this file? | `geo-inspect <file>` |
 | What is in this store? | `geo-describe` (add `--label X` for one label's properties) |
 | Load a GeoJSON / CSV / Shapefile / GeoPackage / FlatGeobuf / GeoParquet / GPX file | `geo-import <file> --label X [--key col] [--srid N]` |
+| Load bike or scooter share stations (GBFS) | `geo-import station_information.json --label Station` (download the feed first) |
 | Join a statistics table (census, sales) to stored boundaries | `geo-import table.csv --label X --attach --key <id column>` |
 | Load places, buildings, streets or admin areas for an area | `overture-to-graph --theme places\|buildings\|transportation\|divisions --release latest --bbox …` |
 | Where is this street address? | `overture-to-graph --theme addresses --release <id> --bbox …`, then `MATCH (a:Address {number: '110', street: 'Main St'}) RETURN a.loc`. Matching is exact: no fuzzy search |

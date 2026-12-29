@@ -1279,3 +1279,35 @@ fn a_table_attaches_to_stored_features_by_key() {
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("is not a column"));
 }
+
+/// A GBFS `station_information` feed is a JSON file of stations with
+/// `lat` and `lon`: each becomes a point keyed on its `station_id`, and an
+/// entry with no position is not a feature.
+#[test]
+fn a_gbfs_station_feed_imports_as_keyed_points() {
+    let Some((_serial, env)) = env() else { return };
+    let store = env.store("gbfs");
+    let feed = fixture("gbfs/station_information.json");
+    let s = env.run_checked(PKG, &store, &[&feed, "--label", "Station"]);
+    assert_eq!(s["nodesCreated"], 4, "{s}");
+    assert_eq!(
+        s["skipped"], 0,
+        "no position is no geometry, not a bad record"
+    );
+    let rows = env.query(
+        &store,
+        "MATCH (s:Station) RETURN s.key AS key, s.capacity AS capacity, s.geomType AS type, \
+         s.loc.longitude AS lon, s.loc.latitude AS lat, s.rental_methods AS methods ORDER BY key",
+    );
+    assert_eq!(rows[0]["key"], "hub-alder");
+    assert_eq!(rows[2]["key"], "hub-pioneer");
+    assert_eq!(rows[2]["capacity"], 18);
+    assert_eq!(rows[2]["type"], "Point");
+    assert_eq!(rows[2]["lon"], -122.6775);
+    assert_eq!(rows[2]["lat"], 45.5185);
+    assert_eq!(rows[2]["methods"][1], "creditcard");
+    // The feed is refreshed in place: a re-run merges on the station ids.
+    let again = env.run_checked(PKG, &store, &[&feed, "--label", "Station"]);
+    assert_eq!(again["nodesCreated"], 0);
+    assert_eq!(again["rowsSent"], 4);
+}

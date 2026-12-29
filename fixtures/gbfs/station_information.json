@@ -1,0 +1,14 @@
+{
+  "last_updated": 1798502400,
+  "ttl": 60,
+  "version": "2.3",
+  "data": {
+    "stations": [
+      {"station_id": "hub-pioneer", "name": "Pioneer Tower", "lat": 45.5185, "lon": -122.6775, "capacity": 18, "rental_methods": ["key", "creditcard"]},
+      {"station_id": "hub-morrison", "name": "Morrison Block", "lat": 45.5186, "lon": -122.6765, "capacity": 12, "rental_methods": ["key"]},
+      {"station_id": "hub-alder", "name": "Alder House", "lat": 45.5195, "lon": -122.6772, "capacity": 9},
+      {"station_id": "hub-yamhill", "name": "Yamhill Lofts", "lat": 45.5172, "lon": -122.6788, "capacity": 6},
+      {"station_id": "hub-virtual", "name": "Valet service", "capacity": 0}
+    ]
+  }
+}

@@ -6,6 +6,7 @@ Small test data. Everything here is original or synthetic: no licensed data is c
 | --- | --- |
 | `downtown-buildings.geojson` | Four adjacent polygon "building footprints" in downtown Portland with ids, names and floor counts |
 | `downtown-building-stats.csv` | A table with no geometry keyed on the buildings' ids: three matching rows, one for a building that does not exist and one with no key |
+| `gbfs/` | A synthetic GBFS `station_information` feed: four stations inside the downtown buildings and one with no position. See its README |
 | `downtown-zoning.geojson` | Two overlapping zoning polygons (`CX`, `RX`) that contain the buildings |
 | `downtown-pois.csv` | Four POIs with `name,kind,lon,lat` (the lon/lat CSV path) |
 | `adversarial/` | Hand-made files for the cases the review found broken: clockwise rings and holes, nested squares, a `key` property, leading-zero ids, NAD83 and UTM sources with and without a readable `.prj`, an antimeridian polygon, bad WKB. See its README |
