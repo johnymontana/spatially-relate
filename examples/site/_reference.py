@@ -6,6 +6,7 @@ import subprocess
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parents[1]
+FLAGS = ROOT/"skills/spatially-relate/flags.md"
 WEB = "https://github.com/johnymontana/spatially-relate"
 JS = {
     "geo-import": "javascript-data", "geo-enrich": "javascript-data",
@@ -42,7 +43,7 @@ def markdown(path):
 def meanings():
     """Read each flag's meaning from the skill's flag guide, keyed by command then flag."""
     found, command = {}, None
-    for line in (ROOT/"skills/spatially-relate/flags.md").read_text().splitlines():
+    for line in FLAGS.read_text().splitlines():
         heading = re.match(r"## ([a-z-]+)", line)
         if heading:
             command = heading[1]
@@ -119,6 +120,8 @@ def reference():
                 assert flag["name"] in meaning.get(name, {}), f"Describe --{flag['name']} of {name} in flags.md"
                 default = json.dumps(flag["default"]) if "default" in flag else "required"
                 note = meaning.get(name, {}).get(flag["name"], "").replace("|", "\\|")
+                # A meaning is written beside flags.md: resolve its links from there.
+                note = re.sub(r"\]\(([^)\s]+)\)", lambda m: resolve(FLAGS, m), note)
                 text.append(f"| `--{flag['name']}` | {flag['kind']} | `{default}` | {note} |")
             text += [":::", ""]
         body = re.sub(r"\]\(([^)\s]+)\)", lambda m: resolve(path, m), body)
