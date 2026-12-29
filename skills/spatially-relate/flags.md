@@ -37,6 +37,7 @@ glob, `s3://`/`https://` GeoParquet) to nodes of one label.
 | --- | --- |
 | `--label` | The node label (default `Feature`) |
 | `--key` | The property to use as each node's stable key. Without it: the format's own feature id, else a content hash |
+| `--attach` | FILE is a CSV table with no geometry: set each row's values on the stored `--label` node whose key is the row's `--key` cell. Creates nothing. Unmatched rows are skipped and counted |
 | `--props` | Repeatable: keep only these properties (default: all) |
 | `--srid` | The source's EPSG code, when the file does not declare it or declares it wrongly |
 | `--frame` | Import into the local frame of this key: the coordinates are metres and are stored as they are, not reprojected (indoor and robotics data). Not with `--srid` or `--h3`; `--simplify-m` and `--bbox` are then in the frame's metres |

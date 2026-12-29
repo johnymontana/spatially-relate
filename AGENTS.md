@@ -76,7 +76,9 @@ index and run `python3 tests/check_adr.py`.
 - **Commit policy is `per-batch` everywhere; never `whole-import`.** A per-batch session has
   no whole-run byte cap (relate >= 1.2.0), so there is no byte budget. The session stops
   cleanly when the store runs out of capacity and reports status `capacity`.
-- All writes `MERGE` on a stable `key`. A package that windows its input (`--limit`,
+- All writes `MERGE` on a stable `key`. The one exception is `geo-import --attach`, which
+  matches stored nodes by `key` and sets properties without creating anything
+  ([ADR 0074](docs/adr/ADR/0074.md)). A package that windows its input (`--limit`,
   `--offset`, `--max-*`, `--from-cursor`) uses one cursor unit, ends a partial run with
   `Session::continue_from`, and a windowed sequence must equal one full run. Exceptions to
   "every package accepts `--bbox`/`--limit`/`--offset`": `geo-enrich` windows its from-side

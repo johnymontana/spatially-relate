@@ -7,6 +7,7 @@
     {"kind": "string", "name": "label", "default": "Feature"},
     {"kind": "string", "name": "layer", "default": ""},
     {"kind": "string", "name": "key", "default": ""},
+    {"kind": "boolean", "name": "attach", "default": false},
     {"kind": "integer", "name": "srid", "default": 0},
     {"kind": "string", "name": "wkt-column", "default": ""},
     {"kind": "string", "name": "lon-column", "default": ""},

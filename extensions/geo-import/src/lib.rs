@@ -25,7 +25,7 @@
 use geo::BoundingRect;
 use relate_geo::crs::{Crs, Transformer};
 use relate_geo::grid;
-use relate_geo::model::{is_reserved_prop, Feature, StoredGeometry};
+use relate_geo::model::{is_reserved_prop, sanitize_props, Feature, StoredGeometry};
 use relate_geo::rejections::{self, Page, Reason, Rejections};
 use relate_geo::simplify::{enforce_vertex_cap_in, simplify_in};
 use relate_geo::Space;
@@ -35,8 +35,8 @@ use relate_geo_io::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// The request envelope: resolved flag values keyed by the manifest's
 /// flag names verbatim (kebab-case), the positional verbatim.
@@ -57,6 +57,10 @@ pub struct Envelope {
     pub report_limit: i64,
     #[serde(default)]
     pub key: String,
+    /// FILE is a table with no geometry: set each row's values on the
+    /// stored node of `--label` whose key is the row's `--key` cell.
+    #[serde(default)]
+    pub attach: bool,
     #[serde(default)]
     pub srid: i64,
     #[serde(default)]
@@ -135,6 +139,9 @@ pub struct Opts {
     pub label: String,
     /// The property that keys the features (`--key`).
     pub key: Option<String>,
+    /// Set a table's values on stored features instead of importing
+    /// features (`--attach`).
+    pub attach: bool,
     pub srid: Option<i64>,
     /// What the reader is told (layer, CSV columns, type overrides).
     pub read: ReadOptions,
@@ -235,6 +242,64 @@ impl Envelope {
         }))
     }
 
+    /// What `--attach` needs and what does not apply to it: a table has
+    /// no geometry, so every flag about geometry or space is refused
+    /// instead of ignored.
+    fn attach_only(&self, file: &str) -> Result<(), String> {
+        if self.key.is_empty() {
+            return Err(
+                "--attach needs --key <column>: the column whose value is the key of the \
+                 stored feature each row belongs to"
+                    .into(),
+            );
+        }
+        let path = Path::new(file);
+        if relate_geo_io::is_remote(path) {
+            return Err("--attach reads a local CSV file: download the table first".into());
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(ext.as_str(), "csv" | "txt") {
+            return Err(format!(
+                "--attach reads a CSV table, and {file} is not named .csv (convert it first, \
+                 for example with DuckDB's COPY … TO 'table.csv')"
+            ));
+        }
+        let given = |v: &String| !v.is_empty();
+        let refused = [
+            ("srid", self.srid != 0),
+            ("wkt-column", given(&self.wkt_column)),
+            ("lon-column", given(&self.lon_column)),
+            ("lat-column", given(&self.lat_column)),
+            ("layer", given(&self.layer)),
+            ("simplify-m", self.simplify_m != 0),
+            ("h3", !self.h3.is_empty()),
+            ("bbox", given(&self.bbox)),
+            ("frame", given(&self.frame)),
+            ("no-point-index", self.no_point_index),
+            ("flatten", self.flatten),
+            ("allow-full-remote", self.allow_full_remote),
+            ("validate", self.validate),
+        ];
+        if let Some((flag, _)) = refused.iter().find(|(_, set)| *set) {
+            return Err(format!(
+                "--{flag} does not apply with --attach: the table has no geometry, and the \
+                 stored features keep theirs"
+            ));
+        }
+        if self.upload.requested() {
+            return Err(
+                "--plan and the --max-* budgets do not apply with --attach: it reads one \
+                 local table and creates nothing (use --limit and --offset, in rows)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn opts(&self) -> Result<Opts, String> {
         let file = self
             .file
@@ -242,6 +307,9 @@ impl Envelope {
             .filter(|f| !f.is_empty())
             .ok_or_else(|| "the FILE positional is required".to_string())?;
         let frame = self.frame()?;
+        if self.attach {
+            self.attach_only(file)?;
+        }
         let srid = match self.srid {
             0 => None,
             s if s > 0 => Some(s),
@@ -311,6 +379,7 @@ impl Envelope {
             file: PathBuf::from(file),
             label: self.label.clone(),
             key: opt(&self.key),
+            attach: self.attach,
             srid,
             read,
             simplify_m: self.simplify_m as f64,
@@ -683,6 +752,9 @@ pub use relate_geo::model::{storable, stored_props};
 pub fn import<S: Session>(session: &mut S, envelope: Envelope) -> Result<(), String> {
     session.run().read_only = envelope.upload.plan;
     let opts = envelope.opts()?;
+    if opts.attach {
+        return attach(session, &opts);
+    }
     if envelope.upload.requested() {
         let files = if relate_geo_io::is_remote(&opts.file) {
             None
@@ -727,6 +799,11 @@ pub fn import_source<S: Session>(
     opts: &Opts,
     mut source: Box<dyn relate_geo_io::FeatureSource>,
 ) -> Result<(), String> {
+    if opts.attach {
+        return Err(
+            "--attach reads a local table through the Relate CLI and is not available here".into(),
+        );
+    }
     let schema = source.schema().map_err(|e| source_err(opts, e))?;
     if let Some(key) = &opts.key {
         if schema.has_column(key) == Some(false) {
@@ -987,6 +1064,219 @@ pub fn import_source<S: Session>(
     session.finish(&summary, &starters).map_err(String::from)
 }
 
+/// Rows matched and written per call.
+const ATTACH_CHUNK: usize = 1000;
+
+/// One table row ready to attach: where it was, whose it is, what it sets.
+struct Attachment {
+    /// Its 0-based position among the table's data rows (the cursor unit).
+    ordinal: usize,
+    line: u64,
+    key: String,
+    props: Map<String, Value>,
+}
+
+/// `--attach`: set a table's values on the stored features its rows name.
+/// Nothing is created and no geometry is touched. A row whose key names no
+/// node, or that has no key, is skipped, counted and named. The window is
+/// in data rows of the table; a later row for the same key overwrites an
+/// earlier one, in one run or across windows alike.
+fn attach<S: Session>(session: &mut S, opts: &Opts) -> Result<(), String> {
+    let label = &opts.label;
+    let key = opts.key.as_deref().unwrap_or_default();
+    session.run().source = opts.file.display().to_string();
+    session.run().window = window_label(opts);
+
+    // The key is text in the store, whatever it looks like in the table.
+    let mut types = opts.read.types.clone();
+    types.insert(key.to_string(), relate_geo_io::ColumnType::String);
+    let (headers, mut rows) =
+        relate_geo_io::csv_wkt::table(&opts.file, &types).map_err(|e| source_err(opts, e))?;
+    if !headers.iter().any(|h| h == key) {
+        return Err(format!(
+            "--key '{key}' is not a column of {} (columns: {})",
+            opts.file.display(),
+            headers.join(", ")
+        ));
+    }
+    if let Some(missing) = opts.props.iter().find(|p| !headers.contains(p)) {
+        return Err(format!(
+            "--props '{missing}' is not a column of {} (columns: {})",
+            opts.file.display(),
+            headers.join(", ")
+        ));
+    }
+    let columns: Vec<&String> = headers
+        .iter()
+        .filter(|h| h.as_str() != key && (opts.props.is_empty() || opts.props.contains(h)))
+        .collect();
+    if columns.is_empty() {
+        return Err(format!(
+            "{} has no column besides the key '{key}': there is nothing to attach",
+            opts.file.display()
+        ));
+    }
+    let present = statements::keys_present(label).map_err(|e| e.to_string())?;
+    let statement = statements::attach_props(label).map_err(|e| e.to_string())?;
+
+    let (offset, limit) = (opts.window.offset, opts.window.limit);
+    let end = limit.map(|l| offset + l);
+    let mut ordinal = 0usize;
+    let mut exhausted = false;
+    let mut seen: HashSet<String> = HashSet::new();
+    let (mut repeats, mut first_repeat) = (0u64, None::<String>);
+    let mut renamed = BTreeSet::new();
+    let (mut attached, mut unmatched, mut unreadable) = (0u64, 0u64, 0u64);
+    let mut properties = 0u64;
+    let mut stopped_at = None::<usize>;
+    let skip = |session: &mut S, reason: String| -> Result<(), String> {
+        if opts.strict {
+            return Err(format!("{reason} (--strict)"));
+        }
+        session.run().skip(reason);
+        Ok(())
+    };
+
+    while !exhausted && stopped_at.is_none() {
+        // Read one chunk of the window.
+        let mut chunk: Vec<Attachment> = Vec::new();
+        while chunk.len() < ATTACH_CHUNK {
+            if end.is_some_and(|e| ordinal >= e) {
+                exhausted = true;
+                break;
+            }
+            let Some(row) = rows.next() else {
+                exhausted = true;
+                break;
+            };
+            let at = ordinal;
+            ordinal += 1;
+            if at < offset {
+                continue;
+            }
+            let (line, mut cells) = match row {
+                Ok(r) => r,
+                Err(e) if relate_geo_io::is_record_error(&e) => {
+                    unreadable += 1;
+                    skip(session, e.to_string())?;
+                    continue;
+                }
+                Err(e) => return Err(source_err(opts, e)),
+            };
+            let Some(Value::String(k)) = cells.remove(key) else {
+                unreadable += 1;
+                skip(
+                    session,
+                    format!("line {line}: no value in the key column '{key}'"),
+                )?;
+                continue;
+            };
+            let mut props: Map<String, Value> = columns
+                .iter()
+                .filter_map(|c| cells.remove(c.as_str()).map(|v| ((*c).clone(), v)))
+                .collect();
+            renamed.extend(sanitize_props(&mut props));
+            chunk.push(Attachment {
+                ordinal: at,
+                line,
+                key: k,
+                props,
+            });
+        }
+        if chunk.is_empty() {
+            continue;
+        }
+
+        // Which of these keys name a stored node.
+        let keys: Vec<&str> = chunk.iter().map(|a| a.key.as_str()).collect();
+        let found: HashSet<String> = session
+            .read_rows(&present, json!({ "keys": keys }))
+            .map_err(String::from)?
+            .iter()
+            .filter_map(|r| r.get("key").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let mut matched = Vec::new();
+        for a in chunk {
+            if !found.contains(&a.key) {
+                unmatched += 1;
+                skip(
+                    session,
+                    format!("line {}: no :{label} node has the key '{}'", a.line, a.key),
+                )?;
+                continue;
+            }
+            if !seen.insert(a.key.clone()) {
+                repeats += 1;
+                first_repeat.get_or_insert_with(|| a.key.clone());
+            }
+            matched.push(a);
+        }
+        let report = session
+            .write(
+                "attach",
+                &statement,
+                matched
+                    .iter()
+                    .map(|a| json!({"key": a.key, "props": a.props})),
+            )
+            .map_err(String::from)?;
+        attached += report.rows_sent;
+        properties += report.counts.properties_set;
+        if !report.complete() {
+            // The first row the store did not take is where to resume.
+            stopped_at = Some(
+                matched
+                    .get(report.rows_sent as usize)
+                    .map_or(ordinal, |a| a.ordinal),
+            );
+        }
+    }
+
+    for name in &renamed {
+        session.run().warn(format!(
+            "the column '{name}' is a convention name and was stored as 'src_{name}'"
+        ));
+    }
+    if repeats > 0 {
+        session.run().warn(format!(
+            "{repeats} rows repeat the key of an earlier row (first: {}); the last row's \
+             values were kept",
+            first_repeat.as_deref().unwrap_or("?")
+        ));
+    }
+    if attached == 0 && unmatched > 0 {
+        session.run().warn(format!(
+            "no row of the table matched a :{label} key. Compare the '{key}' column with \
+             MATCH (n:`{label}`) RETURN n.key LIMIT 5: a prefix or lost leading zeros is the \
+             usual cause"
+        ));
+    }
+    if let Some(next) = stopped_at {
+        session.continue_from("offset", next as i64);
+    } else if end.is_some_and(|e| ordinal >= e) {
+        session.continue_from("offset", ordinal as i64);
+    }
+    let run = session.run();
+    run.detail("attached", attached);
+    run.detail("unmatched", unmatched);
+    run.detail("unreadable", unreadable);
+    run.detail("propertiesSet", properties);
+    run.detail("columns", json!(columns));
+
+    let first = columns[0];
+    let summary = format!(
+        "set {properties} properties on {attached} :{label} nodes from {} (matched on {key})",
+        opts.file.display()
+    );
+    let starters = [
+        format!(
+            "MATCH (n:`{label}`) WHERE n.`{first}` IS NOT NULL RETURN n.key, n.`{first}` LIMIT 25"
+        ),
+        format!("MATCH (n:`{label}`) WHERE n.`{first}` IS NULL RETURN count(n) AS withoutARow"),
+    ];
+    session.finish(&summary, &starters).map_err(String::from)
+}
+
 fn window_label(opts: &Opts) -> String {
     let mut s = format!("offset={}", opts.window.offset);
     if let Some(l) = opts.window.limit {
@@ -1151,6 +1441,40 @@ mod tests {
         e.types.clear();
         e.srid = -1;
         assert!(e.opts().unwrap_err().contains("--srid"));
+    }
+
+    #[test]
+    fn attach_needs_a_key_and_a_table_and_refuses_what_is_about_geometry() {
+        let e = |extra: Value| {
+            let mut v = json!({"FILE": "stats.csv", "attach": true, "key": "id"});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Envelope>(v).unwrap().opts()
+        };
+        let o = e(json!({"types": "zip:string", "limit": 10, "props": ["pop"]})).unwrap();
+        assert!(o.attach && o.key.as_deref() == Some("id") && o.window.limit == Some(10));
+        assert!(e(json!({"key": ""})).unwrap_err().contains("--key"));
+        assert!(e(json!({"FILE": "tracts.geojson"}))
+            .unwrap_err()
+            .contains("CSV table"));
+        assert!(e(json!({"FILE": "https://example.com/t.csv"}))
+            .unwrap_err()
+            .contains("local"));
+        for (flag, value) in [
+            ("srid", json!(4326)),
+            ("bbox", json!("0,0,1,1")),
+            ("h3", json!(["8"])),
+            ("frame", json!("site")),
+            ("simplify-m", json!(5)),
+            ("lon-column", json!("x")),
+            ("flatten", json!(true)),
+            ("validate", json!(true)),
+        ] {
+            let err = e(json!({ flag: value })).unwrap_err();
+            assert!(err.contains(&format!("--{flag} does not apply")), "{err}");
+        }
+        assert!(e(json!({"plan": true})).unwrap_err().contains("--plan"));
     }
 
     fn opts(extra: Value) -> Opts {

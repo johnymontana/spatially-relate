@@ -91,6 +91,7 @@ release tag before relying on a feature in an installed package.
 | [0071](ADR/0071.md) | Browser | Require a known persistence state and explicit assisted training for volatile storage | proposed · maintainer review pending | implemented | [Source](../../examples/field/app/capabilities.mjs) · [Evidence](ADR/0071.md#evidence) |
 | [0072](ADR/0072.md) | Interoperability | Carry software notices within the closed host format and record example provenance | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-child/src/session.rs) · [Evidence](ADR/0072.md#evidence) |
 | [0073](ADR/0073.md) | Import | Import Overture addresses as Address points matched exactly | proposed · maintainer review pending | implemented | [Source](../../extensions/overture-to-graph/src/flatten.rs) · [Evidence](ADR/0073.md#evidence) |
+| [0074](ADR/0074.md) | Import | Attach table attributes to stored features by key | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-import/src/lib.rs) · [Evidence](ADR/0074.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

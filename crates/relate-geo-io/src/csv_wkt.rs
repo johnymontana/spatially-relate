@@ -117,7 +117,8 @@ impl CsvSource {
             (Some(lon), Some(lat)) => Ok(GeomColumns::LonLat { lon, lat }),
             _ => Err(invalid(format!(
                 "no geometry columns: expected a WKT column (wkt/geom/geometry) or lon/lat \
-                 columns (columns: {})",
+                 columns (columns: {}). A table with no geometry sets properties on \
+                 features already stored: geo-import <file> --attach --key <column>",
                 headers.join(", ")
             ))),
         }
@@ -189,6 +190,59 @@ pub fn csv_value(s: &str) -> Value {
         }
     }
     Value::String(s.to_string())
+}
+
+/// One data row of a table: its 1-based line and its typed, non-empty cells.
+pub type TableRow = (u64, Map<String, Value>);
+
+/// A CSV file read as a plain table, with no geometry column: the header,
+/// then each row's cells typed like a feature's properties ([`csv_value`],
+/// or the column's type in `types`). A row that cannot be read is one
+/// error and the stream carries on; a failure of the file itself ends it.
+pub fn table(
+    path: &std::path::Path,
+    types: &std::collections::BTreeMap<String, ColumnType>,
+) -> io::Result<(Vec<String>, impl Iterator<Item = io::Result<TableRow>>)> {
+    let source = CsvSource::new(path, &ReadOptions::default());
+    let (rdr, headers) = source.reader()?;
+    let plan: Vec<Option<ColumnType>> = headers.iter().map(|h| types.get(h).copied()).collect();
+    let names = headers.clone();
+    let mut records = rdr.into_records();
+    let mut done = false;
+    let rows = std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let rec = match records.next()? {
+            Ok(r) => r,
+            Err(e) => {
+                let e = csv_err(e);
+                done = !crate::is_record_error(&e);
+                return Some(Err(e));
+            }
+        };
+        let line = rec.position().map(|p| p.line()).unwrap_or(0);
+        let mut cells = Map::new();
+        for ((name, ty), cell) in names.iter().zip(&plan).zip(rec.iter()) {
+            if cell.is_empty() {
+                continue;
+            }
+            let value = match ty {
+                Some(t) => match t.from_text(cell) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return Some(Err(bad_record(format!(
+                            "line {line}: column '{name}': {e}"
+                        ))))
+                    }
+                },
+                None => csv_value(cell),
+            };
+            cells.insert(name.clone(), value);
+        }
+        Some(Ok((line, cells)))
+    });
+    Ok((headers, rows))
 }
 
 impl FeatureSource for CsvSource {
@@ -458,6 +512,29 @@ mod tests {
         let first = src.features().unwrap().next().unwrap().unwrap();
         assert_eq!(first.props["n"], json!(0));
         assert_eq!(src.stats().rows_scanned, 1);
+    }
+
+    #[test]
+    fn a_table_needs_no_geometry_and_types_its_cells() {
+        let f =
+            tmp_csv("\u{feff}GEOID,pop,name,zip\n06001,1682353,Alameda,94501\n06003,,Alpine,\n");
+        let types = crate::parse_types("GEOID:string").unwrap();
+        let (headers, rows) = table(f.path(), &types).unwrap();
+        assert_eq!(headers, ["GEOID", "pop", "name", "zip"]);
+        let rows: Vec<TableRow> = rows.map(Result::unwrap).collect();
+        assert_eq!(rows[0].0, 2);
+        assert_eq!(
+            rows[0].1["GEOID"], "06001",
+            "a forced string keeps its zero"
+        );
+        assert_eq!(rows[0].1["pop"], 1682353);
+        assert_eq!(rows[0].1["zip"], 94501);
+        assert_eq!(
+            rows[1].1.len(),
+            2,
+            "an empty cell is no value: {:?}",
+            rows[1].1
+        );
     }
 
     #[test]
