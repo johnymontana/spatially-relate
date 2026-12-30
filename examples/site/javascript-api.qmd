@@ -1,0 +1,132 @@
+---
+diataxis: reference
+body-classes: js-guide
+title: "JavaScript API"
+description: "What openSpatial returns, the store's methods, each command's input and the fields of a run summary."
+---
+
+[Getting started](javascript.qmd) · [JavaScript API](javascript-api.qmd)
+
+Look up what the package exports and what each call returns. The
+[TypeScript declarations](https://github.com/johnymontana/spatially-relate/blob/main/browser/index.d.ts)
+are the complete list.
+
+## Open a store {#open}
+
+`openSpatial(options)` resolves to a store. Every option is optional.
+
+| Option | Meaning |
+| --- | --- |
+| `uri` | `opfs://name` keeps the store in the origin private file system. Without it the store is in memory. See [persist a project](javascript-stores.qmd#opfs) |
+| `readOnly` | Open a persistent store for reading only |
+| `db` | An existing `RelateDb` to borrow. The caller keeps ownership. See [borrow a database](javascript-stores.qmd#borrow) |
+| `engineOptions` | Settings for a database the package creates, such as `maxTraversalDepth` |
+| `profile`, `ontology` | The starting [ontology profile](javascript-ontology.qmd), or `ontology: false` to manage the document yourself |
+| `spatialWasm`, `relateWasm` | Explicit URLs for the two WebAssembly files. See [bundle and deploy](javascript-setup.qmd#bundle) |
+
+## The store {#store}
+
+A store queues its operations in order. `close()` waits for accepted work and rejects new calls.
+
+| Method | Returns |
+| --- | --- |
+| `query(statement, params)` | `columns`, `rows` and `stats` |
+| `run(command, flags, input, options)` | The command's [run summary](#summary) |
+| `plan(command, flags, input)` | An import plan with its file reads, before anything is written. See [plan, cancel and resume](how-to/browser-imports.qmd) |
+| `reconcile(flags, scope, facts)` | The report of a managed join that replaces its own earlier result |
+| `featurePage(options)` | One bounded page of features, as columns |
+| `router(flags)` | An in-memory router over the stored network. See [route and export](javascript-routing.qmd) |
+| `layers(bytes)` | The layers of a GeoPackage |
+| `getOntology()`, `refreshOntology(options)` | The store's [ontology](javascript-ontology.qmd) |
+| `close()` | Nothing. Releases the database unless it was borrowed |
+
+The line and crossing methods (`corridor`, `substring`, `project`, `overlay`
+and the others) are listed with their native names under
+[read-only analysis](runtime.qmd#read-only-analysis).
+
+## Query results {#query}
+
+`query(statement, params)` resolves to an object with `columns`, `rows` and
+`stats`. Send values as JSON-compatible parameters. Keep large numeric IDs
+as strings to preserve precision. A query error rejects the promise and the
+next call can still run. A handle queues operations in order. `close()`
+waits for accepted work and rejects new calls.
+
+## Commands {#commands}
+
+Call `graph.run(name, flags, input)`. Leave out `input` when the command
+works on the current graph. Flag names are the CLI's, without the leading dashes. The [flag reference](reference/flags.qmd) gives each one's meaning.
+
+| Command | Input |
+| --- | --- |
+| `geo-inspect`, `geo-import` | A `File`, a list of files, a URL or `{ name, bytes }` |
+| `overture-to-graph` | The same, or `{ polygon }` for a remote release |
+| `osm-to-graph` | One PBF upload |
+| `gtfs-to-graph` | A zip upload or the feed's files |
+| `geo-route` | A CSV for `mode: "pairs"`, otherwise nothing |
+| `geo-enrich`, `geo-export`, `geo-describe` | Nothing. They work on the store |
+
+`geo-analyze` has no command here. Its operations are typed methods on the
+store and the raster module.
+
+### Flag kinds and defaults {#manifests}
+
+To build an import form, look up the flag kinds and defaults of the installed
+version. Use the exact CLI flag name without the leading dashes. A repeatable
+flag takes an array of strings, even for numeric bands. TypeScript can check
+the options for a particular command.
+
+```ts
+import { commands, commandSpec, type CommandFlags } from "@johnymontana/spatially-relate";
+
+for (const command of commands) {
+  const { positional, flags } = commandSpec(command);
+  console.log(command, positional);
+  console.table(flags);
+}
+const options: CommandFlags["geo-import"] = {
+  label: "Site", "no-point-index": true, props: ["name", "kind"]
+};
+```
+
+## The run summary {#summary}
+
+`geo-inspect` has its own inspection result. Other commands report engine
+counts, elapsed time, warnings and command-specific `details`. A recorded
+command also writes a `GeoImportRun`. Use `try/catch` for rejected commands.
+Batches commit independently, so check the run history after a failure.
+Stable keys let you retry the same source without duplicating features.
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `complete`, `window` (a partial run to continue), `dry-run`, `capacity` (the store is full) or `failed` |
+| `nodesCreated`, `relationshipsCreated`, `propertiesSet` and the other counts | What the database reports it wrote |
+| `phases` | The same counts for each phase of the run |
+| `skipped`, `warnings` | Records that could not be read, and why |
+| `nextOffset`, `continuation` | Where a `window` run continues |
+| `recorded`, `run` | Whether a `GeoImportRun` was stored, and its key |
+| `details` | Command-specific results |
+| `ontologyWarning` | The data committed but the ontology refresh did not |
+| `message`, `elapsedMs`, `tool`, `toolVersion`, `hostVersion`, `source`, `window` | The prose summary and where the run came from |
+
+### Report a partial result {#partial}
+
+Inspect the summary before announcing success. For example, after importing
+a file, display warnings and a continuation option. Pass the same input
+and filters to the next window. The [data guide](javascript-data.qmd#import)
+shows a complete loop.
+
+```js
+function report(run) {
+  console.table(run.phases);
+  console.log(run.recorded, run.skipped, run.warnings);
+  if (run.ontologyWarning) console.warn(run.ontologyWarning);
+  switch (run.status) {
+    case "window": return "Continue at " + run.nextOffset;
+    case "capacity": return "Store full. Inspect the committed batches.";
+    case "dry-run": return "Preview only";
+    case "failed": return run.message;
+    case "complete": return "Created " + run.nodesCreated + " nodes";
+  }
+}
+```

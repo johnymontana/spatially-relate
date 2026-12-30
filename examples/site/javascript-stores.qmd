@@ -1,0 +1,132 @@
+---
+diataxis: how-to
+body-classes: js-guide
+title: "Keep, persist and share a browser store"
+description: "Open separate stores, keep a project in the origin private file system and add spatial commands to a database you already own."
+---
+
+[Getting started](javascript.qmd) · [JavaScript API](javascript-api.qmd)
+
+## Keep projects separate {#stores}
+
+For a before-and-after comparison, open two independent stores. A label
+can have the same name on both sides without sharing any data.
+
+```js
+import { openSpatial } from "@johnymontana/spatially-relate";
+
+const [before, after] = await Promise.all([openSpatial(), openSpatial()]);
+try {
+  await after.query("MERGE (:Scenario {key: $key})", { key: "closure" });
+  const count = "MATCH (s:Scenario) RETURN count(s) AS scenarios";
+  console.log((await before.query(count)).rows[0]); // { scenarios: 0 }
+  console.log((await after.query(count)).rows[0]);  // { scenarios: 1 }
+} finally {
+  await Promise.all([before.close(), after.close()]);
+}
+```
+
+### Persist a project in a worker {#opfs}
+
+Use the origin private file system (OPFS) to reopen a user's project after
+a reload. Run the following as `project.worker.js` in a **dedicated module
+worker** on HTTPS or localhost. Send a `File` from your picker. The example
+closes the writer before reopening the project for read-only reporting.
+
+```js
+import { openSpatial } from "@johnymontana/spatially-relate";
+
+self.onmessage = async ({ data: file }) => {
+  const uri = "opfs://site-survey";
+  try {
+    const project = await openSpatial({ uri });
+    try {
+      await project.run("geo-import", { label: "Site", key: "name" }, file);
+    } finally {
+      await project.close();
+    }
+    const reader = await openSpatial({ uri, readOnly: true });
+    try {
+      const report = await reader.run("geo-describe", { runs: 1 });
+      self.postMessage({ inventory: report.details });
+    } finally {
+      await reader.close();
+    }
+  } catch (error) {
+    self.postMessage({ error: String(error) });
+  }
+};
+```
+
+In the page, attach a one-shot worker to a file input. Choosing a second file
+is safe after the first worker releases the database.
+
+```html
+<input id="survey" type="file" accept=".csv">
+<script type="module" src="./survey.js"></script>
+```
+
+```js
+// survey.js
+const input = document.querySelector("#survey");
+input.onchange = () => {
+  if (!input.files.length) return;
+  input.disabled = true;
+  const worker = new Worker(new URL("./project.worker.js", import.meta.url),
+    { type: "module" });
+  function finish(result) {
+    console.log(result);
+    worker.terminate();
+    input.disabled = false;
+  }
+  worker.onmessage = event => finish(event.data);
+  worker.onerror = event => finish(event.message);
+  worker.postMessage(input.files[0]);
+};
+```
+
+Choose a name with 1–64 ASCII letters, digits, underscores or hyphens. Give each
+persistent database one owner across tabs and workers. Browser storage
+quotas and eviction apply. Provide an [export](javascript-routing.qmd#export)
+when a user needs a portable copy. In-memory graphs can run in a worker too,
+which keeps CPU-intensive imports off the main thread.
+
+### Choose a worker example
+
+The [roadside app](https://github.com/johnymontana/spatially-relate/tree/main/examples/roadside)
+uses a dedicated worker to plan local file reads, join sections to building
+footprints and transfer one page of geometry to the renderer. See
+[import limits and cancellation](https://github.com/johnymontana/spatially-relate/blob/main/docs/browser-imports.md)
+for the fourth argument to `graph.run`. The
+[route worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/route-worker.ts)
+accepts ordered stops, compares alternatives and matches optional private
+tracks. A [terrain worker](https://github.com/johnymontana/spatially-relate/tree/main/examples/terrain)
+can sample an elevation grid without opening a graph.
+
+### Borrow an existing database {#borrow}
+
+If your application already initializes `@relate/relate-wasm`, wrap its
+`RelateDb` to add spatial commands. Enable the `ontology` preview on the
+original handle. Keep all storage and engine settings with the owner.
+
+```js
+import init, { RelateDb } from "@relate/relate-wasm";
+import { openSpatial } from "@johnymontana/spatially-relate";
+
+await init();
+const db = new RelateDb(false, "ontology", { maxTraversalDepth: 16 });
+try {
+  const spatial = await openSpatial({ db });
+  try {
+    console.table((await spatial.run("geo-describe")).details.labels);
+  } finally {
+    await spatial.close(); // the caller still owns db
+  }
+} finally {
+  db.free();
+}
+```
+
+For a database you want the package to own, use
+`openSpatial({ engineOptions: { maxTraversalDepth: 16 } })`. Avoid using
+`graph.db` directly while queued operations are running.

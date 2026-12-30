@@ -659,7 +659,7 @@ bytes your app has already obtained.
 
 Use a checkout that includes
 [these synthetic files](https://github.com/johnymontana/spatially-relate/tree/e90a325344c2c4d7e424b2910b79547f4c4a8671/fixtures).
-Follow the [cache instructions](javascript.qmd#offline-install) to install
+Follow the [cache instructions](javascript-setup.qmd#offline-install) to install
 dependencies, then run the following from the checkout root.
 
 ```sh
@@ -687,7 +687,7 @@ plan a new edition in a clean store. Never resume across editions.
 
 | Where it stopped | Signal and next action |
 |---|---|
-| Worker bootstrap | A 200 HTML fallback can hide a bad path. The [worker](javascript.qmd#install) checks both assets for `application/wasm`. Serve the binaries under the configured base. |
+| Worker bootstrap | A 200 HTML fallback can hide a bad path. The [worker](javascript-setup.qmd#worker) checks both assets for `application/wasm`. Serve the binaries under the configured base. |
 | Network | For a blocked fetch inspect the actual GET and preflight. Allow the app origin, Range and If-Range where required. Expose Content-Range and ETag. Check a large object for 206 and the requested byte interval. A proxy returning 200 for a partial read triggers “ignored Range”. Fix the proxy or supply a local extract. |
 | Version check | A strong quoted ETag permits guarded range reuse on eligible public URLs. Weak or hidden validators cannot establish that identity. “Source changed” or “filters changed” means discard the plan, compare the edition and file digests, then replan. |
 | Decode | Pass a named File or `{ name, bytes }`. A string names a remote source. Check extensions and match the .shp, .shx, .dbf and .prj stems. The example requires all four before opening this survey. Missing projection can otherwise yield skipped coordinates. For a GeoPackage, checkpoint WAL, switch to DELETE mode on a copy, then inspect layers and select the right table. |

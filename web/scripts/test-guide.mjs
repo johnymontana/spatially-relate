@@ -233,7 +233,8 @@ try {
   await latest.getByRole("link", { name: "Roadside buildings" }).click();
   await expect(page.locator("h1")).toContainText("Roadside buildings");
   for (const name of ["index", "gallery", "notebooks/21-roadside-buildings", "notebooks/22-route-rehearsal",
-    "notebooks/23-reading-a-crossing", "javascript-fieldwork", "javascript-data", "javascript-routing", "javascript"]) {
+    "notebooks/23-reading-a-crossing", "javascript-fieldwork", "javascript-data", "javascript-routing", "javascript-setup", "javascript-stores",
+    "javascript-ontology", "javascript-visualization", "javascript-api", "javascript"]) {
     await page.goto(base + name + ".html");
     if (name === "javascript") await results("4 rows · 6 nodes");
     if (name === "index") {

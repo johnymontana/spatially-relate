@@ -42,7 +42,7 @@ const samples = new Map([
   ["/samples/routing/match-track.json", "routing/match-track.json"],
   ["/samples/terrain/visibility.json", "terrain/native/visibility.json"],
 ]);
-const opfs = guide("", "opfs");
+const opfs = guide("-stores", "opfs");
 const html = [`<script type="importmap">${JSON.stringify({ imports })}</script>`,
   ...opfs.html, ...data.html, ...routing.html];
 // Capture the console output of the standalone tutorials for assertions.
@@ -54,8 +54,9 @@ const capture = `export const output = [];
 const resolve = code => code.replace(/from "(@[^"]+)"/g, (_, name) => `from "${imports[name]}"`);
 // The routing guide asks readers to reuse the data guide's GTFS feed.
 const modules = new Map([
-  ...["first-graph", "stores", "borrow", "ontology"].map(id => [`/${id}.js`, [capture, ...guide("", id).js]]),
-  ["/bridge.js", [capture, guide("", "bundle").js.find(code => code.includes("/bridge"))]],
+  ...[["", "first-graph"], ["-stores", "stores"], ["-stores", "borrow"], ["-ontology", "ontology"]]
+    .map(([name, id]) => [`/${id}.js`, [capture, ...guide(name, id).js]]),
+  ["/bridge.js", [capture, guide("-setup", "bundle").js.find(code => code.includes("/bridge"))]],
   ["/survey.js", [capture, opfs.js[1]]],
   ["/fieldwork.js", [capture, ...fieldwork.js]],
   ["/project.worker.js", [resolve(opfs.js[0])]],
@@ -87,7 +88,7 @@ function overture(route, url) {
 
 const browser = await chromium.launch(process.env.CHROME_BIN
   ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
-let section = "javascript.qmd · setup, stores, OPFS and ontology";
+let section = "javascript*.qmd · first graph, setup, stores, OPFS and ontology";
 try {
   const page = await browser.newPage();
   await page.route("**/*", route => {

@@ -45,7 +45,7 @@ function prepare(bump) {
       writeFileSync(path, source.replaceAll(command(version), command(next)));
     }
     // Keep the local archive examples in sync with npm pack.
-    for (const path of ["README.md", "../examples/roadside/package.json", "../examples/site/javascript.qmd"]) {
+    for (const path of ["README.md", "../examples/roadside/package.json", "../examples/site/javascript-setup.qmd"]) {
       const filename = (v) => `johnymontana-spatially-relate-${v}.tgz`;
       writeFileSync(path, read(path).replaceAll(filename(version), filename(next))
         .replaceAll(`browser-v${version}`, `browser-v${next}`).replaceAll(`a ${version} checkout`, `a ${next} checkout`));

@@ -1,0 +1,81 @@
+---
+diataxis: how-to
+body-classes: js-guide
+title: "Draw query results as a graph"
+description: "Turn the rows of a Cypher query into nodes and edges, by force layout or at their coordinates."
+---
+
+[Getting started](javascript.qmd) · [JavaScript API](javascript-api.qmd)
+
+## Render query results in NVL {#visualization}
+
+The playground uses the Neo4j Visualization Library (NVL). It is an
+optional UI dependency. Check the [NVL license](https://unpkg.com/@neo4j-nvl/base@2.1.0/LICENSE.txt)
+before using it in an application. Version 2.1.0's bundled license restricts
+use to specified Neo4j offerings. Confirm that your agreement covers your
+use case.
+
+If covered, install the library with `npm install @neo4j-nvl/base@2.1.0`.
+Start with the [zoning join](javascript-data.qmd#joins)
+and a container such as `<div id="network" style="height:380px"></div>`.
+Return both endpoints and the relationship. A zone may occur in several
+rows. Deduplicate by engine ID, keeping node IDs and edge IDs in distinct
+namespaces. This also handles ID zero.
+
+```js
+import { NVL } from "@neo4j-nvl/base";
+
+const { rows } = await graph.query(
+  "MATCH (b:Building)-[r:WITHIN]->(z:Zone) RETURN b, r, z"
+);
+const nodes = new Map();
+const edges = new Map();
+for (const { b, r, z } of rows) {
+  for (const n of [b, z]) {
+    const id = "n" + n.id;
+    nodes.set(id, {
+      id, caption: n.properties.name ?? n.properties.zone,
+      color: n.labels.includes("Zone") ? "#f8ad50" : "#147d83"
+    });
+  }
+  const id = "r" + r.id;
+  edges.set(id, {
+    id, from: "n" + r.start_node, to: "n" + r.end_node, caption: r.type
+  });
+}
+const view = new NVL(document.querySelector("#network"),
+  [...nodes.values()], [...edges.values()],
+  { renderer: "canvas", disableTelemetry: true });
+```
+
+A force layout is useful for hierarchies and other relationships where
+the positions carry little meaning. To compare physical distance with
+connectivity, create the view with `layout: "free"` in the options above
+and set the positions after construction. For this small Portland example,
+convert degrees to approximate metres relative to a common origin. Screen
+y increases downwards.
+
+```js
+const positions = new Map();
+for (const { b, z } of rows) {
+  for (const n of [b, z]) {
+    const { longitude, latitude } = n.properties.loc;
+    const id = "n" + n.id;
+    positions.set(id, {
+      id, x: (longitude + 122.678) * 78130, y: (45.52 - latitude) * 111140
+    });
+  }
+}
+view.setNodePositions([...positions.values()]);
+view.fit([...positions.keys()]);
+// Call view.destroy() when the component unmounts.
+```
+
+The [playground renderer](https://github.com/johnymontana/spatially-relate/tree/main/web/src/guide)
+projects the local street basemap and polygons the same way. It tracks NVL's
+pan and zoom so the layers stay aligned. Use a map projection appropriate
+to your own extent. For a warehouse, keep `loc.x` and `loc.y` in metres and
+draw the floor plan behind the nodes. If coordinates are missing or come
+from incompatible frames, choose Force. A line between two points shows
+a relationship. For the shape of a street or route, use its `geom` WKT or
+[export its geometry](javascript-routing.qmd#export).

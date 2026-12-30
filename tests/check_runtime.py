@@ -33,8 +33,10 @@ def check():
     py = read("examples/py/pyproject.toml")
     helper = re.search(r'^version = "([^"]+)"', py, re.M)[1]
     for text in (f"npm package {npm['version']}", f"Python helper {helper}",
-                 f"native extensions {native}", f"Relate {engine}", f"relate-db=={engine}"):
+                 f"native extensions {native}", f"Relate {engine}"):
         require(text in page, "Missing or stale version in runtime.qmd: " + text)
+    require(f"relate-db=={engine}" in read("examples/site/read-prepared.qmd"), "Stale binding in read-prepared.qmd")
+    require(f"Relate v{engine}" in read("examples/site/install-extensions.qmd"), "Stale host in install-extensions.qmd")
     require(f"relate-db>={engine}" in py, "Check the Python binding constraint")
     require(f'tag = "v{engine}"' in read("Cargo.toml"), "Check the host wire tag")
     require(json.loads(read("web/package.json"))["dependencies"]["@relate/relate-wasm"] == engine,

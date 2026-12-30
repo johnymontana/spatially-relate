@@ -1,0 +1,44 @@
+---
+diataxis: explanation
+title: "Why commands run as separate processes"
+description: "What starting a process for each command costs, when to reuse an open reader instead, and why there is no in-process native interface."
+---
+
+Each native command runs as a child process of the Relate CLI and talks to
+the host over a pipe. The extension never opens the store, so the host
+performs every read and write and its counts are the ones a run reports.
+[How it works](explanation/how-it-works.qmd) describes that design. This
+page gives what it costs and when the cost matters.
+
+## What was measured
+
+On a Linux x86-64 cloud host (AMD EPYC 9V74, four CPU quota, 16 GiB
+memory limit), we measured the local four-node, one-edge store with the
+versions above and a debug `geo-analyze` build. Each path ran once and
+then 30 times, sequentially, with no cache flush or remote fetch. Each CLI
+call started a fresh host. Python timings exclude interpreter startup.
+These elapsed times apply only to this fixture and host.
+
+| Path | First | Median of next 30 | Maximum of next 30 |
+|---|---:|---:|---:|
+| New CLI query process | 8.6373 | 5.0676 | 12.9278 |
+| Open, traverse and close a Python snapshot | 3.5482 | 1.2238 | 3.2161 |
+| Same traversal on an open Python snapshot | 0.3113 | 0.0216 | 0.1173 |
+| Fresh CLI and extension, four-feature page | 18.0219 | 8.1715 | 15.2393 |
+
+The first three paths returned the same ID. The last includes startup,
+column construction and serialization of four features. It does not isolate
+process overhead. Reproduce with `python examples/tools/measure_embedding.py ./pdx`
+on a preparation host with the CLI and `geo-analyze` installed.
+[Recorded output](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/embedding-linux.json)
+
+## What follows from it
+
+For repeated traversal, reuse the existing read-only binding. The extension
+wire protocol sends commands through a host process, and an open reader
+cannot compute new spatial links. This small measurement does not justify
+introducing a new native ABI. Revisit if representative field workloads
+show the process boundary dominates the required analysis on a target
+that can support the upstream host lifecycle.
+
+To use the faster path, [read a prepared store from Python](read-prepared.qmd).
