@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "spatially-relate",
+  "description": "Spatial graphs in the Relate database",
+  "owner": {
+    "name": "johnymontana",
+    "url": "https://github.com/johnymontana"
+  },
+  "plugins": [
+    {
+      "name": "spatially-relate",
+      "source": "./skills",
+      "skills": ["./spatially-relate"],
+      "description": "Import, join, route over and query geospatial data in a Relate store with the spatially-relate extensions",
+      "homepage": "https://johnymontana.github.io/spatially-relate/",
+      "repository": "https://github.com/johnymontana/spatially-relate",
+      "license": "Apache-2.0",
+      "keywords": ["geospatial", "graph", "cypher", "overture", "openstreetmap", "gtfs"]
+    }
+  ]
+}

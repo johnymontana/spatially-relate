@@ -48,7 +48,9 @@ index and run `python3 tests/check_adr.py`.
   else `relate` on `PATH`. It must be relate >= 1.2.0; otherwise the e2e tests skip with a
   note. CI sets `SPATIALLY_RELATE_REQUIRE_HOST=1` to make an absent or incompatible
   host a failure. MCP tests also need Python 3.10 or newer. The harness runs the built executables, so build the packages first.
-- `relate extension check ./dist/<name>` must pass before any release.
+- `relate extension check ./dist/<name>` must pass before any release. With the ten release
+  executables built, `python3 tests/release/rehearse.py VERSION TARGET BINARIES OUTPUT` runs
+  `tests/release/install.sh` against a staged release (docs/native-releases.md).
 - `cargo build --target wasm32-unknown-unknown -p relate-geo-web` — the browser bridge;
   `wasm-pack test --node` in `crates/relate-geo-web` (after `npm install` there) runs its
   wasm-bindgen suite against `@relate/relate-wasm`.
@@ -171,7 +173,10 @@ and holds an in-memory router; ADR 0015). Curated stores reach the browser as pa
 contraction hierarchies (`fast_paths`), OSM boundary relations (ring assembly) and
 multipolygon relations, turn restrictions in routing (stored, not honoured),
 `geo-enrich-py` (docs/geo-enrich-py.md is the design), a FlatGeobuf *writer* (`geo-export` writes GeoParquet natively; the browser export is text only).
-Release automation exists but is untested until the first tag.
+The ten extensions share one version and one `vX.Y.Z` tag (ADR 0075). `prepare-release.yml`
+opens the version PR, and merging it runs `release.yml`, which waits for approval. Never
+edit a version by hand: `python3 tests/release/version.py check` compares every copy.
+Neither workflow has published yet.
 
 `relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent
 and robotics work, and says what of it is not built. Two things to know before relying on

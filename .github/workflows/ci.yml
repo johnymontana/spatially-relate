@@ -76,12 +76,16 @@ jobs:
       - name: Rehearse native GitHub installation without publishing
         run: |
           set -euo pipefail
+          python3 tests/release/version.py check
           python3 tests/release/test_rehearsal.py
-          for pkg in $PACKAGES; do
-            ver=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "dist/$pkg/extension.json")
-            python3 tests/release/rehearse.py "$pkg" "$ver" x86_64-unknown-linux-gnu \
-              "target/release/$pkg" "$RUNNER_TEMP/rehearsal"
-          done
+          python3 tests/release/rehearse.py "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)" \
+            x86_64-unknown-linux-gnu target/release "$RUNNER_TEMP/rehearsal"
+      - name: Start the packaged MCP server without a checkout
+        run: |
+          python3 -m venv "$RUNNER_TEMP/build"
+          "$RUNNER_TEMP/build/bin/pip" install --quiet build
+          "$RUNNER_TEMP/build/bin/python" -m build --wheel --outdir "$RUNNER_TEMP/mcp-dist" mcp
+          python3 tests/release/check_mcp.py "$RUNNER_TEMP"/mcp-dist/*.whl
 
       # Reuse the verified executables for a fresh reference graph.
       - uses: actions/setup-node@v4
@@ -521,5 +525,5 @@ jobs:
           printf '\n' >> notes.md
           cat compatibility.md >> notes.md
           gh release create "browser-v$VERSION" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "@johnymontana/spatially-relate v$VERSION" --notes-file notes.md \
+            --target "$GITHUB_SHA" --title "@johnymontana/spatially-relate v$VERSION" --notes-file notes.md --latest=false \
             *.tgz SHA256SUMS compatibility.md sizes.json

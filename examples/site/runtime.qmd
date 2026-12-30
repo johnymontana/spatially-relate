@@ -13,7 +13,7 @@ See [contract 0.4 and rollback](compatibility.qmd) for stored data upgrades and 
 |---|---|---|
 | Try a query | [Map](app/index.html?store=fixtures) → Console → `MATCH (n) RETURN count(n)` | A browser worker loads a curated pack into origin-private file system storage (OPFS). The committed fixtures pack has 50 nodes. Check **Coverage** before interpreting counts. First use needs the app and data files. Tiles and optional models can request more. |
 | Build a browser app | [JavaScript quick start](javascript.qmd) with a WASM-aware bundler and `openSpatial()` | Starts in memory. To persist, open `opfs://…` in a dedicated worker on HTTPS or localhost. Serve the engine and spatial WASM locally for local files. Remote reads need CORS and sometimes byte ranges. Close the handle. |
-| Prepare a store | [Native quick start](https://github.com/johnymontana/spatially-relate#on-device-with-relate-extensions) with the Relate CLI, Rust 1.99+, a C compiler and a checkout | Local directory selected by `-d`. Once installed, the CSV example needs no network. Imports from URLs and remote releases still fetch data. Expect one neighbour, Pioneer Courthouse. |
+| Prepare a store | [Native quick start](https://github.com/johnymontana/spatially-relate#on-device-with-relate-extensions) with the Relate CLI on macOS or Linux and a checkout for the sample. Building from source also needs Rust 1.99+ and a C compiler | Local directory selected by `-d`. Once installed, the CSV example needs no network. Imports from URLs and remote releases still fetch data. Expect one neighbour, Pioneer Courthouse. |
 | Inspect an existing store | [Python notebook 01](notebooks/01-first-queries.qmd) or the read-only client below | Python 3.10+ and `relate-db` read a local directory in process. The optional notebook helper converts rows to data frames, graphs and Arrow. Widget scripts and basemaps may contact CDNs. |
 | Give an agent a constrained tool | [MCP transcript](https://github.com/johnymontana/spatially-relate/blob/main/mcp/README.md) | Python 3.10+, one configured store and installed commands. The local stdio adapter starts a CLI process per call. Source access is configured separately. A remote model can receive tool inputs and results. |
 
@@ -38,7 +38,13 @@ this guide for installation.
 ## From two commands to ten
 
 The four-place walkthrough only installs `geo-import` and `geo-enrich`.
-Run this from the same checkout to add the other eight. Start with
+If you used the install script, run it with no names to add the other eight.
+
+```sh
+curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
+```
+
+If you built from source, run this from the same checkout. Start with
 [all ten](https://github.com/johnymontana/spatially-relate#install-all-ten-extensions)
 on a new host. Confirm the host prints `Relate v1.7.0` before proceeding.
 

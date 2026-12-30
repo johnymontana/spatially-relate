@@ -2,8 +2,16 @@
 name = "spatially-relate"
 version = "0.3.0"
 description = "Notebook helpers for spatially-relate stores: GeoDataFrames, networks and timetables from a Relate store"
+readme = "README.md"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = ["relate-db>=1.7.0"]
+
+[project.urls]
+Documentation = "https://johnymontana.github.io/spatially-relate/"
+Source = "https://github.com/johnymontana/spatially-relate"
+Changelog = "https://github.com/johnymontana/spatially-relate/blob/main/examples/py/CHANGELOG.md"
 
 [project.optional-dependencies]
 # What the functions that return frames and graphs import.
@@ -19,7 +27,7 @@ widget = ["anywidget", "traitlets", "geopandas", "shapely>=2"]
 test = ["pytest", "defusedxml>=0.7", "pyarrow>=16", "pyproj>=3.6", "anywidget", "geopandas", "shapely>=2.1", "pandas", "networkx"]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]

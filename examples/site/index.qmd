@@ -97,10 +97,19 @@ If Vite moves the WebAssembly files during development, add both packages to
 
 ### Relate extensions
 
-With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0),
-[Rust 1.99 or newer](https://rustup.rs/) and a C compiler on your PATH, build and install the two
-command extensions for this example. Run these commands in a POSIX shell.
-If you already have a checkout, start at `cargo build` in the repository root.
+With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0) on macOS or Linux,
+install the two command extensions for this example. The checkout supplies the sample file.
+
+```sh
+git clone https://github.com/johnymontana/spatially-relate.git
+cd spatially-relate
+curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh -s -- geo-import geo-enrich
+```
+
+Prebuilt packages start with version 0.5.0. If the
+[releases page](https://github.com/johnymontana/spatially-relate/releases) does not list it yet, or to
+run your own changes, build the same two from source with
+[Rust 1.99 or newer](https://rustup.rs/) and a C compiler. If you already have a checkout, start at `cargo build`.
 
 ```sh
 git clone https://github.com/johnymontana/spatially-relate.git

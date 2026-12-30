@@ -3,8 +3,8 @@
 The [browser package](../browser/README.md) ships as a public ES module with
 TypeScript declarations, the spatial bridge and optional local geometry and raster WebAssembly modules.
 The npm version tracks the JavaScript API. The compatibility notes record
-the underlying spatial and Relate versions. Publishing does not bump native
-extension versions or publish the private Vite app.
+the underlying spatial and Relate versions. Publishing does not bump [native
+extension versions](native-releases.md) or publish the private Vite app.
 
 ## One-time setup
 

@@ -118,10 +118,19 @@ If Vite moves the WebAssembly files during development, add both packages to
 
 ### On device with Relate extensions
 
-With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0),
-[Rust 1.99 or newer](https://rustup.rs/) and a C compiler on your PATH, build and install the two
-command extensions for this example. Run these commands in a POSIX shell.
-If you already have a checkout, start at `cargo build` in the repository root.
+With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0) on macOS or Linux,
+install the two command extensions for this example. The checkout supplies the sample file.
+
+```sh
+git clone https://github.com/johnymontana/spatially-relate.git
+cd spatially-relate
+curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh -s -- geo-import geo-enrich
+```
+
+Prebuilt packages start with version 0.5.0. If the
+[releases page](https://github.com/johnymontana/spatially-relate/releases) does not list it yet, or to
+run your own changes, build the same two from source with
+[Rust 1.99 or newer](https://rustup.rs/) and a C compiler. If you already have a checkout, start at `cargo build`.
 
 ```sh
 git clone https://github.com/johnymontana/spatially-relate.git
@@ -275,7 +284,7 @@ access to two inputs and a writable graph.
 ## For coding agents
 
 - **Read the docs as Markdown.** The site serves [`llms.txt`](https://johnymontana.github.io/spatially-relate/llms.txt), [`llms-full.txt`](https://johnymontana.github.io/spatially-relate/llms-full.txt) and a `.md` twin of every guide page.
-- **Load the skill.** [`skills/spatially-relate`](skills/spatially-relate/SKILL.md) gives the loop, the rules that prevent wrong answers and [what every flag means](skills/spatially-relate/flags.md).
+- **Load the skill.** [`skills/spatially-relate`](skills/spatially-relate/SKILL.md) gives the loop, the rules that prevent wrong answers and [what every flag means](skills/spatially-relate/flags.md). In Claude Code, run `/plugin install spatially-relate --marketplace johnymontana/spatially-relate`.
 - **Parse JSON.** Every command accepts `--json`. Check `status`, `skipped` and `warnings`, and read `starters` for ready-to-run Cypher.
 - **Connect over MCP.** The [adapter](mcp/README.md) exposes the commands as tools and starts read-only.
 
@@ -361,7 +370,15 @@ Run `relate run <package> --help` for flags. Use `--flag value` with a space, ev
 
 ### Install all ten extensions
 
-Use a current stable Rust toolchain (1.99 or later), a C compiler and the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path. From the repository root, build and install the ten extensions. Each package consists of a manifest and an executable.
+With the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path, one command installs or upgrades all ten on macOS or Linux. No Rust toolchain is needed.
+
+```sh
+curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
+```
+
+Prebuilt packages start with version 0.5.0. Check the [releases page](https://github.com/johnymontana/spatially-relate/releases). The [install guide](docs/native-releases.md#install-a-release) covers choosing packages, reading the script first and pinning one package yourself.
+
+To build from source, use a current stable Rust toolchain (1.99 or later) and a C compiler. From the repository root, build and install the ten extensions. Each package consists of a manifest and an executable.
 
 ```sh
 relate --version
@@ -375,9 +392,7 @@ for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
 done
 ```
 
-For packaged installs, first check the [native archive support table and
-rehearsal procedure](docs/native-releases.md). A target needs its own
-successful installation record for the selected version.
+A copy built this way counts as a local install. To move from it to a release, run the install script with `--replace`.
 
 ### What gets stored
 

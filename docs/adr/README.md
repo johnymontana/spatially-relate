@@ -92,6 +92,8 @@ release tag before relying on a feature in an installed package.
 | [0072](ADR/0072.md) | Interoperability | Carry software notices within the closed host format and record example provenance | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-child/src/session.rs) · [Evidence](ADR/0072.md#evidence) |
 | [0073](ADR/0073.md) | Import | Import Overture addresses as Address points matched exactly | proposed · maintainer review pending | implemented | [Source](../../extensions/overture-to-graph/src/flatten.rs) · [Evidence](ADR/0073.md#evidence) |
 | [0074](ADR/0074.md) | Import | Attach table attributes to stored features by key | proposed · maintainer review pending | implemented | [Source](../../extensions/geo-import/src/lib.rs) · [Evidence](ADR/0074.md#evidence) |
+| [0075](ADR/0075.md) | Extensions | Release the ten extensions under one tag with a commit-pinned installer | proposed · maintainer review pending | implemented | [Source](../../.github/workflows/release.yml) · [Evidence](ADR/0075.md#evidence) |
+| [0076](ADR/0076.md) | Interoperability | Package the MCP adapter, Python helper and agent skill for their own installers | proposed · maintainer review pending | implemented | [Source](../../mcp/pyproject.toml) · [Evidence](ADR/0076.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
