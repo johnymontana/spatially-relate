@@ -1,0 +1,108 @@
+name: Python helper release
+
+# A push to main that adds a dated heading to examples/py/CHANGELOG.md
+# publishes the helper to PyPI. A manual run only builds and tests it.
+on:
+  push:
+    branches: [main]
+    paths: [examples/py/CHANGELOG.md]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Find a requested version
+        id: version
+        if: github.event_name == 'push'
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: python3 tests/release/version.py requested python
+      # ci runs the helper's tests. Here, check the files a user would download.
+      - name: Build, then import the installed wheel
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet build twine
+          python3 -m build --outdir python-dist examples/py
+          python3 -m twine check --strict python-dist/*
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet python-dist/*.whl
+          cd "$RUNNER_TEMP"
+          venv/bin/python -c 'import spatially_relate as s; assert "site-packages" in s.__file__, s.__file__'
+          venv/bin/python -c 'from importlib.resources import files; assert files("spatially_relate").joinpath("graphmap.js").is_file()'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: python-dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.version
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
+  gate:
+    needs: build
+    if: needs.build.outputs.version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/release-gate
+        with:
+          environment: pypi
+
+  publish:
+    needs: gate
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
+
+  release:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+      - name: Tag the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "python-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "spatially-relate for Python v$VERSION" --notes-file notes.md --latest=false dist/*

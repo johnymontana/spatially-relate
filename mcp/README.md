@@ -24,6 +24,11 @@ flag types from this checkout. Put `relate` on the server's PATH or set
 }
 ```
 
+From the 0.5.0 release on, you can run the same server without a checkout once
+the [package](PYPI.md) is on PyPI. Set `"command": "uvx"` and
+`"args": ["spatially-relate-mcp", "--database", "/path/to/roadside"]`.
+Use the version that matches the installed extensions.
+
 Use a trusted local client. It can read the configured graph and any
 sources you expose. The server serializes commands to one store. Avoid
 concurrent writers, including a separate Relate server holding that store.

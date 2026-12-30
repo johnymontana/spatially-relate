@@ -13,6 +13,7 @@ import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[1] / "extensions"
+MANIFESTS = Path(__file__).resolve().parent / "manifests"  # only in the published package
 PROTOCOL = "2025-06-18"
 MAX_LINE = 32 * 1024 * 1024
 OPERATIONS = {
@@ -46,7 +47,9 @@ FLAG_TYPES = {
 
 
 def manifest(package):
-    return json.loads((ROOT / package / "package/extension.json").read_text(encoding="utf8"))
+    bundled = MANIFESTS / f"{package}.json"
+    path = bundled if bundled.is_file() else ROOT / package / "package/extension.json"
+    return json.loads(path.read_text(encoding="utf8"))
 
 
 def catalogue(sources, releases, allow_writes, grant=None):

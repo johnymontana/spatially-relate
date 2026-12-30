@@ -1,0 +1,43 @@
+name: Release gate
+description: >
+  Refuse to go on unless the environment needs a reviewer, then wait for the
+  ci workflow to pass on this commit. The approval prompt appears only after
+  every check is green. Needs `actions: read`.
+inputs:
+  environment:
+    description: The GitHub environment the publishing job uses.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: |
+        set -euo pipefail
+        # GitHub creates a missing environment on first use, with no protection.
+        reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/$ENVIRONMENT" \
+          --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' || echo 0)
+        if [[ "$reviewers" != 1 ]]; then
+          echo "::error::Create the '$ENVIRONMENT' environment with a required reviewer (docs/native-releases.md#one-time-setup), then re-run failed jobs"
+          exit 1
+        fi
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        for _ in $(seq 180); do
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" \
+            --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"' || echo unknown)
+          case "$state" in
+            "completed success") echo "ci passed on $GITHUB_SHA"; exit 0 ;;
+            completed*)
+              echo "::error::ci did not pass on $GITHUB_SHA ($state). Fix or re-run it, then re-run failed jobs"
+              exit 1 ;;
+          esac
+          sleep 60
+        done
+        echo "::error::ci has not finished on $GITHUB_SHA"
+        exit 1
