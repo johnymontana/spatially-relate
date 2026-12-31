@@ -4,7 +4,7 @@
 (`parcel-to-graph`), a catalogue of public parcel sources for the United States, Canada and
 the United Kingdom, a pipeline that normalises them, and prebuilt Relate stores per state,
 county and city. The maintainer took the decisions of §9 on 2026-12-31; where an earlier
-section and §9 differ, §9 wins.*
+section and §9 differ, §9 wins. Milestone 0 was measured the same day; §10 records it.*
 
 The source findings in §2 come from web research done on 2026-12-31. Each is marked:
 
@@ -40,11 +40,12 @@ None of it is legal advice. §9 lists what a person must confirm before anything
    data as personal, and two states already blank the field for this reason. Organisation
    and government names are published. Full ownership stays available through the user-run
    path.
-7. **GitHub Actions can build most of it for free**, but not host it. A hosted runner fits
-   states up to about five million parcels. Florida and Texas do not fit and are deferred
-   as user-run recipes. Artefacts go to Cloudflare R2.
-8. **One number decides the prebuilt-store design and is not known yet:** how large a Relate
-   store is per million parcels. Milestone 0 measures it before anything else is built.
+7. **GitHub Actions can build it for free**, but not host it. Normalising a state takes
+   minutes and little memory. Artefacts go to Cloudflare R2.
+8. **Memory decides the size of a prebuilt store, not disk.** A store is about 300 bytes a
+   parcel on disk, but Relate holds the graph in memory: about 3 GB per million parcels to
+   open, and nearly 6 GB with adjacency. A county is the right unit and a state is not.
+   §10 has the measurements.
 
 ## 2. What is available
 
@@ -509,6 +510,13 @@ A Python package in `parcels/`, one command per stage, each usable alone:
 | `suppress` | Applies the private suppression list |
 | `check` | Row counts against the last run, geometry validity, key uniqueness, required columns |
 
+- **GDAL goes first, into a GeoPackage.** Wisconsin stores 5.5 % of its parcels with true
+  curves, which DuckDB refuses. `ogr2ogr` linearises and reprojects them. FlatGeobuf as
+  the intermediate gave two corrupt record batches when read back; GeoPackage did not.
+- **Non-parcel rows are named in the source record.** Wisconsin carries 63,498 rows of
+  roads, gaps and water under placeholder ids such as `ROW` and `GAP`, up to 5,454 rows on
+  one id. The conform rule for a source says which ids are not parcels. They are dropped,
+  counted and reported.
 - **Tools.** GDAL for file geodatabases and awkward formats. DuckDB with its spatial
   extension for conform and stamping, with spill to disk. `pyesridump` for ArcGIS REST: it
   picks the cheapest paging strategy and already pauses between requests.
@@ -548,14 +556,20 @@ Limits that shape this, checked against GitHub's documentation on 2026-12-31:
   quarterly release keep the volume small.
 - A release asset must be under 2 GiB. Git LFS and Pages are too small to matter.
 
-What fits where is an estimate until Milestone 0 measures it:
+What fits a hosted runner, from the measurements in §10:
 
-| Job | Runner |
+| Job | Fits a hosted runner? |
 | --- | --- |
-| A county, a city, a state under about 5 M parcels | Hosted, free |
-| Ohio, North Carolina | Hosted, using the second mount and per-county output |
-| Florida, Texas, a national index | Deferred. They need a 16-core larger runner (about $2.50 an hour, on a paid plan) or a self-hosted one. Until then they are user-run recipes |
+| Normalising a whole state | Yes. Wisconsin took about three minutes and under 7 GB. The sort is the only memory-heavy step and can run per county |
+| A county store without adjacency | Yes up to about 3.5 M parcels, which is every US county |
+| A county store with adjacency | Yes up to about 2 M parcels. Los Angeles County (about 2.4 M) must be cut into cities |
+| Adjacency for a county | About half an hour per 200,000 parcels. A million-parcel county is hours, inside the 6-hour limit only with stacks removed |
+| A statewide store | No, beyond about 3 M parcels, and no user could open it on an ordinary machine |
 | County services that refuse cloud addresses | Left as a recipe |
+
+Florida and Texas were deferred (D11) on an estimate that they would not fit. The
+measurements say their county stores would. The decision stands until the maintainer
+revisits it.
 
 ### 4.9 Hosting
 
@@ -567,15 +581,21 @@ What fits where is an estimate until Milestone 0 measures it:
 | Zenodo | 50 GB per record, gives a DOI | A citable copy of each release manifest |
 | Hugging Face, AWS Open Data | Best-effort or by application | Not needed at first |
 
-Estimated sizes, to be replaced by measurements: a normalised parcel is roughly 0.3 to
-0.5 kB, so every open US statewide layer together is 25 to 45 GB a release. Stores will be
-several times larger.
+Measured on Wisconsin: a normalised parcel is about 217 bytes, so the 88 million parcels in
+open US statewide layers come to about 19 GB a release. A store is about 300 bytes a
+parcel, and adjacency adds about 11 bytes a link.
 
 ### 4.10 Prebuilt stores
 
 - **The unit is the assessing jurisdiction**: a US county, a Canadian municipality, a UK
-  local authority. A city store is cut from its county by place code. A state store is
-  built where Milestone 0 shows it fits.
+  local authority. A city store is cut from its county by place code. No state store is
+  built: Wisconsin's needs 10 GB of memory to open. Each store's manifest states the
+  memory it needs.
+- **A stack of identical polygons is one footprint for adjacency.** Condominium units and
+  parking stalls are published as identical polygons, 529 deep in one Madison building,
+  and each one touches every other. The pipeline stamps a stack id and size on every
+  parcel. Adjacency runs between distinct footprints, and units in a stack share the
+  stack id instead of a link each.
 - **A store is a compressed archive of a store directory**, with a manifest: release id,
   Relate version, area code, counts, digest, sources and attribution. It is tied to the
   Relate version that wrote it and rebuilt when the pinned host changes.
@@ -629,7 +649,7 @@ to five days, XL more than a week. They are estimates.
 
 | Milestone | Goal | Exit gate | Size |
 | --- | --- | --- | --- |
-| 0 | Measure and decide | Store bytes and import rate per million parcels, from a real county and a real state through `geo-import`. One statewide source normalised by hand and imported by box over range requests. Block stamping timed for one state. The §9 decisions taken | M |
+| 0 | Measure and decide | **Done 2026-12-31, see §10**, except the import over range requests. Store bytes and import rate per million parcels, from a real county and a real state through `geo-import`. One statewide source normalised by hand. Block stamping timed for one state. The §9 decisions taken | M |
 | 1 | Schema, catalogue, pipeline core | Schema v0 fits one source from each country on paper. Five US sources of different shapes run end to end: a statewide geodatabase, a geometry layer joined to a tax roll, a per-town layer, a partial state, one county REST service. `parcels-check` runs in CI | XL |
 | 2 | The extension, on local files | ADRs 0077 and 0078. `parcel-to-graph` imports a normalised file with every selector except `--release`. Manifest, unit and end-to-end tests pass. Release tooling builds eleven | L |
 | 3 | The first release | Hosting live. ADRs 0079 and 0080. Manifest, area index, attribution and attestation. `--release`, `--area`, `--list-areas` and `--plan` against the bucket. Removal route and suppression path tested with a synthetic request. The release holds US sources with an explicit grant and no owner names | L |
@@ -658,7 +678,8 @@ deferred only for their size.
 | A person's name is published as an organisation's | Statutory damages in New Jersey; removal duties elsewhere | Publish only positively recognised organisations. Measure the error first. Removal route. Never fill an upstream redaction |
 | An enriched store mixes ODbL layers with permissive parcels | The store's licence is unclear to a user | Keep the release free of ODbL. State each layer's terms in the store manifest. Settle the combined licence in ADR 0079 |
 | UK sale prices are personal data in the regulator's view | Duties of a data controller | Publish only after the legal review, without address text, and honour HM Land Registry's change and delete records at each release |
-| The store is far larger than the source data | State stores do not fit a runner or a download | Milestone 0 measures first. County is the default unit |
+| A store needs far more memory than disk | A large store cannot be built on a runner or opened by a user | County stores, city cuts for the largest counties, the memory need stated in each manifest |
+| Stacked units make adjacency quadratic | Hours of build time and millions of meaningless links | Stamp stacks in the pipeline and link distinct footprints only |
 | Sources move or change schema | Silent gaps | Weekly probe, row-count checks, keep the last good output |
 | Parcel numbers change between rolls | Keys break; history splits | Record the roll year; report key churn per release; document it per source |
 | Stacked condominiums and multipart parcels | Duplicate keys or lost units | A per-source rule in conform; a uniqueness check that fails the source |
@@ -676,14 +697,14 @@ first recommended, the recommendation is noted.
 | D1 | Owner names in published artefacts | Owner kind for every parcel, and the names of government bodies and organisations. No person's name | The plan recommended government names only at first |
 | D2 | Sources with a disclaimer and no licence | Published as `presumed`, removed on request | The plan recommended recipe-only until confirmed in writing |
 | D3 | Hosting | Cloudflare R2, with an application to Source Cooperative for a mirror | |
-| D4 | Unit of a prebuilt store | County, with city cuts. State stores only where Milestone 0 shows they fit | |
+| D4 | Unit of a prebuilt store | County, with city cuts. Milestone 0 showed that state stores do not fit | |
 | D5 | Where the pipeline lives | This repository, under `parcels/` | |
 | D6 | UK sale prices and certificates | Sale prices are published without address text. Certificates stay a recipe | The plan recommended polygons only at first |
 | D7 | What a prebuilt store holds | Parcels, adjacency, and Overture buildings and addresses | The plan recommended adjacency only at first |
 | D8 | Graph shape | One `Parcel` label, with a point where the source has no polygon | |
 | D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address |
 | D10 | Legal review | Staged. Explicit-grant US sources with no owner names are published without one. Organisation names, `presumed` sources and UK sale prices wait for a review | The plan recommended a review before any release |
-| D11 | Florida, Texas and other jobs too large for a free runner | Deferred as user-run recipes | The plan recommended a self-hosted runner |
+| D11 | Florida, Texas and other jobs too large for a free runner | Deferred as user-run recipes | The plan recommended a self-hosted runner. Milestone 0 has since shown that their county stores fit a free runner, so this is worth revisiting |
 
 **Actions only the maintainer can take.**
 
@@ -708,3 +729,59 @@ first recommended, the recommendation is noted.
 - That TIGER/Line data is free of restrictions for this use.
 - A lawyer's view of organisation names, `presumed` sources, UK sale prices and the
   licence of an enriched store, before each is published.
+
+## 10. Milestone 0 results
+
+Measured on 2026-12-31 on a machine with 4 cores and 16 GB of memory, the size of a hosted
+runner on a public repository. Relate 1.7.0, the extensions of this checkout built in
+release mode, GDAL 3.8.4, DuckDB 2.0.1. The source is Wisconsin's statewide parcel layer
+V12: a 760 MB download, 3,574,646 features in EPSG:3071. Each number is from one run. The
+Dane County adjacency run and part of the statewide import shared the machine with other
+jobs, so both would be somewhat faster alone.
+
+| Step | Input | Time | Peak memory | Output |
+| --- | --- | ---: | ---: | --- |
+| Linearise and reproject with `ogr2ogr` to GeoPackage | 3.57 M features | 139 s | 81 MB | 2.8 GB |
+| Drop empty geometry, add boxes, map columns, sort by county and Hilbert curve | 3.57 M rows | 33 s | 6.4 GB | 777 MB GeoParquet, 217 bytes a parcel, 175 row groups |
+| Stamp each parcel with its 2020 census block | 3.57 M points, 203,059 blocks | 10 s | 0.7 GB | 89 parcels unmatched |
+| `geo-import` Dane County | 218,857 parcels, 31 properties each | 134 s | 0.8 GB | 73 MB store, 334 bytes a parcel |
+| `geo-import --bbox` central Madison from the state file | 38,302 of 3.57 M | 19 s | 0.2 GB | Read 25 of 175 row groups |
+| `geo-import` the whole state | 3,574,635 rows, 3,514,602 nodes | 56 min | 10.3 GB | 1.03 GB store, 294 bytes a parcel |
+| `geo-enrich --predicate touches` on Madison | 38,302 parcels | 154 s | 0.3 GB | 518,889 links |
+| `geo-enrich --predicate touches` on Dane County | 218,857 parcels | 31 min | 1.3 GB | 1,703,952 links, 19 MB more on disk |
+| Open the Dane County store and count | 92 MB on disk | 4.6 s | 1.2 GB | |
+| Open the statewide store and count | 1.03 GB on disk | 48 s | 10.1 GB | |
+
+**What follows from it.**
+
+- **Disk is not the constraint.** Every open US statewide layer as stores is about 26 GB.
+- **Memory is.** Opening a store costs about 2.9 GB per million parcels, and about 5.7 GB
+  with adjacency. An import peaks at the same level. An 8 GB laptop opens about a million
+  parcels with adjacency.
+- **Import rate falls with store size**: 1,640 parcels a second for a county and 1,080 for
+  the state.
+- **Normalising is cheap.** A state takes minutes. Area stamping is negligible.
+- **A box import from a state-wide file prunes well**: one seventh of the row groups for
+  central Madison.
+- **Adjacency is the expensive step**, about 120 to 250 parcels a second, and stacked
+  units distort it. In Madison the median parcel has 4 neighbours and the mean is 27,
+  because 7,351 parcels sit in 284 stacks.
+
+**What the source showed.**
+
+- 197,223 features (5.5 %) are curved surfaces.
+- 63,498 rows are roads, gaps and water under 3,460 placeholder ids.
+- Nine features exceeded the 50,000-vertex cap and were skipped. All were road polygons.
+- Owner is "NOT AVAILABLE" on 90,652 rows and empty on 59,681.
+- Fill rates: site address 70 %, assessed value 91 %, tax amount 93 %, estimated market
+  value 67 %.
+
+**Not measured.**
+
+- An import over HTTPS range requests. The path is the one `overture-to-graph` uses, but it
+  was not run against the parcel file.
+- A store with Overture buildings and addresses joined in, which D7 calls for. It will be
+  larger and need more memory than the figures above.
+- Adjacency with stacks collapsed.
+- A second source. Every figure here is Wisconsin's.
+
