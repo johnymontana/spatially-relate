@@ -517,6 +517,13 @@ from RMS and maxima. Signed residuals are observed minus reference in pixels
 (du,dv) and frame units (dx,dy). Limit 10,000 controls. Account separately for
 survey uncertainty, roof overhangs and your acceptance threshold.
 
+A north-up WGS84 grid can use 0–360° longitudes. `planWindows` repeats a
+polygon written in −180..180 one turn either way, so it also finds blocks
+beyond the grid's seam. The atlas then spans the columns between them.
+`registration` measures column residuals the shorter way round. A window
+cannot wrap, so `cropGrid` rejects one that would continue past the last
+column. Crop each side separately.
+
 The [terrain worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/terrain/worker.ts) samples across two synthetic
 Terrarium tiles. Supply unmodified row-major RGB or RGBA bytes, never filtered,
 gamma-corrected or premultiplied. Red × 256 + green + blue / 256 − 32768 gives

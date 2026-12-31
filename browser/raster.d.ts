@@ -1,5 +1,9 @@
 import type { InitInput } from "./generated/relate_geo_raster.js";
 
+/** A WGS84 grid whose columns run along parallels may use -180..180 or 0..360
+ * longitudes, span the full circle and reach the poles. Positions are moved by
+ * whole turns of longitude onto it, and a full circle joins its last column to
+ * its first. */
 export interface Band {
   source: string;
   layer: string;
@@ -29,6 +33,7 @@ export type Options = Limits & { signal?: AbortSignal };
 export type XY = readonly [number, number];
 export type XYZ = readonly [number, number, number];
 export type Method = "nearest" | "bilinear";
+/** WGS84 longitudes are -180..180. A north-up grid also accepts up to 360. */
 export interface Points {
   frame: string; points: readonly XY[]; method?: Method;
 }

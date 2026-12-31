@@ -179,6 +179,48 @@ known datum, positions and interpolation method. Align layers upstream
 when they differ. Keep bare earth, object height and surface elevations
 distinct. The kernel neither guesses a CRS nor applies a datum shift.
 
+### Use a global grid
+
+A WGS 84 grid whose columns run along parallels (`b` and `d` are zero)
+can use either longitude convention. Its corner longitudes lie between
+−540° and 540° and its columns span at most 360°. Sampling moves each
+position by whole turns of longitude onto the grid, so `[-170, 10]`
+reads a 0–360° grid at 190°. `points` also accepts longitudes up to
+360°. Results return positions as the caller wrote them.
+
+```js
+const model = await openRaster({
+  source: "model", layer: "tas", kind: "continuous", frame: "WGS84",
+  datum: "unknown", units: "K", pixel: "center",
+  affine: [0.25, 0, 0, 0, -0.25, 90], width: 1440, height: 721,
+}, { data: field }); // 1440 × 721 values in row order
+const seam = await model.points({ frame: "WGS84", method: "bilinear",
+  points: [[-0.1, 51.5], [359.9, 51.5], [180, -90]] });
+console.log(seam.valid); // 1, 1, 1: both seam positions blend columns 1439 and 0
+```
+
+A grid is a full circle when its columns span 360° to within a hundredth
+of a cell, which allows for single-precision source metadata. Its last
+column then neighbours its first. Nearest and bilinear sampling continue
+across that seam, and a tile read there requests the last and the first
+tile of the row, never a window beyond the grid. This includes a −180°
+to 180° global grid, whose bilinear samples near ±180° used to clamp at
+the edge columns. A grid that stops short of the full circle never
+wraps. Bilinear sampling clamps at its edge columns and a position in
+the gap is outside. A span above 360° is refused, so drop a repeated
+closing column first.
+
+Rows can reach the poles. A position on a pole belongs to the row that
+meets it. A grid with a row of samples on a pole is accepted, although
+half of each of those cells would pass the pole. The cells end at the
+pole and `validAreaM2` counts them as polar caps. Row centres beyond a
+pole are refused. A rotated or skewed WGS 84 grid has no seam along a
+meridian. It must stay within ±180° and ±90° and never wraps.
+
+Profile lines and zone polygons use −180° to 180° whatever the grid
+uses, and a line or ring that crosses the antimeridian is split there
+first. [ADR 0077](adr/ADR/0077.md) records these rules.
+
 ### Work with tiles
 
 Instead of an in-memory array, supply a `readWindow` function returning
@@ -256,6 +298,12 @@ interiors of all optional `exclude` polygons. This handles holes and
 dissolves overlap across group members. Use an outer survey buffer as
 a separate zone and exclude the building footprint to sample a ground
 ring. A centre exactly on a ring boundary is outside that polygon.
+The antimeridian and the poles are edges of the chart, not of a zone.
+On a WGS 84 grid, a centre on the ±180° meridian counts when the edges
+of a zone split there cover it from both sides. A centre on a pole
+counts where an edge of the zone runs along that pole. The ends of such
+an edge remain boundary. A zone in −180° to 180° also finds the columns
+of a 0–360° grid, including a zone that straddles Greenwich.
 Excluded centres leave the denominator. No-data and out-of-bounds
 centres remain in `included`. `validAreaM2` sums whole valid cell areas,
 using ellipsoidal areas for WGS 84. Statistics weight each centre equally.

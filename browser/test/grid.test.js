@@ -76,3 +76,23 @@ test("numeric terrain seam equals a monolithic band, including flat ground and g
     .readWindow({...win,signal:controller.signal}),{name:"AbortError"});
   assert.equal(calls,1);
 });
+test("WGS 84 geometry in -180..180 meets a 0..360 grid, across its seam", () => {
+  const east = {width:360,height:180,affine:[1,0,0,0,-1,90],frame:"WGS84",pixel:"corner"};
+  const west = {...east,affine:[1,0,-180,0,-1,90]};
+  const plan = (band,a,b) => planWindows(band, {type:"Polygon",frame:"WGS84",
+    coordinates:[[[a,10],[b,10],[b,20],[a,20],[a,10]]]}, {blockWidth:90,blockHeight:90});
+  const ids = (...args) => plan(...args).windows.map(w => w.id);
+  assert.deepEqual(ids(east,-10,10), ["0,0","0,3"]);
+  assert.deepEqual(plan(east,-10,10).atlas, {x:0,y:0,width:360,height:90});
+  assert.deepEqual(ids(east,-100,-95), ["0,2"]);
+  assert.deepEqual(ids(west,-10,10), ["0,1","0,2"]);
+  assert.deepEqual(ids(west,-100,-95), ["0,0"]);
+  // A grid short of the full circle has no column for the western half.
+  assert.deepEqual(ids({...east,width:180},-10,10), ["0,0"]);
+  const residual = (band,reference,observed) => registration(band,
+    {frame:"WGS84",controls:[{id:"a",reference,observed}]}).rows[0].du;
+  assert.equal(residual(east,[-170,10],[189.5,79.5]), 0);
+  assert.equal(residual(east,[-170,10],[190.5,79.5]), 1);
+  assert.equal(residual(west,[190,10],[9.5,79.5]), 0);
+  assert.throws(() => cropGrid(east,{x:350,y:0,width:20,height:10}), /window/);
+});

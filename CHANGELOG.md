@@ -9,3 +9,4 @@ The [browser package](browser/CHANGELOG.md) and the
 - First prebuilt packages, for macOS and Linux on amd64 and arm64. One [install script](docs/native-releases.md#install-a-release) installs or upgrades all ten extensions or the ones you name. No Rust toolchain is needed.
 - Linux builds run on glibc 2.34 or newer, the same floor as Relate itself.
 - The read-only [MCP adapter](mcp/README.md) is packaged as `spatially-relate-mcp`, so it no longer needs a checkout.
+- `geo-analyze` accepts [global WGS 84 grids](docs/terrain.md#use-a-global-grid): 0–360° longitudes, a full circle of columns and rows on the poles. Sampling wraps at the seam of a full circle, and zones in −180..180 match a grid in either convention. On a −180..180 global grid, bilinear samples within half a cell of ±180° now blend the two edge columns (#260).
