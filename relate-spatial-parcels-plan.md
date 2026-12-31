@@ -1,0 +1,677 @@
+# spatially-relate: parcel data plan
+
+*2026-12-31. Status: **proposed**. Nothing in this plan is built. It covers a parcel importer
+(`parcel-to-graph`), a catalogue of public parcel sources for the United States, Canada and
+the United Kingdom, a pipeline that normalises them, and prebuilt Relate stores per state,
+county and city.*
+
+The source findings in §2 come from web research done on 2026-12-31. Each is marked:
+
+- **live**: the agency's page or service was opened during the research.
+- **secondary**: seen only in a search result or a third party's quotation.
+- **recalled**: not checked.
+
+None of it is legal advice. §9 lists what a person must confirm before anything is published.
+
+## 1. Summary
+
+1. **There is no free national parcel layer in any of the three countries.** The feature is
+   a catalogue of many sources with many licences, so the catalogue and its licence record
+   are the product as much as the importer is.
+2. **The United States is the richest and the most uneven.** About 30 states publish a
+   statewide parcel layer, covering roughly 55 % of parcels. About 20 of them include owner
+   names. Fewer than ten carry an explicit open licence. California, Pennsylvania, Illinois,
+   Georgia and Michigan have nothing statewide and need county-by-county harvesting.
+3. **Canada is closed where most people live.** Ontario, Alberta and Saskatchewan sell
+   their parcel fabric and forbid redistribution. New Brunswick is the one province with
+   open polygons, values, tax and sales together. British Columbia opens polygons only.
+   Québec and Nova Scotia open assessment data as points. No open dataset anywhere in
+   Canada carries an owner's name.
+4. **The United Kingdom has open title polygons and sale prices, and little else that can be
+   redistributed.** Company ownership, address text, council tax bands and business rates
+   are all under licences that forbid republication.
+5. **So the design has two paths.** Sources whose licence allows it are normalised and
+   published as a parcel release, and stores are prebuilt from it. Every other source ships
+   as a recipe: the user runs the same pipeline on their own machine and the data never
+   passes through us.
+6. **Natural-person owner names should stay out of everything we publish.** Several US
+   statutes create takedown duties with statutory damages, UK and Canadian privacy law treat
+   the data as personal, and two states already blank the field for this reason. Full
+   ownership stays available through the user-run path.
+7. **GitHub Actions can build most of it for free**, but not host it. A hosted runner fits
+   states up to about five million parcels. Florida, Texas and any national merge need a
+   larger or self-hosted runner. Artefacts belong in object storage with free egress.
+8. **One number decides the prebuilt-store design and is not known yet:** how large a Relate
+   store is per million parcels. Milestone 0 measures it before anything else is built.
+
+## 2. What is available
+
+### 2.1 United States
+
+**Statewide layers that are open to download or query.** Attribute letters: A situs address,
+O owner name, M mailing address, V assessed or market value, T tax amount, L land use,
+B building facts, S last sale.
+
+| State | Parcels | Attributes | Terms as published | Checked |
+| --- | ---: | --- | --- | --- |
+| TX | about 14 M (count recalled) | A O M V L B | CC0 | live |
+| FL | 10.95 M | A O M V L B S | "No restrictions on use" beyond the public records act; exempt owners already removed | live |
+| OH | 6.31 M | A M L | "Available for public use" | live |
+| NC | 5.95 M | A O M V L S | Terms page not read | live |
+| NY | 3.83 M (38 of 62 counties) | A O M V L B | Disclaimer; counties control redistribution | live |
+| IN | 3.70 M | A L | Citation requested | live |
+| WI | 3.57 M | A O M V T L | "The data is in the public domain. There are no use restrictions." | live |
+| NJ | 3.48 M | A V T L B S | Free including commercial use; owner field blank | live |
+| WA | 3.32 M | A V L | Open, commercial use and redistribution stated | live |
+| AZ | 3.20 M | parcel number only | None stated; may be vendor-derived | live |
+| MN | 2.71 M (55 of 87 counties) | A O M V T L B S | Per-county approval | live |
+| CO | 2.60 M (44 of 64 counties) | A O M V L S | Resale forbidden | live |
+| MA | 2.56 M | A O M V L B S | "Free"; no named licence found | live |
+| MD | 2.29 M | A M V L B S | Distributable with metadata and credit | live, terms secondary |
+| AR | 2.15 M | A O V L | No licence text found | live |
+| TN | 2.15 M (86 of 95 counties) | A O | Service "not intended for commercial use" | live |
+| MS | about 2.0 M | A O M V | "No restrictions on the use of this data" | live |
+| UT | 1.61 M | A, owner type; values per county | "No constraints" | live |
+| WV | 1.39 M | A O M | Disclaimer only | live |
+| CT | 1.32 M | A O M V L B S | CC0 | live |
+| NE | 1.15 M | A V L B S | "For official, internal use" | live |
+| MT | 0.92 M | A O M V L | Open; state law bars use as a mailing list | live |
+| ND | 0.74 M | ownership class | Limits in metadata, not read | live |
+| NH | 0.62 M | A L | None stated | live |
+| DE | 0.46 M | parcel number only | None stated | live |
+| HI | 0.38 M | parcel number only | "Public domain" | live |
+| VT | 0.34 M | A O M V L | Disclaimer only | live |
+| DC | 0.14 M | A O M V T L S | DC open data terms | live |
+| VA | about 4 M (count recalled) | parcel number only | CC0 | live |
+
+Partial or unofficial layers also exist for Alaska, Idaho, Maine and Iowa (a 2017 snapshot).
+
+**No open statewide layer:** Alabama, California, Georgia, Illinois, Kansas, Kentucky,
+Louisiana, Michigan, Missouri, Nevada, New Mexico, Oklahoma, Oregon, Pennsylvania, Rhode
+Island, South Carolina, South Dakota, and Wyoming (unreachable). These rows come from the
+NSGIC 2025 maturity assessment and were not checked agency by agency. California's
+13 million-parcel public view is commercially licensed data with no download or
+redistribution.
+
+**Coverage.** About 88 million of roughly 155 to 160 million parcels sit in an open statewide
+layer. Layers with an explicit open licence and owner and value fields (Texas, Connecticut,
+Mississippi, Wisconsin) cover about 13 % of the population. Adding Florida on its stated
+terms brings that to about 20 %. Most of the rest is "public, disclaimer only", which grants
+nothing explicitly and is the main redistribution risk.
+
+**Where each attribute comes from.**
+
+| Attribute | Typical source | Availability |
+| --- | --- | --- |
+| Geometry, parcel number, situs address | Statewide layer | Nearly every layer |
+| Owner name and mailing address | Assessor roll | About 20 statewide layers. Blanked in NJ, MD, WA, OH and others |
+| Land, improvement and total value | Assessor roll | Most layers with attributes. The meaning differs: market in FL and WI, a fraction of market in Cook County, acquisition-based in California |
+| Tax amount | Treasurer | Rare: WI, MN, NJ, DC |
+| Year built, living area, units | Assessor CAMA tables | FL, CT, MA, NJ, MD, TX, NY and richer county sources. Bedrooms are uncommon |
+| Last sale | Assessor or recorder | FL, CT, MA, NJ, MD, NC, CO, MN, DC |
+| Full sales and tax history | County open data | A few counties: Cook, DC, Maricopa, Philadelphia |
+
+**County sources.** OpenAddresses is the only machine-readable catalogue. A clone taken
+during the research holds 1,165 US source files with a `parcels` layer, 1,052 of them
+ArcGIS REST services, and 601 map an owner field. Its source definitions are CC0. Two
+limits matter. Only 294 of those files record a licence. Several statewide entries were
+already broken when tested (Texas returns 404, Ohio points at one county). It is a list of
+candidates to verify, not a list to trust.
+
+**Estimated value.** The only free per-parcel value is the assessor's own. Commercial
+valuation models are proprietary. The FHFA publishes a house price index by census tract
+and ZIP code, which can roll a dated assessment or sale forward. That is an index
+adjustment and must be labelled as one.
+
+### 2.2 Canada
+
+**Provinces and territories.**
+
+| Province | Open polygons | Open attributes | Licence | Checked |
+| --- | --- | --- | --- | --- |
+| New Brunswick | Yes, province-wide, weekly | Assessed value by year, tax levy, sale date and price, civic location. No owners | Open Government Licence (NB); the download's own file names a "GeoNB Open Data Licence" | live |
+| British Columbia | Yes, ParcelMap BC, over 2 M parcels, weekly | Parcel identifiers, status, class, owner type (private, Crown, municipal). No address or value | OGL British Columbia | live |
+| Manitoba | Yes outside Winnipeg, 438,000 assessment polygons | Roll number, address, total value, dwelling units | Reported open; the service shows only a disclaimer | live, licence secondary |
+| Québec | No. The cadastre is queryable but under Crown copyright with no open licence | The assessment roll, 2012 to 2026, as **points**: use, values, building data. Names, mailing addresses and lot numbers are redacted | CC-BY 4.0, with re-identification expressly prohibited | live |
+| Nova Scotia | No. Restricted, fee | Assessment accounts as **points**: address, value history, sale, year built, bedrooms, living area | The assessor's open licence; text not read | live, licence secondary |
+| Yukon, Northwest Territories, Nunavut | Yes, surveyed parcels through the federal Canada Lands system | Lot, block and plan only | OGL Yukon and OGL Canada | live and secondary |
+| Ontario | No. The record says the data "is not and will not be made available" | None | Restricted agreement | live |
+| Alberta | No. Commercial product | None | Commercial | secondary |
+| Saskatchewan | No. $52,755 a year, "cannot be re-distributed" | None | Signed agreement | live |
+| Prince Edward Island | No. $12,500 for the province | None | Licensing agreement | live |
+| Newfoundland and Labrador | None found | None | | secondary |
+
+**Cities that fill the gaps.** None carries owner names.
+
+| City | Geometry | Attributes | Licence | Checked |
+| --- | --- | --- | --- | --- |
+| Vancouver | Polygons | Address, land and improvement value, year built, tax levy, zoning | OGL Vancouver | live |
+| Calgary | Polygons | Address, assessed value, class, land use, year built, land size | City terms; not read | live |
+| Winnipeg | Polygons | Address, assessed value, year built, living area, rooms, zoning | OGL Winnipeg | live |
+| Montréal | Polygons of assessment units | Use, dimensions; values by joining the provincial roll | CC-BY 4.0 | live |
+| Edmonton | Points | Address, assessed value, year built, lot size | City terms; not read | live |
+| Toronto | Polygons | None. Assessment belongs to the provincial assessor and is closed | OGL Toronto | live |
+| Victoria, Saskatoon | Polygons | Address and zoning, no values | Not read | live |
+
+Three consequences:
+
+- **Ownership is a category at most.** British Columbia's owner type and a few city-owned
+  parcel layers are the only open ownership signal. Land titles are sold per search.
+- **Some sources value a point, not a polygon.** Québec, Nova Scotia and Edmonton publish
+  the assessed unit as a point. §4.4 says how the model treats that.
+- **Toronto and the rest of Ontario are geometry only today**, and Alberta outside
+  Calgary and Edmonton is not available at all.
+
+Addresses and areas are in better shape. Statistics Canada publishes the National Address
+Register and the 2021 census boundaries (provinces, census divisions and subdivisions,
+tracts, dissemination areas and blocks, forward sortation areas) under its open licence.
+That licence forbids linking its data to identify individuals. Six-character postal code
+boundaries belong to Canada Post and are not open.
+
+### 2.3 United Kingdom
+
+| Dataset | What it gives | Licence | Can we republish it? | Checked |
+| --- | --- | --- | --- | --- |
+| HM Land Registry INSPIRE Index Polygons | About 22.8 M freehold title extents in England and Wales, with an INSPIRE ID and nothing else. Monthly | OGL v3 with a two-part HMLR and Ordnance Survey attribution | Yes with attribution. MHCLG already republishes the whole set under OGL. The live HMLR conditions page could not be opened | live, terms secondary |
+| Price Paid Data | Every residential sale since 1995: price, date, type, tenure, address | OGL v3, but address fields are limited to non-commercial use or property price information services | Only with address columns removed, and after a privacy assessment | live |
+| Price Paid to UPRN and to INSPIRE ID lookups | Links a sale to an address point or a title polygon. Published from August 2026, not backdated | OGL v3 | Yes | live |
+| CCOD and OCOD | Titles owned by UK and overseas companies, with company number and price paid | HMLR's own licence: account, end-user records, audit | No. User-run only | secondary |
+| Energy Performance Certificates | Floor area, built form, age band, ratings, keyed by UPRN | OGL for non-address fields; address fields limited to energy purposes | Non-address fields only, after a privacy assessment | live |
+| OS Open UPRN, Open USRN, Code-Point Open | Address points with identifiers and coordinates, no address text | OGL | Yes | live |
+| ONS boundaries, OS Boundary-Line, ONSUD | Admin areas and the UPRN-to-area lookup | OGL. Northern Ireland postcode rows need a separate licence | Yes for Great Britain | live |
+| VOA council tax bands | Band per dwelling | No bulk release; VOA has refused it in writing | No | live |
+| VOA rating list | Rateable value of business premises | Restricted to rating purposes; onward disclosure prohibited | No | live |
+| Registers of Scotland cadastral parcels | About 70 % of Land Register titles, ID only. Quarterly | OGL v3 click-through, but the information sheet still cites an older non-commercial licence | Unclear. Needs written confirmation from RoS | live |
+| Northern Ireland | No open parcel polygons | | Boundaries and aggregates only | live and secondary |
+
+Three consequences:
+
+- **Natural-person owners are never published in bulk in the UK.** Title ownership is sold
+  per title. The only bulk ownership is corporate, and it cannot be republished.
+- **A polygon has no attributes of its own.** Attributes arrive by placing an open UPRN
+  point inside a polygon, then joining certificate or sale records on the UPRN. Flats give
+  many UPRNs per polygon, and leaseholds have no polygon at all.
+- **There is no property tax value to publish.** Council tax and rates data are closed.
+
+### 2.4 What the three countries have in common
+
+| | Geometry | Address | Owner | Value | Tax | Improvements |
+| --- | --- | --- | --- | --- | --- | --- |
+| US | Open in about 30 states, plus counties | Usually | About 20 states; restricted by statute for some people | Assessed, in most attributed layers | Rare | Some states |
+| Canada | Open in NB, BC, MB, the territories and several cities | Where an assessment source exists | A category at most | NB, MB, QC and NS, plus several cities | NB and Vancouver | QC, NS and several cities |
+| UK | Open for England and Wales freeholds | Points only; text is restricted | Companies only, user-run | Sale prices only | None | Energy certificates, non-address fields |
+
+## 3. Law and policy that shape the design
+
+**Owner names (US).** Assessment rolls are public records, but several laws bind whoever
+republishes them:
+
+| Law | Effect on a republisher | Checked |
+| --- | --- | --- |
+| New Jersey Daniel's Law | Remove a covered judge's or officer's home address within 10 business days of notice. $1,000 per violation. Mass litigation is under way | secondary |
+| Federal judicial security act of 2022 | Remove a federal judge's covered information within 72 hours of a written request | secondary |
+| California Government Code 7928.205 | On written demand, remove an official's home address and stop transferring it | secondary |
+| Texas Tax Code 25.025 | Home addresses of electing officers, judges and victims are confidential; the appraisal district suppresses them before release | secondary |
+| Washington RCW 42.56.070(8) | Lists of individuals may not be supplied for commercial purposes; the open state layer has no owners | live |
+| Kansas, Idaho, South Carolina, Montana | Name-and-address lists may not be used for solicitation | secondary |
+| Wisconsin Acts 235 and 25 | Judicial officers may opt out of name display on land records sites | secondary |
+
+A free, non-commercial project is probably outside the state data broker registration laws,
+because those need a sale and a business. The takedown statutes apply regardless.
+
+**UK and Canada.** Open licences do not license personal data. The ICO's position is that
+public availability does not remove UK GDPR duties, so a republisher of address-level sale
+prices or certificates is a data controller.
+
+**What other projects do.**
+
+- OpenAddresses maps owner names only where the source licence permits, and records a
+  licence object per source.
+- Geofabrik removed user identifiers from its public OpenStreetMap extracts in 2018 and
+  keeps the full files behind a login. That is a direct precedent for a reduced public tier.
+- New Jersey and Wisconsin redact at the source.
+- Regrid offers no opt-out and forbids all redistribution, so nothing commercial can be an
+  upstream.
+
+**Policy this plan adopts.**
+
+1. Every source carries a licence record and one of four classes: `open`, `attribution`,
+   `share-alike` or `restricted`. A source with no explicit grant is `restricted` until a
+   person has read its terms and recorded the reason for changing it.
+2. Only `open` and `attribution` sources enter the published release. `share-alike` sources
+   are published as separate artefacts and never merged with the others. `restricted`
+   sources ship as recipes.
+3. Published artefacts carry no natural-person owner name and no owner mailing address.
+   They carry an owner kind (government, company, individual, unknown). Decision D1 in §9
+   settles whether organisation names are included.
+4. An upstream redaction is never undone, and a blanked name is never filled from another
+   source.
+5. A takedown address is published with a 72-hour target. Suppressed parcels are held in a
+   private list that is applied at build time. The list itself identifies protected people,
+   so it is never committed to the public repository.
+6. The release and every prebuilt store carry the attribution each source requires, the
+   retrieval date and the roll year.
+7. The documentation states that the data is not a consumer report and must not be used for
+   credit, employment, insurance or tenancy decisions.
+8. No search index over owner names is built.
+
+## 4. Design
+
+### 4.1 Three parts
+
+```
+parcels/sources/**.json        the catalogue: one record per upstream source
+        │
+        ▼
+parcels pipeline (Python)      probe → fetch → conform → stamp areas → write
+        │                      runs in CI for open sources, on the user's machine for the rest
+        ▼
+parcel release (GeoParquet)    partitioned by country, region and assessing jurisdiction,
+        │                      with a manifest, a licence table and an area index
+        ▼
+parcel-to-graph (Rust)         the eleventh extension: reads the release or a local
+        │                      normalised file, selects by box, polygon or area
+        ▼
+Relate store                   built by the user, or prebuilt per county, city and state
+```
+
+**Why harvesting is not inside the extension.** The hard rules allow no dependency that is
+not pure Rust and require an ADR for a new network capability. `docs/source-matrix.md`
+already says no ArcGIS or OGC pagination is implied. Statewide layers arrive as file
+geodatabases and county layers as ArcGIS REST services, and both need GDAL. Keeping that
+work in a Python pipeline means the extension reads only GeoParquet, local or over HTTPS
+range requests, which `relate-geo-io` already does behind its `remote` feature. The
+extension gains no dependency and no capability.
+
+**Why a release, and not reading the agencies directly.** A release is pinned, hashed and
+reproducible. An import can be planned and windowed against it. Agencies change URLs and
+schemas without notice, which the pipeline can absorb and an importer cannot.
+
+### 4.2 The source catalogue
+
+One JSON file per source under `parcels/sources/<country>/<region>/<name>.json`. The
+licence fields follow OpenAddresses so its entries can be imported as candidates.
+
+```json
+{
+  "id": "us-wi-statewide",
+  "coverage": {"country": "us", "region": "wi"},
+  "status": "verified",
+  "access": {"protocol": "http", "url": "https://…/V12.gdb.zip", "format": "fgdb", "layer": "V12"},
+  "cadence": "annual",
+  "license": {
+    "class": "open",
+    "url": "https://www.sco.wisc.edu/parcels/data/",
+    "text": "The data is in the public domain. There are no use restrictions.",
+    "attribution": false,
+    "share-alike": false,
+    "reviewed": {"by": "…", "on": "2027-01-15"}
+  },
+  "owners": {"present": true, "upstream_redaction": "NOT AVAILABLE"},
+  "conform": {
+    "srs": "EPSG:3071",
+    "parcel_id": "PARCELID",
+    "jurisdiction": {"from": "CONAME", "lookup": "us-county-fips"},
+    "site_address": "SITEADRESS",
+    "total_value": {"field": "CNTASSDVALUE", "kind": "assessed"},
+    "land_value": "LNDVALUE",
+    "improvement_value": "IMPVALUE",
+    "tax_amount": "NETPRPTA",
+    "use_code": "PROPCLASS",
+    "owner_name": ["OWNERNME1", "OWNERNME2"]
+  }
+}
+```
+
+The example is illustrative. Its field names come from Wisconsin's published schema; the
+URL, layer name and projection are not checked.
+
+`status` is `candidate`, `verified`, `broken` or `retired`. A candidate has not been probed
+or licence-reviewed and is never harvested in CI. A check in CI refuses a `verified` source
+whose licence has no `reviewed` entry.
+
+A table source (Florida's tax roll, a UK sales file) is its own record with `"joins":
+"<geometry source id>"` and a key mapping. The pipeline joins it during conform.
+
+### 4.3 The normalised parcel schema
+
+One row per parcel. The columns are a small common core, because every state's schema is
+different and only this much can be filled widely.
+
+| Group | Columns |
+| --- | --- |
+| Identity | `key`, `parcel_id`, `country`, `region`, `jurisdiction`, `source_id`, `roll_year`, `retrieved` |
+| Geometry | `geometry` (WKB, WGS 84), `bbox` |
+| Address | `address`, `number`, `street`, `unit`, `locality`, `postcode` |
+| Use | `use_code`, `use_desc`, `use_class` (residential, commercial, industrial, agricultural, vacant, public, mixed, other, unknown) |
+| Value | `land_value`, `improvement_value`, `total_value`, `value_kind` (market, assessed, taxable, acquisition), `value_year`, `currency` |
+| Tax | `tax_amount`, `tax_year` |
+| Improvements | `year_built`, `building_area_m2`, `building_count`, `units`, `bedrooms` |
+| Lot | `lot_area_m2` as the source records it |
+| Sale | `last_sale_date`, `last_sale_price` |
+| Owner | `owner_kind`; `owner_name` and `owner_mailing` exist only in user-run output |
+| Areas | one code column per area kind, see §4.5 |
+
+- `key` is `<country>/<jurisdiction>/<parcel_id>`, for example `us/55025/0709-231-0101-4`.
+  The jurisdiction is the body that assigns the parcel number: a county in most of the US,
+  a town in New England, a province or municipality in Canada. The key must stay the same
+  from one release to the next, because every write merges on it.
+- Source values are kept as published. `value_kind` says what a value means so that a
+  California acquisition value is never read as a market value.
+- A source column with no place in the core is kept in a `raw` struct when the source's
+  licence allows, and is imported only on request.
+- The schema has a version. The release manifest records it and the importer refuses a
+  major version it does not know.
+
+### 4.4 The graph the importer writes
+
+`Parcel` already appears in the `pdx` example as a generic feature. This plan makes it a
+defined shape, which adds to the convention and needs an ADR.
+
+```
+(:Parcel {key, loc, geom, geomType, bbox, areaM2, perimeterM,
+          parcelId, country, region, jurisdiction, source, rollYear,
+          address, number, street, unit, locality, postcode,
+          useCode, useDesc, useClass,
+          landValue, improvementValue, totalValue, valueKind, valueYear, currency,
+          taxAmount, taxYear, yearBuilt, buildingAreaM2, buildingCount, units, bedrooms,
+          lotAreaM2, lastSaleDate, lastSalePrice, ownerKind,
+          state, county, place, zcta, tract, blockGroup, block})
+
+(:Parcel)-[:OWNED_BY]->(:Owner {key, name, kind})             with --owners
+(:Parcel)-[:HAS_ASSESSMENT]->(:Assessment {key, year, …})     with --history
+(:Parcel)-[:HAS_SALE]->(:Sale {key, date, price, …})          with --sales
+```
+
+- **Address properties reuse the names of the `Address` label** (ADR 0073), so one Cypher
+  pattern matches both.
+- **Current values are properties on the parcel.** That answers the common question in one
+  match. `Assessment` nodes are keyed `<parcel key>/<year>`, so importing next year's
+  release adds a year and leaves the earlier ones. History accumulates without special
+  handling, because every write merges on a stable key.
+- **`Owner` is a node because ownership is the graph question**: which parcels one owner
+  holds, and who owns the parcels next to this one. The key is a hash of the normalised
+  name within one jurisdiction. Owners are not matched across jurisdictions, with one
+  exception: a UK company number is a real identifier and keys the owner directly.
+- **`Owner`, `Assessment` and `Sale` have no geometry.** They are records, like `StopTime`,
+  not features.
+- **Area codes are properties in the first version.** A parcel is linked to boundary
+  polygons the existing way, with `geo-enrich --predicate within` against imported
+  divisions or census shapes.
+- **A source that publishes the valued unit as a point is still a `Parcel`**, with a point
+  geometry and no area. This covers Québec, Nova Scotia and Edmonton. Stacked
+  condominium units are kept as the source publishes them, one node per unit. The
+  alternative is two labels, a valued `Property` on a land `Parcel`. It is more faithful
+  and costs every query a hop. ADR 0077 should weigh it before the shape is fixed,
+  because the UK needs something like it.
+- **The UK shape differs** because attributes attach to address points, not polygons.
+  Milestone 6 decides whether a UPRN becomes an `Address` node linked to its parcel.
+
+The relationship names above are proposals for the ADR, not settled vocabulary.
+
+### 4.5 Selecting what to import
+
+```sh
+# a box, a polygon, or a named area of a published release
+relate run parcel-to-graph --release latest --bbox -89.45,43.03,-89.30,43.12 -d dane.db
+relate run parcel-to-graph --release latest --polygon downtown.geojson -d dane.db
+relate run parcel-to-graph --release latest --area us/county/55025 -d dane.db
+relate run parcel-to-graph --release latest --area us/zcta/53703 --area us/zcta/53715 -d dane.db
+
+# find an area's code; reads the release's area index and writes nothing
+relate run parcel-to-graph --release latest --list-areas "Madison"
+
+# a file the user harvested themselves, with owners
+relate run parcel-to-graph ./us-fl-statewide/ --owners -d florida.db
+```
+
+**How an area is resolved.** The pipeline stamps every parcel with the codes of the areas
+its interior point falls in. `--area` is then a partition prune and a column filter. The
+importer does no polygon arithmetic for an area, and a windowed import selects exactly what
+a full one does.
+
+| Country | Stamped by one point-in-polygon test against | Codes that follow from it | Boundary source |
+| --- | --- | --- | --- |
+| US | 2020 census blocks | state, county, tract, block group and block are prefixes of the block code; place and ZCTA come from the Census block assignment and relationship files | TIGER/Line, public domain (recalled) |
+| Canada | 2021 dissemination blocks | province, census division and dissemination area are prefixes of the block code; census subdivision and tract come from the block's attributes; forward sortation area from the census FSA file (recalled) | Statistics Canada, open licence |
+| UK | 2021 output areas | LSOA, MSOA, local authority, region and country from the ONS lookup; ward from Boundary-Line; postcode district from the UPRNs inside the polygon | ONS and OS, OGL |
+
+- A ZIP code is not a ZCTA. The selector is named `zcta` and the documentation says so.
+- An area is given by code. A name is looked up with `--list-areas`, which lists matches and
+  leaves the choice to the caller. This follows ADR 0073: no guessing.
+- `--bbox` and `--polygon` behave as they do in `overture-to-graph`: a box prunes on the
+  `bbox` column, a polygon is an exact intersection.
+
+**Flags.** The extension follows `overture-to-graph`, and every flag does something.
+
+| Flag | Meaning |
+| --- | --- |
+| `PATH_OR_URL` | A normalised file, directory or URL. Not needed with `--release` |
+| `--release` | A release id or `latest` |
+| `--area` (repeatable), `--bbox`, `--polygon` | The selection. `--release` needs one of them |
+| `--list-areas` | Read-only lookup of area codes by name |
+| `--max-rows`, `--offset` | The window, counted in parcels in release order |
+| `--field` (repeatable) | Keep only these property groups |
+| `--owners`, `--history`, `--sales` | Write the related nodes when the data carries them |
+| `--raw-props`, `--provenance` | Keep unmapped source columns; keep source id, roll year and release id |
+| `--simplify-m`, `--max-vertices` | As in `geo-import` |
+| `--plan`, `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Preflight and budgets, as in `overture-to-graph` |
+| `--strict`, `--json` | As elsewhere |
+
+The run record names each source read, its licence class and its required attribution, so
+a store can always say what it holds and whom to credit.
+
+### 4.6 The release
+
+```
+<host>/parcels/release/2027-04-01.0/
+  manifest.json      schema version, every object with its bbox, rows, bytes and SHA-256
+  sources.json       every source: URL, licence, attribution, retrieval time, roll year, raw digest
+  areas.parquet      code, kind, name, parent, bbox, parcel count, the objects that hold it
+  ATTRIBUTION.md
+  country=us/region=wi/jurisdiction=55025/part-0.parquet
+  country=gb/region=eng/jurisdiction=E09000033/part-0.parquet
+```
+
+- GeoParquet 1.1 with the `bbox` covering column, zstd, rows sorted along a space-filling
+  curve. GeoParquet 2.0 exists, but tooling has not caught up, and the repository's reader
+  already handles 1.1.
+- The manifest lists every object, because a public bucket cannot be listed anonymously.
+  The remote reader's existing pinned-index path does the pruning.
+- One licence class per object. A `share-alike` source goes under its own prefix.
+- A release is immutable. A takedown publishes a new release and withdraws the old one.
+- The manifest is signed with a GitHub artifact attestation. That proves which workflow
+  built it. It does not prove the source data is right.
+
+### 4.7 The pipeline
+
+A Python package in `parcels/`, one command per stage, each usable alone:
+
+| Stage | What it does |
+| --- | --- |
+| `probe` | Reads only metadata: ETag, Last-Modified, a service's last edit date and row count. Decides whether a source changed |
+| `fetch` | Downloads a bulk file, or pages an ArcGIS REST layer. Records the raw digest |
+| `conform` | Reprojects to WGS 84, maps columns through the source record, joins table sources, normalises addresses and values, classifies owner kind, drops what the licence class forbids |
+| `stamp` | One point-in-polygon pass that writes the area codes |
+| `write` | Sorted, partitioned GeoParquet and the per-source manifest entry |
+| `suppress` | Applies the private suppression list |
+| `check` | Row counts against the last run, geometry validity, key uniqueness, required columns |
+
+- **Tools.** GDAL for file geodatabases and awkward formats. DuckDB with its spatial
+  extension for conform and stamping, with spill to disk. `pyesridump` for ArcGIS REST: it
+  picks the cheapest paging strategy and already pauses between requests.
+- **Politeness.** One connection per host, backoff on errors, a User-Agent naming the
+  project, bulk downloads preferred over services, conditional requests so an unchanged
+  source costs one metadata call.
+- **A rejected record is counted and named**, as the importers do. A source whose row count
+  falls by more than a set share fails its run and keeps the previous output.
+- **The user-run path is the same code.** `parcels harvest us-co-statewide --out ./co`
+  runs every stage locally for a restricted source, or with `--owners` for a source whose
+  names we do not publish.
+
+Python and GDAL sit outside the Rust workspace, as `examples/conversions` already does. The
+pure-Rust rule covers the extensions and is not relaxed.
+
+### 4.8 Continuous integration
+
+| Workflow | Trigger | Does |
+| --- | --- | --- |
+| `parcels-check` | Pull request | Validates source records and licence review. Runs conform on small synthetic fixtures. No network |
+| `parcels-probe` | Weekly | Probes every verified source. Writes a status page. Opens an issue when a source breaks or changes shape |
+| `parcels-harvest` | Monthly, and by hand | A matrix by state, counties looped inside each job. Runs only sources whose probe changed. One failure does not stop the others. Output goes to a staging prefix |
+| `parcels-release` | Quarterly, behind an approval | Assembles staging into a release, applies suppression, runs the checks, publishes and attests |
+| `parcels-stores` | After a release | Builds stores with the released extension and uploads them |
+
+Limits that shape this, checked against GitHub's documentation on 2026-12-31:
+
+- A hosted runner on a public repository has 4 cores, 16 GB of memory and 14 GB of
+  guaranteed disk. In practice about 66 GB more is free on a second mount, without a
+  guarantee.
+- A job may run 6 hours. A matrix may hold 256 jobs, so 3,100 counties must be grouped by
+  state.
+- A schedule in a public repository is disabled after 60 days without activity.
+- GitHub's terms forbid using Actions as a content delivery network or for work unrelated
+  to the project's software. Building the project's own data is defensible. A constant
+  national scrape is not. Sources change yearly, so a monthly conditional harvest and a
+  quarterly release keep the volume small.
+- A release asset must be under 2 GiB. Git LFS and Pages are too small to matter.
+
+What fits where is an estimate until Milestone 0 measures it:
+
+| Job | Runner |
+| --- | --- |
+| A county, a city, a state under about 5 M parcels | Hosted, free |
+| Ohio, North Carolina | Hosted, using the second mount and per-county output |
+| Florida, Texas, a national index | A 16-core larger runner (about $2.50 an hour, needs a paid plan) or a self-hosted one |
+| County services that refuse cloud addresses | Self-hosted, or left as a recipe |
+
+### 4.9 Hosting
+
+| Option | Cost and limits | Role |
+| --- | --- | --- |
+| Cloudflare R2 | $0.015 per GB a month, rising to $0.0185. No egress charge. 500 GB is about $9 a month | Primary. Range requests work, and nothing depends on a sponsor |
+| Source Cooperative | Free for open, cloud-optimised data. By application | Mirror |
+| GitHub Releases | Under 2 GiB per file, no bandwidth limit | Small stores, with attestations |
+| Zenodo | 50 GB per record, gives a DOI | A citable copy of each release manifest |
+| Hugging Face, AWS Open Data | Best-effort or by application | Not needed at first |
+
+Estimated sizes, to be replaced by measurements: a normalised parcel is roughly 0.3 to
+0.5 kB, so every open US statewide layer together is 25 to 45 GB a release. Stores will be
+several times larger.
+
+### 4.10 Prebuilt stores
+
+- **The unit is the assessing jurisdiction**: a US county, a Canadian municipality, a UK
+  local authority. A city store is cut from its county by place code. A state store is
+  built where Milestone 0 shows it fits.
+- **A store is a compressed archive of a store directory**, with a manifest: release id,
+  Relate version, area code, counts, digest, sources and attribution. It is tied to the
+  Relate version that wrote it and rebuilt when the pinned host changes.
+- **Counts come from the run record.** The store manifest's numbers are the host's own, as
+  the hard rules require.
+- **A prebuilt store should hold more than the parcels** to be worth downloading. An import
+  from the release already takes minutes. The proposal is to add `TOUCHES` between
+  neighbouring parcels, since adjacency is the join that is expensive to compute and
+  natural to traverse. Overture buildings and addresses joined to parcels are a later
+  flavour.
+- **Browser packs are for curated areas only.** A tab holds about 150,000 nodes. One city
+  story could replace the Portland taxlot example, which is under a licence the attribution page
+  already marks for local review only.
+
+## 5. What changes in the repository
+
+| Area | Change |
+| --- | --- |
+| `extensions/parcel-to-graph/` | New extension, manifest, README, tests |
+| `crates/relate-geo-child/src/statements/parcel.rs` | Its statements, and nowhere else |
+| `docs/conventions.md` | A parcels section |
+| `docs/adr/ADR/` | Four records, §6 |
+| `parcels/` | Sources, pipeline, schema, tests |
+| `fixtures/parcels/` | Synthetic parcels in each country's shape. No real records |
+| `.github/workflows/` | The five workflows of §4.8 |
+| `tests/e2e/tests/parcel.rs` | End to end against a local normalised fixture |
+| Release tooling | `release.yml`, `tests/release/rehearse.py`, `install.sh` and `version.py` name ten executables and become eleven |
+| `mcp/`, `skills/spatially-relate/flags.md`, `examples/site/_reference.py`, `browser/ontology/` | The new command, its flags and its labels |
+| `docs/attribution.md`, `docs/privacy.md` | The parcel sources and the publication policy |
+| `AGENTS.md` | Status, layout, the new exception to the window rule if one arises |
+
+The browser bridge does not gain parcel imports in this plan. A browser user loads a
+prebuilt pack or uploads a normalised file through the existing GeoParquet path.
+
+## 6. Decision records to write
+
+| ADR | Decides | Why it needs a record |
+| --- | --- | --- |
+| 0077 | The parcel shape: labels, key, properties, relationship types | Adds to the convention |
+| 0078 | `parcel-to-graph` reads a published release; owners, history and sales are off by default | A new package and defaults that alter what an import writes. Amends ADR 0075's count of ten |
+| 0079 | Publication policy: licence classes, owner names, takedown, suppression, what is prebuilt | A standing rule about what the project distributes |
+| 0080 | The pipeline's tools and where releases are hosted | Python, GDAL and DuckDB outside the workspace; a new host the importer reads from |
+
+## 7. Milestones
+
+Sizes use the scale of the remediation plan: S up to half a day, M one to two days, L three
+to five days, XL more than a week. They are estimates.
+
+| Milestone | Goal | Exit gate | Size |
+| --- | --- | --- | --- |
+| 0 | Measure and decide | Store bytes and import rate per million parcels, from a real county and a real state through `geo-import`. One statewide source normalised by hand and imported by box over range requests. Block stamping timed for one state. The §9 decisions taken | M |
+| 1 | Schema, catalogue, pipeline core | Schema v0 fits one source from each country on paper. Five US sources of different shapes run end to end: a statewide geodatabase, a geometry layer joined to a tax roll, a per-town layer, a partial state, one county REST service. `parcels-check` runs in CI | XL |
+| 2 | The extension, on local files | ADRs 0077 and 0078. `parcel-to-graph` imports a normalised file with every selector except `--release`. Manifest, unit and end-to-end tests pass. Release tooling builds eleven | L |
+| 3 | The first release | Hosting live. ADRs 0079 and 0080. Manifest, area index, attribution and attestation. `--release`, `--area`, `--list-areas` and `--plan` against the bucket. Takedown address and suppression path tested with a synthetic request. First release holds the US sources with an explicit grant | L |
+| 4 | Prebuilt stores | County and city stores for the first release, a catalogue page on the site, one browser pack with a story | L |
+| 5 | Canada | New Brunswick whole. British Columbia polygons with Vancouver's tax report joined. Calgary and Winnipeg. Québec and Nova Scotia as points. Statistics Canada areas | L |
+| 6 | United Kingdom | England and Wales polygons with output-area stamping. Recipes for sales, certificates and company ownership. A decision on UPRN nodes | L |
+| 7 | Breadth | Remaining US statewide layers as their terms are confirmed. County harvest for the largest counties of states with no layer, seeded from OpenAddresses. The status page | XL, ongoing |
+| 8 | Extras | An index-adjusted value from the FHFA tract index, labelled as such. Sales history where a source has it. Parcels joined to Overture buildings and addresses in an enriched store flavour | L |
+
+Milestones 1 and 2 can run in parallel once the schema is fixed. Milestone 3 needs both.
+Milestones 5 and 6 need 3 and are independent of each other and of 4.
+
+**Suggested first sources.** Wisconsin first: public domain, 3.57 million parcels, owner,
+value and tax fields, a documented schema and known upstream redaction. Then Connecticut
+and Texas (CC0), Mississippi, Washington (no owners, explicit redistribution grant) and
+Florida (geometry joined to a separate tax roll).
+
+## 8. Risks
+
+| Risk | Consequence | Mitigation |
+| --- | --- | --- |
+| Most US layers publish a disclaimer and no licence | We cannot show a right to republish | Start with explicit grants. Ask the agency in writing for the rest and keep the reply with the source record |
+| A protected person's address is published | Statutory damages in New Jersey; removal duties elsewhere | No natural-person names. Takedown path. Never fill an upstream redaction |
+| The store is far larger than the source data | State stores do not fit a runner or a download | Milestone 0 measures first. County is the default unit |
+| Sources move or change schema | Silent gaps | Weekly probe, row-count checks, keep the last good output |
+| Parcel numbers change between rolls | Keys break; history splits | Record the roll year; report key churn per release; document it per source |
+| Stacked condominiums and multipart parcels | Duplicate keys or lost units | A per-source rule in conform; a uniqueness check that fails the source |
+| HMLR and RoS conditions were not read from the live pages | The UK plan may rest on stale terms | A person captures the wording before ADR 0079 |
+| GitHub treats the harvest as outside acceptable use | Workflows throttled or disabled | Low volume, conditional requests, heavy jobs on a self-hosted runner |
+| The project is taken for a data broker | Registration duties | Free, no sale, no name search, published policy. Get advice before adding any paid tier |
+
+## 9. Decisions and confirmations needed
+
+**Decisions for the maintainer.**
+
+| | Decision | Recommendation |
+| --- | --- | --- |
+| D1 | Owner names in published artefacts | Owner kind for every parcel. Names for government bodies only. Company names are a second step, after the classifier's false positives are measured, because a trust or a sole trader is a person. Full names through the user-run path |
+| D2 | Sources with a disclaimer and no licence | Recipe-only until the agency confirms in writing |
+| D3 | Hosting account and budget | Cloudflare R2, about $10 to $20 a month, and an application to Source Cooperative |
+| D4 | Unit of a prebuilt store | County, with city cuts; state stores only where Milestone 0 shows they fit |
+| D5 | Where the pipeline lives | In this repository under `parcels/`, as asked. Move it out only if harvest runs start to crowd the code's CI |
+| D6 | UK sale prices and certificates in published artefacts | Not in the first UK release. They need a data protection assessment first |
+| D7 | Adjacency in prebuilt stores | Yes, `TOUCHES` between parcels |
+
+**To confirm before publishing.**
+
+- The licence text of every first-release source, read by a person and stored with the
+  source record.
+- North Carolina, Massachusetts, Minnesota, Arkansas and North Dakota terms, which were not
+  read.
+- The live HMLR INSPIRE conditions and the CCOD and OCOD licence, which returned errors.
+- Which licence Registers of Scotland regards as in force.
+- Which of New Brunswick's two licence names applies, and the terms for Manitoba's
+  assessment layer, Nova Scotia's assessment data, Calgary and Edmonton.
+- Whether Québec's ban on re-identification limits joining its roll points to other layers.
+- The wording of the New Jersey and federal judicial privacy statutes, seen only in
+  secondary sources.
+- That TIGER/Line data is free of restrictions for this use.
+- A lawyer's view of the publication policy in §3 before the first release.
