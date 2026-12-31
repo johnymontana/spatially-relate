@@ -36,7 +36,8 @@ directly. `data` is a flat array of raw pixels in row order, with
 `width * height` entries. A JSON `null`, a raw `noData` value or a zero
 in the corresponding `valid` byte mask marks a missing pixel. An elevation
 of zero is valid by default. `input` is the query passed to the browser
-method, including the coordinate frame.
+method, including the coordinate frame. A WGS 84 grid can cover the
+globe in either [longitude convention](terrain.md#use-a-global-grid).
 
 ```json
 {

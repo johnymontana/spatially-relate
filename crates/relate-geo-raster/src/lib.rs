@@ -32,6 +32,12 @@ fn identity() -> f64 {
     1.
 }
 
+/// Corner longitudes of a WGS 84 grid lie within one and a half turns.
+const MAX_LONGITUDE: f64 = 540.;
+/// Fraction of a cell allowed when a grid closes the circle or meets a
+/// pole, which absorbs single-precision source metadata.
+const EDGE_TOLERANCE: f64 = 0.01;
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Band {
@@ -77,6 +83,43 @@ impl Band {
             Space::Planar
         }
     }
+    /// Columns in one turn of longitude. Only a WGS 84 grid whose columns
+    /// run along parallels has one: a rotated or skewed geographic grid
+    /// and a local frame are never wrapped.
+    fn period(&self) -> Option<f64> {
+        let [a, b, _, d, _, _] = self.affine;
+        (self.space() == Space::Geographic && b == 0. && d == 0.).then(|| 360. / a.abs())
+    }
+    /// Whether the columns close the circle of longitude, which makes the
+    /// last column a neighbour of the first.
+    pub fn full_circle(&self) -> bool {
+        self.period()
+            .is_some_and(|p| (self.width as f64 - p).abs() <= EDGE_TOLERANCE)
+    }
+    /// Move a fractional column by whole turns of longitude onto the
+    /// footprint. A column no turn brings there stays outside it.
+    fn wrap(&self, x: f64) -> f64 {
+        let w = self.width as f64;
+        let Some(period) = self.period() else {
+            return x;
+        };
+        if (-0.5..w - 0.5).contains(&x) {
+            return x;
+        }
+        let cyclic = self.full_circle();
+        let period = if cyclic { w } else { period };
+        let turned = (x + 0.5).rem_euclid(period);
+        // A position a rounding error west of the first column's edge
+        // leaves a remainder that rounds up to the period itself. On a
+        // full circle that edge is the seam. Otherwise it stays outside.
+        if turned < period {
+            turned - 0.5
+        } else if cyclic {
+            -0.5
+        } else {
+            x
+        }
+    }
     fn check(&self, frame: &str) -> Result<()> {
         if frame != self.frame {
             return Err(Error::msg("raster and query coordinate frames differ"));
@@ -117,12 +160,34 @@ impl Band {
             return Err(Error::msg("class codes require scale 1 and offset 0"));
         }
         if self.space() == Space::Geographic {
-            for x in [-0.5, self.width as f64 - 0.5] {
-                for y in [-0.5, self.height as f64 - 0.5] {
-                    let c = self.world(x, y);
-                    if c.x.abs() > 180. || c.y.abs() > 90. {
-                        return Err(Error::msg("WGS84 grid crosses longitude wrap or pole"));
-                    }
+            let mut corners = [-0.5, self.width as f64 - 0.5]
+                .into_iter()
+                .flat_map(|x| [-0.5, self.height as f64 - 0.5].map(|y| self.world(x, y)));
+            let Some(period) = self.period() else {
+                // Without a seam along a meridian there is nothing to wrap.
+                if corners.any(|c| c.x.abs() > 180. || c.y.abs() > 90.) {
+                    return Err(Error::msg(
+                        "rotated or skewed WGS84 grid crosses longitude wrap or pole",
+                    ));
+                }
+                return Ok(());
+            };
+            if self.width as f64 > period + EDGE_TOLERANCE {
+                return Err(Error::msg(
+                    "WGS84 grid spans more than 360° of longitude, drop the repeated columns",
+                ));
+            }
+            // A row of samples on a pole has cells that nominally pass it.
+            // They are polar caps, so accept the row and clamp its cells.
+            let reach = 90. + (0.5 + EDGE_TOLERANCE) * self.affine[4].abs();
+            for c in corners {
+                if c.x.abs() > MAX_LONGITUDE {
+                    return Err(Error::msg(
+                        "WGS84 grid longitudes must lie between -540° and 540°",
+                    ));
+                }
+                if c.y.abs() > reach {
+                    return Err(Error::msg("WGS84 grid has row centres beyond a pole"));
                 }
             }
         }
@@ -173,8 +238,12 @@ impl Band {
         if self.space() == Space::Planar {
             return self.det().abs();
         }
-        let coords = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
-            .map(|(x, y)| self.world(col + x, row + y));
+        let coords = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(x, y)| {
+            let mut c = self.world(col + x, row + y);
+            // A cell that nominally passes a pole ends there.
+            c.y = c.y.clamp(-90., 90.);
+            c
+        });
         Space::Geographic.area_m2(&Polygon::new(LineString(coords.to_vec()), vec![]))
     }
 }

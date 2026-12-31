@@ -1,5 +1,5 @@
 //! Point, longitudinal and signed transverse sampling.
-use super::{Band, Kind, Raster, Reader};
+use super::{Band, Kind, Raster, Reader, EDGE_TOLERANCE};
 use geo::{Coord, Geometry, LineString};
 use relate_geo::{
     linear::{valid_point, LineIndex},
@@ -131,8 +131,18 @@ impl<R: Reader> Raster<R> {
     }
 
     async fn observe(&mut self, p: Coord, method: Method) -> Result<Observation> {
-        let Coord { x, y } = self.band.pixel_at(p);
+        let Coord { x, mut y } = self.band.pixel_at(p);
         let (w, h) = (self.band.width as f64, self.band.height as f64);
+        // Longitude is periodic: take the turn that falls on the grid.
+        let x = self.band.wrap(x);
+        let cyclic = self.band.full_circle();
+        // No row lies beyond a pole, so an edge that meets one is closed.
+        if self.band.period().is_some()
+            && p.y.abs() == 90.
+            && (-0.5 - EDGE_TOLERANCE..=h - 0.5 + EDGE_TOLERANCE).contains(&y)
+        {
+            y = y.clamp(0., h - 1.);
+        }
         if !(-0.5..w - 0.5).contains(&x) || !(-0.5..h - 0.5).contains(&y) {
             return Ok(Observation::Outside);
         }
@@ -142,20 +152,22 @@ impl<R: Reader> Raster<R> {
                 .await?;
             return Ok(cell.map_or(Observation::Missing, Observation::Valid));
         }
-        // Clamp to edge centres inside the physical footprint only.
-        let axis = |v: f64, dim: f64| {
-            let v = v.clamp(0., dim - 1.);
+        // Clamp to edge centres inside the physical footprint only. The
+        // columns of a full circle have no edge: the last meets the first.
+        let axis = |v: f64, dim: f64, cyclic: bool| {
+            let v = if cyclic { v } else { v.clamp(0., dim - 1.) };
             let v = if (v - v.round()).abs() < 1e-10 {
                 v.round()
             } else {
                 v
             };
-            let base = v.floor() as u32;
-            [(base, 1. - v.fract()), (base + 1, v.fract())]
+            let base = v.floor();
+            let index = |i: f64| if cyclic { i.rem_euclid(dim) } else { i } as u32;
+            [(index(base), 1. - (v - base)), (index(base + 1.), v - base)]
         };
         let mut value = 0.;
-        for (row, wy) in axis(y, h) {
-            for (col, wx) in axis(x, w) {
+        for (row, wy) in axis(y, h, false) {
+            for (col, wx) in axis(x, w, cyclic) {
                 if wx * wy == 0. {
                     continue;
                 }
@@ -178,7 +190,9 @@ impl<R: Reader> Raster<R> {
         for p in q.points {
             self.tick().await?;
             let p = Coord::from(p);
-            if !valid_point(p, self.band.space()) {
+            // A grid with periodic longitude also takes 0–360° positions.
+            let turned = self.band.period().is_some() && (180.0..=360.).contains(&p.x);
+            if !valid_point(p, self.band.space()) && !(turned && p.y.abs() <= 90.) {
                 return Err(Error::msg("invalid sample position"));
             }
             result.push(Some(p), self.observe(p, q.method).await?);

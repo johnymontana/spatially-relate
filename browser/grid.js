@@ -15,6 +15,9 @@ function transform(grid, frame) {
     return indices;
   };
 }
+// Columns in one turn of longitude, for a WGS 84 grid whose columns run
+// along parallels. Any other grid has no period and never wraps.
+const period = ({frame,affine:[a,b,,d]}) => frame === "WGS84" && !b && !d ? 360/Math.abs(a) : 0;
 function bounds(grid, {x,y,width,height}) {
   if (![x,y].every(Number.isSafeInteger) || x < 0 || y < 0 || !positive(width) ||
       !positive(height) || x+width > grid.width || y+height > grid.height)
@@ -32,7 +35,7 @@ export function cropGrid(grid, window, actual) {
   return crop;
 }
 export function registration(grid, {frame,controls}) {
-  const invert = transform(grid, frame), ids = new Set();
+  const invert = transform(grid, frame), ids = new Set(), turn = period(grid);
   if (controls.length > 10000) throw RangeError("Control limit");
   const [a,b,,d,e] = grid.affine;
   let count = 0, sum = 0, max = 0, pixelSum = 0, pixelMax = 0;
@@ -41,7 +44,9 @@ export function registration(grid, {frame,controls}) {
     ids.add(id);
     if (!observed || !reference) return {id,reason:"missing"};
     if (!pair(observed) || !pair(reference)) throw RangeError("Invalid control");
-    const [i,j] = invert(reference);
+    let [i,j] = invert(reference);
+    // Compare along the shorter way round, whichever longitudes the grid uses.
+    if (turn) i += turn*Math.round((observed[0]-i)/turn);
     if (observed[0] < -0.5 || observed[0] >= grid.width-0.5 ||
         observed[1] < -0.5 || observed[1] >= grid.height-0.5) return {id,reason:"outside"};
     const du = observed[0]-i, dv = observed[1]-j, dx = a*du+b*dv, dy = d*du+e*dv;
@@ -92,7 +97,7 @@ export function planWindows(grid, geometry, {blockWidth:w,blockHeight:h,maxWork=
   const polys = geometry.type === "Polygon" ? [geometry.coordinates] :
     geometry.type === "MultiPolygon" ? geometry.coordinates : null;
   if (!polys) throw TypeError("Expected Polygon or MultiPolygon");
-  const found = new Map();
+  const found = new Map(), turns = period(grid) ? [0,-period(grid),period(grid)] : [0];
   let i0=grid.width, j0=grid.height, i1=0, j1=0, work=0;
   for (const poly of polys) {
     let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity, vertices=0;
@@ -109,20 +114,26 @@ export function planWindows(grid, geometry, {blockWidth:w,blockHeight:h,maxWork=
         return [x,y];
       });
     });
-    const col0=Math.max(0,Math.ceil((left-roundoff(left))/w)-1);
-    const col1=Math.min(Math.ceil(grid.width/w)-1,Math.floor((right+roundoff(right))/w));
-    const row0=Math.max(0,Math.ceil((top-roundoff(top))/h)-1);
-    const row1=Math.min(Math.ceil(grid.height/h)-1,Math.floor((bottom+roundoff(bottom))/h));
-    if (col1<col0 || row1<row0) continue;
-    work += (row1-row0+1)*(col1-col0+1)*vertices;
-    if (work>maxWork) throw RangeError("Work limit");
-    for (let row=row0;row<=row1;row++) for (let col=col0;col<=col1;col++) {
-      const id=row+","+col, x=col*w, y=row*h;
-      const endX=Math.min(x+w,grid.width), endY=Math.min(y+h,grid.height);
-      if (found.has(id) || !touches(rings,x,y,endX,endY)) continue;
-      if (found.size>=maxWindows) throw RangeError("Window limit");
-      found.set(id,{id,row,col,x,y,width:endX-x,height:endY-y});
-      i0=Math.min(i0,x); j0=Math.min(j0,y); i1=Math.max(i1,endX); j1=Math.max(j1,endY);
+    // A WGS 84 polygon is in -180..180. Repeat it a turn either way so
+    // that it also meets a grid whose own longitudes are 0..360.
+    for (const turn of turns) {
+      const l=left+turn, r=right+turn;
+      const col0=Math.max(0,Math.ceil((l-roundoff(l))/w)-1);
+      const col1=Math.min(Math.ceil(grid.width/w)-1,Math.floor((r+roundoff(r))/w));
+      const row0=Math.max(0,Math.ceil((top-roundoff(top))/h)-1);
+      const row1=Math.min(Math.ceil(grid.height/h)-1,Math.floor((bottom+roundoff(bottom))/h));
+      if (col1<col0 || row1<row0) continue;
+      work += (row1-row0+1)*(col1-col0+1)*vertices;
+      if (work>maxWork) throw RangeError("Work limit");
+      const turned = turn ? rings.map(ring => ring.map(([x,y]) => [x+turn,y])) : rings;
+      for (let row=row0;row<=row1;row++) for (let col=col0;col<=col1;col++) {
+        const id=row+","+col, x=col*w, y=row*h;
+        const endX=Math.min(x+w,grid.width), endY=Math.min(y+h,grid.height);
+        if (found.has(id) || !touches(turned,x,y,endX,endY)) continue;
+        if (found.size>=maxWindows) throw RangeError("Window limit");
+        found.set(id,{id,row,col,x,y,width:endX-x,height:endY-y});
+        i0=Math.min(i0,x); j0=Math.min(j0,y); i1=Math.max(i1,endX); j1=Math.max(j1,endY);
+      }
     }
   }
   return {windows:[...found.values()].sort((a,b)=>a.row-b.row || a.col-b.col),

@@ -45,6 +45,46 @@ test("sampling, masks, arithmetic, frame, datum and class compatibility", async 
   assert.deepEqual([...(await cover.points({ ...sample, method: "nearest" })).values], [0,4,12]);
 });
 
+test("a 0–360° global grid takes -180..180 positions and joins its seam", async () => {
+  const globe = { source: "model", layer: "field", kind: "continuous", frame: "WGS84",
+    datum: "unknown", units: "K", affine: [1,0,0,0,-1,90], pixel: "center", width: 360, height: 181 };
+  const wave = lon => Math.cos(lon * Math.PI / 180);
+  const field = Float64Array.from({ length: 360 * 181 }, (_, i) => wave(i % 360));
+  const seam = (wave(359) + wave(0)) / 2;
+  const model = await openRaster(globe, { data: field }, assets);
+  const result = await model.points({ frame: "WGS84", method: "bilinear",
+    points: [[-0.5,20],[359.5,20],[-170,0],[190,0],[180,-90],[-180,90]] });
+  assert.deepEqual([...result.quality], [0,0,0,0,0,0]);
+  assert.ok(Math.abs(result.values[0] - seam) < 1e-12);
+  assert.equal(result.values[1], result.values[0]);
+  assert.equal(result.values[2], wave(190));
+  assert.deepEqual([...result.values.slice(3)], [wave(190), -1, -1]);
+  const line = await model.profile({ frame: "WGS84", line: [[-1.5,10],[1.5,10]], stepM: 20000,
+    method: "bilinear" });
+  assert.equal(line.coverage, 1);
+  const { zones: [zone] } = await model.zones({ frame: "WGS84", zones: [{ id: "greenwich",
+    geometries: ["POLYGON((-3.3 40.2,4.4 40.2,4.4 44.4,-3.3 44.4,-3.3 40.2))"] }] });
+  assert.deepEqual([zone.included, zone.valid, zone.outside], [32, 32, 0]);
+  assert.deepEqual([zone.values.min, zone.values.max], [wave(4), wave(0)]);
+
+  const windows = [];
+  const tiles = await openRaster(globe, { readWindow({ x, y, width, height }) {
+    assert.ok(x >= 0 && y >= 0 && x + width <= 360 && y + height <= 181);
+    windows.push(x);
+    const data = new Float64Array(width * height);
+    for (let row = 0; row < height; row++) {
+      data.set(field.subarray((y + row) * 360 + x, (y + row) * 360 + x + width), row * width);
+    }
+    return { data };
+  } }, assets);
+  const tiled = await tiles.points({ frame: "WGS84", method: "bilinear", points: [[-0.5,20]] },
+    { tileSize: 64 });
+  assert.equal(tiled.values[0], result.values[0]);
+  assert.deepEqual(windows, [320, 0]);
+  await assert.rejects(openRaster({ ...globe, width: 361 }, { data: field }, assets), /360/);
+  await assert.rejects(openRaster({ ...globe, height: 182 }, { data: field }, assets), /pole/);
+});
+
 test("signed profiles, reversal, cusps, seams and a bounded cache", async () => {
   const dem = await grid();
   const result = await dem.profile(profile, { tileSize: 2, cacheTiles: 2 });
