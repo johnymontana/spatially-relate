@@ -21,14 +21,6 @@ function readTile(pixels, stride, x, y, width, height) {
   return tile;
 }
 
-function columns(result) {
-  for (const key of ["stationM", "offsetM", "x", "y", "values"]) {
-    result[key] = Float64Array.from(result[key], value => value ?? NaN);
-  }
-  result.valid = Uint8Array.from(result.valid);
-  result.quality = Uint8Array.from(result.quality);
-}
-
 export async function openRaster(spec, pixels, { rasterWasm } = {}) {
   ready ??= init({ module_or_path: rasterWasm }).catch(error => {
     ready = undefined;
@@ -64,11 +56,13 @@ export async function openRaster(spec, pixels, { rasterWasm } = {}) {
     };
 
     try {
-      const text = await rasterQuery(JSON.stringify(band), JSON.stringify(limits),
+      const reply = await rasterQuery(JSON.stringify(band), JSON.stringify(limits),
         operation, JSON.stringify(input), read);
       signal?.throwIfAborted();
+      // Samples arrive as typed columns beside the text of everything else.
+      const { text, ...columns } = typeof reply === "string" ? { text: reply } : reply;
       const { result, ...meta } = JSON.parse(text);
-      if (operation === "points" || operation === "profile") columns(result);
+      Object.assign(result, columns);
       if (operation === "visibility") result.offset = offset;
       return { band, ...meta, ...(operation === "zones" ? { zones: result } : result) };
     } catch (error) {
