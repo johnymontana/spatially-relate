@@ -125,6 +125,56 @@ test("overlapping zones, no-data, percentiles, exclusions and class counts", asy
   assert.equal((await high.zones(excluded)).zones[0].values.max, 5);
 });
 
+test("area weights give a global mean, coverage by area and weighted percentiles", async () => {
+  const globe = { source: "model", layer: "field", kind: "continuous", frame: "WGS84",
+    datum: "unknown", units: "K", affine: [1,0,0,0,-1,90], pixel: "corner", width: 360, height: 180 };
+  // cos² of each cell's central latitude: 1/2 over the centres, about 2/3 over the surface.
+  const warmth = row => Math.cos((89.5 - row) * Math.PI / 180) ** 2;
+  const field = Float64Array.from({ length: 360 * 180 }, (_, i) => warmth(Math.floor(i / 360)));
+  const valid = new Uint8Array(field.length).fill(1).fill(0, 0, 10 * 360);
+  const world = "POLYGON((-180 -90,-90 -90,0 -90,90 -90,180 -90,180 0,180 90,90 90,0 90,-90 90,-180 90,-180 0,-180 -90))";
+  const request = { frame: "WGS84", zones: [{ id: "world", geometries: [world] }] };
+  const model = await openRaster(globe, { data: field }, assets);
+  const { zones: [plain] } = await model.zones(request);
+  const { zones: [all] } = await model.zones({ ...request, weights: "area" });
+  assert.ok(Math.abs(plain.values.mean - 0.5) < 1e-12);
+  assert.ok(Math.abs(all.values.mean - 2 / 3) < 2e-3);
+  assert.deepEqual([all.weights, all.coverage, all.includedAreaM2], ["area", 1, all.validAreaM2]);
+  assert.equal(all.values.mean, all.values.integralM2 / all.validAreaM2);
+  assert.ok(Math.abs(all.validAreaM2 / 510065621724089 - 1) < 1e-9);
+  assert.deepEqual(Object.keys(plain).sort(), ["bufferBytes","coverage","id","included","method",
+    "outside","valid","validAreaM2","values"]);
+  assert.deepEqual(Object.keys(plain.values).sort(), ["max","mean","median","min","percentiles"]);
+  assert.deepEqual(plain, (await model.zones({ ...request, weights: "equal" })).zones[0]);
+
+  // Ten rows without data north of 80°N are 5.6% of the centres and 0.8% of the area.
+  const gap = await openRaster(globe, { data: field, valid }, assets);
+  const strict = { ...request, minCoverage: 0.99 };
+  const { zones: [counted] } = await gap.zones(strict);
+  const { zones: [most] } = await gap.zones({ ...strict, weights: "area" });
+  assert.deepEqual([counted.coverage, counted.values], [170 / 180, null]);
+  assert.equal(most.coverage, most.validAreaM2 / most.includedAreaM2);
+  assert.ok(Math.abs(most.coverage - (1 + Math.sin(80 * Math.PI / 180)) / 2) < 1e-4);
+  assert.ok(most.values.std > 0);
+
+  // Every cell of the yard grid covers 1 m², so its statistics keep their values.
+  const mask = new Uint8Array(25).fill(1);
+  mask[0] = 0;
+  const dem = await grid({}, data, mask);
+  const [roof] = (await dem.zones(zones)).zones;
+  const [byArea,, edge] = (await dem.zones({ ...zones, weights: "area" })).zones;
+  const { std, integralM2, ...same } = byArea.values;
+  assert.deepEqual(same, roof.values);
+  assert.deepEqual([integralM2, byArea.includedAreaM2, byArea.coverage], [24, 8, 0.875]);
+  assert.ok(Math.abs(std - Math.sqrt(138 / 49)) < 1e-12);
+  assert.deepEqual([edge.outside, edge.includedAreaM2, edge.values], [1, 2, null]);
+  const cover = await grid({ kind: "class" });
+  const [codes] = (await cover.zones({ ...zones, percentiles: [], weights: "area" })).zones;
+  assert.deepEqual(codes.values, { histogram: { 0:1, 1:1, 2:2, 4:2, 5:1, 6:1 },
+    areaM2: { 0:1, 1:1, 2:2, 4:2, 5:1, 6:1 } });
+  await assert.rejects(dem.zones({ ...zones, weights: "cell" }), /unknown variant/);
+});
+
 test("approach windows, self exclusion, gaps, terrain and incomplete ray budgets", async () => {
   const plane = new Float64Array(25);
   const flat = await grid({},plane);

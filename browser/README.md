@@ -524,6 +524,13 @@ beyond the grid's seam. The atlas then spans the columns between them.
 cannot wrap, so `cropGrid` rejects one that would continue past the last
 column. Crop each side separately.
 
+Zone statistics count every included centre once. On a longitude and
+latitude grid, pass `weights: "area"` to `zones` to weigh each centre by
+the ellipsoidal area of its cell. Coverage, mean, median and percentiles
+then follow area, and the result adds `includedAreaM2`, `std` and
+`integralM2`, or `areaM2` per code of a class grid. See
+[weight cells by area](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#weight-cells-by-area).
+
 The [terrain worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/terrain/worker.ts) samples across two synthetic
 Terrarium tiles. Supply unmodified row-major RGB or RGBA bytes, never filtered,
 gamma-corrected or premultiplied. Red × 256 + green + blue / 256 − 32768 gives
