@@ -3,7 +3,8 @@
 *2026-12-31. Status: **proposed**. Nothing in this plan is built. It covers a parcel importer
 (`parcel-to-graph`), a catalogue of public parcel sources for the United States, Canada and
 the United Kingdom, a pipeline that normalises them, and prebuilt Relate stores per state,
-county and city.*
+county and city. The maintainer took the decisions of §9 on 2026-12-31; where an earlier
+section and §9 differ, §9 wins.*
 
 The source findings in §2 come from web research done on 2026-12-31. Each is marked:
 
@@ -34,13 +35,14 @@ None of it is legal advice. §9 lists what a person must confirm before anything
    published as a parcel release, and stores are prebuilt from it. Every other source ships
    as a recipe: the user runs the same pipeline on their own machine and the data never
    passes through us.
-6. **Natural-person owner names should stay out of everything we publish.** Several US
-   statutes create takedown duties with statutory damages, UK and Canadian privacy law treat
-   the data as personal, and two states already blank the field for this reason. Full
-   ownership stays available through the user-run path.
+6. **Natural-person owner names stay out of everything we publish.** Several US statutes
+   create takedown duties with statutory damages, UK and Canadian privacy law treat the
+   data as personal, and two states already blank the field for this reason. Organisation
+   and government names are published. Full ownership stays available through the user-run
+   path.
 7. **GitHub Actions can build most of it for free**, but not host it. A hosted runner fits
-   states up to about five million parcels. Florida, Texas and any national merge need a
-   larger or self-hosted runner. Artefacts belong in object storage with free egress.
+   states up to about five million parcels. Florida and Texas do not fit and are deferred
+   as user-run recipes. Artefacts go to Cloudflare R2.
 8. **One number decides the prebuilt-store design and is not known yet:** how large a Relate
    store is per million parcels. Milestone 0 measures it before anything else is built.
 
@@ -235,18 +237,27 @@ prices or certificates is a data controller.
 
 **Policy this plan adopts.**
 
-1. Every source carries a licence record and one of four classes: `open`, `attribution`,
-   `share-alike` or `restricted`. A source with no explicit grant is `restricted` until a
-   person has read its terms and recorded the reason for changing it.
-2. Only `open` and `attribution` sources enter the published release. `share-alike` sources
-   are published as separate artefacts and never merged with the others. `restricted`
-   sources ship as recipes.
+1. Every source carries a licence record and one of five classes: `open`, `attribution`,
+   `share-alike`, `presumed` or `restricted`. A source that is public with a disclaimer and
+   no licence is `presumed` once a person has read its terms and found nothing that forbids
+   redistribution. A source whose terms forbid redistribution, resale or commercial use is
+   `restricted`: Colorado, Tennessee, Nebraska and California's public view are examples.
+2. `open` and `attribution` sources enter the published release. `presumed` sources enter
+   it after the legal review of §9, carry the flag in the licence table, and are removed
+   on the agency's request. `share-alike` sources are published as separate artefacts and
+   never merged into the release. `restricted` sources ship as recipes.
 3. Published artefacts carry no natural-person owner name and no owner mailing address.
-   They carry an owner kind (government, company, individual, unknown). Decision D1 in §9
-   settles whether organisation names are included.
+   They carry an owner kind (government, company, individual, unknown) and, after the
+   legal review, the names of government bodies and organisations. A name is published
+   only when it is positively recognised as one, by a corporate form (LLC, Inc, Corp, LP,
+   Ltd) or a government pattern. A trust, an estate and anything unrecognised count as an
+   individual. The share of people's names that still pass is measured on a labelled
+   sample before the first release that carries names.
 4. An upstream redaction is never undone, and a blanked name is never filled from another
    source.
-5. A takedown address is published with a 72-hour target. Suppressed parcels are held in a
+5. Removal requests arrive through the repository's private vulnerability reporting, with
+   a 72-hour target. The channel is private, but a requester needs a GitHub account, so the
+   documentation also says how to ask without one. Suppressed parcels are held in a
    private list that is applied at build time. The list itself identifies protected people,
    so it is never committed to the public repository.
 6. The release and every prebuilt store carry the attribution each source requires, the
@@ -349,7 +360,7 @@ different and only this much can be filled widely.
 | Improvements | `year_built`, `building_area_m2`, `building_count`, `units`, `bedrooms` |
 | Lot | `lot_area_m2` as the source records it |
 | Sale | `last_sale_date`, `last_sale_price` |
-| Owner | `owner_kind`; `owner_name` and `owner_mailing` exist only in user-run output |
+| Owner | `owner_kind`; `owner_name` for government bodies and organisations. A person's name and `owner_mailing` exist only in user-run output |
 | Areas | one code column per area kind, see §4.5 |
 
 - `key` is `<country>/<jurisdiction>/<parcel_id>`, for example `us/55025/0709-231-0101-4`.
@@ -401,11 +412,12 @@ defined shape, which adds to the convention and needs an ADR.
 - **A source that publishes the valued unit as a point is still a `Parcel`**, with a point
   geometry and no area. This covers Québec, Nova Scotia and Edmonton. Stacked
   condominium units are kept as the source publishes them, one node per unit. The
-  alternative is two labels, a valued `Property` on a land `Parcel`. It is more faithful
-  and costs every query a hop. ADR 0077 should weigh it before the shape is fixed,
-  because the UK needs something like it.
-- **The UK shape differs** because attributes attach to address points, not polygons.
-  Milestone 6 decides whether a UPRN becomes an `Address` node linked to its parcel.
+  alternative was two labels, a valued `Property` on a land `Parcel`. It is more faithful
+  and costs every query a hop. The maintainer chose one label.
+- **The UK shape differs** because attributes attach to address points, not polygons. A
+  sale becomes a `Sale` node linked to its title polygon through HM Land Registry's
+  transaction-to-INSPIRE lookup, which starts in August 2026. Milestone 6 decides whether
+  a UPRN becomes an `Address` node linked to its parcel.
 
 The relationship names above are proposals for the ADR, not settled vocabulary.
 
@@ -542,8 +554,8 @@ What fits where is an estimate until Milestone 0 measures it:
 | --- | --- |
 | A county, a city, a state under about 5 M parcels | Hosted, free |
 | Ohio, North Carolina | Hosted, using the second mount and per-county output |
-| Florida, Texas, a national index | A 16-core larger runner (about $2.50 an hour, needs a paid plan) or a self-hosted one |
-| County services that refuse cloud addresses | Self-hosted, or left as a recipe |
+| Florida, Texas, a national index | Deferred. They need a 16-core larger runner (about $2.50 an hour, on a paid plan) or a self-hosted one. Until then they are user-run recipes |
+| County services that refuse cloud addresses | Left as a recipe |
 
 ### 4.9 Hosting
 
@@ -569,11 +581,14 @@ several times larger.
   Relate version that wrote it and rebuilt when the pinned host changes.
 - **Counts come from the run record.** The store manifest's numbers are the host's own, as
   the hard rules require.
-- **A prebuilt store should hold more than the parcels** to be worth downloading. An import
-  from the release already takes minutes. The proposal is to add `TOUCHES` between
-  neighbouring parcels, since adjacency is the join that is expensive to compute and
-  natural to traverse. Overture buildings and addresses joined to parcels are a later
-  flavour.
+- **A prebuilt store is enriched from the start.** It holds the parcels, `TOUCHES`
+  between neighbouring parcels, and Overture buildings and addresses for the same area
+  joined to the parcel they fall in. An import from the release already takes minutes, so
+  a plain store would save little.
+- **Overture's terms enter every store.** Its buildings are under ODbL, which is
+  share-alike, and its addresses carry a licence per country. The parcel release stays
+  free of them. Each store's manifest names the terms of every layer, and ADR 0079 must
+  say what licence a combined store is offered under before the first one is published.
 - **Browser packs are for curated areas only.** A tab holds about 150,000 nodes. One city
   story could replace the Portland taxlot example, which is under a licence the attribution page
   already marks for local review only.
@@ -617,48 +632,65 @@ to five days, XL more than a week. They are estimates.
 | 0 | Measure and decide | Store bytes and import rate per million parcels, from a real county and a real state through `geo-import`. One statewide source normalised by hand and imported by box over range requests. Block stamping timed for one state. The §9 decisions taken | M |
 | 1 | Schema, catalogue, pipeline core | Schema v0 fits one source from each country on paper. Five US sources of different shapes run end to end: a statewide geodatabase, a geometry layer joined to a tax roll, a per-town layer, a partial state, one county REST service. `parcels-check` runs in CI | XL |
 | 2 | The extension, on local files | ADRs 0077 and 0078. `parcel-to-graph` imports a normalised file with every selector except `--release`. Manifest, unit and end-to-end tests pass. Release tooling builds eleven | L |
-| 3 | The first release | Hosting live. ADRs 0079 and 0080. Manifest, area index, attribution and attestation. `--release`, `--area`, `--list-areas` and `--plan` against the bucket. Takedown address and suppression path tested with a synthetic request. First release holds the US sources with an explicit grant | L |
-| 4 | Prebuilt stores | County and city stores for the first release, a catalogue page on the site, one browser pack with a story | L |
+| 3 | The first release | Hosting live. ADRs 0079 and 0080. Manifest, area index, attribution and attestation. `--release`, `--area`, `--list-areas` and `--plan` against the bucket. Removal route and suppression path tested with a synthetic request. The release holds US sources with an explicit grant and no owner names | L |
+| 3b | The reviewed release | After the legal review: organisation and government names, with the classifier's error measured, and `presumed` sources | M |
+| 4 | Prebuilt stores | Enriched county and city stores for the first release, a catalogue page on the site, one browser pack with a story | L |
 | 5 | Canada | New Brunswick whole. British Columbia polygons with Vancouver's tax report joined. Calgary and Winnipeg. Québec and Nova Scotia as points. Statistics Canada areas | L |
-| 6 | United Kingdom | England and Wales polygons with output-area stamping. Recipes for sales, certificates and company ownership. A decision on UPRN nodes | L |
-| 7 | Breadth | Remaining US statewide layers as their terms are confirmed. County harvest for the largest counties of states with no layer, seeded from OpenAddresses. The status page | XL, ongoing |
-| 8 | Extras | An index-adjusted value from the FHFA tract index, labelled as such. Sales history where a source has it. Parcels joined to Overture buildings and addresses in an enriched store flavour | L |
+| 6 | United Kingdom | England and Wales polygons with output-area stamping. Sale prices without address text, after the legal review. Recipes for certificates and company ownership. A decision on UPRN nodes | L |
+| 7 | Breadth | Remaining US statewide layers. Florida and Texas once a larger runner is decided. County harvest for the largest counties of states with no layer, seeded from OpenAddresses. The status page | XL, ongoing |
+| 8 | Extras | An index-adjusted value from the FHFA tract index, labelled as such. Sales history where a source has it | M |
 
 Milestones 1 and 2 can run in parallel once the schema is fixed. Milestone 3 needs both.
-Milestones 5 and 6 need 3 and are independent of each other and of 4.
+Milestone 3b waits for the legal review and blocks nothing else. Milestones 5 and 6 need 3
+and are independent of each other and of 4.
 
 **Suggested first sources.** Wisconsin first: public domain, 3.57 million parcels, owner,
 value and tax fields, a documented schema and known upstream redaction. Then Connecticut
-and Texas (CC0), Mississippi, Washington (no owners, explicit redistribution grant) and
-Florida (geometry joined to a separate tax roll).
+(CC0), Mississippi, Washington (no owners, explicit redistribution grant), and Utah,
+Virginia and Hawaii for geometry. Texas (CC0) and Florida are the richest sources and are
+deferred only for their size.
 
 ## 8. Risks
 
 | Risk | Consequence | Mitigation |
 | --- | --- | --- |
-| Most US layers publish a disclaimer and no licence | We cannot show a right to republish | Start with explicit grants. Ask the agency in writing for the rest and keep the reply with the source record |
-| A protected person's address is published | Statutory damages in New Jersey; removal duties elsewhere | No natural-person names. Takedown path. Never fill an upstream redaction |
+| Most US layers publish a disclaimer and no licence | We cannot show a right to republish a `presumed` source | Start with explicit grants. Publish `presumed` sources only after the legal review, flagged, and remove on request |
+| A person's name is published as an organisation's | Statutory damages in New Jersey; removal duties elsewhere | Publish only positively recognised organisations. Measure the error first. Removal route. Never fill an upstream redaction |
+| An enriched store mixes ODbL layers with permissive parcels | The store's licence is unclear to a user | Keep the release free of ODbL. State each layer's terms in the store manifest. Settle the combined licence in ADR 0079 |
+| UK sale prices are personal data in the regulator's view | Duties of a data controller | Publish only after the legal review, without address text, and honour HM Land Registry's change and delete records at each release |
 | The store is far larger than the source data | State stores do not fit a runner or a download | Milestone 0 measures first. County is the default unit |
 | Sources move or change schema | Silent gaps | Weekly probe, row-count checks, keep the last good output |
 | Parcel numbers change between rolls | Keys break; history splits | Record the roll year; report key churn per release; document it per source |
 | Stacked condominiums and multipart parcels | Duplicate keys or lost units | A per-source rule in conform; a uniqueness check that fails the source |
 | HMLR and RoS conditions were not read from the live pages | The UK plan may rest on stale terms | A person captures the wording before ADR 0079 |
-| GitHub treats the harvest as outside acceptable use | Workflows throttled or disabled | Low volume, conditional requests, heavy jobs on a self-hosted runner |
+| GitHub treats the harvest as outside acceptable use | Workflows throttled or disabled | Low volume, conditional requests, the largest states deferred |
 | The project is taken for a data broker | Registration duties | Free, no sale, no name search, published policy. Get advice before adding any paid tier |
 
-## 9. Decisions and confirmations needed
+## 9. Decisions taken, and what is still needed
 
-**Decisions for the maintainer.**
+**Decisions taken by the maintainer on 2026-12-31.** Where one differs from what this plan
+first recommended, the recommendation is noted.
 
-| | Decision | Recommendation |
-| --- | --- | --- |
-| D1 | Owner names in published artefacts | Owner kind for every parcel. Names for government bodies only. Company names are a second step, after the classifier's false positives are measured, because a trust or a sole trader is a person. Full names through the user-run path |
-| D2 | Sources with a disclaimer and no licence | Recipe-only until the agency confirms in writing |
-| D3 | Hosting account and budget | Cloudflare R2, about $10 to $20 a month, and an application to Source Cooperative |
-| D4 | Unit of a prebuilt store | County, with city cuts; state stores only where Milestone 0 shows they fit |
-| D5 | Where the pipeline lives | In this repository under `parcels/`, as asked. Move it out only if harvest runs start to crowd the code's CI |
-| D6 | UK sale prices and certificates in published artefacts | Not in the first UK release. They need a data protection assessment first |
-| D7 | Adjacency in prebuilt stores | Yes, `TOUCHES` between parcels |
+| | Decision | Taken | Note |
+| --- | --- | --- | --- |
+| D1 | Owner names in published artefacts | Owner kind for every parcel, and the names of government bodies and organisations. No person's name | The plan recommended government names only at first |
+| D2 | Sources with a disclaimer and no licence | Published as `presumed`, removed on request | The plan recommended recipe-only until confirmed in writing |
+| D3 | Hosting | Cloudflare R2, with an application to Source Cooperative for a mirror | |
+| D4 | Unit of a prebuilt store | County, with city cuts. State stores only where Milestone 0 shows they fit | |
+| D5 | Where the pipeline lives | This repository, under `parcels/` | |
+| D6 | UK sale prices and certificates | Sale prices are published without address text. Certificates stay a recipe | The plan recommended polygons only at first |
+| D7 | What a prebuilt store holds | Parcels, adjacency, and Overture buildings and addresses | The plan recommended adjacency only at first |
+| D8 | Graph shape | One `Parcel` label, with a point where the source has no polygon | |
+| D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address |
+| D10 | Legal review | Staged. Explicit-grant US sources with no owner names are published without one. Organisation names, `presumed` sources and UK sale prices wait for a review | The plan recommended a review before any release |
+| D11 | Florida, Texas and other jobs too large for a free runner | Deferred as user-run recipes | The plan recommended a self-hosted runner |
+
+**Actions only the maintainer can take.**
+
+- Enable private vulnerability reporting in the repository's settings.
+- Create the R2 bucket and give the release workflows its credentials as secrets.
+- Apply to Source Cooperative.
+- Arrange the legal review before Milestone 3b and before UK sale prices are published.
 
 **To confirm before publishing.**
 
@@ -674,4 +706,5 @@ Florida (geometry joined to a separate tax roll).
 - The wording of the New Jersey and federal judicial privacy statutes, seen only in
   secondary sources.
 - That TIGER/Line data is free of restrictions for this use.
-- A lawyer's view of the publication policy in §3 before the first release.
+- A lawyer's view of organisation names, `presumed` sources, UK sale prices and the
+  licence of an enriched store, before each is published.
