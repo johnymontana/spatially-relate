@@ -567,9 +567,10 @@ What fits a hosted runner, from the measurements in §10:
 | A statewide store | No, beyond about 3 M parcels, and no user could open it on an ordinary machine |
 | County services that refuse cloud addresses | Left as a recipe |
 
-Florida and Texas were deferred (D11) on an estimate that they would not fit. The
-measurements say their county stores would. The decision stands until the maintainer
-revisits it.
+Florida and Texas were first deferred on an estimate that they would not fit. The
+measurements showed that their county stores do, and the maintainer put them back in the
+first release (D11). Each is normalised as one job with the sort run per county, and its
+stores are built county by county.
 
 ### 4.9 Hosting
 
@@ -657,7 +658,7 @@ to five days, XL more than a week. They are estimates.
 | 4 | Prebuilt stores | Enriched county and city stores for the first release, a catalogue page on the site, one browser pack with a story | L |
 | 5 | Canada | New Brunswick whole. British Columbia polygons with Vancouver's tax report joined. Calgary and Winnipeg. Québec and Nova Scotia as points. Statistics Canada areas | L |
 | 6 | United Kingdom | England and Wales polygons with output-area stamping. Sale prices without address text, after the legal review. Recipes for certificates and company ownership. A decision on UPRN nodes | L |
-| 7 | Breadth | Remaining US statewide layers. Florida and Texas once a larger runner is decided. County harvest for the largest counties of states with no layer, seeded from OpenAddresses. The status page | XL, ongoing |
+| 7 | Breadth | Remaining US statewide layers. County harvest for the largest counties of states with no layer, seeded from OpenAddresses. The status page | XL, ongoing |
 | 8 | Extras | An index-adjusted value from the FHFA tract index, labelled as such. Sales history where a source has it | M |
 
 Milestones 1 and 2 can run in parallel once the schema is fixed. Milestone 3 needs both.
@@ -667,8 +668,9 @@ and are independent of each other and of 4.
 **Suggested first sources.** Wisconsin first: public domain, 3.57 million parcels, owner,
 value and tax fields, a documented schema and known upstream redaction. Then Connecticut
 (CC0), Mississippi, Washington (no owners, explicit redistribution grant), and Utah,
-Virginia and Hawaii for geometry. Texas (CC0) and Florida are the richest sources and are
-deferred only for their size.
+Virginia and Hawaii for geometry. Texas (CC0) and Florida follow in the same release. They
+are the richest and the largest sources, and Florida is the first that joins geometry to a
+separate tax roll.
 
 ## 8. Risks
 
@@ -684,7 +686,7 @@ deferred only for their size.
 | Parcel numbers change between rolls | Keys break; history splits | Record the roll year; report key churn per release; document it per source |
 | Stacked condominiums and multipart parcels | Duplicate keys or lost units | A per-source rule in conform; a uniqueness check that fails the source |
 | HMLR and RoS conditions were not read from the live pages | The UK plan may rest on stale terms | A person captures the wording before ADR 0079 |
-| GitHub treats the harvest as outside acceptable use | Workflows throttled or disabled | Low volume, conditional requests, the largest states deferred |
+| GitHub treats the harvest as outside acceptable use | Workflows throttled or disabled | Low volume, conditional requests, one job per state |
 | The project is taken for a data broker | Registration duties | Free, no sale, no name search, published policy. Get advice before adding any paid tier |
 
 ## 9. Decisions taken, and what is still needed
@@ -704,7 +706,7 @@ first recommended, the recommendation is noted.
 | D8 | Graph shape | One `Parcel` label, with a point where the source has no polygon | |
 | D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address |
 | D10 | Legal review | Staged. Explicit-grant US sources with no owner names are published without one. Organisation names, `presumed` sources and UK sale prices wait for a review | The plan recommended a review before any release |
-| D11 | Florida, Texas and other jobs too large for a free runner | Deferred as user-run recipes | The plan recommended a self-hosted runner. Milestone 0 has since shown that their county stores fit a free runner, so this is worth revisiting |
+| D11 | Florida and Texas | In the first release, as county stores built on free runners | First deferred as user-run recipes, on an estimate that they would not fit. Reversed after Milestone 0 showed that they do |
 
 **Actions only the maintainer can take.**
 
