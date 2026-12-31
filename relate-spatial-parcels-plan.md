@@ -2,8 +2,8 @@
 
 *2026-12-31. Status: **proposed**. Nothing in this plan is built. It covers a parcel importer
 (`parcel-to-graph`), a catalogue of public parcel sources for the United States, Canada and
-the United Kingdom, a pipeline that normalises them, and prebuilt Relate stores per state,
-county and city. The maintainer took the decisions of §9 on 2026-12-31; where an earlier
+the United Kingdom, a pipeline that normalises them, and prebuilt Relate stores per county
+and city. The maintainer took the decisions of §9 on 2026-12-31; where an earlier
 section and §9 differ, §9 wins. Milestone 0 was measured the same day; §10 records it.*
 
 The source findings in §2 come from web research done on 2026-12-31. Each is marked:
@@ -20,7 +20,7 @@ None of it is legal advice. §9 lists what a person must confirm before anything
    a catalogue of many sources with many licences, so the catalogue and its licence record
    are the product as much as the importer is.
 2. **The United States is the richest and the most uneven.** About 30 states publish a
-   statewide parcel layer, covering roughly 55 % of parcels. About 20 of them include owner
+   statewide parcel layer, covering roughly 55 % of parcels. Sixteen of them include owner
    names. Fewer than ten carry an explicit open licence. California, Pennsylvania, Illinois,
    Georgia and Michigan have nothing statewide and need county-by-county harvesting.
 3. **Canada is closed where most people live.** Ontario, Alberta and Saskatchewan sell
@@ -38,7 +38,8 @@ None of it is legal advice. §9 lists what a person must confirm before anything
 6. **Natural-person owner names stay out of everything we publish.** Several US statutes
    create takedown duties with statutory damages, UK and Canadian privacy law treat the
    data as personal, and two states already blank the field for this reason. Organisation
-   and government names are published. Full ownership stays available through the user-run
+   and government names are published once a legal review has passed (D10); the first
+   release carries no owner names. Full ownership stays available through the user-run
    path.
 7. **GitHub Actions can build it for free**, but not host it. Normalising a state takes
    minutes and little memory. Artefacts go to Cloudflare R2.
@@ -107,7 +108,7 @@ nothing explicitly and is the main redistribution risk.
 | Attribute | Typical source | Availability |
 | --- | --- | --- |
 | Geometry, parcel number, situs address | Statewide layer | Nearly every layer |
-| Owner name and mailing address | Assessor roll | About 20 statewide layers. Blanked in NJ, MD, WA, OH and others |
+| Owner name and mailing address | Assessor roll | Sixteen statewide layers (§2.1). Blanked in NJ, MD, WA, OH and others |
 | Land, improvement and total value | Assessor roll | Most layers with attributes. The meaning differs: market in FL and WI, a fraction of market in Cook County, acquisition-based in California |
 | Tax amount | Treasurer | Rare: WI, MN, NJ, DC |
 | Year built, living area, units | Assessor CAMA tables | FL, CT, MA, NJ, MD, TX, NY and richer county sources. Bedrooms are uncommon |
@@ -200,7 +201,7 @@ Three consequences:
 
 | | Geometry | Address | Owner | Value | Tax | Improvements |
 | --- | --- | --- | --- | --- | --- | --- |
-| US | Open in about 30 states, plus counties | Usually | About 20 states; restricted by statute for some people | Assessed, in most attributed layers | Rare | Some states |
+| US | Open in about 30 states, plus counties | Usually | Sixteen statewide layers; restricted by statute for some people | Assessed, in most attributed layers | Rare | Some states |
 | Canada | Open in NB, BC, MB, the territories and several cities | Where an assessment source exists | A category at most | NB, MB, QC and NS, plus several cities | NB and Vancouver | QC, NS and several cities |
 | UK | Open for England and Wales freeholds | Points only; text is restricted | Companies only, user-run | Sale prices only | None | Energy certificates, non-address fields |
 
@@ -284,16 +285,17 @@ parcel release (GeoParquet)    partitioned by country, region and assessing juri
 parcel-to-graph (Rust)         the eleventh extension: reads the release or a local
         │                      normalised file, selects by box, polygon or area
         ▼
-Relate store                   built by the user, or prebuilt per county, city and state
+Relate store                   built by the user, or prebuilt per county and city
 ```
 
-**Why harvesting is not inside the extension.** The hard rules allow no dependency that is
-not pure Rust and require an ADR for a new network capability. `docs/source-matrix.md`
+**Why harvesting is not inside the extension.** AGENTS.md allows a dependency that is not
+pure Rust only as a named exception, and requires an ADR for a new network capability. `docs/source-matrix.md`
 already says no ArcGIS or OGC pagination is implied. Statewide layers arrive as file
 geodatabases and county layers as ArcGIS REST services, and both need GDAL. Keeping that
 work in a Python pipeline means the extension reads only GeoParquet, local or over HTTPS
 range requests, which `relate-geo-io` already does behind its `remote` feature. The
-extension gains no dependency and no capability.
+extension gains no dependency. It reads one new host over the transport it already has,
+which ADR 0080 records.
 
 **Why a release, and not reading the agencies directly.** A release is pinned, hashed and
 reproducible. An import can be planned and windowed against it. Agencies change URLs and
@@ -490,7 +492,9 @@ a store can always say what it holds and whom to credit.
   curve. GeoParquet 2.0 exists, but tooling has not caught up, and the repository's reader
   already handles 1.1.
 - The manifest lists every object, because a public bucket cannot be listed anonymously.
-  The remote reader's existing pinned-index path does the pruning.
+  The importer prunes by partition and by each object's box from the manifest. That reader
+  is new code: the existing pinned index accepts only Overture's bucket. It reuses the
+  range-request transport.
 - One licence class per object. A `share-alike` source goes under its own prefix.
 - A release is immutable. A takedown publishes a new release and withdraws the old one.
 - The manifest is signed with a GitHub artifact attestation. That proves which workflow
@@ -610,7 +614,7 @@ parcel, and adjacency adds about 11 bytes a link.
   share-alike, and its addresses carry a licence per country. The parcel release stays
   free of them. Each store's manifest names the terms of every layer, and ADR 0079 must
   say what licence a combined store is offered under before the first one is published.
-- **Browser packs are for curated areas only.** A tab holds about 150,000 nodes. One city
+- **Browser packs are for curated areas only.** By the memory figures of §10 a tab holds a small city at most. One city
   story could replace the Portland taxlot example, which is under a licence the attribution page
   already marks for local review only.
 
@@ -650,7 +654,7 @@ to five days, XL more than a week. They are estimates.
 
 | Milestone | Goal | Exit gate | Size |
 | --- | --- | --- | --- |
-| 0 | Measure and decide | **Done 2026-12-31, see §10**, except the import over range requests. Store bytes and import rate per million parcels, from a real county and a real state through `geo-import`. One statewide source normalised by hand. Block stamping timed for one state. The §9 decisions taken | M |
+| 0 | Measure and decide | **Done 2026-12-31, see §10.** An import over range requests was not run and moves to Milestone 3. Store bytes and import rate per million parcels, from a real county and a real state through `geo-import`. One statewide source normalised by hand. Block stamping timed for one state. The §9 decisions taken | M |
 | 1 | Schema, catalogue, pipeline core | Schema v0 fits one source from each country on paper. Five US sources of different shapes run end to end: a statewide geodatabase, a geometry layer joined to a tax roll, a per-town layer, a partial state, one county REST service. `parcels-check` runs in CI | XL |
 | 2 | The extension, on local files | ADRs 0077 and 0078. `parcel-to-graph` imports a normalised file with every selector except `--release`. Manifest, unit and end-to-end tests pass. Release tooling builds eleven | L |
 | 3 | The first release | Hosting live. ADRs 0079 and 0080. Manifest, area index, attribution and attestation. `--release`, `--area`, `--list-areas` and `--plan` against the bucket. Removal route and suppression path tested with a synthetic request. The release holds US sources with an explicit grant and no owner names | L |
@@ -760,7 +764,7 @@ jobs, so both would be somewhat faster alone.
 - **Memory is.** Opening a store costs about 2.9 GB per million parcels, and about 5.7 GB
   with adjacency. An import peaks at the same level. An 8 GB laptop opens about a million
   parcels with adjacency.
-- **Import rate falls with store size**: 1,640 parcels a second for a county and 1,080 for
+- **Import rate falls with store size**: 1,640 parcels a second for a county and 1,070 for
   the state.
 - **Normalising is cheap.** A state takes minutes. Area stamping is negligible.
 - **A box import from a state-wide file prunes well**: one seventh of the row groups for
