@@ -23,7 +23,7 @@ test("only a new release on main emits the version and its notes", (t) => {
   const pkg = { name: "@johnymontana/spatially-relate", version: "0.4.0" };
   write("package.json", JSON.stringify(pkg));
   write("package-lock.json", JSON.stringify({ ...pkg, lockfileVersion: 3, packages: { "": pkg } }));
-  for (const path of ["README.md", "../examples/roadside/package.json", "../examples/site/javascript.qmd"]) {
+  for (const path of ["README.md", "../examples/roadside/package.json", "../examples/site/javascript-setup.qmd"]) {
     mkdirSync(resolve(cwd, path, ".."), { recursive: true });
     write(path, "johnymontana-spatially-relate-0.4.0.tgz");
   }
