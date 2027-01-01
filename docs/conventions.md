@@ -88,8 +88,8 @@ on a flat map. It is stored with the longitudes `[-180, 180]` and
 latitudes up to the nearer pole. `--validate` rejects it.
 
 Versions up to 0.4.0 judged the range left out by the vertices alone. A
-region that circles the globe could then have a box that wraps and misses
-a sliver near longitude 0. Import such a layer again to correct its
+region that circles the globe could then have a box that misses a sliver
+near longitude 0, or the pole that it encloses. Import such a layer again to correct its
 `bbox` and `loc`. Other features keep their values.
 
 ## Relationship vocabulary

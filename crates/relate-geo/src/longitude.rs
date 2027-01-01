@@ -9,8 +9,8 @@
 //! Two kinds of edge have no short way worth taking. One from −180° to
 //! 180° starts and ends on the same meridian, and one along a pole stays
 //! on a single point. Both are usually the closing side of a region that
-//! covers every longitude. They are read as written when the ring only
-//! makes sense that way ([`reads_long`]).
+//! covers every longitude. They are read as written when the ring is
+//! built that way ([`reads_long`]).
 
 use crate::rejections::Fault;
 use crate::space::Space;
@@ -130,9 +130,7 @@ impl Seen {
     }
 
     fn line(&mut self, line: &[Coord]) {
-        // The equator as two points has nowhere else to go.
-        let on_seam = line.iter().all(|c| c.x.abs() >= 180. - EPS);
-        self.path(line, on_seam);
+        self.path(line, on_seam(line));
     }
 
     fn polygon(&mut self, p: &Polygon) {
@@ -166,6 +164,12 @@ impl Seen {
     }
 }
 
+/// Whether every vertex is on the antimeridian. Such a path has no width
+/// the short way: the equator as two points has nowhere else to go.
+fn on_seam(path: &[Coord]) -> bool {
+    path.iter().all(|c| c.x.abs() >= 180. - EPS)
+}
+
 /// An edge from one side of the map to the other on a single meridian,
 /// or along a pole.
 fn two_readings(a: Coord, b: Coord) -> bool {
@@ -189,19 +193,61 @@ fn step(a: Coord, b: Coord, long: bool) -> (f64, f64) {
 }
 
 /// Whether the edges of `ring` with [`two_readings`] run the long way.
-/// They do when the ring closes only like that and either reaches a pole
-/// or is simple as written, and when the short way leaves nothing that is
-/// a ring (a band written as four corners).
+///
+/// This looks at how the ring is built and not at whether it is valid, so
+/// a broken belt is still read as a belt, and the cost stays linear. The
+/// signs of a region drawn on the flat map are:
+///
+/// - a pole among the vertices, when the short way does not close the ring;
+/// - sides along −180° and 180° at the same latitudes, which would fall
+///   on each other the short way, or no vertex off those two meridians;
+/// - one edge from −180° to 180° with the rest of the ring on one side of
+///   it, when the short way does not close the ring.
+///
+/// Otherwise the edge only repeats the antimeridian under its other sign.
 fn reads_long(ring: &LineString) -> bool {
     if !ring.0.windows(2).any(|w| two_readings(w[0], w[1])) {
         return false;
     }
-    let simple = |r: LineString| Polygon::new(r, vec![]).is_valid();
-    if winding(ring, false) == 0. {
-        simple(ring.clone()) && !simple(unwrap(ring, false))
-    } else {
-        ring.0.iter().any(|c| at_pole(*c)) || simple(ring.clone())
+    let open = winding(ring, false) != 0.;
+    if open && ring.0.iter().any(|c| at_pole(*c)) {
+        return true;
     }
+    if on_seam(&ring.0) {
+        return true;
+    }
+    let mut v = ring.0.clone();
+    v.dedup();
+    if v.first() == v.last() {
+        v.pop();
+    }
+    let n = v.len();
+    let edge = |i: usize| (v[i], v[(i + 1) % n]);
+    let across: Vec<usize> = (0..n)
+        .filter(|&i| (edge(i).0.x - edge(i).1.x).abs() >= 360. - EPS)
+        .collect();
+    // The ranges of latitude that the ring runs over on the antimeridian,
+    // when its two signs are one.
+    let mut runs: Vec<(f64, f64)> = (0..n)
+        .map(edge)
+        .filter(|(a, b)| on_seam(&[*a, *b]))
+        .map(|(a, b)| (a.y.min(b.y), a.y.max(b.y)))
+        .collect();
+    runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reach = f64::NEG_INFINITY;
+    for (south, north) in runs {
+        if north.min(reach) - south > EPS {
+            return true;
+        }
+        reach = reach.max(north);
+    }
+    let (true, [i]) = (open, &across[..]) else {
+        return false;
+    };
+    let (a, b) = edge(*i);
+    let above = |c: &Coord| c.y - (a.y + (c.x - a.x) / (b.x - a.x) * (b.y - a.y));
+    let mut rest = (2..n).map(|k| above(&v[(i + k) % n]));
+    rest.clone().all(|d| d > EPS) || rest.all(|d| d < -EPS)
 }
 
 fn winding(ring: &LineString, long: bool) -> f64 {
@@ -258,6 +304,60 @@ fn east(p: &Polygon) -> Polygon {
         x: c.x + 360.,
         y: c.y,
     })
+}
+
+/// A line of a feature that covers every longitude, as one continuous
+/// path that may run past 180.
+pub(crate) fn lay_out_line(line: &LineString) -> LineString {
+    unwrap(line, on_seam(&line.0))
+}
+
+/// A polygon of a feature that covers every longitude, as one continuous
+/// shape that may run past 180, to take a point from. A ring round a pole
+/// is closed along that pole. With a hole that goes round as well, both
+/// are closed at the far side of the hole, which leaves the belt between
+/// them. A hole is repeated in each turn of longitude in which it meets
+/// the exterior ring.
+pub(crate) fn lay_out(p: &Polygon) -> Polygon {
+    let goes = |r: &&LineString| goes_round(r).is_some();
+    let belt = Some(p.exterior()).filter(goes).and_then(|shell| {
+        let hole = p.interiors().iter().find(goes)?;
+        let middle = |r: &LineString| r.0.iter().map(|c| c.y).sum::<f64>() / r.0.len() as f64;
+        let lats = hole.0.iter().map(|c| c.y);
+        if middle(hole) > middle(shell) {
+            lats.reduce(f64::max)
+        } else {
+            lats.reduce(f64::min)
+        }
+    });
+    let lay = |ring: &LineString| {
+        let mut path = unwrap(ring, reads_long(ring));
+        if let (Some(pole), Some(&first), Some(&last)) =
+            (goes_round(ring), path.0.first(), path.0.last())
+        {
+            let y = belt.unwrap_or(pole);
+            path.0.extend([last.x, first.x].map(|x| Coord { x, y }));
+            path.close();
+        }
+        path
+    };
+    let shell = lay(p.exterior());
+    let Some(rect) = shell.bounding_rect() else {
+        return p.clone();
+    };
+    let holes = p.interiors().iter().map(lay).flat_map(|hole| {
+        [-360., 0., 360.].map(|turn| {
+            hole.map_coords(|c| Coord {
+                x: c.x + turn,
+                y: c.y,
+            })
+        })
+    });
+    let meets = |hole: &LineString| {
+        hole.bounding_rect()
+            .is_some_and(|h| h.max().x > rect.min().x && h.min().x < rect.max().x)
+    };
+    Polygon::new(shell, holes.filter(meets).collect())
 }
 
 /// Whether any edge of these polygons crosses the antimeridian, so that

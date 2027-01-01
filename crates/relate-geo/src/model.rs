@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::longitude::{cover, Cover};
+use crate::longitude::{cover, lay_out, lay_out_line, Cover};
 use crate::space::Space;
 use crate::wkt_io;
 
@@ -293,6 +293,32 @@ fn canonical(geom: &Geometry<f64>) -> Geometry<f64> {
 /// midpoint by length; a polygon's centroid, falling back to an interior
 /// point when the centroid falls outside (plan §3.1).
 pub fn representative_point(geom: &Geometry<f64>) -> Result<Point<f64>> {
+    point_of(geom, false)
+}
+
+/// The same point for a feature that covers every longitude. Its parts
+/// have no common cut, so the one that gives the point is laid out alone.
+fn representative_point_around(geom: &Geometry<f64>) -> Result<Point<f64>> {
+    let p = point_of(geom, true)?;
+    let turns = ((p.x() - 180.) / 360.).ceil().max(0.);
+    Ok(Point::new(p.x() - 360. * turns, p.y()))
+}
+
+fn point_of(geom: &Geometry<f64>, around: bool) -> Result<Point<f64>> {
+    let line_midpoint = |l: &LineString<f64>| {
+        if around {
+            line_midpoint(&lay_out_line(l))
+        } else {
+            line_midpoint(l)
+        }
+    };
+    let polygon_point = |p: &geo::Polygon<f64>| {
+        if around {
+            polygon_point(&lay_out(p))
+        } else {
+            polygon_point(p)
+        }
+    };
     match geom {
         Geometry::Point(p) => Ok(*p),
         Geometry::LineString(ls) => {
@@ -325,7 +351,7 @@ pub fn representative_point(geom: &Geometry<f64>) -> Result<Point<f64>> {
         }
         Geometry::GeometryCollection(gc) => {
             gc.0.iter()
-                .find_map(|g| representative_point(g).ok())
+                .find_map(|g| point_of(g, around).ok())
                 .ok_or_else(|| Error::EmptyGeometry("collection".into()))
         }
         Geometry::Rect(r) => Ok(polygon_point(&r.to_polygon())),
@@ -386,7 +412,7 @@ impl StoredGeometry {
                 let lon = if p.x() > 180.0 { p.x() - 360.0 } else { p.x() };
                 (Point::new(lon, p.y()), r, 360.)
             }
-            Cover::Every(r) => (representative_point(geom)?, r, 0.),
+            Cover::Every(r) => (representative_point_around(geom)?, r, 0.),
             Cover::Written => (representative_point(geom)?, rect, 0.),
         };
         let m = space.measures(geom);

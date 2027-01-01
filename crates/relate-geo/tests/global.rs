@@ -170,6 +170,8 @@ fn valid_ways_to_cross_the_antimeridian_pass() {
         "MULTIPOLYGON(((170 0,-170 0,-170 5,170 5,170 0)),((-170 5,-160 5,-160 9,-170 9,-170 5)))",
         // A belt that starts and ends at 10 and not at the line.
         "POLYGON((10 0,100 0,-170 0,-80 0,10 0,10 9,-80 9,-170 9,100 9,10 9,10 0))",
+        // A belt that narrows to one corner at -180, with a notch at 180.
+        "POLYGON((-180 40,180 10,170 20,180 30,-180 40))",
         "LINESTRING(179 0,-179 1)",
         "GEOMETRYCOLLECTION(POLYGON((179 0,-179 0,-179 1,179 1,179 0)),POINT(0 0))",
     ] {
@@ -356,4 +358,117 @@ proptest! {
         prop_assert_eq!(StoredGeometry::encode(&split).unwrap().bbox, [w, s, e, n]);
         prop_assert_eq!(from_vertices(&split), [w, s, e, n]);
     }
+}
+
+fn loc(wkt: &str) -> (f64, f64) {
+    let s = StoredGeometry::encode(&parse(wkt).unwrap()).unwrap();
+    (s.lon, s.lat)
+}
+
+#[test]
+fn the_representative_point_follows_the_part_across_the_line() {
+    // Each covers every longitude, and its largest part crosses the line.
+    for (wkt, point) in [
+        (
+            "MULTIPOLYGON(((170 -30,-170 -30,-170 30,170 30,170 -30)),((-170 40,-50 40,-50 41,-170 41,-170 40)),((-50 43,70 43,70 44,-50 44,-50 43)),((70 40,170 40,170 41,70 41,70 40)))",
+            (180., 0.),
+        ),
+        (
+            "MULTIPOLYGON(((170 0,-170 0,-170 30,170 30,170 0)),((-180 -90,180 -90,180 -89,0 -89,-180 -89,-180 -90)))",
+            (180., 15.),
+        ),
+        // A cap as a bare ring, then one with a larger region beside it.
+        ("POLYGON((0 -60,90 -60,180 -60,-90 -60,0 -60))", (180., -75.)),
+        (
+            "MULTIPOLYGON(((0 89,90 89,180 89,-90 89,0 89)),((160 0,-170 0,-170 30,160 30,160 0)))",
+            (175., 15.),
+        ),
+        // Half the way round and on: the midpoint is on the crossing edge.
+        ("LINESTRING(0 0,90 0,170 0,-150 0,-60 0,20 0)", (-170., 0.)),
+    ] {
+        let (x, y) = loc(wkt);
+        assert!((x - point.0).abs() < 1e-6 && (y - point.1).abs() < 1e-6, "{wkt} {x} {y}");
+    }
+    // A belt between two such rings, whichever is the hole and wherever
+    // each starts.
+    let at = |y: i32| format!("(0 {y},90 {y},180 {y},-90 {y},0 {y})");
+    let from_west = |y: i32| format!("(-90 {y},0 {y},90 {y},180 {y},-90 {y})");
+    for (a, b) in [(60, 80), (80, 60), (-50, 60), (-80, -60)] {
+        for hole in [at(b), from_west(b)] {
+            let wkt = format!("POLYGON({},{hole})", at(a));
+            let (x, y) = loc(&wkt);
+            assert!(x.abs() <= 180., "{wkt} {x}");
+            assert!(
+                y > f64::from(a.min(b)) && y < f64::from(a.max(b)),
+                "{wkt} {y}"
+            );
+        }
+    }
+}
+
+/// A belt with a detailed southern edge, and a northern side that is one
+/// edge from 180 to -180 or has `top` in between.
+fn belt(n: usize, top: &[(f64, f64)]) -> Geometry<f64> {
+    let south = (0..=n).map(|i| {
+        let t = i as f64 / n as f64;
+        (-180. + 360. * t, -60. + (40. * t).sin())
+    });
+    let ring = south.chain([(180., -40.)]).chain(top.iter().copied());
+    Geometry::Polygon(Polygon::new(ring.chain([(-180., -40.)]).collect(), vec![]))
+}
+
+#[test]
+fn a_belt_with_a_detailed_side_encodes_in_linear_time() {
+    let time = |g: &Geometry<f64>| {
+        let start = std::time::Instant::now();
+        let b = StoredGeometry::encode(g).unwrap().bbox;
+        assert_eq!((b[0], b[2], b[3]), (-180., 180., -40.));
+        start.elapsed()
+    };
+    // The control has no edge that needs a choice. Checking the ring for
+    // validity at this size takes over a hundred times as long.
+    let control = time(&belt(20_000, &[(0., -40.)]));
+    let taken = time(&belt(20_000, &[]));
+    assert!(
+        taken < control * 10 + std::time::Duration::from_secs(1),
+        "{taken:?} {control:?}"
+    );
+    assert_eq!(fault(&belt(200, &[]), WGS), None);
+}
+
+#[test]
+fn a_broken_belt_is_named_for_what_is_broken() {
+    for (ring, south, north) in [
+        // It touches itself, and its northern edge dips below the southern.
+        (
+            "-180 -60,180 -60,180 -40,0 -60,-180 -40,-180 -60",
+            -60.,
+            -40.,
+        ),
+        (
+            "-180 -60,180 -60,180 -40,0 -70,-180 -40,-180 -60",
+            -70.,
+            -40.,
+        ),
+        // The direct edge is the northern one, and the ring starts inside it.
+        ("0 -30,180 -60,180 -40,-180 -40,-180 -60,0 -30", -60., -30.),
+        // Two direct edges that cross each other.
+        ("-180 -60,180 -40,180 -60,-180 -40,-180 -60", -60., -40.),
+    ] {
+        let wkt = format!("POLYGON(({ring}))");
+        assert_eq!(check(&wkt), Some(Fault::RingCrossesItself), "{wkt}");
+        assert_eq!(bbox(&wkt), [-180., south, 180., north], "{wkt}");
+    }
+    // One side along the meridian, or none, when one edge closes the belt.
+    for ring in [
+        "-180 -60,180 -60,180 -40,-180 -60",
+        "-180 -60,180 -60,0 -40,-180 -60",
+    ] {
+        let wkt = format!("POLYGON(({ring}))");
+        assert_eq!(check(&wkt), None, "{wkt}");
+        assert_eq!(bbox(&wkt), [-180., -60., 180., -40.], "{wkt}");
+    }
+    // A step at the antimeridian in a ring round the pole is not a side.
+    let step = "POLYGON((0 64,90 62,180 60,180 65,-180 65,-180 70,-90 62,0 64))";
+    assert_eq!(check(step), Some(Fault::GoesRound));
 }
