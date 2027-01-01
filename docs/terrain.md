@@ -215,8 +215,10 @@ console.log(seam.valid); // 1, 1, 1: both seam positions blend columns 1439 and 
 ```
 
 A grid is a full circle when its columns span 360° to within a hundredth
-of a cell, which allows for single-precision source metadata. Its last
-column then neighbours its first. Nearest and bilinear sampling continue
+of a cell. This allows for a step read from single-precision metadata up
+to 160,000 columns. On a wider grid such a step can miss by more, and the
+grid is refused or treated as regional. Pass `360 / width` instead. The
+last column of a full circle neighbours its first. Nearest and bilinear sampling continue
 across that seam, and a tile read there requests the last and the first
 tile of the row, never a window beyond the grid. This includes a −180°
 to 180° global grid, whose bilinear samples near ±180° used to clamp at
@@ -226,11 +228,13 @@ the gap is outside. A span above 360° is refused, so drop a repeated
 closing column first.
 
 Rows can reach the poles. A position on a pole belongs to the row that
-meets it. A grid with a row of samples on a pole is accepted, although
-half of each of those cells would pass the pole. The cells end at the
-pole and `validAreaM2` counts them as polar caps. Row centres beyond a
-pole are refused. A rotated or skewed WGS 84 grid has no seam along a
-meridian. It must stay within ±180° and ±90° and never wraps.
+meets it, as does one in a sliver that rounding leaves between that row
+and the pole. A grid with a row of samples on a pole is accepted,
+although half of each of those cells would pass the pole. The cells end
+at the pole and `validAreaM2` counts them as polar caps. Row centres beyond a
+pole are refused. A rotated or skewed WGS 84 grid, or one stored with
+latitude along its rows, has no seam along a meridian here. It must stay
+within ±180° and ±90° and never wraps.
 
 Profile lines and zone polygons use −180° to 180° whatever the grid
 uses, and a line or ring that crosses the antimeridian is split there
@@ -263,6 +267,15 @@ request and result buffers. JS calls use a fresh cache. Native limits
 and usage persist for one `Raster` instance. A failed read, exhausted
 cell or byte budget, or cancellation rejects the call. Use a worker
 and an `AbortSignal` to cancel reads and yield during long cached loops.
+
+Zones are read row by row across their full width, so a zone that spans
+more than `cacheTiles` tiles rereads every tile on every row. Set
+`cacheTiles` to at least the number of tiles across the zone. A 0.25° grid
+from −180° to 180° has 1440 columns, or 12 tiles of 128. With
+`cacheTiles: 12` a zone from the equator to 80°N reads each of its 36
+tiles once. With the default of 8 it exhausts `maxBytes`. A zone over that
+whole grid of 1440 × 721 centres also needs a `maxCells` of 1,038,961,
+since both ends of its ring, at −180° and 180°, are candidates.
 
 ### Stack slices along time and level
 
@@ -443,8 +456,11 @@ The antimeridian and the poles are edges of the chart, not of a zone.
 On a WGS 84 grid, a centre on the ±180° meridian counts when the edges
 of a zone split there cover it from both sides. A centre on a pole
 counts where an edge of the zone runs along that pole. The ends of such
-an edge remain boundary. A zone in −180° to 180° also finds the columns
-of a 0–360° grid, including a zone that straddles Greenwich.
+an edge remain boundary, also where two polygons of a zone meet end to
+end. The rule is the same for a centre on the meridian or a pole that the
+grid has no column or row for. It counts once, as out of bounds.
+A zone in −180° to 180° also finds the columns of a 0–360° grid,
+including a zone that straddles Greenwich.
 Excluded centres leave the denominator. No-data and out-of-bounds
 centres remain in `included`. `validAreaM2` sums whole valid cell areas,
 using ellipsoidal areas for WGS 84. Statistics weight each centre equally
@@ -477,10 +493,16 @@ const { mean, integralM2 } = zone.values;
 console.log(mean === integralM2 / zone.validAreaM2, zone.coverage); // true, 1
 ```
 
-The weight is the area that `validAreaM2` sums. In WGS 84 it is the
-ellipsoidal area between the cell's four corners, ending at a pole. In
-a local frame every cell has the same area. Inclusion still tests the
-centre, so a cell counts whole or not at all.
+The weight is the area that `validAreaM2` sums. In WGS 84 it is the exact
+area on the ellipsoid between the cell's two parallels and two meridians,
+ending at a pole. It holds for cells of any size, including the single
+360° column of a zonal mean, and for a grid stored with latitude along
+its rows. All cells add up to the ellipsoid. A rotated or skewed
+WGS 84 grid uses the geodesic polygon through a cell's
+four corners instead, so keep its cells to a few degrees. In a local
+frame every cell has the same area. Inclusion still tests the centre, so
+a cell counts whole or not at all. Valid cells without any area yield
+`values: null`.
 
 | Field | With `weights: "area"` |
 | --- | --- |
@@ -507,12 +529,9 @@ percentiles to within rounding, and add `std` and `integralM2`.
 
 `std` divides by the total weight, with no sample correction. The
 result has no sum of plain values. For a grid of densities, such as
-millimetres of rain, `integralM2` is the total. Cell edges are geodesics
-where the cells of a grid follow parallels. One cell's area differs
-from the latter by up to 0.005% at 1° and 0.13% at 5°, and all cells
-still add up to the ellipsoid. Each sample keeps its area, which doubles
-`bufferBytes` for a zone. [ADR 0078](adr/ADR/0078.md) records these
-choices.
+millimetres of rain, `integralM2` is the total. Each sample keeps its
+area, which doubles `bufferBytes` for a zone. [ADR 0078](adr/ADR/0078.md)
+records these choices.
 
 ## Trace directional visibility
 

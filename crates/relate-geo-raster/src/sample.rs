@@ -155,12 +155,17 @@ impl<R: Reader> Raster<R> {
         let (w, h) = (self.band.width as f64, self.band.height as f64);
         // Longitude is periodic: take the turn that falls on the grid.
         let x = self.band.wrap(x);
-        // No row lies beyond a pole, so an edge that meets one is closed.
-        if self.band.period().is_some()
-            && p.y.abs() == 90.
-            && (-0.5 - EDGE_TOLERANCE..=h - 0.5 + EDGE_TOLERANCE).contains(&y)
-        {
-            y = y.clamp(0., h - 1.);
+        // No row lies beyond a pole, so an edge that meets one is closed,
+        // for the pole itself and for a position between the two.
+        if self.band.period().is_some() && !(-0.5..h - 0.5).contains(&y) {
+            let edge = if y < 0. { -0.5 } else { h - 0.5 };
+            let pole = Coord {
+                x: p.x,
+                y: 90_f64.copysign(p.y),
+            };
+            if (self.band.pixel_at(pole).y - edge).abs() <= EDGE_TOLERANCE {
+                y = y.clamp(0., h - 1.);
+            }
         }
         let on_grid = (-0.5..w - 0.5).contains(&x) && (-0.5..h - 0.5).contains(&y);
         on_grid.then_some(Coord { x, y })
@@ -173,9 +178,9 @@ impl<R: Reader> Raster<R> {
         let (w, h) = (self.band.width as f64, self.band.height as f64);
         let cyclic = self.band.full_circle();
         if method == Method::Nearest {
-            let cell = self
-                .cell((x + 0.5).floor() as u32, (y + 0.5).floor() as u32)
-                .await?;
+            // Just below half a cell the sum can round up to the next one.
+            let index = |v: f64, dim: f64| (v + 0.5).floor().min(dim - 1.) as u32;
+            let cell = self.cell(index(x, w), index(y, h)).await?;
             return Ok(cell.map_or(Observation::Missing, Observation::Valid));
         }
         // Clamp to edge centres inside the physical footprint only. The
