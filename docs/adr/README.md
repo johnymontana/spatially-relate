@@ -97,6 +97,7 @@ release tag before relying on a feature in an installed package.
 | [0077](ADR/0077.md) | Geometry | Treat raster longitude as periodic and accept global grids | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/lib.rs) · [Evidence](ADR/0077.md#evidence) |
 | [0078](ADR/0078.md) | Geometry | Weight zonal statistics by cell area on request | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/stats.rs) · [Evidence](ADR/0078.md#evidence) |
 | [0080](ADR/0080.md) | Enrichment | Join features at least 180° wide by cutting them where the other side is not | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/wide.rs) · [Evidence](ADR/0080.md#evidence) |
+| [0081](ADR/0081.md) | Browser | Read Zarr grids with a small dependency-free browser module | proposed · maintainer review pending | implemented | [Source](../../browser/zarr.js) · [Evidence](ADR/0081.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

@@ -13,6 +13,7 @@ Small test data. Everything here is original or synthetic: no licensed data is c
 | `circumpolar.csv` | Hand-drawn regions around both poles, closed along ±180° or as a plain ring, with neighbours and pins. The native and browser joins must give the same pairs |
 | `osm/` | A synthetic OpenStreetMap PBF covering the network contract (one-way, reversed one-way, footway, private road, roundabout, turn restrictions). See its README |
 | `warehouse/` | A synthetic warehouse in a local frame of metres (rooms, waypoints, shelves, and the lanes between waypoints), written by `examples/tools/make_warehouse.py`: the test bed for local frames (`tests/e2e/tests/frames.rs`) |
+| `zarr/` | Synthetic gridded temperatures as Zarr version 3 and version 2 stores. See its README |
 | `overture/` | Synthetic Overture-shaped GeoParquet: places, buildings, a division hierarchy, a small street network. See its README |
 
 Real data used for the recorded recipes and benchmarks (Overture Maps extracts and the
