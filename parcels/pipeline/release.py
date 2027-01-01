@@ -296,6 +296,15 @@ def _terms(record: Record, credit: dict[str, Any]) -> Terms:
         raise PipelineError(f"{record.id}: its record differs from the files: run conform")
     if record.id == "ca-nb-parcels":
         raise PipelineError("registry parcel numbers collide with assessment accounts in New Brunswick")
+    if record.country == "ca" and (record.region == "nb" or record.jurisdiction == "13"):
+        locality = record.conform.get("locality")
+        if (
+            record.id != "ca-nb-assessment"
+            or record.conform.get("parcel_id") != "Pan"
+            or not isinstance(locality, dict)
+            or locality.get("field") != "TA_Desc"
+        ):
+            raise PipelineError("New Brunswick requires the assessment account and taxing authority")
     if record.access["protocol"] == "file":
         raise PipelineError(f"{record.id}: a source with the protocol file is not released")
     if record.data["status"] == "candidate" or "reviewed" not in record.data["license"]:
@@ -558,6 +567,21 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
         own = dict(
             con.execute(f"SELECT source_id, count(*) FROM {read([file])} GROUP BY ALL").fetchall()
         )
+        if place["country"] == "ca" and (place["region"] == "nb" or place["jurisdiction"] == "13"):
+            if (
+                place["region"] != "nb" or place["jurisdiction"] != "13"
+                or [c["id"] for c in credits] != ["ca-nb-assessment"]
+                or set(own) != {"ca-nb-assessment"}
+            ):
+                raise PipelineError("only assessment accounts may supply New Brunswick parcels")
+            # Check the file itself, including when verifying a release from an older harvest.
+            if con.execute(
+                f"SELECT 1 FROM {read([file])} WHERE address IS NOT NULL OR number IS NOT NULL "
+                "OR street IS NOT NULL OR unit IS NOT NULL OR postcode IS NOT NULL "
+                "OR last_sale_date IS NOT NULL OR last_sale_year IS NOT NULL "
+                "OR last_sale_month IS NOT NULL OR last_sale_price IS NOT NULL LIMIT 1"
+            ).fetchone():
+                raise PipelineError("New Brunswick excludes sales and free-text locations")
         try:
             license = contract.object_class(credits)
         except ValueError as e:
