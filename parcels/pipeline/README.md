@@ -133,7 +133,9 @@ base. Give the published one with `--replaces <path or URL>` when the base does 
 
 These stop the stage: a source whose licence nobody has reviewed, a source with the protocol
 `file`, two retrievals of one source, one jurisdiction from two inputs, and, when a suppression
-list is given, a work directory it was not applied to.
+list is given, a work directory it was not applied to or that still holds a listed parcel. For
+owner hashes the stage reads the names in `full/` of the work directory, and stops when it is
+not there.
 
 ### What waits for the legal review
 
@@ -185,6 +187,13 @@ needs one for every jurisdiction it can apply to, because a release has no names
 2. It writes the next release without the parcels, publishes it and moves the pointer.
 3. It looks for the parcels in every other release of the bucket. It deletes each release that
    holds one, with its stores, from the bucket and from the base, and lists it as withdrawn.
+
+A release has no names of people, so step 3 cannot find a listed owner in an older release. It
+looks for the listed numbers and for those the owner has in the current release. The report
+names the releases that stay. To take out what the owner had earlier, list the keys.
+
+A release holds at least one parcel. When the list names every parcel of the current one, the
+stage changes nothing, fails and names the directories to delete by hand.
 
 Run it again after a stop. It fails when a variable is missing, so that a takedown which did
 nothing does not look done. It cannot clear the host's cache, reach a mirror or build the stores

@@ -21,6 +21,7 @@ from .fetch import Client
 from .publish import remote_latest, upload
 from .release import (
     AREAS,
+    LATEST,
     MANIFEST,
     NAMES,
     SOURCES,
@@ -33,7 +34,7 @@ from .release import (
     verify,
     write_latest,
 )
-from .suppress import given_list, of_numbers, of_owners, read, rewrite, sources_of
+from .suppress import given_list, of_numbers, owners_by_full, read, rewrite
 from .work import PipelineError, Report, Work, sql_text, today
 
 
@@ -81,23 +82,27 @@ def withdraw(
             files = [directory / p for p in paths]
             drop, matched = of_numbers(con, files, keys)
             found_keys |= matched
-            if theirs := _owners_of(files, owners):
-                named, matched = _by_owner(con, files, trees, theirs)
-                found_owners |= matched
+            named, matched = owners_by_full(con, files, trees, owners)
+            found_owners |= matched
+            if named:
                 numbers |= _numbers(con, files, named)
                 drop |= named
             if drop:
                 gone[place] = drop
-        doomed = {current} if gone else set()
-        for id in bucket.directories():
-            if (
-                contract.is_release_id(id)
-                and id != current
-                and id not in gone_before
-                and _holds(con, bucket, id, numbers, scratch / "older")
-            ):
-                doomed.add(id)
+        others = {i for i in bucket.directories() if contract.is_release_id(i)}
+        others -= {current, *gone_before}
+        doomed = {i for i in others if _holds(con, bucket, i, numbers, scratch / "older")}
+        kept = others - doomed
+        doomed |= {current} if gone else set()
         withdrawn = gone_before | doomed
+        removed = sum(map(len, gone.values()))
+        if removed == manifest["totals"]["rows"]:
+            # A release holds at least one parcel, so there is no next one to point to.
+            raise PipelineError(
+                f"the list names every parcel of {current}, and a release cannot be empty. "
+                f"Nothing was changed and the parcels are still published: delete {LATEST} and "
+                f"then {', '.join(f'{i}/' for i in sorted(doomed))} from the bucket by hand"
+            )
         if gone:
             id = next_id(created or today(), [current, *withdrawn])
             if (base / id).exists():
@@ -106,7 +111,6 @@ def withdraw(
         else:
             id = current
             write_latest(base, id, entry_of(before), withdrawn)
-        removed = sum(map(len, gone.values()))
 
     upload(work, base, bucket, given, web or Client(), report)
     sent = report.counts
@@ -129,8 +133,14 @@ def withdraw(
     }
     if gone:
         report.warn("the new release has no prebuilt stores: build them again")
-    if owners and doomed - {current}:
-        report.warn("older releases were searched for the numbers of the listed owners' parcels")
+    if report.counts["unmatchedKeys"] or report.counts["unmatchedOwners"]:
+        report.warn("some entries of the list match no parcel of the current release")
+    if owners and kept:
+        report.warn(
+            f"{', '.join(sorted(kept))}: not searched by owner, because a release has no names "
+            "of people. Only the numbers listed or found in the current release were looked for: "
+            "list the keys of parcels that an owner had earlier"
+        )
     if doomed:
         report.warn("caches may hold deleted objects for a day: purge them at the host")
         report.warn("tell whoever keeps a mirror to delete the withdrawn releases")
@@ -155,34 +165,6 @@ def _local(bucket: Bucket, base: Path, latest: dict[str, Any]) -> Path:
     finally:
         shutil.rmtree(partial, ignore_errors=True)
     return directory
-
-
-def _owners_of(files: list[Path], owners: set) -> set:
-    """The owner entries that can apply to one jurisdiction."""
-    code = files[0].parent.name.partition("=")[2]
-    return {o for o in owners if o[0] in (None, code)}
-
-
-def _by_owner(con, files: list[Path], trees: list[Path], owners: set) -> tuple[set[str], set]:
-    """The keys in `files` of the parcels that name a listed owner. The public profile lacks
-    the names of people, so the full profile of the same harvest gives the answer."""
-    place = Path(*files[0].parent.parts[-3:])
-    label = place.as_posix()
-    for tree in trees:
-        named = sorted((tree / "full" / place).glob("part-*.parquet"))
-        if not named:
-            continue
-        both = con.execute(
-            f"SELECT count(*) FROM {read(files)} ANTI JOIN {read(named)} USING (key)"
-        ).fetchall()[0][0]
-        if both or sources_of(named) != sources_of(files):
-            raise PipelineError(f"{label}: the full profile is not that of the release")
-        gone, matched = of_owners(con, place.name.partition("=")[2], named, owners)
-        con.register("found", pa.table({"key": pa.array(sorted(gone), pa.string())}))
-        rows = con.execute(f"SELECT key FROM {read(files)} SEMI JOIN found USING (key)").fetchall()
-        con.unregister("found")
-        return {r[0] for r in rows}, matched
-    raise PipelineError(f"owner hashes need the full profile of {label}: give --full")
 
 
 def _numbers(con, files: list[Path], keys: set[str]) -> set[str]:

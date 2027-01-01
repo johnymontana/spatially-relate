@@ -174,6 +174,33 @@ def of_owners(con, code: str, paths: list[Path], owners: set) -> tuple[set[str],
     return gone, matched
 
 
+def owners_by_full(con, files: list[Path], trees: list[Path], owners: set) -> tuple[set[str], set]:
+    """The keys in `files`, the public files of one jurisdiction, of the parcels that name a
+    listed owner, and the entries that matched. The public profile lacks the names of people,
+    so the full profile of the same harvest, in one of the work directories `trees`, answers."""
+    place = Path(*files[0].parent.parts[-3:])
+    code = place.name.partition("=")[2]
+    label = place.as_posix()
+    owners = {o for o in owners if o[0] in (None, code)}
+    if not owners:
+        return set(), set()
+    for tree in trees:
+        named = sorted((tree / TREES["full"] / place).glob("part-*.parquet"))
+        if not named:
+            continue
+        missing = con.execute(
+            f"SELECT count(*) FROM {read(files)} ANTI JOIN {read(named)} USING (key)"
+        ).fetchall()[0][0]
+        if missing or sources_of(named) != sources_of(files):
+            raise PipelineError(f"{label}: the full profile is not that of the public files")
+        gone, matched = of_owners(con, code, named, owners)
+        con.register("found", pa.table({"key": pa.array(sorted(gone), pa.string())}))
+        rows = con.execute(f"SELECT key FROM {read(files)} SEMI JOIN found USING (key)").fetchall()
+        con.unregister("found")
+        return {r[0] for r in rows}, matched
+    raise PipelineError(f"owner hashes need the full profile of {label}")
+
+
 def rewrite(con, paths: list[Path], profile: str, gone: set[str]) -> None:
     """Write the files of one jurisdiction again as one file, without the parcels of `gone`
     and with the stacks computed anew."""

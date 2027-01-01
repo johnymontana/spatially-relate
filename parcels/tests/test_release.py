@@ -18,6 +18,7 @@ from parcels.pipeline.conform import conform
 from parcels.pipeline.publish import publish
 from parcels.pipeline.release import Gate, next_id, read_latest, release, verify
 from parcels.pipeline.stores import stores
+from parcels.pipeline.suppress import suppress
 from parcels.pipeline.withdraw import withdraw
 from parcels.pipeline.work import PipelineError, Work, read_json, write_json
 from parcels.pipeline.write import write
@@ -254,6 +255,25 @@ def test_a_list_must_have_been_applied(work, tmp_path, base):
     with pytest.raises(PipelineError, match="us/99001 holds a parcel of the suppression") as e:
         release(work, [one], base, suppression=path)
     assert "030" not in str(e.value)
+
+
+def test_an_owner_added_after_suppress_stops_a_release(work, tmp_path, base):
+    (one,) = fixture_works(tmp_path / "in", "99001")
+    shutil.copytree(FIXTURES / "full", one / "full")
+    suppress(Work(one, memory="1GB"), listed(tmp_path, "key\nus/99001/030-100\n"))
+    digest = schema.owner_key("99001", "JORDAN EXAMPLE").rpartition("/")[2]
+    path = listed(tmp_path, f"key,owner_hash\nus/99001/030-100,{digest}\n")
+    with pytest.raises(PipelineError, match="us/99001 holds a parcel of the suppression") as e:
+        release(work, [one], base, suppression=path)
+    assert digest not in str(e.value) and not base.exists()
+    suppress(Work(one, memory="1GB"), path)
+    release(work, [one], base, suppression=path)
+    # Without the names nobody can tell whether the owner is in the release.
+    shutil.rmtree(one / "full")
+    with pytest.raises(PipelineError, match="owner hashes need the full profile of country=us"):
+        release(work, [one], base, suppression=path)
+    path = listed(tmp_path, f"owner_hash\nowner/99003/{digest}\n")
+    release(work, [one], base, suppression=path)
 
 
 def test_the_next_id():
@@ -636,7 +656,7 @@ def test_an_owner_is_found_through_the_full_profile(work, tmp_path, base):
     }
     digest = schema.owner_key("99001", "JORDAN EXAMPLE").rpartition("/")[2]
     path = listed(tmp_path, f"owner_hash\n{digest}\nowner/99003/{digest}\n")
-    with pytest.raises(PipelineError, match="need the full profile of country=us.*--full"):
+    with pytest.raises(PipelineError, match="need the full profile of country=us"):
         withdrawn(work, base, s3, path)
     report = withdrawn(work, base, s3, path, full=works)
     assert report.counts["parcelsRemoved"] == len(theirs) > 0
@@ -646,8 +666,42 @@ def test_an_owner_is_found_through_the_full_profile(work, tmp_path, base):
     (file,) = (works[0] / "full").rglob("*.parquet")
     table = pq.ParquetFile(file).read()
     pq.write_table(table.slice(1), file, compression="zstd")
-    with pytest.raises(PipelineError, match="not that of the release"):
+    with pytest.raises(PipelineError, match="not that of the public files"):
         withdrawn(work, base, s3, path, full=works)
+
+
+def test_older_releases_are_not_searched_by_owner_in_silence(work, tmp_path, base):
+    s3 = FakeS3()
+    works = fixture_works(tmp_path / "in", "99001")
+    shutil.copytree(FIXTURES / "full", works[0] / "full")
+    release(work, works, base, created="2027-01-20")
+    published(work, base, s3)
+    # The owner leaves the harvest, and the older release still has the parcels.
+    digest = schema.owner_key("99001", "JORDAN EXAMPLE").rpartition("/")[2]
+    path = listed(tmp_path, f"owner_hash\n{digest}\n")
+    suppress(Work(works[0], memory="1GB"), path)
+    release(work, works, base, created="2027-02-03")
+    published(work, base, s3)
+    report = withdrawn(work, base, s3, path, full=works)
+    assert (report.counts["releasesDeleted"], report.counts["unmatchedOwners"]) == (0, 1)
+    assert any("match no parcel of the current" in w for w in report.warnings)
+    assert any(w.startswith("2027.01: not searched by owner") for w in report.warnings)
+    report = withdrawn(work, base, s3, listed(tmp_path, "key\nus/99001/none\n"))
+    assert not any("by owner" in w for w in report.warnings)
+
+
+def test_a_takedown_of_every_parcel_says_what_to_do(work, tmp_path, base):
+    s3 = FakeS3()
+    works = fixture_works(tmp_path / "in", "99003")
+    for created in ("2027-01-20", "2027-02-03"):
+        release(work, works, base, created=created)
+        published(work, base, s3)
+    log = list(s3.log)
+    path = listed(tmp_path, "\n".join(["key", *rows(base / "2027.02")]))
+    with pytest.raises(PipelineError, match="still published: delete latest.json and then ") as e:
+        withdrawn(work, base, s3, path)
+    assert "2027.01/, 2027.02/ from the bucket" in str(e.value) and "us/" not in str(e.value)
+    assert s3.log == log and read_latest(base)["release"] == "2027.02"
 
 
 def test_a_takedown_does_not_look_done_when_it_is_not(work, tmp_path, base):

@@ -28,7 +28,7 @@ from .check import check
 from .fetch import Client
 from .geometry import CORNERS
 from .record import Record, load
-from .suppress import given_list, of_numbers, read, sources_of
+from .suppress import given_list, of_numbers, owners_by_full, read, sources_of
 from .work import (
     PipelineError,
     Report,
@@ -77,6 +77,7 @@ class Gate:
 class Place:
     """The files of one jurisdiction, and the directory they get in the release."""
 
+    root: Path
     country: str
     region: str
     jurisdiction: str
@@ -255,7 +256,7 @@ def _read_work(root: Path) -> tuple[list[Place], dict[str, Terms]]:
                 p.name.partition("=")[2]
                 for p in (directory.parents[1], directory.parents[0], directory)
             )
-            places.append(Place(country, region, code, files, sources_of(files), ""))
+            places.append(Place(root, country, region, code, files, sources_of(files), ""))
     if not places:
         raise PipelineError(f"{root}: no public file: run write")
     records = {r.id: r for r in map(load, sorted((root / "records").glob("*.json")))}
@@ -330,8 +331,16 @@ def _guard(con, places: list[Place], gate: Gate, listed) -> None:
             sql = f"SELECT count(last_sale_price) FROM {read(place.files)}"
             if con.execute(sql).fetchall()[0][0]:
                 refused.append(f"sale prices of {place.label} (--allow-uk-sale-prices)")
-        if listed and of_numbers(con, place.files, listed[0])[0]:
-            raise PipelineError(f"{place.label} holds a parcel of the suppression list")
+        if listed is None:
+            continue
+        keys, owners = listed
+        if (
+            of_numbers(con, place.files, keys)[0]
+            or owners_by_full(con, place.files, [place.root], owners)[0]
+        ):
+            raise PipelineError(
+                f"{place.label} holds a parcel of the suppression list: run suppress"
+            )
     if refused:
         raise PipelineError("before the legal review a release has no " + "; no ".join(refused))
 
@@ -346,6 +355,9 @@ def _copy(con, source: Path, target: Path, names: bool) -> int:
     file = pq.ParquetFile(source)
     fields = file.schema_arrow
     at = fields.names.index("owner_name")
+    # `schema_arrow` lacks the metadata that `write` adds after the rows.
+    metadata = {k: v for k, v in file.metadata.metadata.items() if k != b"ARROW:schema"}
+    fields = fields.with_metadata(metadata)
     with pq.ParquetWriter(target, fields, compression="zstd") as out:
         for group in range(file.num_row_groups):
             table = file.read_row_group(group)
