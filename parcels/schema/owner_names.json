@@ -1,0 +1,64 @@
+{
+  "description": "The words that decide owner_kind from a name. parcel.md states the rule; classify_owner in __init__.py is the reference. Words and phrases are in the normalised form of an owner name and match whole words. CO, LC, L P, PA and NA are left out of company_endings on purpose: they are also initials, a co-owner mark or a state.",
+  "separators": ["&", "+", "/", "\\", ";", ":", "%", "|", "@", "(", ")", " - ", "\n", "\r", "\t"],
+  "person_words": [
+    "AND", "OR", "ET", "ETAL", "ETUX", "ETVIR", "C O", "CARE OF", "ATTN", "ATTENTION",
+    "TRUST", "TRUSTS", "TRUSTEE", "TRUSTEES", "TR", "TRS", "TTEE", "TTEES",
+    "ESTATE", "ESTATES", "EST", "HEIR", "HEIRS", "DECEASED", "DECD",
+    "EXECUTOR", "EXECUTRIX", "EXECUTORS", "GUARDIAN", "CUSTODIAN", "CONSERVATOR",
+    "HUSBAND", "WIFE", "JTWROS", "TOD", "FBO", "AKA", "DBA", "D B A", "A K A",
+    "MR", "MRS", "MS"
+  ],
+  "company_endings": [
+    "LLC", "L L C", "LLP", "LLLP", "LP", "PLLC", "PLC", "CIC",
+    "INC", "INCORPORATED", "CORP", "CORPORATION", "COMPANY", "LTD", "LIMITED",
+    "LIMITED LIABILITY COMPANY", "LIMITED PARTNERSHIP",
+    "LTEE", "LTÉE", "LIMITEE", "LIMITÉE", "SENC"
+  ],
+  "government_starts": [
+    "CITY OF", "TOWN OF", "TOWNSHIP OF", "VILLAGE OF", "BOROUGH OF", "COUNTY OF",
+    "STATE OF", "COMMONWEALTH OF", "PROVINCE OF", "MUNICIPALITY OF",
+    "REGIONAL MUNICIPALITY OF", "RURAL MUNICIPALITY OF", "REGIONAL DISTRICT OF",
+    "UNITED STATES", "DEPARTMENT OF", "US DEPARTMENT OF", "SECRETARY OF STATE FOR",
+    "HIS MAJESTY THE KING", "HER MAJESTY THE QUEEN", "CROWN IN RIGHT OF",
+    "VILLE DE", "MUNICIPALITE DE", "MUNICIPALITÉ DE"
+  ],
+  "government_endings": [
+    "CITY COUNCIL", "COUNTY COUNCIL", "BOROUGH COUNCIL", "DISTRICT COUNCIL", "PARISH COUNCIL",
+    "SCHOOL DISTRICT", "HOUSING AUTHORITY", "TRANSIT AUTHORITY",
+    "DEPARTMENT OF TRANSPORTATION", "DEPARTMENT OF NATURAL RESOURCES"
+  ],
+  "cases": [
+    {"name": "Alder Row Holdings LLC", "kind": "company"},
+    {"name": "ALDER ROW HOLDINGS, L.L.C.", "kind": "company"},
+    {"name": "ALDER ROW L L C", "kind": "company"},
+    {"name": "Jordan Example Plumbing, Inc.", "kind": "company"},
+    {"name": "Ferme de l'Érable Ltée", "kind": "company"},
+    {"name": "United States Sample Corp", "kind": "company"},
+    {"name": "Town of Example", "kind": "government"},
+    {"name": "THE CITY OF EXAMPLE", "kind": "government"},
+    {"name": "Example Unified School District", "kind": "government"},
+    {"name": "Jordan Example", "kind": "individual"},
+    {"name": "EXAMPLE, JORDAN", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE & ALDER ROW LLC", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE AND ALDER ROW LLC", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE, ALDER ROW LLC", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE; ALDER ROW LLC", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE - ALDER ROW LLC", "kind": "individual"},
+    {"name": "ALDER ROW LLC JORDAN EXAMPLE", "kind": "individual"},
+    {"name": "ALDER ROW LLC C/O JORDAN EXAMPLE", "kind": "individual"},
+    {"name": "C O JORDAN EXAMPLE ALDER ROW LLC", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE ET AL ALDER ROW LLC", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE D/B/A ALDER ROW LLC", "kind": "individual"},
+    {"name": "TOWN OF EXAMPLE ET AL", "kind": "individual"},
+    {"name": "TOWN OF EXAMPLE, JORDAN EXAMPLE", "kind": "individual"},
+    {"name": "The Sample Family Trust", "kind": "individual"},
+    {"name": "SAMPLE FAMILY TRUST COMPANY", "kind": "individual"},
+    {"name": "Estate of Casey Example", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE • ALDER ROW LLC", "kind": "individual"},
+    {"name": "JORDAN EXAMPLE CO", "kind": "individual"},
+    {"name": "Lincoln Example", "kind": "individual"},
+    {"name": "LLC", "kind": "individual"},
+    {"name": " .- ", "kind": "unknown"}
+  ]
+}
