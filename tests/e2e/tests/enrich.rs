@@ -995,6 +995,8 @@ fn circumpolar_regions_join_their_neighbours() {
     // line has no slanted part.
     let expected = [
         ("arctic", "siberia", None),
+        // 152° along 65° north, over ±180°. The belt closes on 0°.
+        ("boreal", "siberia", Some(7_170_681.0)),
         ("cape", "pacific", None),
         ("cape", "southern", Some(1_435_034.0)),
         ("east-ice", "southern", None),
@@ -1015,6 +1017,11 @@ fn circumpolar_regions_join_their_neighbours() {
         );
         assert!(m > 0.0 && row["o"].as_f64().unwrap() < 1e6, "{row}");
     }
+    // The browser suite expects this measured length too, within the
+    // tolerance of tests/parity/README.md.
+    assert_eq!(rows[1]["a"], "boreal");
+    let m = rows[1]["m"].as_f64().unwrap();
+    assert!((m / 7_170_677.748_166 - 1.0).abs() < 1e-8, "{m}");
 
     let mut within = sides.to_vec();
     within[3] = "n.kind <> 'region'";
@@ -1028,6 +1035,8 @@ fn circumpolar_regions_join_their_neighbours() {
     let expected = [
         ("cap", "arctic"),
         ("pin-arctic-seam", "arctic"),
+        ("pin-boreal-cut", "boreal"),
+        ("pin-boreal-seam", "boreal"),
         ("pin-east-ice", "east-ice"),
         ("pin-north-pole", "arctic"),
         ("pin-south-pole", "east-ice"),
@@ -1058,4 +1067,210 @@ fn circumpolar_regions_join_their_neighbours() {
         stderr.contains("east-ice") && stderr.contains("180°"),
         "{stderr}"
     );
+}
+
+/// One belt closed on four meridians goes through a strict, validated
+/// import and gives the same DE-9IM pairs, shared lengths and overlap areas.
+#[test]
+fn a_belt_joins_the_same_wherever_it_closes() {
+    let Some((env, store)) = setup("belts") else {
+        return;
+    };
+    env.install("geo-import");
+    let forms = [
+        ("at-180", -180.0),
+        ("at-0", 0.0),
+        ("at-37.5", 37.5),
+        ("at-120w", -120.0),
+    ];
+    let mut csv = String::from("id,kind,wkt\n");
+    for (key, at) in forms {
+        let x = |i: u32| {
+            let x = at + 7.5 * f64::from(i);
+            if x > 180.0 {
+                x - 360.0
+            } else {
+                x
+            }
+        };
+        let south = (0..=48).map(|i| format!("{} -60", x(i)));
+        let north = (0..=48).rev().map(|i| format!("{} -50", x(i)));
+        let ring: Vec<String> = south.chain(north).chain([format!("{at} -60")]).collect();
+        csv.push_str(&format!("{key},belt,\"POLYGON(({}))\"\n", ring.join(",")));
+    }
+    csv.push_str(
+        "north-0,other,\"POLYGON((-10 -50,10 -50,10 -40,-10 -40,-10 -50))\"\n\
+         north-180,other,\"POLYGON((170 -50,-170 -50,-170 -40,170 -40,170 -50))\"\n\
+         over-37,other,\"POLYGON((30 -55,45 -55,45 -40,30 -40,30 -55))\"\n\
+         over-120w,other,\"POLYGON((-130 -70,-110 -70,-110 -55,-130 -55,-130 -70))\"\n\
+         belt,other,\"POLYGON((90 -70,180 -70,-90 -70,0 -70,90 -70,90 -60,0 -60,-90 -60,180 -60,90 -60,90 -70))\"\n\
+         pin-0,other,POINT(0 -55)\n\
+         pin-180,other,POINT(-180 -55)\n\
+         pin-37,other,POINT(37.5 -55)\n\
+         pin-120w,other,POINT(-120 -55)\n\
+         pin-out,other,POINT(0 -49)\n",
+    );
+    let file = env.path("belts.csv");
+    std::fs::write(&file, csv).unwrap();
+    let file = file.to_str().unwrap();
+    let args = [
+        file,
+        "--label",
+        "Area",
+        "--key",
+        "id",
+        "--strict",
+        "--validate",
+    ];
+    let summary = env.run_checked("geo-import", &store, &args);
+    assert_eq!(summary["rowsSent"], 14);
+    assert_eq!(summary["details"]["rejections"]["total"], 0);
+    let boxes = env.query(
+        &store,
+        "MATCH (n:Area {kind: 'belt'}) RETURN n.key AS key, n.bbox AS bbox",
+    );
+    let boxes = boxes.as_array().unwrap();
+    assert_eq!(boxes.len(), forms.len());
+    for b in boxes {
+        assert_eq!(
+            b["bbox"],
+            serde_json::json!([-180.0, -60.0, 180.0, -50.0]),
+            "{b}"
+        );
+    }
+
+    let join = |to: &str, predicate: &str| {
+        let mut args = vec!["--from", "Area", "--from-where", "n.kind = 'belt'"];
+        args.extend(["--to-where", to, "--predicate", predicate]);
+        args.extend(["--props", "sharedBoundaryM", "--props", "overlapAreaM2"]);
+        env.run_checked("geo-enrich", &store, &args);
+        let rel = predicate.to_uppercase();
+        let rows = env.query(
+            &store,
+            &format!(
+                "MATCH (a:Area {{kind: 'belt'}})-[r:{rel}]-(b:Area {{kind: 'other'}}) \
+                 RETURN a.key AS a, b.key AS b, r.sharedBoundaryM AS m, r.overlapAreaM2 AS o \
+                 ORDER BY b.key"
+            ),
+        );
+        rows.as_array().unwrap().clone()
+    };
+    let others = "n.kind = 'other'";
+    for (predicate, expected) in [
+        ("touches", vec!["belt", "north-0", "north-180"]),
+        ("overlaps", vec!["over-120w", "over-37"]),
+        ("contains", vec!["pin-0", "pin-120w", "pin-180", "pin-37"]),
+    ] {
+        let rows = join(others, predicate);
+        let of = |form: &str| -> Vec<&Value> { rows.iter().filter(|r| r["a"] == form).collect() };
+        let first = of(forms[0].0);
+        for (form, _) in forms {
+            let found = of(form);
+            let keys: Vec<&str> = found.iter().map(|r| r["b"].as_str().unwrap()).collect();
+            assert_eq!(keys, expected, "{form} {predicate}");
+            for (row, wanted) in found.iter().zip(&first) {
+                for measure in ["m", "o"] {
+                    match (row[measure].as_f64(), wanted[measure].as_f64()) {
+                        (Some(a), Some(b)) => {
+                            assert!((a - b).abs() <= 1e-8 * b.abs().max(1.0), "{row} {wanted}")
+                        }
+                        (a, b) => assert_eq!((a, predicate), (b, "contains"), "{row}"),
+                    }
+                }
+            }
+        }
+    }
+    join("n.kind = 'belt'", "equals");
+    let equal = "MATCH (:Area {kind: 'belt'})-[r:EQUALS]->(:Area {kind: 'belt'}) RETURN count(r)";
+    assert_eq!(env.count(&store, equal), 6);
+
+    // The guide's exception: the representative point lies opposite the
+    // closing meridian, so distances between those points differ.
+    let points = env.query(
+        &store,
+        "MATCH (n:Area {kind: 'belt'}) RETURN n.key AS key, n.loc.longitude AS x",
+    );
+    for (key, at) in forms {
+        let row = points.as_array().unwrap().iter().find(|r| r["key"] == key);
+        let x = row.unwrap()["x"].as_f64().unwrap();
+        assert!(((x - at).abs() - 180.0).abs() < 1e-6, "{key} {x}");
+    }
+    env.run_checked(
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Area",
+            "--from-where",
+            "n.kind = 'belt'",
+            "--to-where",
+            others,
+            "--predicate",
+            "dwithin",
+            "--distance-m",
+            "1000",
+        ],
+    );
+    let near = env.query(
+        &store,
+        "MATCH (a:Area {kind: 'belt'})-[:NEAR]-(b:Area) RETURN a.key AS a, b.key AS b ORDER BY a",
+    );
+    assert_eq!(
+        near,
+        serde_json::json!([{ "a": "at-0", "b": "pin-180" }, { "a": "at-180", "b": "pin-0" }])
+    );
+}
+
+/// Two parts of a region at least 180° wide that share a side on 30° are
+/// an invalid multipolygon. Validation refuses it. Without validation the
+/// join reads one region, and a pin on that side is inside.
+#[test]
+fn parts_that_share_a_side_are_refused_or_join_as_one() {
+    let Some((env, store)) = setup("shared-side") else {
+        return;
+    };
+    env.install("geo-import");
+    let file = env.path("parts.csv");
+    std::fs::write(
+        &file,
+        "id,wkt\n\
+         parts,\"MULTIPOLYGON(((-100 0,0 0,30 0,30 20,0 20,-100 20,-100 0)),((30 10,100 10,100 30,30 30,30 10)))\"\n\
+         shared,POINT(30 15)\n\
+         side,POINT(30 5)\n",
+    )
+    .unwrap();
+    let args = [file.to_str().unwrap(), "--label", "Part", "--key", "id"];
+    let validated = |strict: bool| {
+        let mut args = args.to_vec();
+        args.push("--validate");
+        args.extend(strict.then_some("--strict"));
+        args
+    };
+    let out = env.run_raw("geo-import", &store, &validated(true), &[]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("two parts of a multipolygon share an edge"),
+        "{err}"
+    );
+    let summary = env.run_checked("geo-import", &store, &validated(false));
+    assert_eq!(summary["details"]["rejections"]["total"], 1, "{summary}");
+    assert_eq!(env.count(&store, "MATCH (n:Part) RETURN count(n)"), 2);
+
+    env.run_checked("geo-import", &store, &args);
+    for (predicate, expected) in [("within", "shared"), ("touches", "side")] {
+        env.run_checked(
+            "geo-enrich",
+            &store,
+            &["--from", "Part", "--predicate", predicate],
+        );
+        let found = env.query(
+            &store,
+            &format!(
+                "MATCH (a:Part)-[:{}]-(:Part {{key: 'parts'}}) RETURN a.key AS a",
+                predicate.to_uppercase()
+            ),
+        );
+        assert_eq!(found, serde_json::json!([{ "a": expected }]), "{predicate}");
+    }
 }
