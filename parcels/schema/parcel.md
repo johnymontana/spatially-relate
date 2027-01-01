@@ -44,6 +44,7 @@ release order. The first has the ordinal 0.
 | `parcels:schema` | The schema version, `0.1` |
 | `parcels:profile` | `public` or `full` |
 | `parcels:sources` | A JSON array with one object per source that supplied a row or a joined value |
+| `parcels:boundaries` | Optional JSON array of [boundary credits](release.md#sourcesjson) from the prepared layers used to stamp this file. Absent for older files and layers without credits |
 
 Each object of `parcels:sources` has exactly these members:
 
@@ -211,17 +212,17 @@ the `pattern` in `areas.json` in full.
 | `us/block/550250017041003` | `area_block` | `areaBlock` | 15-digit census block code. | Block that contains the parcel's interior point, the whole code. |
 | `ca/province/13` | `area_province` | `areaProvince` | 2-digit province or territory code. | Dissemination block that contains the parcel's interior point, first 2 digits. |
 | `ca/cd/1310` | `area_cd` | `areaCd` | 4-digit census division code. | Dissemination block that contains the parcel's interior point, first 4 digits. |
-| `ca/csd/1310032` | `area_csd` | `areaCsd` | 7-digit census subdivision (municipality) code. | Geographic Attribute File, by dissemination block code. |
-| `ca/ct/3200001.00` | `area_ct` | `areaCt` | Census tract code: 3-digit metropolitan area, 4 digits, a full stop, 2 digits. Null outside a tracted area. | Geographic Attribute File, by dissemination block code. |
+| `ca/csd/1310032` | `area_csd` | `areaCsd` | 7-digit census subdivision (municipality) code. | The census subdivision that contains the dissemination block's interior point. |
+| `ca/ct/3200001.00` | `area_ct` | `areaCt` | Census tract code: 3-digit metropolitan area, 4 digits, a full stop, 2 digits. Null outside a tracted area. | The census tract that contains the dissemination block's interior point. |
 | `ca/da/13100304` | `area_da` | `areaDa` | 8-digit dissemination area code. | Dissemination block that contains the parcel's interior point, first 8 digits. |
 | `ca/db/13100304002` | `area_db` | `areaDb` | 11-digit dissemination block code (2021 vintage: a 3-digit block number after the dissemination area). | Dissemination block that contains the parcel's interior point, the whole code. |
 | `ca/fsa/E3B` | `area_fsa` | `areaFsa` | Forward sortation area: the first 3 characters of a postal code, upper case. | Forward sortation area that contains the parcel's interior point: its own point-in-polygon test. |
-| `gb/country/E92000001` | `area_country` | `areaCountry` | GSS code of the country. | ONS lookup, by output area code. |
-| `gb/region/E12000007` | `area_region` | `areaRegion` | GSS code of the English region. Null outside England. | ONS lookup, by output area code. |
-| `gb/lad/E09000033` | `area_lad` | `areaLad` | GSS code of the local authority district as of 1 April 2023. Where the parcel lies: it can differ from jurisdiction. | ONS lookup, by output area code. |
+| `gb/country/E92000001` | `area_country` | `areaCountry` | GSS code of the country. | ONS April 2023 lookup by local authority district. |
+| `gb/region/E12000007` | `area_region` | `areaRegion` | GSS code of the English region. Null outside England. | ONS April 2023 lookup by local authority district. |
+| `gb/lad/E09000033` | `area_lad` | `areaLad` | GSS code of the local authority district as of 1 April 2023. Where the parcel lies: it can differ from jurisdiction. | ONS lookup by output area code or the council code of the Scottish output area. |
 | `gb/ward/E05013806` | `area_ward` | `areaWard` | GSS code of the electoral ward. | Ward that contains the parcel's interior point: its own point-in-polygon test, because wards do not follow output areas. |
-| `gb/msoa/E02000977` | `area_msoa` | `areaMsoa` | GSS code of the middle layer super output area. In Scotland, the intermediate zone. | ONS lookup, by output area code. |
-| `gb/lsoa/E01004736` | `area_lsoa` | `areaLsoa` | GSS code of the lower layer super output area. In Scotland, the data zone. | ONS lookup, by output area code. |
+| `gb/msoa/E02000977` | `area_msoa` | `areaMsoa` | GSS code of the middle layer super output area. In Scotland, the intermediate zone. | ONS 2021 or NRS 2022 zone lookup by output area code. |
+| `gb/lsoa/E01004736` | `area_lsoa` | `areaLsoa` | GSS code of the lower layer super output area. In Scotland, the data zone. | ONS 2021 or NRS 2022 zone lookup by output area code. |
 | `gb/oa/E00023938` | `area_oa` | `areaOa` | GSS code of the output area. | Output area that contains the parcel's interior point: the whole code. |
 | `gb/postcode_district/SW1A` | `area_postcode_district` | `areaPostcodeDistrict` | Outward part of a postcode, upper case. | The district most of the UPRNs inside the parcel have; the smallest code in byte order on a tie. Null when no UPRN falls inside. |
 

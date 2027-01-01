@@ -88,6 +88,54 @@ is counted as `unreadableValues`. In an owner field it withholds the owner.
 A record whose URL carries a user name, a password, a token or a key is refused before
 anything is requested. The message says which field it is and does not repeat the URL.
 
+## Prepare boundaries for a region
+
+Prepare once for each region that supplies parcels. This stage runs separately from `run`.
+Use a work directory outside the repository. The same directory holds several regions,
+prepared one at a time.
+
+```sh
+python3 -m parcels.pipeline areas us wi --work /work/boundaries
+```
+
+Read `reports/areas.json` after each run. Pass the strings of `stampOptions` as separate
+arguments to `stamp` or `run` for each source of that region. For example, after `conform`:
+
+```sh
+a=/work/boundaries/areas/us/wi
+python3 -m parcels.pipeline stamp "$record" --work "$work" --blocks "$a/blocks.parquet" \
+  --assign "place=$a/assign.csv,block,place" --assign "zcta=$a/assign.csv,block,zcta"
+```
+
+Each `areas/<country>/<region>/` holds WGS 84 GeoParquet with polygon and row group bounds,
+`assign.csv` with one row per block, `names.csv` and `sources.json`. The last gives the
+upstream URLs, terms, retrieval dates and SHA-256 digests. The report's `areaNames` is the
+combined `areas/area-names.csv` for `release --area-names`. The prepared layers carry the
+boundary credits into the stamped files and both profiles. Confirm all terms before publication.
+
+- `us` takes a two-letter state code. TIGER/Line 2020 blocks join to the place assignment
+  and ZCTA relationship files. State, county and place code lists and the ZCTA to tract
+  file supply names. The national block relationship file is read in byte ranges. Its
+  cached digest covers the rows retained for the state. A build stops on a changed file,
+  mismatched assignment coverage or a different set of ZCTAs.
+- `ca` takes a two-letter province or territory code. Statistics Canada's 2021 digital
+  boundaries supply dissemination blocks, subdivisions, tracts where present and the
+  separate forward sortation area layer. The latter gives a census approximation of the FSA.
+- `gb` takes `eng`, `wls` or `sct`. ONS 2021 output areas and lookups cover England and
+  Wales. Scotland uses NRS 2022 output areas and zones. The district, country and English
+  region lookups are from April 2023, the ward polygons from May 2023. Postcode districts
+  stay null. No output area layer is configured for Northern Ireland.
+
+The stage uses the transport, delay and raw cache of `fetch`. On ArcGIS layers without an
+edit date it warns when reusing a cached copy with the same row count. For a local copy
+of an official file, repeat `--file` with the boundary id and path, for example
+`--file us-census-blocks-wi=/data/blocks.zip`. Its modification date supplies the retrieval
+date. ArcGIS layers require the service. Keep the raw cache for another run.
+
+In a Wisconsin trial the 203,059 blocks included 100,060 with a place (49.28%) and
+202,224 with a ZCTA. With six downloaded inputs supplied locally and the ZCTA ranges
+cached, the build took 113.49 seconds and peaked at 1,326,652 KiB resident memory.
+
 ## Area codes beyond the block
 
 The block gives the codes that are a prefix of its own. The others need a file each. Without

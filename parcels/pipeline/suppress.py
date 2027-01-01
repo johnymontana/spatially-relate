@@ -16,6 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .. import schema
+from . import boundary
 from .work import PipelineError, Report, Work, sql_text
 from .write import TREES, restacked, write_partition
 
@@ -210,7 +211,9 @@ def rewrite(con, paths: list[Path], profile: str, gone: set[str]) -> None:
         {restacked(f"SELECT * FROM {read(paths)} ANTI JOIN gone USING (key)")}"""
     )
     target = paths[0].with_name("part-0.parquet")
-    rows = write_partition(con, "stay", target, profile, sources_of(paths))
+    rows = write_partition(
+        con, "stay", target, profile, sources_of(paths), boundaries=boundary.read(paths)
+    )
     con.execute("DROP VIEW stay")
     con.unregister("gone")
     for path in paths:
