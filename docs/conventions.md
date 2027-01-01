@@ -101,6 +101,7 @@ near longitude 0, or the pole that it encloses. Import such a layer again to cor
 | `IN_CELL` | `geo-enrich --predicate h3` | `res` |
 | `ADJACENT` | H3 lattice; Delaunay/Voronoi (`geo-enrich`) | `distanceM` (mesh modes) |
 | `PART_OF` | Overture divisions and building parts, GTFS parent stations | Building part links carry `source: "overture"` |
+| `OWNED_BY`, `HAS_ASSESSMENT`, `HAS_SALE` | `parcel-to-graph` | see [Parcels](#parcels) |
 | `SEGMENT` | `osm-to-graph`, `overture-to-graph` | see [Network](#network) |
 | `NO_TURN`, `ONLY_TURN` | `osm-to-graph --turn-restrictions` | `via`, `fromWay`, `toWay`, `kind` |
 | `NEXT_STOP`, `TRANSFER`, `WALK`, `AT`, `RIDE`, `WAIT` | `gtfs-to-graph` | see [Transit](#transit) |
@@ -334,6 +335,38 @@ For places, addresses, buildings and Base, `--field` selects specific mapped pro
 and ordered `sourcesJson`. The [regional recipe](recipes/regional-imports.md)
 covers windows, field selection, matching parts and missing values
 ([ADR 0036](adr/ADR/0036.md)).
+
+## Parcels
+
+A parcel is one piece of land as a land or tax office records it. `parcel-to-graph` writes
+these labels from files in [the parcel schema](../parcels/schema/parcel.md), which defines
+each property, its unit and the key rules ([ADR 0085](adr/ADR/0085.md)).
+
+| Label | Key | Properties beyond the geometry convention |
+| --- | --- | --- |
+| `Parcel` | `<country>/<jurisdiction>/<parcelId>` | `parcelId`, `country`, `region`, `jurisdiction`, `source`, `rollYear`; the groups address, use, value, tax, improvements, lot, sale, owner kind, stack and area codes |
+| `Owner` | `owner/<jurisdiction>/<hash of the normalised name>` | `name`, `kind` (`individual`, `company`, `government` or `unknown`) |
+| `Assessment` | `<parcel key>/<roll year>` | `year`, `landValue`, `improvementValue`, `totalValue`, `valueKind`, `valueYear`, `marketValue`, `currency`, `taxAmount`, `taxYear` |
+| `Sale` | `<parcel key>/<date, month or year>` | `date`, `year`, `month`, `price`, `currency` |
+
+| Relationship | Meaning |
+| --- | --- |
+| `(:Parcel)-[:OWNED_BY {rank, mailing}]->(:Owner)` | `rank` is 1 for the first owner the source names and 2 for the second |
+| `(:Parcel)-[:HAS_ASSESSMENT]->(:Assessment)` | One per roll year imported |
+| `(:Parcel)-[:HAS_SALE]->(:Sale)` | One per sale imported |
+
+- **A parcel is a feature.** Its source can publish a polygon or only a point. A point
+  parcel has `loc` and no `areaM2` or `perimeterM`. Owners, assessments and sales are
+  records: a key and no location.
+- **Parcels that share a footprint form a stack.** `stackId` names it, `stackSize` counts it
+  and `stackLead` is true for one of its parcels. A parcel on its own is its own lead.
+- **Values carry their meaning.** `valueKind` is `market`, `assessed`, `taxable` or
+  `acquisition`, and `currency` an ISO 4217 code. Values of different kinds are not
+  comparable.
+- **`jurisdiction` numbers the parcel. An `area…` property says where it lies.** An owner is
+  one name within one jurisdiction, so the same name elsewhere is another `Owner`.
+- **Owner names and records are written on request.** `ownerKind` is a property of the parcel
+  either way. An absent owner link does not say that nobody owns the parcel.
 
 ## Routing results
 

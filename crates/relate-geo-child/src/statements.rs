@@ -11,6 +11,7 @@ pub mod export;
 pub mod network;
 pub mod osm;
 pub mod overture;
+pub mod parcels;
 pub mod route;
 pub mod transit;
 

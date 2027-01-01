@@ -47,7 +47,7 @@ def check_commands(work, build, env):
             "unexpected runtime",
         )
         checks[name] = {"tool": test["tool"], "total": test["total"], "sha256": digest(exe)}
-    require(len(checks) == 10, "expected all ten commands")
+    require(len(checks) == 11, "expected all eleven commands")
     return checks
 
 

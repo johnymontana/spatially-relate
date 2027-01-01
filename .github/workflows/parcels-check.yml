@@ -1,0 +1,32 @@
+# The parcel contract and the pipeline that writes it, on synthetic fixtures. The tests
+# start their own HTTP server and reach no other host.
+name: parcels-check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - parcels/**
+      - fixtures/parcels/**
+      - .github/workflows/parcels-check.yml
+  pull_request:
+    paths:
+      - parcels/**
+      - fixtures/parcels/**
+      - .github/workflows/parcels-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install GDAL (the first step of conform runs ogr2ogr)
+        run: sudo apt-get update && sudo apt-get install -y gdal-bin
+      - run: pip install -r parcels/requirements.txt
+      - run: python3 -m pytest parcels/tests -q

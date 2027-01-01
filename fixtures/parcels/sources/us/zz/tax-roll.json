@@ -1,0 +1,69 @@
+{
+  "id": "us-zz-raw-tax-roll",
+  "coverage": {
+    "country": "us",
+    "region": "zz"
+  },
+  "status": "verified",
+  "access": {
+    "protocol": "file",
+    "url": "../../../raw/tax-roll.csv",
+    "format": "csv"
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "open",
+    "url": "https://example.org/licence",
+    "text": "Synthetic data. There are no use restrictions.",
+    "attribution": false,
+    "share-alike": false,
+    "reviewed": {
+      "by": "fixture",
+      "on": "2027-01-15"
+    }
+  },
+  "owners": {
+    "present": true,
+    "upstream_redaction": [
+      "CONFIDENTIAL"
+    ]
+  },
+  "joins": "us-zz-raw-parcels",
+  "join_key": {
+    "table": "PARCEL_NO",
+    "geometry": "PARCELID"
+  },
+  "latest": "last_sale_date",
+  "conform": {
+    "roll_year": "ROLL_YEAR",
+    "owner_name": "OWNER",
+    "land_value": {
+      "field": "LAND_VAL",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "IMPR_VAL",
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "TOT_VAL",
+      "kind": "assessed"
+    },
+    "value_year": "ROLL_YEAR",
+    "market_value": "MKT_VAL",
+    "tax_amount": "NET_TAX",
+    "tax_year": "ROLL_YEAR",
+    "year_built": "YEAR_BLT",
+    "building_area_m2": {
+      "field": "LIV_SQFT",
+      "scale": 0.09290304
+    },
+    "bedrooms": "BEDRMS",
+    "last_sale_date": {
+      "field": "SALE_DATE",
+      "format": "%m/%d/%Y"
+    },
+    "last_sale_price": "SALE_PRICE"
+  },
+  "notes": "Synthetic."
+}

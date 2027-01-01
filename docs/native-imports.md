@@ -57,8 +57,8 @@ changed restrictions and rollback in independent regional stores.
 
 ## Plan an import and set limits
 
-Use `--plan --json` with `geo-import`, `osm-to-graph`, `gtfs-to-graph` or
-`overture-to-graph`. Read `details.plan` before running the same selection
+Use `--plan --json` with `geo-import`, `osm-to-graph`, `gtfs-to-graph`,
+`overture-to-graph` or `parcel-to-graph`. Read `details.plan` before running the same selection
 without `--plan`. Planning leaves no graph data or run record. Reapply
 all limits on the actual import. Each command checks the source afresh,
 so use immutable inputs and a pinned release for the whole job.
