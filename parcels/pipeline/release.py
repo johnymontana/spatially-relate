@@ -24,6 +24,7 @@ import pyarrow.parquet as pq
 
 from .. import schema
 from ..schema import release as contract
+from . import boundary
 from .check import check
 from .fetch import Client
 from .geometry import CORNERS
@@ -156,8 +157,26 @@ def release(
                     target.parent.mkdir(parents=True, exist_ok=True)
                     withheld += _copy(con, file, target, gate.organisation_names)
 
+        full = {p.root / TREES["full"]: p for p in places}
+        for tree, place in full.items():
+            if not tree.is_dir():
+                report.warn(
+                    f"{place.root.name} has no full profile: a text that repeats the name of an "
+                    "owner would not show"
+                )
         manifest = assemble(
-            work, con, base, id, created, fill, terms, names, replaced["withdrawn"], row_group
+            work,
+            con,
+            base,
+            id,
+            created,
+            fill,
+            terms,
+            names,
+            replaced["withdrawn"],
+            row_group,
+            full,
+            permissions={"lifted": gate.lifted()},
         )
     if names is None:
         report.warn("no area has a name: give --area-names")
@@ -267,6 +286,7 @@ def _read_work(root: Path) -> tuple[list[Place], dict[str, Terms]]:
             if record is None:
                 raise PipelineError(f"{root}: no record of {credit['id']}: run conform")
             terms[record.id] = _terms(record, credit)
+        boundary.read(place.files, place.country)
         place.directory = _directory(place)
     return places, terms
 
@@ -279,7 +299,7 @@ def _terms(record: Record, credit: dict[str, Any]) -> Terms:
     if record.data["status"] == "candidate" or "reviewed" not in record.data["license"]:
         raise PipelineError(f"{record.id}: nobody has reviewed its licence")
     text = "\n".join(record.data["license"]["text"].splitlines())
-    return Terms(record.country, record.region, record.access["url"], text)
+    return Terms(record.country, record.region, record.access["url"].replace("{year}", str(record.access.get("year"))), text)
 
 
 def _directory(place: Place) -> str:
@@ -380,10 +400,13 @@ def assemble(
     names: pa.Table | None,
     withdrawn: Iterable[str],
     row_group: int = schema.MAX_ROW_GROUP_ROWS,
+    full: Iterable[Path] = (),
+    permissions: dict | None = None,
 ) -> dict[str, Any]:
     """Write `<base>/<id>/` and then `<base>/latest.json`; returns the manifest.
 
-    `fill` puts the data objects into the directory it is given. Everything is built and
+    `fill` puts the data objects into the directory it is given. `full` lists the trees with
+    the full profile of the same parcels, whose owner names the check looks for. Everything is built and
     checked under another name, so a stage that stops leaves no half release behind.
     """
     final = base / id
@@ -394,10 +417,10 @@ def assemble(
     directory.mkdir(parents=True)
     try:
         fill(directory)
-        manifest = _index(con, directory, id, created, terms, names, row_group)
+        manifest = _index(con, directory, id, created, terms, names, row_group, permissions)
         entry = digest(directory / MANIFEST)
         roots = [*directory.glob("country=*"), *directory.glob("share-alike/*")]
-        problems = check(work, roots).detail["problems"]
+        problems = check(work, roots, list(full)).detail["problems"]
         if problems:
             rules = sorted({p["rule"] for p in problems})
             raise PipelineError(f"the release breaks the contract: {'; '.join(rules)}")
@@ -423,7 +446,7 @@ def write_latest(base: Path, id: str, entry: dict[str, Any], withdrawn: Iterable
     return document
 
 
-def _index(con, directory, id, created, terms, names, row_group) -> dict[str, Any]:
+def _index(con, directory, id, created, terms, names, row_group, permissions) -> dict[str, Any]:
     """Write areas.parquet, sources.json, ATTRIBUTION.md and manifest.json."""
     objects, credits = describe(con, directory)
     areas = directory / AREAS
@@ -462,6 +485,8 @@ def _index(con, directory, id, created, terms, names, row_group) -> dict[str, An
         order = contract.json_schema("sources")["$defs"]["source"]["required"]
         sources.append({k: (entry | added)[k] for k in order})
     document = head | {"sources": sources}
+    if boundaries := boundary.read(directory / o["path"] for o in objects):
+        document["boundaries"] = boundaries
     validate(SOURCES, document)
     write_json(directory / SOURCES, document)
     (directory / ATTRIBUTION).write_text(contract.attribution(document, created), encoding="utf-8")
@@ -478,6 +503,8 @@ def _index(con, directory, id, created, terms, names, row_group) -> dict[str, An
         },
         "objects": objects,
     }
+    if permissions is not None:
+        manifest["gate"] = permissions
     validate(MANIFEST, manifest)
     write_json(directory / MANIFEST, manifest)
     return manifest
@@ -658,11 +685,37 @@ def verify(con, directory: Path, id: str, entry: dict[str, Any]) -> dict[str, An
     ]
     if stated != credits:
         wrong(f"{SOURCES} differs from the data objects")
+    if document.get("boundaries", []) != boundary.read(directory / o["path"] for o in objects):
+        wrong("boundary credits differ from the data objects")
+    if "gate" in manifest:
+        _check_permissions(con, directory, manifest, credits, wrong)
     text = (directory / ATTRIBUTION).read_bytes()
     if text != contract.attribution(document, manifest["created"]).encode():
         wrong(f"{ATTRIBUTION} is not made from {SOURCES}")
     _verify_areas(con, directory / AREAS, id, manifest["files"]["areas"]["rows"], wrong)
     return manifest
+
+
+def _check_permissions(con, directory, manifest, credits, wrong):
+    """An exception permits values but never requires their presence."""
+    lifted = manifest["gate"]["lifted"]
+    countries = [f.split()[1] for f in lifted if f.startswith("--allow-countries ")]
+    if len(countries) > 1:
+        wrong("the gate lists countries more than once")
+    allowed = {"us"} | (set(countries[0].split(",")) if countries else set())
+    objects = manifest["objects"]
+    if any(o["country"] not in allowed for o in objects):
+        wrong("the gate does not allow a country in the release")
+    if "--allow-presumed" not in lifted and any(c["license_class"] == "presumed" for c in credits):
+        wrong("the gate does not allow presumed sources")
+    files = [directory / o["path"] for o in objects]
+    owner_sql = f"SELECT count(owner_name) FROM {read(files)}"
+    if "--publish-organisation-names" not in lifted and con.execute(owner_sql).fetchall()[0][0]:
+        wrong("the gate does not allow owner names")
+    if "gb" in allowed and "--allow-uk-sale-prices" not in lifted:
+        sql = f"SELECT count(last_sale_price) FROM {read(files)} WHERE country = 'gb'"
+        if con.execute(sql).fetchall()[0][0]:
+            wrong("the gate does not allow UK sale prices")
 
 
 def _verify_areas(con, path: Path, id: str, rows: int, wrong) -> None:

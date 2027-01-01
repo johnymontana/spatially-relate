@@ -88,6 +88,7 @@ website:
         - section: "Published parcel data"
           contents:
             - how-to/parcel-removal.qmd
+            - how-to/parcel-operations.qmd
         - section: "With an agent"
           contents:
             - agents.qmd

@@ -80,11 +80,12 @@ reader never needs a directory listing.
 | `created` | string | UTC date on which the release was assembled, `YYYY-MM-DD` | `"2027-01-20"` |
 | `profile` | string | Always `public` | `"public"` |
 | `parcel_schema` | string | The `parcels:schema` of every data object, the same in all | `"0.1"` |
+| `gate.lifted` | array of strings | Exact exceptions allowed at assembly, whether or not used. An empty list means the default gate. Absence in an older manifest means unknown. A replacement retains the original declaration | `[]` |
 | `totals.objects` | integer | Number of entries in `objects` | `6` |
 | `totals.bytes` | integer | Sum of their `bytes` | `174802` |
 | `totals.rows` | integer | Sum of their `rows`, which is the number of parcels | `61` |
 | `totals.jurisdictions` | integer | Number of different pairs of `country` and `jurisdiction` | `5` |
-| `totals.sources` | integer | Number of entries in `sources.json` | `6` |
+| `totals.sources` | integer | Number of parcel sources in `sources.json` | `6` |
 | `files.areas` | object | `path` (always `areas.parquet`), `bytes`, `sha256` and `rows` | |
 | `files.sources` | object | `path` (always `sources.json`), `bytes` and `sha256` | |
 | `files.attribution` | object | `path` (always `ATTRIBUTION.md`), `bytes` and `sha256` | |
@@ -162,6 +163,13 @@ nothing.
 entry in `parcels:sources` of every object that names the source. So a release holds one
 retrieval of a source. A source with the protocol `file` has no `url` and is not released.
 
+An optional `boundaries` array holds the union of `parcels:boundaries` from all data objects,
+sorted by `id` then `retrieved`. Omit the array when empty. Each entry credits one boundary
+file or layer with its `id`, `license_class` (open or attribution), `license_url`, `attribution`,
+`retrieved` date and a null `roll_year`. These credits come from the
+[boundary catalogue](../pipeline/boundary.py). They are separate from parcel source ids,
+licence classes and counts. A replacement release recomputes the union over surviving objects.
+
 ## `ATTRIBUTION.md`
 
 `attribution()` in [`release.py`](release.py) writes the file from `sources.json` and the
@@ -174,6 +182,8 @@ manifest's `created`. It is the reference, to the byte. The file holds, in this 
 4. In it a section for each source, in byte order of `id`: credit, licence URL, source URL,
    date of retrieval, roll year, coverage and number of parcels, then the terms word for
    word as a quotation.
+5. When present, the boundary sources in array order, with their credit, retrieval date,
+   class and licence URL.
 
 ## Licences
 
@@ -192,14 +202,14 @@ manifest's `created`. It is the reference, to the byte. The file holds, in this 
   `sources.json`. It prints the credits and stores the source ids, their classes and credits
   with the run. [The same rule](parcel.md#file-metadata) holds for local files.
 - A selection can cross classes. The importer then says that some of the parcels are
-  share-alike and names their sources. It does not leave them out.
+  share-alike and names their sources. By default the importer keeps them. With `--no-share-alike` it excludes the entire object before counting the window.
 
 ## How the importer reads a release
 
 | Step | Request | The run stops, before anything is written, when |
 | --- | --- | --- |
 | 1 | `latest.json`, unless the release is pinned. At most 64 KiB | It is missing, is not JSON, has an unknown major version, or its `manifest` is not `<release>/manifest.json` |
-| 2 | `manifest.json`. At most 64 MiB | It is missing (see [Takedown](#takedown)). Its size or digest differs from `latest.json`. Its `release` is not the one asked for. Its major version is unknown. A path does not match its pattern or occurs twice |
+| 2 | `manifest.json`. At most 64 MiB | It is missing (see [Takedown](#takedown)). Its size or digest differs from `latest.json`. Its `release` is not the one asked for. Its major version is unknown. A path does not match its pattern, occurs twice, disagrees with the share-alike class or names an unlisted source |
 | 3 | For `--area` and `--list-areas`, `areas.parquet` | It fails the checks below, or a row that was read names a path that is not in the manifest |
 | 4 | The footer of each object that is left after [pruning](#selection) | An object fails the checks below, or its `parcels:schema` or columns do not pass the checks for a local file |
 | 5 | The column chunks that the selection needs | During the import: a failed read ends the run with an error, as in any remote import |
@@ -235,6 +245,8 @@ row, by the same tests as in a local file, so the result does not depend on the 
 
 - With several selectors an object or row group must pass each. With `--area` and a box, an
   object is left out when none of its index rows meets the box.
+- `--no-share-alike` leaves out the objects under `share-alike/`, with every selector. The plan
+  does not count their parcels.
 - An area with no row in the index has no parcel in the release. The run warns and names it.
   When nothing is left to read, the run succeeds with 0 parcels.
 - For one area, the sum of `parcels` is the exact number that `--area` selects. For several
@@ -283,7 +295,10 @@ objects and row groups left after pruning. In a plan of a release:
 
 The run's `source` is the address of the release directory, `<base>/<release>`. Its details
 have the release id and the SHA-256 of the manifest it read. With `--provenance`, each parcel
-gets [`releaseId`](parcel.md#provenance).
+gets [`releaseId`](parcel.md#provenance). The command includes the source
+credits in its JSON details. The stored `GeoImportRun` has no details
+property, so the credits travel in its `message`. Preserve this field
+when copying the run.
 
 ## `stores.json`
 
@@ -314,6 +329,7 @@ changes. A store built again has other bytes and so another path.
 `share-alike/`, and `parcels_left_out` says how many. An area with no other parcels gets no
 store. This holds until the publication policy settles the terms of a mixed store.
 
+The parcels layer appends the release's boundary credits after its parcel source credits.
 The `ATTRIBUTION.md` of an archive travels with the store. It names the release and the area,
 gives `parcels_left_out`, and then, for each layer, its `name`, `origin` and every member of
 its `credits`.

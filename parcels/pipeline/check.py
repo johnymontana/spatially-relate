@@ -2,11 +2,12 @@
 
 `parcels.schema.check` is the reference, row by row. This stage asks the same questions of
 millions of rows: the values in SQL, the geometry in arrays, the files through the
-reference's own functions. It returns a count and a few keys for each rule that is broken.
+reference's own functions. It returns an aggregate count for each rule that is broken.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -19,16 +20,31 @@ from .. import schema
 from ..schema import check as reference
 from . import geometry as geo
 from .work import PipelineError, Report, Work, sql_name, sql_text
-from .write import TREES
+from .write import TREES, input_rows
 
-KEYS = 3  # how many examples a broken rule names
 _PART = re.compile(r"^part-(0|[1-9]\d*)\.parquet$")
 KINDS = {0: "Point", 3: "Polygon", 6: "MultiPolygon"}
 
 
-def check(work: Work, trees: list[str | Path] | None = None) -> Report:
+#: What no tree can show, in the report of every check of a public one.
+UNCHECKED = ("whether a name stands in a text when no source gives that name for the parcel",)
+
+
+def check(
+    work: Work,
+    trees: list[str | Path] | None = None,
+    full: list[str | Path] | None = None,
+) -> Report:
     """Check normalised/ and full/, or the trees given. `report.detail["problems"]` is empty
-    when everything keeps the contract."""
+    when everything keeps the contract.
+
+    The names that a public file must not hold stand in the full profile of the same
+    harvest. `full` lists the trees to look in for it; without trees it is that of `work`."""
+    if full is None:
+        full = [Path(t) for t in trees or () if Path(t).name == TREES["full"]]
+        if not trees:
+            full = [work.path(TREES["full"])]
+    named = [Path(t) for t in full or ()]
     roots = [Path(t) for t in trees] if trees else [work.path(t) for t in TREES.values()]
     report = Report("check")
     report.counts = {"files": 0, "parcels": 0, "problems": 0}
@@ -47,18 +63,28 @@ def check(work: Work, trees: list[str | Path] | None = None) -> Report:
             # A work tree holds one profile. A full file among the public ones is a leak.
             expected = None if trees else {v: k for k, v in TREES.items()}[root.name]
             for place, parts in places.items():
-                check_place(con, scratch, root, place, parts, expected, problems, report)
+                check_place(con, scratch, root, place, parts, expected, problems, report, named)
+    if report.detail.get("publicJurisdictions"):
+        missing = report.detail["notChecked"] = list(UNCHECKED)
+        if report.detail.get("withoutFullProfile"):
+            missing.append(
+                "no matching full profile for these jurisdictions: cannot compare private names"
+            )
+        if report.detail.get("withoutPrivacyDecisions"):
+            missing.append(
+                "no private decisions for these jurisdictions: cannot check discarded join evidence"
+            )
     report.counts["problems"] = len(problems)
     report.detail["problems"] = problems
     return report.save(work)
 
 
-def check_place(con, scratch, root, place, parts, expected, problems, report) -> None:
+def check_place(con, scratch, root, place, parts, expected, problems, report, named) -> None:
     """The files of one jurisdiction."""
     where = place.relative_to(root).as_posix()
 
-    def bad(rule: str, rows: int = 0, keys=(), path: str = where) -> None:
-        problems.append({"path": path, "rule": rule, "rows": int(rows), "keys": list(keys)})
+    def bad(rule: str, rows: int = 0, path: str = where) -> None:
+        problems.append({"path": path, "rule": rule, "rows": int(rows), "keys": []})
 
     readable, profiles = True, set()
     for path in parts:
@@ -109,6 +135,8 @@ def check_place(con, scratch, root, place, parts, expected, problems, report) ->
     con.execute(f"CREATE OR REPLACE TEMP VIEW f AS SELECT * FROM {read(parts)}")
     check_values(con, profile, place, bad)
     check_owners(con, profile, bad)
+    if profile == "public":
+        check_public_text(con, place, parts, named, bad, report)
     check_geometry(con, scratch / "shapes.parquet", parts, root, bad, report)
     con.execute("DROP VIEW f")
 
@@ -181,15 +209,11 @@ def check_values(con, profile: str, place: Path, bad) -> None:
     counts = con.execute(f"SELECT {counted} FROM f").fetchall()[0]
     for (rule, sql), rows in zip(broken.items(), counts, strict=True):
         if rows:
-            bad(rule, rows, examples(con, f"SELECT key FROM f WHERE {sql}"))
+            bad(rule, rows)
     repeated = "SELECT key FROM f WHERE key IS NOT NULL GROUP BY key HAVING count(*) > 1"
     rows = con.execute(f"SELECT count(*) FROM ({repeated})").fetchall()[0][0]
     if rows:
-        bad("key is not unique", rows, examples(con, repeated))
-
-
-def examples(con, sql: str) -> list[str]:
-    return [r[0] for r in con.execute(f"{sql} ORDER BY key LIMIT {KEYS}").fetchall()]
+        bad("key is not unique", rows)
 
 
 def check_owners(con, profile: str, bad) -> None:
@@ -215,12 +239,79 @@ def check_owners(con, profile: str, bad) -> None:
     )
     rows = con.execute(f"SELECT count(*) FROM ({sql})").fetchall()[0][0]
     # The problem names the parcels and never the owner.
-    bad("an owner name that must be withheld", rows, examples(con, sql))
+    bad("an owner name that must be withheld", rows)
     con.unregister("secret")
 
 
+def check_public_text(con, place: Path, parts, named: list[Path], bad, report) -> None:
+    """The rules of `schema.public_faults`, with the names that the full profile gives."""
+    report.detail["publicJurisdictions"] = report.detail.get("publicJurisdictions", 0) + 1
+    label = Path(*place.parts[-3:])
+    found = next((f for t in named if (f := sorted((t / label).glob("part-*.parquet")))), None)
+    if found and sources_in(found) != sources_in(parts):
+        bad("the full profile is of another harvest")
+        found = None
+    names, join = "f.owner_name AS name, NULL AS name_2", ""
+    audit = None
+    if found:
+        audit = found[0].parents[4] / "privacy" / (place.name.partition("=")[2] + ".parquet")
+        con.execute(f"CREATE OR REPLACE TEMP VIEW whole AS SELECT * FROM {read(found)}")
+        names = "w.owner_name AS name, w.owner_name_2 AS name_2"
+        join = "LEFT JOIN whole w USING (key)"
+        # A public field can only be the corresponding full value or null.
+        changed = " OR ".join(
+            f"(f.{sql_name(c)} IS NOT NULL AND f.{sql_name(c)} IS DISTINCT FROM w.{sql_name(c)})"
+            for c in (*schema.PUBLIC_TEXT, "owner_name", "parcel_id")
+        )
+        differences = con.execute(f"SELECT count(*) FROM f {join} WHERE {changed}").fetchall()[0][0]
+        if differences:
+            bad("a public text differs from the full profile", differences)
+        lone = "SELECT key FROM f ANTI JOIN whole USING (key)"
+        rows = con.execute(f"SELECT count(*) FROM ({lone})").fetchall()[0][0]
+        if rows:
+            bad("a parcel that the full profile lacks", rows)
+    else:
+        report.detail.setdefault("withoutFullProfile", []).append(label.as_posix())
+    if audit and audit.is_file():
+        restored = " OR ".join(
+            f"(list_contains(public_withheld, {sql_text(c)}) AND f.{sql_name(c)} IS NOT NULL)"
+            for c in schema.PUBLIC_TEXT
+        )
+        count = con.execute(f"""SELECT count(*) FROM f JOIN {input_rows(audit)} p
+            ON sha256(f.key) = p.fingerprint
+            WHERE public_drop OR (anonymous AND f.owner_name IS NOT NULL) OR {restored}""").fetchall()[
+            0
+        ][0]
+        if count:
+            bad("a public row restores withheld data", count)
+    else:
+        report.detail.setdefault("withoutPrivacyDecisions", []).append(label.as_posix())
+    columns = ", ".join(f"f.{sql_name(c)}" for c in (*schema.PUBLIC_TEXT, "parcel_id"))
+    reader = con.sql(
+        f"SELECT f.key, {columns}, f.owner_name, {names} FROM f {join}"
+    ).to_arrow_reader(65_536)
+    broken: dict[str, int] = {}
+    for batch in reader:
+        for row in batch.to_pylist():
+            given = {row.pop("name"), row.pop("name_2"), row["owner_name"]} - {None}
+            for column, reason in schema.public_faults(row, sorted(given)).items():
+                rule = f"{column} must be withheld: {reason}"
+                broken[rule] = broken.get(rule, 0) + 1
+    for rule, count in broken.items():
+        bad(rule, count)
+
+
+def sources_in(paths: list[Path]) -> set[tuple]:
+    """What the files of one jurisdiction were made from: each source and its date."""
+    found = set()
+    for path in paths:
+        text = (pq.read_metadata(path).metadata or {}).get(b"parcels:sources", b"[]")
+        found |= {(s.get("id"), s.get("retrieved")) for s in json.loads(text)}
+    return found
+
+
 def check_geometry(con, scratch: Path, parts, root, bad, report) -> None:
-    broken: dict[str, list[str]] = {}
+    broken: dict[str, int] = {}
     fields = pa.schema(
         [
             ("key", pa.string()),
@@ -246,13 +337,12 @@ def check_geometry(con, scratch: Path, parts, root, bad, report) -> None:
             file = pq.ParquetFile(path)
             examples_of: dict[str, bytes] = {}
             for batch in file.iter_batches(65_536, columns=columns):
-                keys = np.array(batch["key"].to_pylist(), dtype=object)
                 wkb = np.array(batch["geometry"].to_pylist(), dtype=object)
                 shapes = geo.read_wkb(wkb)
                 sound, faults = shape_faults(shapes, batch["bbox"])
                 for rule, rows in faults.items():
                     if rows.any():
-                        broken.setdefault(rule, []).extend(keys[rows].tolist())
+                        broken[rule] = broken.get(rule, 0) + int(rows.sum())
                 for kind, name in KINDS.items():
                     at = np.flatnonzero(shapely.get_type_id(shapes) == kind)
                     if len(at):
@@ -285,8 +375,8 @@ def check_geometry(con, scratch: Path, parts, root, bad, report) -> None:
             text = (file.metadata.metadata or {}).get(b"geo", b"").decode()
             for fault in reference.check_geo(text, [{"geometry": w} for w in examples_of.values()]):
                 bad(fault, path=path.relative_to(root).as_posix())
-    for rule, keys in broken.items():
-        bad(rule, len(keys), sorted(keys, key=str)[:KEYS])
+    for rule, count in broken.items():
+        bad(rule, count)
     check_stacks(con, scratch, bad)
     check_order(np.concatenate(boxes, axis=1), report)
 
@@ -326,7 +416,7 @@ def check_stacks(con, path: Path, bad) -> None:
             OR s.stack_lead IS DISTINCT FROM (s.key = n.lead)"""
     rows = con.execute(f"SELECT count(*) FROM ({sql})").fetchall()[0][0]
     if rows:
-        bad("the stack columns do not describe the stack", rows, examples(con, sql))
+        bad("the stack columns do not describe the stack", rows)
 
 
 def check_order(boxes: np.ndarray, report: Report) -> None:

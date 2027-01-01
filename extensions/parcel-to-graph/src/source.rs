@@ -83,6 +83,9 @@ impl ParcelFile for ObjectSource {
     }
 }
 
+/// The licence class whose terms bind data derived from it.
+pub const SHARE_ALIKE: &str = "share-alike";
+
 /// One entry of a file's `parcels:sources`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Credit {
@@ -129,6 +132,8 @@ pub struct Source {
     pub parts: Vec<Part>,
     /// What the run should warn about, learned from the footers.
     pub warnings: Vec<String>,
+    /// How many files `--no-share-alike` left out.
+    pub share_alike_left_out: usize,
     /// The release the parts are of, when they were found through one.
     pub release: Option<Release>,
 }
@@ -187,8 +192,9 @@ fn listed(dir: &Path) -> Result<(Vec<PathBuf>, Vec<String>), String> {
 
 /// Open `path`, a normalised file or a directory of them in the
 /// contract's layout, and check every footer. Nothing is written before
-/// the last one has passed.
-pub fn open(path: &Path) -> Result<Source, String> {
+/// the last one has passed. `no_share_alike` leaves out each file with a
+/// share-alike source.
+pub fn open(path: &Path, no_share_alike: bool) -> Result<Source, String> {
     let label = path.display().to_string();
     if is_remote(path) {
         return Err(format!(
@@ -241,8 +247,13 @@ pub fn open(path: &Path) -> Result<Source, String> {
         )?);
     }
     note_unknown(&unknown, &parts, &mut warnings);
+    let all = parts.len();
+    if no_share_alike {
+        parts.retain(|p| p.credits.iter().all(|c| c.license_class != SHARE_ALIKE));
+    }
     Ok(Source {
         label,
+        share_alike_left_out: all - parts.len(),
         parts,
         warnings,
         release: None,
@@ -505,7 +516,7 @@ mod tests {
 
     #[test]
     fn a_url_is_refused_plainly() {
-        let e = open(Path::new("https://example.org/parcels/"))
+        let e = open(Path::new("https://example.org/parcels/"), false)
             .err()
             .unwrap();
         assert!(e.contains("local files only"), "{e}");
@@ -565,7 +576,7 @@ mod tests {
         let mut writer = ArrowWriter::try_new(out, schema, Some(properties)).unwrap();
         writer.write(&batch).unwrap();
         writer.close().unwrap();
-        open(&path)
+        open(&path, false)
     }
 
     fn replace(columns: &mut Columns, name: &str, array: ArrayRef) {

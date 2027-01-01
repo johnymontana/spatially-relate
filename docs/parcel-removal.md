@@ -85,7 +85,13 @@ The closed report stays on GitHub, where you and the maintainers can still read 
 <!-- The one place that states the response time. Other pages link here. -->
 
 We act within 72 hours of a valid report: we acknowledge it and remove the parcel or name from the
-current release. No release exists yet, so there is nothing to remove today.
+current release at the project origin. We check that the pointer has changed,
+delete affected releases and their stores, request a cache purge and contact
+mirror operators. A maintainer checks the results and rebuilds stores separately.
+The withdrawal command cannot clear caches, contact a mirror, rebuild stores
+or remove a copy already downloaded. Report any remaining public copy privately.
+
+No release exists yet, so there is nothing to remove today.
 
 Some laws set a time of their own for some people. If one applies to you, say in the report that
 you ask under it, and name the law. You need not explain more.

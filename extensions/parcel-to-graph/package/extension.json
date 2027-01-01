@@ -8,6 +8,7 @@
     {"kind": "repeatable", "name": "area", "default": []},
     {"kind": "string", "name": "bbox", "default": ""},
     {"kind": "string", "name": "polygon", "default": ""},
+    {"kind": "boolean", "name": "no-share-alike", "default": false},
     {"kind": "boolean", "name": "list-areas", "default": false},
     {"kind": "string", "name": "area-name", "default": ""},
     {"kind": "integer", "name": "max-rows", "default": 0},

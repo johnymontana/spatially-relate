@@ -110,6 +110,7 @@ def test_the_stage_reproduces_the_fixture_release(finished):
 def test_by_default_no_owner_name_leaves(work, tmp_path, base):
     report = release(work, fixture_works(tmp_path / "in", *US), base, created="2027-02-03")
     assert report.detail["release"] == "2027.02" and report.detail["gate"] == {"lifted": []}
+    assert read_json(base / "2027.02/manifest.json")["gate"] == {"lifted": []}
     got = rows(base / "2027.02")
     before = rows(CURRENT)
     named = [r for k, r in before.items() if k in got and r["owner_name"]]
@@ -549,6 +550,7 @@ def withdrawn(work, base, s3, path, **more):
 def test_a_takedown_replaces_the_release(made, work, tmp_path):
     s3 = FakeS3()
     published(work, made, s3)
+    initial_gate = read_json(made / "2027.01/manifest.json")["gate"]
     before = rows(made / "2027.01")
     path = listed(tmp_path, "key\nus/99001/022-101\nus/99001/030-100#2\nus/99007/C-1\nus/1/x\n")
     report = withdrawn(work, made, s3, path)
@@ -561,6 +563,7 @@ def test_a_takedown_replaces_the_release(made, work, tmp_path):
     assert not [k for k in s3.objects if k.startswith("2027.01/")]
     assert not (made / "2027.01").exists()
     verified(work, made)
+    assert read_json(made / "2027.01.1/manifest.json")["gate"] == initial_gate
     after = rows(made / "2027.01.1")
     gone = {"us/99001/022-101", "us/99001/030-100", "us/99001/030-100#2", "us/99007/C-1"}
     assert before.keys() - after.keys() == gone
@@ -781,6 +784,23 @@ def test_the_catalogue_is_that_of_the_fixture(made, work, tmp_path):
     assert not [k for k in s3.objects if "stores" in k]
 
 
+def test_the_catalogue_keeps_other_areas_and_rechecks_their_terms(made, work, tmp_path):
+    stores(work, made, archive(tmp_path / "county", made), other_layers=True)
+    catalogue = made / "2027.01/stores.json"
+    (county,) = read_json(catalogue)["stores"]
+    city = archive(tmp_path / "city", made, area="us/place/9900100", layers=[], parcels=34)
+    with pytest.raises(PipelineError, match="--allow-other-layers"):
+        stores(work, made, city)
+    assert read_json(catalogue)["stores"] == [county]
+    stores(work, made, city, other_layers=True)
+    first, last = read_json(catalogue)["stores"]
+    assert first == county and last["id"] == "us-place-9900100"
+    # A new build for the same county takes its place. The city stays unchanged.
+    stores(work, made, archive(tmp_path / "again", made, layers=[]))
+    first, kept = read_json(catalogue)["stores"]
+    assert len(first["layers"]) == 1 and first["id"] == county["id"] and kept == last
+
+
 def test_a_store_without_adjacency_needs_less_memory(made, work, tmp_path):
     some = THEIRS["parcels"] - 1
     given = archive(tmp_path / "s", made, layers=[], relationships={}, parcels=some)
@@ -843,3 +863,17 @@ def test_release_from_the_command_line(tmp_path, base):
     report = json.loads(done.stdout)
     assert report["release"] == "2027.01" and report["gate"]["lifted"] == ["--allow-countries ca"]
     assert (base / "latest.json").is_file()
+
+
+def test_disclosure_agrees_with_objects_and_old_manifests_still_read(made, work):
+    path = made / "2027.01/manifest.json"
+    data = read_json(path)
+    data["gate"]["lifted"] = []
+    write_json(path, data)
+    repoint(made)
+    with pytest.raises(PipelineError, match="gate does not allow"):
+        verified(work, made)
+    del data["gate"]
+    write_json(path, data)
+    repoint(made)
+    assert "gate" not in verified(work, made)

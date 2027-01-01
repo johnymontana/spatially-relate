@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
 from .. import schema
+from .areas import areas as make_areas
 from .check import check
 from .conform import conform
 from .fetch import Client, fetch, probe
@@ -19,6 +21,7 @@ from .publish import publish
 from .release import Gate, release
 from .run import run
 from .stamp import Table, stamp
+from .store import Options, store
 from .stores import stores
 from .suppress import VARIABLE, suppress
 from .withdraw import withdraw
@@ -33,11 +36,25 @@ def table(text: str) -> tuple[str, Table]:
         raise argparse.ArgumentTypeError(str(e)) from None
 
 
+def local(text: str) -> tuple[str, Path]:
+    id, _, path = text.partition("=")
+    if not path:
+        raise argparse.ArgumentTypeError(f"{text!r} is not source=file")
+    return id, Path(path)
+
+
 def countries(text: str) -> frozenset[str]:
     found = frozenset(text.split(","))
     if not found <= {"ca", "gb"}:
         raise argparse.ArgumentTypeError("give ca, gb or ca,gb")
     return found
+
+
+def _gigabytes(value: str) -> int:
+    size = float(value) * 1e9
+    if not math.isfinite(size) or size < 1:
+        raise argparse.ArgumentTypeError("expected a positive number of GB")
+    return int(size)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -57,7 +74,12 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--delay", type=float, default=1.0, help="seconds between requests (1)")
 
     def joined(p):
-        p.add_argument(
+        group = p.add_mutually_exclusive_group()
+        group.add_argument(
+            "--no-tables", action="store_const", const=[], dest="table",
+            help="run only the geometry record",
+        )
+        group.add_argument(
             "--table",
             type=Path,
             action="append",
@@ -107,6 +129,24 @@ def parser() -> argparse.ArgumentParser:
     p = stage("check", "test the output against the contract", record=False)
     p.add_argument(
         "trees", type=Path, nargs="*", help="other trees than those of the work directory"
+    )
+    p.add_argument(
+        "--full",
+        type=Path,
+        action="append",
+        help="a full/ tree with the owner names of the trees given, to look for in them",
+    )
+    p = stage("areas", "make the block layer, tables and names of a region", record=False)
+    p.add_argument("country", choices=("us", "ca", "gb"))
+    p.add_argument("region", help="as in parcel.md: wi, nb, eng")
+    polite(p)
+    p.add_argument(
+        "--file",
+        type=local,
+        action="append",
+        default=[],
+        metavar="SOURCE=FILE",
+        help="a copy of a source that is on this machine, by its id in sources.json",
     )
     p = stage("run", "every stage in order")
     for add in (polite, joined, profile, suppression):
@@ -162,6 +202,51 @@ def parser() -> argparse.ArgumentParser:
         metavar="WORK",
         help="a work directory with the full profile of the release, for owner hashes",
     )
+    p = stage("store", "build one prebuilt store from a release", record=False)
+    p.add_argument(
+        "--release",
+        required=True,
+        metavar="DIR_OR_URL",
+        help="a release, or a base for its current one",
+    )
+    p.add_argument(
+        "--area",
+        required=True,
+        help="<country>/<kind>/<code>: a county, or a city cut from it by its place code",
+    )
+    p.add_argument(
+        "--out", type=Path, required=True, help="where <id>.tar.gz and <id>.json are written"
+    )
+    p.add_argument("--relate", help="the relate program (default: $RELATE_BIN, or the one on PATH)")
+    p.add_argument(
+        "--binaries",
+        type=Path,
+        help="a directory with built extensions of this checkout, such as target/release "
+        "(default: those installed for your relate)",
+    )
+    p.add_argument("--no-adjacency", action="store_true", help="do not link neighbouring parcels")
+    layers = p.add_argument_group(
+        "layers of Overture",
+        "Off by default. Buildings include OpenStreetMap data under the ODbL, which binds what is "
+        "derived from it, and each address source has terms of its own. Under which licence a "
+        "store that mixes them with parcels may be offered waits for the legal review (ADR 0086). "
+        "Until then a published store holds parcels and adjacency only, and the stage stores "
+        "refuses any other.",
+    )
+    for name in ("buildings", "addresses"):
+        layers.add_argument(
+            f"--{name}",
+            action=argparse.BooleanOptionalAction,
+            default=False,
+            help=f"add the {name} in the box of the area, linked to the parcel that contains them",
+        )
+    layers.add_argument("--overture-release", default="latest", help="an Overture release (latest)")
+    p.add_argument(
+        "--max-memory",
+        type=_gigabytes,
+        metavar="GB",
+        help="lower the memory budget for opening the store (default: 75%% of machine memory, up to 12 GB)",
+    )
     p = based("stores", "write the catalogue of prebuilt stores")
     p.add_argument("archives", type=Path, help="the directory with <id>.tar.gz and <id>.json")
     p.add_argument(
@@ -189,9 +274,10 @@ def main(argv: list[str] | None = None) -> int:
         "fetch": lambda: fetch(a.record, work, client),
         "conform": lambda: conform(a.record, work, tables=a.table, retrieved=a.retrieved),
         "stamp": lambda: stamp(a.record, work, a.blocks, **layers),
+        "areas": lambda: make_areas(a.country, a.region, work, client, dict(a.file)),
         "write": lambda: write(a.record, work, profiles),
         "suppress": lambda: suppress(work, a.list),
-        "check": lambda: check(work, a.trees),
+        "check": lambda: check(work, a.trees, a.full),
         "release": lambda: release(
             work,
             a.inputs,
@@ -210,6 +296,21 @@ def main(argv: list[str] | None = None) -> int:
         "publish": lambda: publish(work, a.base),
         "withdraw": lambda: withdraw(
             work, a.base, suppression=a.list, full=a.full, created=a.created
+        ),
+        "store": lambda: store(
+            work,
+            a.release,
+            a.area,
+            a.out,
+            Options(
+                adjacency=not a.no_adjacency,
+                buildings=a.buildings,
+                addresses=a.addresses,
+                overture_release=a.overture_release,
+                relate=a.relate,
+                binaries=a.binaries,
+                max_memory=a.max_memory,
+            ),
         ),
         "stores": lambda: stores(work, a.base, a.archives, other_layers=a.allow_other_layers),
         "run": lambda: run(
