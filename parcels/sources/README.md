@@ -87,7 +87,7 @@ say what was inferred and not read.
   which text applies. This is an exception to the rule above that a record takes the more
   restrictive class. Kauai County's and Honolulu's tables carry terms of their own as well.
 - **Washington** has three known rows with a person's name in the address field. The record
-  leaves those parcels out. The pipeline has no check for others.
+  leaves those parcels out. The pipeline also checks [public text](../schema/parcel.md#public-text).
 - **Wisconsin** lets a judicial officer ask for removal of personal information. The notes name
   the statute, which a person must read.
 

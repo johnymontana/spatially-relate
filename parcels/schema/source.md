@@ -26,6 +26,9 @@ JSON keys use the spelling `license`, as OpenAddresses does.
 | `license` | yes | See [licence classes](#licence-classes) | |
 | `owners.present` | yes | Whether the source carries owner names. When false, no owner name or mailing column may be mapped. `owner_kind` may be, when the source publishes a category | `true` |
 | `owners.upstream_redaction` | no | The exact text the source prints in place of a withheld name, or a list of such texts. Tested in every field mapped to `owner_name`, `owner_name_2` or `owner_mailing` | `NOT AVAILABLE` |
+| `withheld.address.markers` | no | Additional redaction texts to check in every mapped address field, alongside the owner's redaction markers | `["PROTECTED"]` |
+| `withheld.address.fields` | no | Withhold all address columns when these source fields are blank together | `["SITE"]` |
+| `withheld.use` | no | Exact `values` or a whole-value regular expression `pattern` on the mapped use code or description, or both. `scope` defaults to `row`. With `jurisdiction`, one hit withholds both columns for the jurisdiction | `{"values":["X9"]}` |
 | `nulls` | no | Texts that mean "no value" in every mapped field of the source. Case counts | `["N/A", "UNKNOWN"]` |
 | `non_parcel` | no | Rows that are roads, gaps or water: `field`, and either `values` (exact matches) or `pattern` (a regular expression that must match the whole value) | `{"field": "PARCELID", "values": ["ROW"]}` |
 | `joins` | no | Makes this a table source: the `id` of the geometry source it adds columns to. Several table sources may join one geometry source | `us-fl-parcels` |
@@ -142,6 +145,13 @@ redaction markers.
   an owner field, or its source maps `owner_name` and it is null there, then `owner_name`,
   `owner_name_2` and `owner_mailing` are null and `owner_kind` is `unknown`. A name that one
   source withholds is never taken from another.
+- **Withholding an address or use survives a join.** A mapped address line
+  left blank (or street where no line is mapped), a redaction marker,
+  unreadable address field or declared blank group blocks all public address
+  fields. Any protected or declared use blocks the public code and description.
+  These rules include losing and ambiguous rows, and propagate to repeats of
+  the same number. The full profile keeps the winning values, apart from
+  markers. [Public text](parcel.md#public-text) describes the remaining checks.
 - A table row that matches nothing, and a parcel with no table row, are counted.
 - `source_id` and `retrieved` stay those of the geometry source. `parcels:sources` lists
   both, and [parcel.md](parcel.md#file-metadata) says which classes may share a file.

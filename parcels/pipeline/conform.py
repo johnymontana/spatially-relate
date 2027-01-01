@@ -4,8 +4,8 @@ The numbered steps are those of parcel.md, "Keys". Rows stream through Arrow bat
 one file per jurisdiction. DuckDB then joins, numbers repeats and finds stacks one
 jurisdiction at a time, so the memory a run needs follows the largest jurisdiction.
 
-The output under conformed/ holds the full profile and, in `public_owner_name`, the one
-value the public profile changes. `write` turns it into the two profiles.
+The output under conformed/ holds the full profile and, in the columns of `PUBLIC`, what the
+public profile may not hold of it. `write` turns it into the two profiles.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from . import geometry as geo
 from .gdal import FID, GEOMETRY, Batches, to_geopackage
 from .record import Record, load, tables_of
 from .state import Input, inputs_of
-from .values import MERGED, Mapper
+from .values import ADDRESS, MERGED, NAME_LIST, Mapper
 from .work import (
     PipelineError,
     Report,
@@ -34,7 +34,29 @@ from .work import (
     write_json,
 )
 
-PUBLIC_NAME = "public_owner_name"
+#: The owner name of the public profile, the columns that it holds as null, and whether the
+#: row stays out of it.
+PUBLIC_NAME, PUBLIC_WITHHELD, PUBLIC_DROP = (
+    "public_owner_name",
+    "public_withheld",
+    "public_drop",
+)
+PUBLIC = [
+    pa.field(PUBLIC_NAME, pa.string()),
+    pa.field(PUBLIC_WITHHELD, NAME_LIST),
+    pa.field(PUBLIC_DROP, pa.bool_()),
+]
+#: What a row says about privacy beside its values: the type of each column.
+MARKS = {
+    "name_kind": pa.string(),
+    "withheld": pa.bool_(),
+    "address_withheld": pa.bool_(),
+    "use_withheld": pa.bool_(),
+    "names": NAME_LIST,
+}
+USE = ("use_code", "use_desc")
+#: The counter of each reason that `schema.public_faults` gives for a column.
+REASONS = {"owner name": "OwnerName", "protected status": "Protected"}
 CURRENCY = {"us": "USD", "ca": "CAD", "gb": "GBP"}
 MONEY = (
     "land_value",
@@ -66,7 +88,7 @@ def conform(
     record = record if isinstance(record, Record) else load(record)
     joined = tables_of(record, tables)
     inputs = {r.id: inputs_of(r, work, retrieved) for r in (record, *joined)}
-    work.clear("records", "conformed", "stamped", "normalised", "full")
+    work.clear("records", "conformed", "stamped", "normalised", "full", "privacy")
     for r in (record, *joined):  # a release states the terms the data came under
         write_json(work.path("records", f"{r.id}.json"), r.data)
     report = Report("conform", record.id)
@@ -99,7 +121,16 @@ def conform(
             for r, m in zip((record, *joined), mappers, strict=True)
         ]
         with unreadable_as_error(record.id):
-            merge(record, mappers, inputs[record.id].retrieved, sources, work, scratch, con, report)
+            merge(
+                record,
+                mappers,
+                inputs[record.id].retrieved,
+                sources,
+                work,
+                scratch,
+                con,
+                report,
+            )
     counts = report.counts
     if not counts["parcels"]:
         report.save(work)
@@ -147,8 +178,7 @@ def read_features(
         ("identity", pa.string()),
         ("area", pa.float64()),
         ("raw", pa.string()),
-        ("name_kind", pa.string()),
-        ("withheld", pa.bool_()),
+        *MARKS.items(),
         *((j, pa.string()) for j in joins),
     ]
     fields = pa.schema(extra + [(n, TYPES[n]) for n in MERGED_NAMES])
@@ -246,8 +276,7 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
             ("ordinal", pa.int64()),
             ("scope", pa.string()),
             ("key", pa.string()),
-            ("name_kind", pa.string()),
-            ("withheld", pa.bool_()),
+            *MARKS.items(),
             *((c, TYPES[c]) for c in MERGED_NAMES),
         ]
     )
@@ -292,7 +321,9 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
     )
     # Most keys have one row. Only the others need the comparison of every column.
     con.execute(
-        """CREATE OR REPLACE TEMP TABLE shared AS SELECT scope, key, bool_or(withheld) AS withheld
+        """CREATE OR REPLACE TEMP TABLE shared AS SELECT scope, key, bool_or(withheld) AS withheld,
+            bool_or(address_withheld) AS address_withheld, bool_or(use_withheld) AS use_withheld,
+            list_distinct(flatten(list(names))) AS names
         FROM m GROUP BY scope, key HAVING count(*) > 1"""
     )
     con.execute(
@@ -335,31 +366,33 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
     ):
         report.add(total, detail[name])
 
-    # An ambiguous key keeps a row without values: it may still withhold the owner.
+    # An ambiguous key keeps a row without values: it may still withhold the owner, and a
+    # name in any row of a key may stand in the address of another source.
     alone = "TRUE" if latest else "p.versions = 1"
     values = ", ".join(sql_name(c) for c in MERGED_NAMES)
     chosen = ", ".join(
         f"CASE WHEN {alone} THEN p.{sql_name(c)} END AS {sql_name(c)}"
         for c in [*MERGED_NAMES, "name_kind"]
     )
+    marks = [m for m in MARKS if m != "name_kind"]
+    own, shared_marks = ", ".join(marks), ", ".join(f"s.{m}" for m in marks)
     fields = pa.schema(
         [
             ("jurisdiction", pa.string()),
             ("key", pa.string()),
-            ("name_kind", pa.string()),
-            ("withheld", pa.bool_()),
+            *MARKS.items(),
             *((c, TYPES[c]) for c in MERGED_NAMES),
         ]
     )
     reader = con.sql(
         f"""WITH a AS (
-            SELECT scope, key, name_kind, withheld, {values} FROM m ANTI JOIN shared s
+            SELECT scope, key, name_kind, {own}, {values} FROM m ANTI JOIN shared s
             ON m.key = s.key AND m.scope IS NOT DISTINCT FROM s.scope
             UNION ALL BY NAME
-            SELECT p.scope, p.key, s.withheld, {chosen} FROM picked p JOIN shared s
+            SELECT p.scope, p.key, {shared_marks}, {chosen} FROM picked p JOIN shared s
             ON p.key = s.key AND p.scope IS NOT DISTINCT FROM s.scope WHERE p.place = 1
         )
-        SELECT w.jurisdiction, a.key, a.name_kind, a.withheld, {values}
+        SELECT w.jurisdiction, a.key, a.name_kind, {own}, {values}
         FROM a JOIN wanted w ON a.key = w.key
         WHERE w.jurisdiction IS NOT NULL AND (a.scope IS NULL OR a.scope = w.jurisdiction)"""
     ).to_arrow_reader(65_536)
@@ -423,7 +456,7 @@ def merge(record, mappers, retrieved, sources, work, scratch, con, report) -> No
             without[n] += used[2 * n + 1]
             if used[2 * n]:
                 credits[code].append(sources[n + 1])
-        emit(record, code, retrieved, out / f"{code}.parquet", con)
+        emit(record, code, retrieved, out / f"{code}.parquet", con, report)
         con.execute("DROP TABLE merged")
     if without:
         report.counts["parcelsWithoutTableRow"] = sum(without)
@@ -457,7 +490,12 @@ def merge_sql(mappers: list[Mapper]) -> str:
             tests.append((alias, " OR ".join(f"({p})" for p in present) or "FALSE"))
         # No source has the group: a constant or `unknown` still comes from one of them.
         for alias, _ in candidates:
-            tests.append((alias, " OR ".join(f"{alias}.{sql_name(n)} IS NOT NULL" for n in names)))
+            tests.append(
+                (
+                    alias,
+                    " OR ".join(f"{alias}.{sql_name(n)} IS NOT NULL" for n in names),
+                )
+            )
         picked = " ".join(f"WHEN {test} THEN '{alias}'" for alias, test in tests)
         pick = f"CASE {picked} END"
 
@@ -491,6 +529,20 @@ def merge_sql(mappers: list[Mapper]) -> str:
                 columns.append(f"CASE WHEN NOT ({withheld}) THEN {pull(n)} END AS {sql_name(n)}")
         columns.append(f"{pull('name_kind')} AS name_kind")
         columns.append(f"({withheld}) AS withheld")
+    # Any source that withholds the address or the use does so for the row, whoever has it.
+    sources = ["g", *(alias for alias, _ in tables)]
+    for mark in ("address_withheld", "use_withheld"):
+        columns.append(
+            f"({' OR '.join(f'coalesce({a}.{mark}, FALSE)' for a in sources)}) AS {mark}"
+        )
+    whole = [
+        f"bool_or(coalesce({a}.use_withheld, FALSE)) OVER ()"
+        for a, m in zip(sources, mappers, strict=True)
+        if m.record.withheld_use.get("scope") == "jurisdiction"
+    ]
+    columns.append(f"({' OR '.join(whole) or 'FALSE'}) AS no_use")
+    lists = ", ".join(f"coalesce({a}.names, [])" for a in sources)
+    columns.append(f"list_distinct(flatten([{lists}])) AS names")
     for n, (alias, _) in enumerate(tables):
         columns.append(f"({' OR '.join(used[alias]) or 'FALSE'}) AS used_{n}")
         columns.append(f"{alias}.key IS NOT NULL AS present_{n}")
@@ -519,6 +571,14 @@ def number(country: str, code: str, con, report: Report) -> None:
         f"""CREATE OR REPLACE TEMP TABLE dropped AS SELECT ordinal FROM repeats
         QUALIFY row_number() OVER (PARTITION BY parcel_id, identity, {every}
             ORDER BY geometry, raw NULLS FIRST, ordinal) > 1"""
+    )
+    # Rows of one number may be the same parcel: what one of them withholds, all do. The one
+    # that is dropped as a duplicate may be the one that says so.
+    con.execute(
+        """CREATE OR REPLACE TEMP TABLE spread AS SELECT parcel_id,
+            bool_or(address_withheld) AS address_withheld, bool_or(use_withheld) AS use_withheld,
+            list_distinct(flatten(list(names))) AS names
+        FROM repeats GROUP BY parcel_id"""
     )
     ranked = con.execute(
         f"""SELECT ordinal, parcel_id FROM repeats ANTI JOIN dropped USING (ordinal)
@@ -550,9 +610,13 @@ def number(country: str, code: str, con, report: Report) -> None:
     prefix = sql_text(f"{country}/{code}/")
     con.execute(
         f"""CREATE OR REPLACE TEMP VIEW keyed AS
-        SELECT m.*, coalesce(s.key, {prefix} || m.parcel_id) AS key
+        SELECT m.* REPLACE (
+                coalesce(p.address_withheld, m.address_withheld) AS address_withheld,
+                coalesce(p.use_withheld, m.use_withheld) OR m.no_use AS use_withheld,
+                coalesce(p.names, m.names) AS names),
+            coalesce(s.key, {prefix} || m.parcel_id) AS key
         FROM (SELECT * FROM merged ANTI JOIN dropped USING (ordinal)) m
-        LEFT JOIN suffixed s USING (ordinal)"""
+        LEFT JOIN suffixed s USING (ordinal) LEFT JOIN spread p ON p.parcel_id = m.parcel_id"""
     )
     con.execute(
         """CREATE OR REPLACE TEMP TABLE stacks AS
@@ -569,8 +633,8 @@ def number(country: str, code: str, con, report: Report) -> None:
     report.add("stacks", stacks)
 
 
-def emit(record: Record, code: str, retrieved: str, path: Path, con) -> None:
-    """One jurisdiction of conformed/, in the columns of the full profile."""
+def emit(record: Record, code: str, retrieved: str, path: Path, con, report) -> None:
+    """One jurisdiction of conformed/: the columns of the full profile and those of PUBLIC."""
     public = " AND ".join(
         f"{k} IN ({', '.join(map(sql_text, schema.ORGANISATIONS))})"
         for k in ("owner_kind", "name_kind")
@@ -588,7 +652,7 @@ def emit(record: Record, code: str, retrieved: str, path: Path, con) -> None:
         "stack_size": "coalesce(s.size, 1)",
         "stack_lead": "coalesce(k.key = s.lead, TRUE)",
     }
-    fields = schema.arrow_schema().append(pa.field(PUBLIC_NAME, pa.string()))
+    fields = pa.schema([*schema.arrow_schema(), *PUBLIC])
     selected = []
     for f in schema.arrow_schema():
         expression = derived.get(f.name, f"k.{sql_name(f.name)}")
@@ -597,9 +661,67 @@ def emit(record: Record, code: str, retrieved: str, path: Path, con) -> None:
         selected.append(f"{expression} AS {sql_name(f.name)}")
     reader = con.sql(
         f"""SELECT {", ".join(selected)},
-            CASE WHEN {public} THEN k.owner_name END AS {PUBLIC_NAME}
+            CASE WHEN {public} THEN k.owner_name END AS {PUBLIC_NAME},
+            k.names, k.address_withheld, k.use_withheld
         FROM keyed k LEFT JOIN stacks s USING (identity)"""
     ).to_arrow_reader(65_536)
     with pq.ParquetWriter(path, fields, compression="zstd", compression_level=1) as out:
         for batch in reader:
-            out.write_batch(batch.cast(fields))
+            table = pa.table(batch)
+            for field, values in zip(PUBLIC, public_view(batch, report), strict=True):
+                i = table.schema.get_field_index(field.name)
+                made = pa.array(values, field.type)
+                table = (
+                    table.append_column(field, made) if i < 0 else table.set_column(i, field, made)
+                )
+            out.write_table(table.select(fields.names).cast(fields))
+
+
+def public_view(batch: pa.RecordBatch, report: Report) -> tuple[list, list, list]:
+    """The columns of PUBLIC for a batch of `emit`, with a count of what each rule withholds.
+
+    The names of every source decide, also those that the merge dropped or the full profile
+    withholds: an address can repeat a name that only another source prints."""
+    names, withheld, drop = [], [], []
+    columns = [*schema.PUBLIC_TEXT, "parcel_id", PUBLIC_NAME, "names"]
+    for row, no_address, no_use in zip(
+        batch.select(columns).to_pylist(),
+        batch["address_withheld"].to_pylist(),
+        batch["use_withheld"].to_pylist(),
+        strict=True,
+    ):
+        row["owner_name"] = name = row.pop(PUBLIC_NAME)
+        faults = schema.public_faults(row, row["names"])
+        drop.append("parcel_id" in faults)
+        if "parcel_id" in faults:
+            reason = REASONS.get(
+                faults["parcel_id"],
+                "Role" if faults["parcel_id"] == "role" else "FreeText",
+            )
+            report.add(f"publicRowsDropped{reason}")
+            names.append(None)
+            withheld.append([])
+            continue
+        gone = {c for c in faults if c != "owner_name"}
+        if no_address and (here := {c for c in ADDRESS if row[c] is not None}):
+            gone |= here
+            report.add("addressWithheldBySource")
+        elif reason := next((faults[c] for c in schema.ADDRESS_LINE if c in faults), None):
+            report.add(f"addressWithheld{REASONS.get(reason, 'Shape')}")
+            if reason not in REASONS:
+                by_reason = report.detail.setdefault("addressWithheldShape", {})
+                by_reason[reason] = by_reason.get(reason, 0) + 1
+        for c in ("locality", "postcode"):
+            if c in faults and not no_address:
+                report.add(f"{c}Withheld{REASONS.get(faults[c], 'Shape')}")
+        if no_use and (here := {c for c in USE if row[c] is not None}):
+            gone |= here
+            report.add("useWithheldBySource")
+        elif reason := next((faults[c] for c in USE if c in faults), None):
+            report.add(f"useWithheld{REASONS.get(reason, 'Shape')}")
+        if "owner_name" in faults:
+            name = None
+            report.add("ownerWithheldOwnerName")
+        names.append(name)
+        withheld.append(sorted(gone))
+    return names, withheld, drop

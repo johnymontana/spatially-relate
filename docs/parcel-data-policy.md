@@ -90,13 +90,11 @@ The program that builds a release keeps to the first step unless it is told othe
 out every owner name and refuses sources of the class presumed and sources outside the US. It
 always refuses a restricted source, and one whose terms nobody has signed off.
 
-It does not check everything. Two gaps in the files are open, and we will settle both before the first release:
-
-- **A hidden address can come back.** When an agency leaves the address of a property blank,
-  another source that we combine with it can fill it in.
-- **A name can stand where it does not belong.** An agency may have written an owner's name in the
-  address or in the description of the land use. We copy those fields and do not search them for
-  names. If you find one, [ask for the parcel to be removed](parcel-removal.md).
+We check the address, parcel number and land use for owner names, role
+descriptions and sensitive exemptions. A withheld address stays hidden
+when we combine sources. If a parcel number itself looks like a name, we
+leave the parcel out. These checks can miss an unfamiliar name that looks
+like a street. Please [report it privately](parcel-removal.md).
 
 We also plan ready-made databases, each for one county or city. The same rules hold for them,
 and they leave out share-alike parcels. Each says how much memory it needs.
