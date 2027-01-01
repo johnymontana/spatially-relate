@@ -846,3 +846,17 @@ def test_release_from_the_command_line(tmp_path, base):
     report = json.loads(done.stdout)
     assert report["release"] == "2027.01" and report["gate"]["lifted"] == ["--allow-countries ca"]
     assert (base / "latest.json").is_file()
+
+
+def test_disclosure_agrees_with_objects_and_old_manifests_still_read(made, work):
+    path = made / "2027.01/manifest.json"
+    data = read_json(path)
+    data["gate"]["lifted"] = []
+    write_json(path, data)
+    repoint(made)
+    with pytest.raises(PipelineError, match="gate does not allow"):
+        verified(work, made)
+    del data["gate"]
+    write_json(path, data)
+    repoint(made)
+    assert "gate" not in verified(work, made)

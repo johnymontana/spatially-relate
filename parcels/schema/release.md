@@ -284,7 +284,10 @@ objects and row groups left after pruning. In a plan of a release:
 
 The run's `source` is the address of the release directory, `<base>/<release>`. Its details
 have the release id and the SHA-256 of the manifest it read. With `--provenance`, each parcel
-gets [`releaseId`](parcel.md#provenance).
+gets [`releaseId`](parcel.md#provenance). The command includes the source
+credits in its JSON details. The stored `GeoImportRun` has no details
+property, so the credits travel in its `message`. Preserve this field
+when copying the run.
 
 ## `stores.json`
 
