@@ -70,9 +70,16 @@ def test_registry_map_alone_cannot_replace_assessment_keys():
     credit = assessment.source_entry("2027-01-01", None)
     with pytest.raises(PipelineError, match="nobody has reviewed"):
         _terms(assessment, credit)
-    assessment.conform["use_desc"] = "Location"
-    with pytest.raises(PipelineError, match="requires the assessment"):
-        _terms(assessment, credit)
+    for key, value in (
+        ("use_desc", "Location"),
+        ("locality", {"field": "Location"}),
+        ("parcel_id", {"field": "Pan", "lookup": {"00000000": "11111111"}}),
+        ("use_class", {"field": "Descript", "lookup": "different"}),
+    ):
+        changed = load(CA / "nb/assessment.json")
+        changed.conform[key] = value
+        with pytest.raises(PipelineError, match="requires the assessment"):
+            _terms(changed, credit)
 
 
 def test_new_brunswick_checks_the_actual_files_and_every_credit(tmp_path):

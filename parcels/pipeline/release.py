@@ -300,21 +300,21 @@ def _terms(record: Record, credit: dict[str, Any]) -> Terms:
         # Allow only the reviewed source fields, including the fixed use lookup.
         # A record's credits alone do not bind its mapping.
         expected = {
-            "parcel_id": "Pan", "roll_year": "Assess_Yr", "locality": "TA_Desc",
-            "use_class": "Descript", "total_value": "Assess_Val", "value_year": "Assess_Yr",
-            "tax_amount": "Tax_Levy", "tax_year": "Assess_Yr",
+            "parcel_id": "Pan",
+            "roll_year": "Assess_Yr",
+            "use_class": {"field": "Descript", "lookup": "nb-assessment-description"},
+            "total_value": {"field": "Assess_Val", "kind": "assessed"},
+            "value_year": "Assess_Yr",
+            "tax_amount": "Tax_Levy",
+            "tax_year": "Assess_Yr",
         }
-        fields = {
-            key: value.get("field") if isinstance(value, dict) else value
-            for key, value in record.conform.items() if key != "srs"
-        }
+        fields = {k: v for k, v in record.conform.items() if k not in {"srs", "locality"}}
         locality = record.conform.get("locality")
-        use = record.conform.get("use_class")
         if (
             record.id != "ca-nb-assessment"
             or fields != expected
-            or not isinstance(use, dict) or "lookup" not in use
             or not isinstance(locality, dict)
+            or locality.get("field") != "TA_Desc"
             or set(locality) - {"field", "nulls"}
         ):
             raise PipelineError("New Brunswick requires the assessment account and taxing authority")
