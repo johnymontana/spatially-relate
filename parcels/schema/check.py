@@ -151,14 +151,14 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
             continue
 
         if row["id"] != key:
-            bad("id differs from key")
+            bad("id is different from key")
         if key in seen:
             bad("key is not unique")
         seen.add(key)
         base = make_key(row["country"], row["jurisdiction"], row["parcel_id"])
         # Suppression leaves gaps in the repeats, so a missing number is no fault.
         if not re.fullmatch(re.escape(base) + r"(?:#([2-9]|[1-9]\d+))?", key, re.DOTALL):
-            bad("key differs from its parts with or without a repeat suffix")
+            bad("key is not made of its parts with or without a repeat suffix")
 
         if any(row[m] is not None for m in MONEY) and row["currency"] is None:
             bad("money without a currency")
