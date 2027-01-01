@@ -36,11 +36,7 @@ from .work import (
 
 #: The owner name of the public profile, the columns that it holds as null, and whether the
 #: row stays out of it.
-PUBLIC_NAME, PUBLIC_WITHHELD, PUBLIC_DROP = (
-    "public_owner_name",
-    "public_withheld",
-    "public_drop",
-)
+PUBLIC_NAME, PUBLIC_WITHHELD, PUBLIC_DROP = "public_owner_name", "public_withheld", "public_drop"
 PUBLIC = [
     pa.field(PUBLIC_NAME, pa.string()),
     pa.field(PUBLIC_WITHHELD, NAME_LIST),
@@ -86,10 +82,12 @@ def conform(
     """Write conformed/ for a geometry source. `tables` replaces the table records found
     beside it; `retrieved` the fetch date, for a file that no fetch stage saw."""
     record = record if isinstance(record, Record) else load(record)
-    joined = tables_of(record, tables)
-    inputs = {r.id: inputs_of(r, work, retrieved) for r in (record, *joined)}
+    all_tables = tables_of(record, tables)
+    bridges = {t.id: t for t in all_tables if not t.conform}
+    joined = [t for t in all_tables if t.conform]
+    inputs = {r.id: inputs_of(r, work, retrieved) for r in (record, *all_tables)}
     work.clear("records", "conformed", "stamped", "normalised", "full", "privacy")
-    for r in (record, *joined):  # a release states the terms the data came under
+    for r in (record, *all_tables):  # a release states the terms the data came under
         write_json(work.path("records", f"{r.id}.json"), r.data)
     report = Report("conform", record.id)
     report.counts = dict.fromkeys(
@@ -115,22 +113,21 @@ def conform(
             mappers = [read_features(record, joined, inputs[record.id], scratch, report)]
         for n, table in enumerate(joined):
             with unreadable_as_error(table.id):
+                via = table.data.get("via")
+                if via:
+                    link = bridges[via["source"]]
+                    write_links(n, link, inputs[link.id], via["field"], scratch, report)
                 mappers.append(read_table(n, table, inputs[table.id], scratch, con, report))
         sources = [
             r.source_entry(inputs[r.id].retrieved, m.roll_year)
             for r, m in zip((record, *joined), mappers, strict=True)
         ]
+        links = {
+            t.id: bridges[t.id].source_entry(inputs[t.id].retrieved, None)
+            for t in bridges.values()
+        }
         with unreadable_as_error(record.id):
-            merge(
-                record,
-                mappers,
-                inputs[record.id].retrieved,
-                sources,
-                work,
-                scratch,
-                con,
-                report,
-            )
+            merge(record, mappers, inputs[record.id].retrieved, sources, work, scratch, con, report, links)
     counts = report.counts
     if not counts["parcels"]:
         report.save(work)
@@ -154,6 +151,7 @@ def conform(
         "valuesWithoutKind",
         "lookupMisses",
         "unconverted",
+        "twoDigitYears",
     ):
         if counts.get(name):
             report.warn(f"{counts[name]} values could not be used: {name}")
@@ -188,14 +186,15 @@ def read_features(
     def rows(keys: pq.ParquetWriter):
         nonlocal mapper
         for part, (scope, path) in enumerate(source.files):
-            gpkg = to_geopackage(record, path, scratch, f"features-{part}", report)
+            gpkg = to_geopackage(record, path, scratch, f"features-{part}", report, scope)
             batches = Batches(gpkg)
             # Mapped against each file: one part may lack a field that another has.
             previous, mapper = mapper, Mapper(record, batches.fields(), report)
             if previous is not None:
                 mapper.roll_year = previous.roll_year
             for table in tables:
-                mapper.require(table.join_fields("geometry"))
+                for side in geometry_fields(table, scope).values():
+                    mapper.require(side)
             for batch in batches:
                 made = feature_batch(mapper, tables, batch, part, scope, keys, key_fields, report)
                 if made.num_rows:
@@ -218,14 +217,42 @@ def read_features(
     return mapper
 
 
+def geometry_fields(table: Record, scope: str | None) -> dict[str | None, list[str]]:
+    """The join fields of the geometry source for a table: under None those that hold
+    everywhere, and under a jurisdiction those of a part with its own. With a `scope`, only
+    the ones of that jurisdiction."""
+    if scope is not None:
+        return {None: table.join_fields("geometry", scope)}
+    own = table.own_keys()
+    shared = (
+        {}
+        if own and own.keys() == table.access["parts"].keys()
+        else {None: table.join_fields("geometry")}
+    )
+    return shared | own
+
+
+def join_column(mapper: Mapper, table: Record, batch, scope, jurisdictions: pa.Array) -> pa.Array:
+    """The key under which each row looks for its row of `table`."""
+    fields = geometry_fields(table, scope)
+    shared = mapper.key(batch, fields[None]) if None in fields else [None] * batch.num_rows
+    own = {code: mapper.key(batch, names) for code, names in fields.items() if code is not None}
+    if own:
+        codes = jurisdictions.to_pylist()
+        shared = [
+            own[c][i] if c in own else key
+            for i, (c, key) in enumerate(zip(codes, shared, strict=True))
+        ]
+    return pa.array(shared, pa.string())
+
+
 def feature_batch(mapper, tables, batch, part, scope, keys, key_fields, report) -> pa.Table:
     country = mapper.record.country
-    joins = [pa.array(mapper.key(batch, t.join_fields("geometry")), pa.string()) for t in tables]
-
     other = mapper.non_parcels(batch)
     report.add("nonParcels", other.sum())
     # Keys are compared before any row is dropped, so those of dropped rows are written too.
     columns = mapper.columns(batch, scope)
+    joins = [join_column(mapper, t, batch, scope, columns["jurisdiction"]) for t in tables]
     keys.write_table(pa.table([columns["jurisdiction"], *joins], schema=key_fields))
 
     def missing(name):
@@ -267,6 +294,23 @@ def is_empty(geoms) -> np.ndarray:
     return shapely.is_missing(geoms) | shapely.is_empty(geoms)
 
 
+def write_links(n, record, source, field, scratch, report):
+    """A source of pairs. Each transaction can refer to more than one geometry."""
+    fields = pa.schema([("origin", pa.string()), ("target", pa.string())])
+    with pq.ParquetWriter(scratch / f"links-{n}.parquet", fields) as out:
+        [(scope, path)] = source.files
+        gpkg = to_geopackage(record, path, scratch, f"links-{n}", report, scope)
+        batches = Batches(gpkg)
+        mapper = Mapper(record, batches.fields(), report)
+        origin = [field] if isinstance(field, str) else field
+        target = record.join_fields("table")
+        mapper.require([*origin, *target])
+        for batch in batches:
+            pairs = [pa.array(mapper.key(batch, key), pa.string()) for key in (origin, target)]
+            out.write_table(pa.table(pairs, schema=fields))
+        gpkg.unlink()
+
+
 def read_table(n: int, record: Record, source: Input, scratch: Path, con, report) -> Mapper:
     """One table source: which of its rows attach, and which keys withhold an owner.
     Writes attach-<n>/jurisdiction=*/."""
@@ -283,9 +327,11 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
     mapper = None
     with pq.ParquetWriter(path, fields, compression="zstd") as out:
         for part, (code, file) in enumerate(source.files):
-            gpkg = to_geopackage(record, file, scratch, f"table-{n}-{part}", report)
+            gpkg = to_geopackage(record, file, scratch, f"table-{n}-{part}", report, code)
             batches = Batches(gpkg)
             previous, mapper = mapper, Mapper(record, batches.fields(), report)
+            key = record.join_fields("table", code)
+            mapper.require(key)
             if previous is not None:
                 mapper.roll_year = previous.roll_year
             scope = code or record.jurisdiction
@@ -295,7 +341,7 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
                     "scope": pa.nulls(batch.num_rows, pa.string())
                     if scope is None
                     else pa.repeat(pa.scalar(scope), batch.num_rows),
-                    "key": pa.array(mapper.key(batch, record.join_fields("table")), pa.string()),
+                    "key": pa.array(mapper.key(batch, key), pa.string()),
                 }
                 out.write_table(pa.table(columns).select(fields.names).cast(fields))
             gpkg.unlink()
@@ -304,7 +350,18 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
     every = ", ".join(sql_name(c) for c in MERGED_NAMES)
     latest = record.data.get("latest")
     order = f"{sql_name(latest)} DESC NULLS LAST, " if latest else ""
-    con.execute(f"CREATE OR REPLACE TEMP VIEW t AS SELECT * FROM read_parquet({sql_text(path)})")
+    rows = f"read_parquet({sql_text(path)})"
+    if "via" in record.data:
+        links = sql_text(scratch / f"links-{n}.parquet")
+        # Distinct pairs first, so a repeated pair is still a unique link.
+        unique = "QUALIFY count(*) OVER (PARTITION BY origin) = 1" if record.data["via"].get("unique") else ""
+        con.execute(f"""CREATE OR REPLACE TEMP VIEW t AS
+            SELECT r.* REPLACE (b.target AS key) FROM {rows} r LEFT JOIN
+            (SELECT * FROM (SELECT DISTINCT origin, target FROM read_parquet({links})
+             WHERE target IS NOT NULL) {unique}) b
+            ON r.key = b.origin""")
+    else:
+        con.execute(f"CREATE OR REPLACE TEMP VIEW t AS SELECT * FROM {rows}")
     con.execute(
         f"""CREATE OR REPLACE TEMP TABLE wanted AS
         SELECT DISTINCT jurisdiction, join_{n} AS key
@@ -337,8 +394,10 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
             row_number() OVER (PARTITION BY scope, key ORDER BY {order}ordinal) AS place
         FROM d"""
     )
-    one = con.execute("SELECT count(*), count(key) FROM t").fetchall()[0]
-    in_play = con.execute("SELECT count(*) FROM m").fetchall()[0][0]
+    one = con.execute(f"SELECT count(*), count(key) FROM {rows}").fetchall()[0]
+    # A lookup can multiply a transaction. Count matched input rows only once.
+    matches = "DISTINCT ordinal" if "via" in record.data else "*"
+    in_play = con.execute(f"SELECT count({matches}) FROM m").fetchall()[0][0]
     repeated, distinct, varied_rows, varied = con.execute(
         """SELECT (SELECT count(*) FROM m SEMI JOIN shared s
                    ON m.key = s.key AND m.scope IS NOT DISTINCT FROM s.scope),
@@ -416,12 +475,13 @@ def read_table(n: int, record: Record, source: Input, scratch: Path, con, report
 # --- merging -------------------------------------------------------------------------------
 
 
-def merge(record, mappers, retrieved, sources, work, scratch, con, report) -> None:
+def merge(record, mappers, retrieved, sources, work, scratch, con, report, links) -> None:
     """Joins, steps 4 and 5, owner kinds and stacks, one jurisdiction at a time."""
     out = work.dir("conformed")
     select = merge_sql(mappers)
     credits = {}
-    without = [0] * (len(mappers) - 1)
+    any_row = " OR ".join(f"present_{n}" for n in range(len(mappers) - 1)) or "FALSE"
+    without, alone = [0] * (len(mappers) - 1), 0
     for directory in sorted((scratch / "features").glob("jurisdiction=*")):
         code = directory.name.partition("=")[2]
         con.execute(
@@ -447,19 +507,24 @@ def merge(record, mappers, retrieved, sources, work, scratch, con, report) -> No
                     f"count(*) FILTER (used_{n}), count(*) FILTER (NOT present_{n})"
                     for n in range(len(without))
                 ]
-                or ["0"]
+                + [f"count(*) FILTER (NOT ({any_row}))"]
             )
             + " FROM merged ANTI JOIN dropped USING (ordinal)"
         ).fetchall()[0]
+        alone += used[-1]
         credits[code] = [sources[0]]
         for n in range(len(without)):
             without[n] += used[2 * n + 1]
             if used[2 * n]:
                 credits[code].append(sources[n + 1])
+                via = mappers[n + 1].record.data.get("via")
+                if via and links[via["source"]] not in credits[code]:
+                    credits[code].append(links[via["source"]])
         emit(record, code, retrieved, out / f"{code}.parquet", con, report)
         con.execute("DROP TABLE merged")
     if without:
-        report.counts["parcelsWithoutTableRow"] = sum(without)
+        # A parcel that several tables lack counts once.
+        report.counts["parcelsWithoutTableRow"] = alone
         for m, n in zip(mappers[1:], without, strict=True):
             report.detail["tables"][m.record.id]["parcelsWithoutRow"] = n
     report.detail["jurisdictions"] = len(credits)
@@ -490,12 +555,7 @@ def merge_sql(mappers: list[Mapper]) -> str:
             tests.append((alias, " OR ".join(f"({p})" for p in present) or "FALSE"))
         # No source has the group: a constant or `unknown` still comes from one of them.
         for alias, _ in candidates:
-            tests.append(
-                (
-                    alias,
-                    " OR ".join(f"{alias}.{sql_name(n)} IS NOT NULL" for n in names),
-                )
-            )
+            tests.append((alias, " OR ".join(f"{alias}.{sql_name(n)} IS NOT NULL" for n in names)))
         picked = " ".join(f"WHEN {test} THEN '{alias}'" for alias, test in tests)
         pick = f"CASE {picked} END"
 

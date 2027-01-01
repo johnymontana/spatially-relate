@@ -21,6 +21,9 @@ JSON keys use the spelling `license`, as OpenAddresses does.
 | `access.where` | no | Row filter in the source's own field names, applied while reading | `STATUS = 'ACTIVE'` |
 | `access.parts` | no | For a source with one file per jurisdiction. An object from `jurisdiction` code to the text that replaces `{part}` in `access.url`, which must contain it. The code becomes the `jurisdiction` of the rows. In a table source, a part's rows attach only to parcels of its jurisdiction | `{"12001": "Alachua"}` |
 | `access.encoding` | no | The encoding of the text of a `csv` or a `shapefile`: `utf-8`, `utf-16`, `iso-8859-1`, `iso-8859-15`, `windows-1250`, `windows-1252`, `mac-roman`, `cp437` or `cp850`. Not allowed otherwise. Without it a `csv` is `utf-8`, and a shapefile has the encoding that its `.cpg` file or `.dbf` header names, or `utf-8` when neither does. A declared encoding goes before those two. A byte order mark at the start is not part of the text. See [conform](#conform) | `windows-1252` |
+| `access.header` | no | Column names in order for a headerless comma-separated file. The first row is data | `["TX","PID"]` |
+| `access.ignore_case` | no | Resolve mapped fields, joins and markers without case. More than one match fails. Values remain case sensitive | `true` |
+| `access.year` | with `{year}` | Vintage to substitute into URL, part text and layer. A probe also tries the next URL when different. It never changes the chosen vintage | `2024` |
 | `access.geometry` | for a geometry source in `csv` | The fields that hold the geometry, in `conform.srs`: `x` (easting or longitude) and `y`, or `wkt`. Not allowed otherwise. A row with a blank in one has no geometry | `{"x": "LONGITUDE", "y": "LATITUDE"}` |
 | `cadence` | yes | How often the source changes: `daily`, `weekly`, `monthly`, `quarterly`, `annual`, `irregular` or `unknown` | `annual` |
 | `license` | yes | See [licence classes](#licence-classes) | |
@@ -30,9 +33,11 @@ JSON keys use the spelling `license`, as OpenAddresses does.
 | `withheld.address.fields` | no | Withhold all address columns when these source fields are blank together | `["SITE"]` |
 | `withheld.use` | no | Exact `values` or a whole-value regular expression `pattern` on the mapped use code or description, or both. `scope` defaults to `row`. With `jurisdiction`, one hit withholds both columns for the jurisdiction | `{"values":["X9"]}` |
 | `nulls` | no | Texts that mean "no value" in every mapped field of the source. Case counts | `["N/A", "UNKNOWN"]` |
-| `non_parcel` | no | Rows that are roads, gaps or water: `field`, and either `values` (exact matches) or `pattern` (a regular expression that must match the whole value) | `{"field": "PARCELID", "values": ["ROW"]}` |
+| `non_parcel` | no | One rule or a list of rules for roads, gaps or water. Any matching field in any rule excludes the row. Each has `field` (one name or a list), and either `values` (exact matches) or `pattern` (a regular expression that must match the whole value) | `{"field": "PARCELID", "values": ["ROW"]}` |
 | `joins` | no | Makes this a table source: the `id` of the geometry source it adds columns to. Several table sources may join one geometry source | `us-fl-parcels` |
 | `join_key` | with `joins` | The matching fields: `table` in this source, `geometry` in the joined one. A field name each, or lists of equal length | `{"table": "PARCEL_NO", "geometry": "PARCELID"}` |
+| `manual` | no | Join this table only when explicitly selected with `--table` | `true` |
+| `via` | no | Translate this table's key using another table before joining (below) | `{"source":"gb-link","field":"TX","unique":true}` |
 | `latest` | no | On a table source, the mapped column that picks one of several rows with one key: `roll_year`, `value_year`, `tax_year`, `last_sale_date` or `last_sale_year`. See [joins](#joins) | `last_sale_date` |
 | `conform` | yes | See [conform](#conform) | |
 | `notes` | no | Free text for a maintainer | |
@@ -81,6 +86,8 @@ A geometry source needs `srs` (`EPSG:<code>`, the coordinate system of the sourc
 | --- | --- | --- |
 | A string | The value of that field | `"PARCELID"` |
 | A list | The fields joined by one space. Nulls and blanks are left out. Not allowed for `owner_name` and `owner_name_2`: it would join two owners into one name. The second owner goes to `owner_name_2` | `["HOUSENO", "STREET"]` |
+| `fallback` | For parcel numbers only, take the first nonblank field after null handling, retaining leading zeros | `{"fallback":["PID","PIN"]}` |
+| `sum` | Add numeric fields before scaling. Skip blanks and declared nulls. No terms or an invalid number gives null | `{"sum":["A","B"],"kind":"assessed"}` |
 | An object with `field` | The field, or a list as above, then the steps below | `{"field": "ACRES", "scale": 4046.8564224}` |
 | An object with `value` | A constant. Not allowed for `owner_name` and `owner_name_2` | `{"value": 2026}` |
 
@@ -88,6 +95,9 @@ A geometry source needs `srs` (`EPSG:<code>`, the coordinate system of the sourc
 | --- | --- |
 | `nulls` | Texts that mean "no value" in this field, added to the record's own `nulls` |
 | `lookup` | An object from source value to schema value, or the name of a shared table `parcels/sources/lookups/<name>.json` with that object in it. The source value is compared as [text](#source-values-as-text), case included. A value not in the table gives null and is counted; for `use_class` and `owner_kind` it gives `unknown`, as a blank does |
+| `formats` | Try the date formats in order until one succeeds. Mutually exclusive with `format` |
+| `null_years` | Year numbers identifying placeholder dates, checked after parsing |
+| `pivot` | Inclusive last short year in the 2000s. With 26, 26 means 2026 and 27 means 1927. A short year or a `%y` date without a pivot gives null and increments `twoDigitYears` |
 | `format` | How a text date is written, in `strptime` codes. Without it the text must be `YYYY-MM-DD`. A format must hold the day (`%d` or `%j`): a sale known by month is mapped to `last_sale_year` and `last_sale_month` instead |
 | `scale` | A factor the number is multiplied by, for units |
 | `kind` | Only on `land_value`, `improvement_value` and `total_value`: sets `value_kind`. The kinds of one record must agree. The alternative is to map `value_kind` itself |
@@ -126,6 +136,24 @@ redaction markers.
 
 ## Joins
 
+A part can be an object such as `{"part":"east","srs":"EPSG:6507"}` for geometry
+or `{"part":"south","join_key":{"table":"LOC","geometry":"ALT"}}` for a table.
+The replacements apply only in that jurisdiction. When the file reports a
+coordinate system it must agree with the declared horizontal system. When
+absent, the declaration supplies it. The GML reader ignores schema URLs,
+schema imports and adjacent publisher-supplied schemas.
+
+For an indirect join, declare an unpartitioned lookup table with empty
+`conform`, no owner fields, no jurisdiction and the same `joins` target.
+The value table's `via.source` names this lookup. Match the value table's
+`join_key.table` to `via.field` on the lookup. The lookup's `join_key.table`
+then matches the `join_key.geometry` common to both records. Either match can
+use several columns. Identical pairs count once. With `via.unique`, ignore
+an origin with multiple targets. Otherwise attach to each target. Apply
+the same ambiguity, withholding and attribution rules as for direct joins.
+A contributing lookup is credited along with the value table.
+
+
 - The key fields are compared as [text](#source-values-as-text), case included, before the rows of the
   geometry source are dropped or renumbered.
 - A table row attaches to every feature with its key, so two features with one number carry
@@ -162,7 +190,5 @@ A record cannot express these cases. Each needs a new table or a later version:
 
 - A table row that becomes a parcel of its own, such as strata units on one land coordinate.
   Its key has several rows, so nothing attaches unless `latest` is set.
-- A join through a lookup table between the two sources, such as HM Land Registry sales to
-  title polygons.
 - Several sales or several roll years for one parcel from one source. History accumulates
   from one release to the next.

@@ -16,6 +16,8 @@ from .. import schema
 from .work import PipelineError
 
 VALUES = ("land_value", "improvement_value", "total_value")
+#: The columns that hold a year.
+YEARS = ("roll_year", "value_year", "tax_year", "year_built", "last_sale_year")
 SHARED_LOOKUPS = Path(__file__).resolve().parents[1] / "sources" / "lookups"
 
 
@@ -62,15 +64,51 @@ class Record:
     @property
     def parts(self) -> list[tuple[str | None, str]]:
         """(jurisdiction, url) of each file; the jurisdiction is None without `parts`."""
+        return self.parts_of(self.access.get("year"))
+
+    def parts_of(self, year: int | None) -> list[tuple[str | None, str]]:
+        """`parts` with `year` in place of the one that the record names."""
         url = self.access["url"]
         parts = self.access.get("parts")
         if not parts:
-            return [(None, url)]
-        return [(code, url.replace("{part}", text)) for code, text in sorted(parts.items())]
+            return [(None, in_year(url, year))]
+        return [
+            (code, in_year(url.replace("{part}", part_text(part)), year))
+            for code, part in sorted(parts.items())
+        ]
 
-    def join_fields(self, side: str) -> list[str]:
-        fields = self.data["join_key"][side]
+    @property
+    def layer(self) -> str | None:
+        layer = self.access.get("layer")
+        return layer and in_year(layer, self.access.get("year"))
+
+    def _part(self, code: str | None) -> dict[str, Any]:
+        part = self.access.get("parts", {}).get(code)
+        return part if isinstance(part, dict) else {}
+
+    def srs(self, part: str | None = None) -> str | None:
+        """The coordinate system of a part; that of the record when it has none of its own."""
+        return self._part(part).get("srs", self.conform.get("srs"))
+
+    def join_fields(self, side: str, part: str | None = None) -> list[str]:
+        fields = self._part(part).get("join_key", self.data["join_key"])[side]
         return [fields] if isinstance(fields, str) else fields
+
+    def own_keys(self) -> dict[str, list[str]]:
+        """The jurisdictions whose part of this table joins by other fields of the geometry
+        source, with those fields."""
+        return {
+            code: self.join_fields("geometry", code)
+            for code in self.access.get("parts", {})
+            if "join_key" in self._part(code)
+        }
+
+    @property
+    def non_parcel(self) -> list[dict[str, Any]]:
+        """The rules of `non_parcel`, each with a list under `field`."""
+        rules = self.data.get("non_parcel", [])
+        rules = [rules] if isinstance(rules, dict) else rules
+        return [r | {"field": _listed(r["field"])} for r in rules]
 
     def address_markers(self) -> frozenset[str]:
         """The texts that stand for a withheld address. The text for a withheld name may
@@ -115,6 +153,19 @@ class Record:
         }
 
 
+def _listed(value: str | list[str]) -> list[str]:
+    return [value] if isinstance(value, str) else value
+
+
+def part_text(part: str | dict[str, Any]) -> str:
+    """What replaces `{part}`: the part itself, or its member `part`."""
+    return part if isinstance(part, str) else part["part"]
+
+
+def in_year(text: str, year: int | None) -> str:
+    return text if year is None else text.replace("{year}", str(year))
+
+
 def load(path: str | Path) -> Record:
     """Read and validate one record. PipelineError names every fault."""
     path = Path(path).resolve()
@@ -145,7 +196,8 @@ def _url_faults(data: Any):
         urls["access.url"] = url = access.get("url")
         parts = access.get("parts")
         if isinstance(url, str) and isinstance(parts, dict):
-            for code, text in parts.items():
+            for code, part in parts.items():
+                text = part.get("part") if isinstance(part, dict) else part
                 urls[f"access.url for the part {code}"] = url.replace("{part}", str(text))
     rule = schema.source_schema()["$defs"]["url"]
     for name, url in urls.items():
@@ -185,29 +237,58 @@ def _faults(data: dict[str, Any]):
     for name, mapping in conform.items():
         if name == "srs" or not isinstance(mapping, dict):
             continue
-        if "format" in mapping and name != "last_sale_date":
-            yield f"{name}: a format is for a date"
-        if "scale" in mapping and schema.column(name)["type"] not in ("float64", "int32"):
-            yield f"{name}: a scale is for a number"
+        type = schema.column(name)["type"]
+        for member in ("format", "formats", "null_years"):
+            if member in mapping and name != "last_sale_date":
+                yield f"{name}: {member} is for a date"
+        if "pivot" in mapping and name != "last_sale_date" and name not in YEARS:
+            yield f"{name}: a pivot is for a date or a year"
+        for member in ("scale", "sum"):
+            if member in mapping and type not in ("float64", "int32"):
+                yield f"{name}: a {member} is for a number"
+        if "sum" in mapping and name in YEARS:
+            yield f"{name}: a sum is for an amount"
     if "latest" in data and data["latest"] not in conform:
         derived = data["latest"] == "last_sale_year" and "last_sale_date" in conform
         if not derived:
             yield f"latest names {data['latest']}, which is not mapped"
     if "join_key" in data:
         sides = [data["join_key"][s] for s in ("table", "geometry")]
-        if len({1 if isinstance(s, str) else len(s) for s in sides}) > 1:
+        if "via" not in data and len({1 if isinstance(s, str) else len(s) for s in sides}) > 1:
             yield "the two sides of join_key differ in length"
-    use = data.get("withheld", {}).get("use", {})
-    if "pattern" in use:
+    for rule in _rules(data):
         try:
-            re.compile(use["pattern"])
+            re.compile(rule["pattern"])
         except re.error as e:
-            yield f"withheld.use.pattern: {e}"
-    if "non_parcel" in data and "pattern" in data["non_parcel"]:
-        try:
-            re.compile(data["non_parcel"]["pattern"])
-        except re.error as e:
-            yield f"non_parcel.pattern: {e}"
+            yield f"a pattern of non_parcel or withheld.use: {e}"
+    access = data["access"]
+    if "header" in access and access["format"] != "csv":
+        yield "access.header requires a csv"
+    if "via" in data and ("joins" not in data or not conform or access.get("parts")):
+        yield "via requires an unpartitioned table with mapped values"
+    if not conform and (data["owners"]["present"] or access.get("parts") or data["coverage"].get("jurisdiction")):
+        yield "a join lookup must be one table without owner names or a jurisdiction"
+    for code, part in access.get("parts", {}).items():
+        if not isinstance(part, dict):
+            continue
+        if "srs" in part and "joins" in data:
+            yield f"the part {code} has an srs, and a table has no geometry"
+        if "join_key" in part and "joins" not in data:
+            yield f"the part {code} has a join_key, which belongs to the table that joins"
+        if len({len(_listed(f)) for f in part.get("join_key", {}).values()}) > 1:
+            yield f"the two sides of the join_key of the part {code} differ in length"
+    texts = [access["url"], access.get("layer", "")]
+    texts += [part_text(p) for p in access.get("parts", {}).values()]
+    if any("{year}" in t for t in texts) != ("year" in access):
+        yield "access.year and {year} in access.url, a part or the layer go together"
+
+
+def _rules(data: dict[str, Any]):
+    """The rules of a record that hold a pattern."""
+    rules = data.get("non_parcel", [])
+    rules = [*([rules] if isinstance(rules, dict) else rules)]
+    rules.append(data.get("withheld", {}).get("use", {}))
+    return [r for r in rules if "pattern" in r]
 
 
 def matches(column: str, country: str, value: str) -> bool:
@@ -232,7 +313,9 @@ def tables_of(record: Record, extra: list[str | Path] | None = None) -> list[Rec
                     f"{path.name}, beside the record, is not a JSON object: {type(e).__name__}"
                 ) from None
             if joins == record.id:
-                found.append(load(path))
+                table = load(path)
+                if not table.data.get("manual"):
+                    found.append(table)
     else:
         found = [load(p) for p in extra]
         for table in found:
@@ -242,4 +325,14 @@ def tables_of(record: Record, extra: list[str | Path] | None = None) -> list[Rec
     ids = [t.id for t in found]
     if len({record.id, *ids}) != len(ids) + 1:
         raise PipelineError(f"two records of {record.id} and its tables share an id")
+    by_id = {t.id: t for t in found}
+    for table in found:
+        if via := table.data.get("via"):
+            link = by_id.get(via["source"])
+            if link is None or link.conform:
+                raise PipelineError(f"{table.id}: via requires a lookup table with empty conform")
+            if table.join_fields("geometry") != link.join_fields("geometry") or (
+                len(table.join_fields("table")) != len(_listed(via["field"]))
+            ):
+                raise PipelineError(f"{table.id}: via keys do not match")
     return sorted(found, key=lambda t: t.id.encode())
