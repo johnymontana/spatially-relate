@@ -53,6 +53,7 @@ OWNERS = [
     ("Estate of Casey Example", "individual"),
     (None, "unknown"),
     ("Morgan Sample", "individual"),
+    ("Jordan Example & Alder Row Holdings LLC", "individual"),  # a person among the names
 ]
 USES = [
     ("1", "Residential", "residential"),
@@ -117,9 +118,11 @@ def us_row(rng: random.Random, n: int, jurisdiction: str, i: int, j: int) -> dic
     if n % 3 == 0:
         date = datetime.date(2015, 1, 1) + datetime.timedelta(days=rng.randint(0, 4000))
         row |= {"last_sale_date": date, "last_sale_price": 1000.0 * rng.randint(90, 500)}
+        row |= {"last_sale_year": date.year, "last_sale_month": date.month}
     return row
 
 
+SALE = ("last_sale_date", "last_sale_year", "last_sale_month", "last_sale_price")
 ADDRESS = ("address", "number", "street", "unit", "locality", "postcode")
 VALUE_AND_TAX = (
     *("land_value", "improvement_value", "total_value", "value_kind", "value_year"),
@@ -153,7 +156,7 @@ def county_99001() -> list[tuple]:
                 row |= dict.fromkeys(ADDRESS)
             if (i, j) == (4, 0):
                 row |= dict.fromkeys(VALUE_AND_TAX)
-                row |= {"last_sale_date": None, "last_sale_price": None}
+                row |= dict.fromkeys(SALE)
             out.append((row, shape))
     return out
 
@@ -166,6 +169,10 @@ def county_99003() -> list[tuple]:
     for n, (j, i) in enumerate(itertools.product(range(3), range(4))):
         # A slash in the number: a key is split at its first two slashes only.
         row = us_row(rng, n, "99003", i, j) | {"parcel_id": f"{j + 1}/{i + 1:03}"}
+        # This source gives the year and month of a sale, and once only the year.
+        row["last_sale_date"] = None
+        if n == 0:
+            row["last_sale_month"] = None
         out.append((row | {"value_kind": "market", "tax_amount": None, "tax_year": None},
                     box(x0, y0, i, j)))  # fmt: skip
     return out
@@ -289,10 +296,11 @@ def hilbert(bbox: dict, extent, order: int = 16) -> int:
 
 
 def public(row: dict) -> dict:
-    """The public form of a row: the only owner names left are of organisations."""
+    """The public form of a row: the only owner names left are recognised organisations."""
     keep = {c["name"] for c in schema.columns("public")}
     row = {k: v for k, v in row.items() if k in keep}
-    if row.get("owner_kind") not in ("government", "company"):
+    name = row.get("owner_name")
+    if name and not schema.may_publish_owner(name, row["owner_kind"]):
         row["owner_name"] = None
     return row
 
@@ -395,7 +403,7 @@ def count(rows: list[dict], shapes: list[dict]) -> dict:
             r.get("roll_year") is not None and any(r.get(c) is not None for c in assessed)
             for r in rows
         ),
-        "sales": sum(r.get("last_sale_date") is not None for r in rows),
+        "sales": sum(r.get("last_sale_year") is not None for r in rows),
         "touchingLeadPairs": sum(a.touches(b) for a, b in itertools.combinations(leads, 2)),
     }
 
@@ -403,7 +411,7 @@ def count(rows: list[dict], shapes: list[dict]) -> dict:
 # --- a raw source ------------------------------------------------------------------------
 
 RAW_FIELDS = [
-    *("PARCELID", "CONAME", "SITEADRESS", "HOUSENO", "STREETNAME", "UNITID", "PLACENAME"),
+    *("PARCELID", "COFIPS", "SITEADRESS", "HOUSENO", "STREETNAME", "UNITID", "PLACENAME"),
     *("ZIPCODE", "PROPCLASS", "OWNERNME1", "OWNERNME2", "PSTLADRESS", "DEEDACRES", "ZONING"),
 ]
 
@@ -419,7 +427,7 @@ def raw_rows() -> list[tuple[dict, object]]:
         street = "ALDER ROW" if number else None
         return {
             "PARCELID": parcel,
-            "CONAME": "EXAMPLE",
+            "COFIPS": 5.0,  # a number, which the lookup reads as "5"
             "SITEADRESS": f"{number} {street}" if number else None,
             "HOUSENO": number,
             "STREETNAME": street,
@@ -446,29 +454,46 @@ def raw_rows() -> list[tuple[dict, object]]:
         # One number on two footprints.
         row("05-0201", lot(0, 1), "102", "PLACEHOLDER BAKERY INC", prop_class="2"),
         row("05-0201", shapely.box(760060, 290080, 760120, 290130), None,
-            "PLACEHOLDER BAKERY INC", prop_class="2", DEEDACRES=0.74),
+            "PLACEHOLDER BAKERY INC", prop_class="2", DEEDACRES=0.74, SITEADRESS="N/A"),
         # One feature published twice.
         twice,
         twice,
         row("05-0302", lot(3, 1), "111", "NOT AVAILABLE", prop_class="9"),
         row("ROW", spur, prop_class=None, DEEDACRES=None, ZONING=None),
         row("05-0299", shapely.Polygon(), "199", "CASEY EXAMPLE"),
+        # Two units that share a number and a footprint.
+        *(row("05-0303", lot(0, 2), "113", "ALDER ROW HOLDINGS LLC C/O JORDAN EXAMPLE",
+              UNITID=f"UNIT {u}", SITEADRESS=f"113 ALDER ROW UNIT {u}") for u in (1, 2)),
+        # A county the lookup does not have.
+        row("05-0304", lot(1, 2), "115", "CASEY EXAMPLE", COFIPS=7.0),
     ]  # fmt: skip
 
 
 ROLL = [
-    ["PARCEL_NO", "ROLL_YEAR", "LAND_VAL", "IMPR_VAL", "TOT_VAL", "MKT_VAL", "NET_TAX",
+    ["PARCEL_NO", "ROLL_YEAR", "OWNER", "LAND_VAL", "IMPR_VAL", "TOT_VAL", "MKT_VAL", "NET_TAX",
      "YEAR_BLT", "LIV_SQFT", "BEDRMS", "SALE_DATE", "SALE_PRICE"],
-    ["05-0101", 2026, 40000, 160000, 200000, 250000, 3512.25, 1931, 1650, 3, "06/30/2021", 187500],
-    ["05-0102", 2026, 90000, 410000, 500000, 625000, 9120.00, 1988, 5200, "", "", ""],
-    ["05-0103", 2026, 0, 0, 0, "", 0, 1975, 12000, "", "", ""],
-    ["05-0104-1", 2026, 10000, 120000, 130000, 162500, 2301.10, 2004, 900, 2, "03/01/2019", 121000],
-    ["05-0104-2", 2026, 10000, 125000, 135000, 168750, 2390.40, 2004, 940, 2, "", ""],
-    ["05-0104-3", 2026, 10000, 118000, 128000, 160000, 2266.55, 2004, 880, 1, "11/15/2023", 0],
-    ["05-0201", 2026, 60000, 240000, 300000, 375000, 5310.00, 0, 3100, "", "", ""],
-    ["05-0301", 2026, 41000, 0, 41000, 51250, 725.70, "", "", "", "", ""],
-    # No feature has this number, and 05-0302 has no row here.
-    ["05-0999", 2026, 1000, 0, 1000, 1250, 17.70, "", "", "", "", ""],
+    # One number twice: `latest` takes the second row, which has the later sale.
+    ["05-0101", 2026, "JORDAN EXAMPLE", 40000, 160000, 200000, 250000, 3512.25, 1931, 1650, 3,
+     "04/15/2009", 99000],
+    ["05-0101", 2026, "JORDAN EXAMPLE", 40000, 160000, 200000, 250000, 3512.25, 1931, 1650, 3,
+     "06/30/2021", 187500],
+    # Redacted here and printed in the geometry source.
+    ["05-0102", 2026, "CONFIDENTIAL", 90000, 410000, 500000, 625000, 9120.00, 1988, 5200, "",
+     "", ""],
+    ["05-0103", 2026, "TOWN OF EXAMPLE", 0, 0, 0, "", 0, 1975, 12000, "", "", ""],
+    ["05-0104-1", 2026, "THE SAMPLE FAMILY TRUST", 10000, 120000, 130000, 162500, 2301.10, 2004,
+     900, 2, "03/01/2019", 121000],
+    ["05-0104-2", 2026, "THE SAMPLE FAMILY TRUST", 10000, 125000, 135000, 168750, 2390.40, 2004,
+     940, 2, "", ""],
+    ["05-0104-3", 2026, "THE SAMPLE FAMILY TRUST", 10000, 118000, 128000, 160000, 2266.55, 2004,
+     880, 1, "11/15/2023", 0],
+    ["05-0201", 2026, "PLACEHOLDER BAKERY INC", 60000, 240000, 300000, 375000, 5310.00, 0, 3100,
+     "", "", ""],
+    ["05-0301", 2026, "MORGAN SAMPLE", 41000, 0, 41000, 51250, 725.70, "", "", "", "", ""],
+    # Redacted in the geometry source and printed here.
+    ["05-0302", 2026, "SAMPLE ORCHARDS LLC", 30000, 0, 30000, 37500, 531.00, "", "", "", "", ""],
+    # No feature has this number, and 05-0303 has no row here.
+    ["05-0999", 2026, "CASEY EXAMPLE", 1000, 0, 1000, 1250, 17.70, "", "", "", "", ""],
 ]  # fmt: skip
 
 
@@ -531,11 +556,12 @@ SOURCES = {
         "cadence": "annual",
         "license": LICENSE,
         "owners": {"present": True, "upstream_redaction": "NOT AVAILABLE"},
+        "nulls": ["N/A"],
         "non_parcel": {"field": "PARCELID", "values": ["ROW"]},
         "conform": {
             "srs": "EPSG:3071",
             "parcel_id": "PARCELID",
-            "jurisdiction": {"field": "CONAME", "lookup": {"EXAMPLE": "99005"}},
+            "jurisdiction": {"field": "COFIPS", "lookup": {"5": "99005"}},
             "address": "SITEADRESS",
             "number": "HOUSENO",
             "street": "STREETNAME",
@@ -561,11 +587,13 @@ SOURCES = {
         "access": {"protocol": "file", "url": "../../../raw/tax-roll.csv", "format": "csv"},
         "cadence": "annual",
         "license": LICENSE,
-        "owners": {"present": False},
+        "owners": {"present": True, "upstream_redaction": ["CONFIDENTIAL"]},
         "joins": "us-zz-raw-parcels",
         "join_key": {"table": "PARCEL_NO", "geometry": "PARCELID"},
+        "latest": "last_sale_date",
         "conform": {
             "roll_year": "ROLL_YEAR",
+            "owner_name": "OWNER",
             "land_value": {"field": "LAND_VAL", "kind": "assessed"},
             "improvement_value": {"field": "IMPR_VAL", "kind": "assessed"},
             "total_value": {"field": "TOT_VAL", "kind": "assessed"},
@@ -585,18 +613,41 @@ SOURCES = {
 
 #: What conform must report for the raw source, stage by stage in the order of parcel.md.
 RAW_COUNTS = {
-    "features": 14,
+    "features": 17,
     "nonParcels": 2,
     "missingId": 0,
+    "missingJurisdiction": 1,
     "emptyGeometry": 1,
     "exactDuplicates": 1,
-    "suffixedKeys": 1,
-    "parcels": 10,
-    "stacks": 1,
-    "tableRows": 9,
+    "suffixedKeys": 2,
+    "parcels": 12,
+    "stacks": 2,
+    "tableRows": 11,
+    "tableRowsSuperseded": 1,
+    "tableKeysAmbiguous": 0,
     "tableRowsUnmatched": 1,
-    "parcelsWithoutTableRow": 1,
+    "parcelsWithoutTableRow": 2,
     "outsideEveryBlock": 1,
+}
+
+#: The keys conform must write for the raw source, with owner_kind and the owner_name of the
+#: public profile.
+RAW_PARCELS = {
+    f"us/99005/05-{number}": {"owner_kind": kind, "owner_name": name}
+    for number, kind, name in (
+        ("0101", "individual", None),
+        ("0102", "unknown", None),
+        ("0103", "government", "TOWN OF EXAMPLE"),
+        ("0104-1", "individual", None),
+        ("0104-2", "individual", None),
+        ("0104-3", "individual", None),
+        ("0201", "company", "PLACEHOLDER BAKERY INC"),
+        ("0201#2", "company", "PLACEHOLDER BAKERY INC"),
+        ("0301", "individual", None),
+        ("0302", "unknown", None),
+        ("0303", "individual", None),
+        ("0303#2", "individual", None),
+    )
 }
 
 
@@ -616,7 +667,7 @@ def main() -> None:
     raw(out)
     for name, record in SOURCES.items():
         dump(out / "sources/us/zz" / name, record)
-    dump(out / "expected.json", {"import": counts, "conform": {"raw": RAW_COUNTS}})
+    dump(out / "expected.json", {"import": counts, "conform": {"raw": RAW_COUNTS, "parcels": RAW_PARCELS}})
 
 
 if __name__ == "__main__":

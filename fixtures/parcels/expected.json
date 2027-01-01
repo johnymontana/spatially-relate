@@ -4,7 +4,7 @@
       "parcels": 31,
       "stackLeads": 29,
       "owners": 3,
-      "ownedBy": 15,
+      "ownedBy": 13,
       "assessments": 30,
       "sales": 11,
       "touchingLeadPairs": 87
@@ -12,8 +12,8 @@
     "full/us/99001": {
       "parcels": 31,
       "stackLeads": 29,
-      "owners": 8,
-      "ownedBy": 32,
+      "owners": 9,
+      "ownedBy": 31,
       "assessments": 30,
       "sales": 11,
       "touchingLeadPairs": 87
@@ -49,7 +49,7 @@
       "parcels": 43,
       "stackLeads": 41,
       "owners": 6,
-      "ownedBy": 21,
+      "ownedBy": 19,
       "assessments": 42,
       "sales": 15,
       "touchingLeadPairs": 124
@@ -57,18 +57,71 @@
   },
   "conform": {
     "raw": {
-      "features": 14,
+      "features": 17,
       "nonParcels": 2,
       "missingId": 0,
+      "missingJurisdiction": 1,
       "emptyGeometry": 1,
       "exactDuplicates": 1,
-      "suffixedKeys": 1,
-      "parcels": 10,
-      "stacks": 1,
-      "tableRows": 9,
+      "suffixedKeys": 2,
+      "parcels": 12,
+      "stacks": 2,
+      "tableRows": 11,
+      "tableRowsSuperseded": 1,
+      "tableKeysAmbiguous": 0,
       "tableRowsUnmatched": 1,
-      "parcelsWithoutTableRow": 1,
+      "parcelsWithoutTableRow": 2,
       "outsideEveryBlock": 1
+    },
+    "parcels": {
+      "us/99005/05-0101": {
+        "owner_kind": "individual",
+        "owner_name": null
+      },
+      "us/99005/05-0102": {
+        "owner_kind": "unknown",
+        "owner_name": null
+      },
+      "us/99005/05-0103": {
+        "owner_kind": "government",
+        "owner_name": "TOWN OF EXAMPLE"
+      },
+      "us/99005/05-0104-1": {
+        "owner_kind": "individual",
+        "owner_name": null
+      },
+      "us/99005/05-0104-2": {
+        "owner_kind": "individual",
+        "owner_name": null
+      },
+      "us/99005/05-0104-3": {
+        "owner_kind": "individual",
+        "owner_name": null
+      },
+      "us/99005/05-0201": {
+        "owner_kind": "company",
+        "owner_name": "PLACEHOLDER BAKERY INC"
+      },
+      "us/99005/05-0201#2": {
+        "owner_kind": "company",
+        "owner_name": "PLACEHOLDER BAKERY INC"
+      },
+      "us/99005/05-0301": {
+        "owner_kind": "individual",
+        "owner_name": null
+      },
+      "us/99005/05-0302": {
+        "owner_kind": "unknown",
+        "owner_name": null
+      },
+      "us/99005/05-0303": {
+        "owner_kind": "individual",
+        "owner_name": null
+      },
+      "us/99005/05-0303#2": {
+        "owner_kind": "individual",
+        "owner_name": null
+      }
     }
   }
 }

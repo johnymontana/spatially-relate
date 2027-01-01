@@ -42,8 +42,10 @@ def test_columns_are_well_formed():
     assert len(set(names)) == len(names)
     properties = [c["property"] for c in schema.columns() if c["property"]]
     assert len(set(properties)) == len(properties)
-    # The importer computes these from the geometry.
-    assert not {"loc", "geom", "geomType", "bbox", "areaM2", "perimeterM"} & set(properties)
+    # The names the convention reserves for what the importer computes.
+    reserved = {"loc", "geom", "geomType", "bbox", "srid", "sourceSrid", "frame"}
+    reserved |= {"lengthM", "areaM2", "perimeterM"}
+    assert not reserved & set(properties)
     for c in schema.columns():
         assert re.fullmatch(r"[a-z][a-z0-9]*(_[a-z0-9]+)*", c["name"])
         assert c["type"] in types, c["name"]
@@ -109,6 +111,70 @@ def test_the_stored_form_is_stable():
     assert schema.stack_id("us", "99003", shifted) != schema.stack_id("us", "99001", once)
 
 
+@pytest.mark.parametrize(
+    "wkt",
+    [
+        "POLYGON((0 0, 2 0, 1 0, 1 1, 0 1, 0 0))",  # a spike
+        "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 1, 0 0)), ((1 0, 2 0, 2 1, 1 1, 1 0)))",  # shared edge
+        "GEOMETRYCOLLECTION(POLYGON((0 0, 1 0, 1 1, 0 0)), LINESTRING(1 0, 2 0))",
+        "POLYGON((0 0, 1 1, 1 0, 0 1, 0 0))",  # a bow tie
+        "MULTIPOINT((1 1))",
+    ],
+)
+def test_a_repair_keeps_only_polygons_or_one_point(wkt):
+    stored = schema.canonical_geometry(shapely.from_wkt(wkt))
+    assert stored.geom_type in ("Polygon", "MultiPolygon", "Point")
+    assert stored.is_valid and not stored.is_empty
+    assert schema.canonical_geometry(stored).wkb == stored.wkb
+
+
+@pytest.mark.parametrize(
+    "wkt",
+    ["LINESTRING(0 0, 1 1)", "MULTIPOINT((0 0), (1 1))", "POLYGON((0 0, 1 0, 2 0, 0 0))"],
+)
+def test_what_cannot_be_stored_comes_back_empty(wkt):
+    assert schema.canonical_geometry(shapely.from_wkt(wkt)).is_empty
+
+
+def test_a_source_value_has_one_text():
+    for value, text in [
+        (" 007 ", "007"),
+        ("  ", None),
+        (None, None),
+        (1234.0, "1234"),
+        (-0.0, "0"),
+        (123456789012345.0, "123456789012345"),
+        (12.5, "12.5"),
+        (1e-7, "0.0000001"),
+        (12345678901234567890, "12345678901234567890"),
+        (2.0**53, None),
+        (float("nan"), None),
+        (float("inf"), None),
+    ]:
+        assert schema.source_text(value) == text, value
+
+
+CASES = json.loads((schema.HERE / "owner_names.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["name"])
+def test_an_owner_name_classifies(case):
+    assert schema.classify_owner(case["name"]) == case["kind"]
+
+
+def test_the_owner_words_are_normalised():
+    words = json.loads((schema.HERE / "owner_names.json").read_text(encoding="utf-8"))
+    for name in ("person_words", "company_endings", "government_starts", "government_endings"):
+        assert [schema.normalise_owner_name(w) for w in words[name]] == words[name]
+
+
+def test_a_mapped_kind_never_releases_a_name():
+    assert schema.may_publish_owner("Alder Row Holdings LLC", "company")
+    assert not schema.may_publish_owner("Jordan Example", "company")
+    assert not schema.may_publish_owner("Alder Row Holdings LLC", "individual")
+    assert not schema.may_publish_owner("Alder Row Holdings LLC", None)
+
+
 # --- the normalised fixtures -------------------------------------------------------------
 
 
@@ -135,6 +201,7 @@ def test_the_public_file_differs_from_the_full_one_only_by_what_it_withholds():
         withheld = f["owner_kind"] not in ("government", "company")
         expected = {k: v for k, v in f.items() if k in p}
         assert p == expected | ({"owner_name": None} if withheld else {})
+        assert schema.classify_owner(f["owner_name"] or "") == f["owner_kind"]
 
 
 def test_the_checker_finds_each_kind_of_fault():
@@ -143,6 +210,7 @@ def test_the_checker_finds_each_kind_of_fault():
     lone = next(i for i, r in enumerate(good) if r["stack_size"] == 1 and r["total_value"])
     stacked = next(i for i, r in enumerate(good) if r["stack_size"] == 3)
     person = next(i for i, r in enumerate(good) if r["owner_kind"] == "individual")
+    sold = next(i for i, r in enumerate(good) if r["last_sale_date"])
     faults = [
         (lone, {"retrieved": None}, "retrieved is null"),
         (lone, {"id": "other"}, "id is"),
@@ -159,13 +227,25 @@ def test_the_checker_finds_each_kind_of_fault():
         (lone, {"bbox": {"xmin": 0, "ymin": 0, "xmax": 1, "ymax": 1}}, "bbox does not cover"),
         (stacked, {"stack_id": None}, "stack_id"),
         (stacked, {"stack_lead": not good[stacked]["stack_lead"]}, "stack_lead"),
-        (person, {"owner_name": "Jordan Example"}, "an owner name with owner_kind individual"),
+        (person, {"owner_name": "Jordan Example"}, "that must be withheld"),
+        # A category mapped from the source does not release a person's name.
+        (person, {"owner_name": "Jordan Example", "owner_kind": "company"}, "must be withheld"),
+        (person, {"owner_name": "Sample LLC", "owner_kind": None}, "without an owner_kind"),
+        (sold, {"last_sale_year": 1999}, "last_sale_year"),
+        (sold, {"last_sale_date": None, "last_sale_year": None}, "last_sale_month"),
     ]
     for index, change, message in faults:
         bad = copy.deepcopy(good)
         bad[index].update(change)
         assert any(message in p for p in check_rows(bad, "public")), change
     assert any("key is not unique" in p for p in check_rows(good + good[:1], "public"))
+
+
+def test_a_suppressed_repeat_leaves_a_gap():
+    good = rows(FIXTURES / "normalised" / US)
+    left = [r for r in good if r["key"] != "us/99001/030-100"]
+    assert len(left) == len(good) - 1 and any(r["key"].endswith("030-100#2") for r in left)
+    assert check_rows(left, "public") == []
 
 
 # --- the source records and the raw source -----------------------------------------------
@@ -206,12 +286,48 @@ def record(name: str) -> dict:
         ("tax-roll.json", lambda r: r.pop("join_key")),
         ("tax-roll.json", lambda r: r.pop("joins")),
         ("tax-roll.json", lambda r: r["conform"].update(parcel_id="PARCEL_NO")),
+        ("tax-roll.json", lambda r: r["access"].update(geometry={"wkt": "SHAPE"})),
+        ("tax-roll.json", lambda r: r.update(latest="bedrooms")),
+        ("tax-roll.json", lambda r: r["conform"].update(last_sale_year="SALE_YR")),
+        ("tax-roll.json", lambda r: r["conform"]["last_sale_date"].update(format="%Y %m")),
+        ("parcels.json", lambda r: r.update(latest="roll_year")),
+        ("parcels.json", lambda r: r.update(nulls=[])),
+        ("parcels.json", lambda r: r["conform"].update(owner_name=["OWNERNME1", "OWNERNME2"])),
+        ("parcels.json", lambda r: r["conform"].update(owner_name_2={"field": ["A", "B"]})),
+        ("parcels.json", lambda r: r["conform"].update(last_sale_month="SALE_MO")),
+        ("parcels.json", lambda r: r["access"].update(format="csv")),
+        ("parcels.json", lambda r: r["access"].update(geometry={"wkt": "SHAPE"})),
+        ("parcels.json", lambda r: r["access"].update(parts={"99005": "example"})),
+        ("parcels.json", lambda r: r["access"].update(url="{part}.gpkg")),
     ],
 )  # fmt: skip
 def test_a_broken_source_record_is_refused(name, change):
     broken = record(name)
     change(broken)
     assert list(VALIDATOR.iter_errors(broken))
+
+
+def by_part(r):
+    r["conform"].pop("jurisdiction")
+    r["access"].update(url="raw/{part}.gpkg", parts={"99005": "Example_Town"})
+
+
+@pytest.mark.parametrize(
+    ("name", "change"),
+    [
+        ("parcels.json", by_part),
+        ("parcels.json", lambda r: r["access"].update(format="csv", geometry={"x": "X", "y": "Y"})),
+        ("parcels.json", lambda r: r["access"].update(format="csv", geometry={"wkt": "SHAPE"})),
+        ("parcels.json", lambda r: r["conform"].update(last_sale_year="Y", last_sale_month="M")),
+        ("parcels.json", lambda r: r["conform"].update(year_built={"field": "Y", "nulls": ["9999"]})),
+        ("parcels.json", lambda r: r["conform"].update(owner_kind={"field": "T", "lookup": {"P": "unknown"}})),
+        ("tax-roll.json", lambda r: r.pop("latest")),
+    ],
+)  # fmt: skip
+def test_a_variant_source_record_is_valid(name, change):
+    variant = record(name)
+    change(variant)
+    assert [e.message for e in VALIDATOR.iter_errors(variant)] == []
 
 
 def test_the_source_records_describe_the_raw_files():
@@ -238,25 +354,46 @@ def test_the_source_records_describe_the_raw_files():
 
 
 def test_the_raw_source_has_the_counts_it_promises():
-    want = json.loads((FIXTURES / "expected.json").read_text())["conform"]["raw"]
-    _, _, wkb, (ids,) = pyogrio.raw.read(FIXTURES / "raw/parcels.gpkg", columns=["PARCELID"])
-    assert len(ids) == want["features"]
-    kept = [(i, shapely.from_wkb(g)) for i, g in zip(ids, wkb) if i != "ROW"]
-    assert len(ids) - len(kept) == want["nonParcels"]
-    solid = [(i, g) for i, g in kept if g is not None and not g.is_empty]
-    assert len(kept) - len(solid) == want["emptyGeometry"]
-    unique = {(i, shapely.normalize(g).wkb) for i, g in solid}
+    expected = json.loads((FIXTURES / "expected.json").read_text())["conform"]
+    want = expected["raw"]
+    meta, _, wkb, values = pyogrio.raw.read(FIXTURES / "raw/parcels.gpkg")
+    features = [dict(zip(meta["fields"], row, strict=True)) for row in zip(*values, strict=True)]
+    for f, g in zip(features, wkb, strict=True):
+        f["geometry"] = None if g is None else shapely.normalize(shapely.from_wkb(g))
+    assert len(features) == want["features"]
+    kept = [f for f in features if f["PARCELID"] != "ROW"]
+    assert len(features) - len(kept) == want["nonParcels"]
+    lookup = record("parcels.json")["conform"]["jurisdiction"]["lookup"]
+    placed = [f for f in kept if schema.source_text(f["COFIPS"].item()) in lookup]
+    assert len(kept) - len(placed) == want["missingJurisdiction"]
+    solid = [f for f in placed if f["geometry"] is not None and not f["geometry"].is_empty]
+    assert len(placed) - len(solid) == want["emptyGeometry"]
+    unique = {repr(f): f for f in solid}.values()
     assert len(solid) - len(unique) == want["exactDuplicates"]
-    assert len(unique) == want["parcels"]
-    assert len(unique) - len({i for i, _ in unique}) == want["suffixedKeys"]
-    shapes = [g for _, g in unique]
+    assert len(unique) == want["parcels"] == len(expected["parcels"])
+    ids = [f["PARCELID"] for f in unique]
+    assert len(ids) - len(set(ids)) == want["suffixedKeys"]
+    assert {k.split("/")[2].split("#")[0] for k in expected["parcels"]} == set(ids)
+    shapes = [f["geometry"] for f in unique]
     assert sum(shapes.count(g) > 1 for g in set(shapes)) == want["stacks"]
     with open(FIXTURES / "raw/tax-roll.csv", encoding="utf-8") as f:
-        roll = [r["PARCEL_NO"] for r in csv.DictReader(f)]
-    numbers = {i for i, _ in unique}
+        table = list(csv.DictReader(f))
+    roll = [r["PARCEL_NO"] for r in table]
     assert len(roll) == want["tableRows"]
-    assert len(set(roll) - numbers) == want["tableRowsUnmatched"]
-    assert len(numbers - set(roll)) == want["parcelsWithoutTableRow"]
+    assert len(roll) - len(set(roll)) == want["tableRowsSuperseded"]
+    assert len(set(roll) - set(ids)) == want["tableRowsUnmatched"]
+    assert sum(i not in roll for i in ids) == want["parcelsWithoutTableRow"]
+
+    # The owner rule of source.md, over the two records.
+    markers = {"NOT AVAILABLE", "CONFIDENTIAL"}
+    for key, owner in expected["parcels"].items():
+        number = key.split("/")[2].split("#")[0]
+        theirs = [r["OWNER"] for r in table if r["PARCEL_NO"] == number]
+        names = theirs + [f["OWNERNME1"] for f in unique if f["PARCELID"] == number]
+        name = None if markers & set(names) else names[0]
+        kind = schema.classify_owner(name or "")
+        shown = name if name and schema.may_publish_owner(name, kind) else None
+        assert owner == {"owner_kind": kind, "owner_name": shown}, key
 
 
 # --- the generator -----------------------------------------------------------------------

@@ -23,15 +23,20 @@
     }
   },
   "owners": {
-    "present": false
+    "present": true,
+    "upstream_redaction": [
+      "CONFIDENTIAL"
+    ]
   },
   "joins": "us-zz-raw-parcels",
   "join_key": {
     "table": "PARCEL_NO",
     "geometry": "PARCELID"
   },
+  "latest": "last_sale_date",
   "conform": {
     "roll_year": "ROLL_YEAR",
+    "owner_name": "OWNER",
     "land_value": {
       "field": "LAND_VAL",
       "kind": "assessed"

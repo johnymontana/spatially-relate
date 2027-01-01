@@ -27,6 +27,9 @@
     "present": true,
     "upstream_redaction": "NOT AVAILABLE"
   },
+  "nulls": [
+    "N/A"
+  ],
   "non_parcel": {
     "field": "PARCELID",
     "values": [
@@ -37,9 +40,9 @@
     "srs": "EPSG:3071",
     "parcel_id": "PARCELID",
     "jurisdiction": {
-      "field": "CONAME",
+      "field": "COFIPS",
       "lookup": {
-        "EXAMPLE": "99005"
+        "5": "99005"
       }
     },
     "address": "SITEADRESS",

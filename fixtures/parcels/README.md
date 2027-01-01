@@ -11,15 +11,15 @@ depends on nothing but the script and the library versions.
 | Path | Rows | Contents |
 | --- | --- | --- |
 | `normalised/country=us/…/jurisdiction=99001` | 31 | Public profile. A lattice of 6 by 5 cells of 0.001 degrees: a stack of three (`022-101` to `022-103`), a multipolygon (`043-100`), a repeated number (`030-100` and `030-100#2`), a parcel with no address (`000-100`), one with no value, tax or sale (`004-100`), every `owner_kind` and every `use_class`. Values are `assessed`, with `market_value` beside them |
-| `normalised/country=us/…/jurisdiction=99003` | 12 | A lattice of 4 by 3 cells that shares its west side with 99001. Parcel numbers contain a slash. Values are `market`; no tax |
+| `normalised/country=us/…/jurisdiction=99003` | 12 | A lattice of 4 by 3 cells that shares its west side with 99001. Parcel numbers contain a slash. Values are `market`; no tax. Sales have a year and month, or only a year, and no date |
 | `normalised/country=ca/…/jurisdiction=9901001` | 6 | Four polygons, and two assessed units published as points. No owners |
 | `normalised/country=gb/…/jurisdiction=E09999001` | 6 | Title extents: identity, polygon and area codes only |
 | `full/country=us/…/jurisdiction=99001` | 31 | The same parcels in the full profile, with invented names of people, second owners, mailing addresses and `raw` |
-| `raw/parcels.gpkg` | 14 | A source as an agency publishes it, layer `PARCELS` in EPSG:3071: two roads numbered `ROW`, one number on two footprints, one feature twice, a stack of three, one empty geometry, one redacted owner |
-| `raw/tax-roll.csv` | 9 | A table keyed on the parcel number. One row matches no parcel, one parcel has no row |
+| `raw/parcels.gpkg` | 17 | A source as an agency publishes it, layer `PARCELS` in EPSG:3071: two roads numbered `ROW`, one number on two footprints, two units with one number and one footprint, one feature twice, a stack of three, one empty geometry, one redacted owner, one county that the lookup lacks. `COFIPS` is a number |
+| `raw/tax-roll.csv` | 11 | A table keyed on the parcel number. One number has two rows, one row matches no parcel, one number has no row, and one owner is redacted here but not in the GeoPackage |
 | `raw/blocks.gpkg` | 3 | Census-style blocks (`GEOID20`) in EPSG:4269. One parcel is in none |
 | `sources/us/zz/` | 2 | Source records for the geometry and the table |
-| `expected.json` | | What an import of each normalised file should count, and what conform should report for the raw source |
+| `expected.json` | | What an import of each normalised file should count, what conform should report for the raw source, and the keys and public owner names it should write |
 
 Row groups are 10 rows, so that a `--bbox` has something to prune.
 
