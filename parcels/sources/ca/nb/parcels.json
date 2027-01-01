@@ -1,0 +1,40 @@
+{
+  "id": "ca-nb-parcels",
+  "coverage": {
+    "country": "ca",
+    "region": "nb",
+    "jurisdiction": "13"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://geonb.snb.ca/downloads/dpm/geonb_dpm_ccn_fgdb.zip",
+    "format": "fgdb",
+    "layer": "Parcels_current"
+  },
+  "cadence": "weekly",
+  "license": {
+    "class": "attribution",
+    "url": "https://www.gnb.ca/en/campaign/geonb/open-government-license.html",
+    "text": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below. You are free to: copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose. You must, where you do any of the above: acknowledge the source of the Information by including any attribution statement specified by the Information Provider(s) and, where possible, provide a link to this licence. If the Information Provider does not provide a specific attribution statement, or if you are using Information from several information providers and multiple attributions are not practical for your product or application, you must use the following attribution statement: Contains information licensed under the Open Government Licence – New Brunswick. The terms of this licence are important, and if you fail to comply with any of them, the rights granted to you under this licence, or any similar licence granted by the Information Provider, will end automatically. [...] This licence does not grant you any right to use: personal information; third party rights the Information Provider is not authorized to license; the names, crests, logos, or other official symbols of the Information Provider; information subject to other intellectual property rights, including patents, trade-marks and official marks; information or Records not accessible under the Right to Information and Protection of Privacy Act of New Brunswick. [...] This licence does not grant you any right to use the Information in a way that suggests any official status or that the Information Provider endorses you or your use of the Information.",
+    "attribution": true,
+    "attribution_text": "Contains information licensed under the Open Government Licence – New Brunswick.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "non_parcel": {
+    "field": "PID",
+    "values": [
+      "00000001",
+      "00000003",
+      "00000004"
+    ]
+  },
+  "conform": {
+    "srs": "EPSG:2953",
+    "parcel_id": "PID"
+  },
+  "notes": "Service New Brunswick, through GeoNB. The Digital Property Maps: approximate boundaries of the land parcels of the land registry, with the property identifier (PID). Landing page: https://www.gnb.ca/en/campaign/geonb/data-catalogue/digital-maps.html. The download link is on the map at https://geonb.snb.ca/dd/index.html, which also has files per county. Checked live on 2027-01-01: the landing page, the licence pages, the whole file (185,429,724 bytes, last modified 2026-12-27, 605,580 features, layer Parcels_current, NAD83(CSRS) / New Brunswick Stereographic) and the same layer as a service, https://geonb.snb.ca/arcgis/rest/services/GeoNB_SNB_Parcels/MapServer/0, which is newer (605,646 features, last update 2026-12-30). The whole file went through conform, write and check: 605,580 rows in, 7,644 non-parcels dropped, 597,936 parcels out. Not stamped. The file has curves, which conform makes into lines.\n\nThis record has numbers and geometry only. The Province also numbers assessment accounts (PAN), and ca-nb-assessment has those with values, tax and sales. Both numbers have 8 digits and the jurisdiction 13, and 7,821 occur in both for different land, so the two would give different parcels the same key. Use one of the two records. A release refuses one jurisdiction from two inputs. The notes of ca-nb-assessment name the table that relates the two numbers.\n\nNon-parcels: the numbers 00000001 (2,878 features), 00000003 (4,408) and 00000004 (358) have no title status and the map number NB0000, and the publisher's own map leaves out exactly these three. What they stand for was not found documented.\n\nA parcel in several pieces is several features with one number: 24,107 numbers are on more than one, and 32,332 parcels have a suffix such as #2. The suffix can move between releases.\n\nNot mapped: Titles_Status (land titles or the older registry system), Gazette_Status, COUNTY (a name), PAN_CODE and FEATURE (codes without documentation found), LAST_UPDATE. They are in raw in the full profile. The publisher warns that the lines are approximate and cannot be used to estimate the position or scope of a property.\n\nLicence. The landing page names the Open Government Licence and says that use is unrestricted. Of the two text files in the download, one names the same licence and the other the GeoNB License Agreement of 2012 (https://geonb.snb.ca/downloads/documents/geonb_license_e.pdf). Both were read on 2027-01-01. The agreement grants redistribution and sublicensing and leaves credit to the user, but it has an indemnity, yearly terms and a duty to delete the data when it ends. The record follows the landing page. A reviewer must confirm that the Open Government Licence is the one in force."
+}
