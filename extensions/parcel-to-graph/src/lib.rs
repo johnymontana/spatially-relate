@@ -747,7 +747,8 @@ fn list_areas(session: &mut impl Session, opts: &Opts, mut source: Source) -> Re
     session.run().detail("areas", areas);
     let mut message = match &opts.area_name {
         Some(text) => format!(
-            "{total} areas with '{text}' in their name in {}",
+            "{total} {} with '{text}' in the name in {}",
+            if total == 1 { "area" } else { "areas" },
             source.label
         ),
         None => format!("{parcels} parcels in {total} areas of {}", source.label),

@@ -339,6 +339,12 @@ each property, its unit and the key rules ([ADR 0085](adr/ADR/0085.md)).
   one name within one jurisdiction, so the same name elsewhere is another `Owner`.
 - **Owner names and records are written on request.** `ownerKind` is a property of the parcel
   either way. An absent owner link does not say that nobody owns the parcel.
+- **`--provenance` adds `retrieved` and `releaseId`.** `retrieved` is the day the source was
+  read. `releaseId` is the id of the [published release](../parcels/schema/release.md) the
+  parcel was imported from, such as `2027.01`. Importing the parcel again from another input
+  with `--provenance` removes it. Without the flag neither property is touched.
+- **The run record of a release** has `<base>/<release>` as its `source`, and its message
+  credits every source of each file that a written parcel came from.
 
 ## Routing results
 
