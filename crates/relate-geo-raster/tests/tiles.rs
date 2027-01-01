@@ -207,6 +207,41 @@ fn a_zone_starts_with_the_tiles_in_the_cache() {
 }
 
 #[test]
+fn a_later_zone_can_exceed_the_byte_budget_by_rereading_a_tile() {
+    let band = band("yard", [1., 0., 0., 0., 1., 0.], 8, 16);
+    // The higher rows come first in the geometry but last in tile order.
+    // With room for just one tile, the lower rows must be read again.
+    let high = "(-0.5 7.6,7.5 7.6,7.5 15.5,-0.5 15.5,-0.5 7.6)";
+    let low = "(-0.5 -0.5,7.5 -0.5,7.5 7.4,-0.5 7.4,-0.5 -0.5)";
+    let zones = json!([
+        {"id": "both", "geometries": [format!("MULTIPOLYGON(({high}),({low}))")]},
+        {"id": "low", "geometries": [format!("POLYGON({low})")]},
+    ]);
+    let limits = Limits {
+        tile_size: 8,
+        cache_tiles: 1,
+        ..Limits::default()
+    };
+    let mut field = Field::default();
+    let (out, _) = run(&band, &mut field, limits, &zones, "equal").unwrap();
+    assert_eq!((out[0].included, out[1].included), (128, 64));
+    assert_eq!(field.reads, [(0, 0), (0, 8), (0, 0)]);
+
+    // Two 8 × 8 tiles at eight bytes per sample use the entire budget.
+    let tight = Limits {
+        max_bytes: 1_024,
+        ..limits
+    };
+    let mut field = Field::default();
+    let error = run(&band, &mut field, tight, &zones, "equal").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "decoded raster byte budget exceeded before window read"
+    );
+    assert_eq!(field.reads, [(0, 0), (0, 8)]);
+}
+
+#[test]
 fn cached_cells_still_let_the_caller_cancel() {
     // All 10,000 cells are in one tile, so nothing is read after the first.
     let band = band("yard", [1., 0., 0., 0., 1., 0.], 100, 100);

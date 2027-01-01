@@ -270,11 +270,18 @@ and an `AbortSignal` to cancel reads and yield during long cached loops.
 
 Zones are taken one at a time, each tile by tile. A zone therefore reads
 each of its tiles once at most, however wide it is and whatever
-`cacheTiles` holds. A later zone starts with its tiles in the cache and
-reads those again that the cache has dropped. On a 0.25° grid of
-1440 × 721 centres a zone from the equator to 80°N spans 36 tiles of 128
-and makes 36 reads. A zone over the whole grid only needs a `maxCells` of
-1,038,961, since both ends of its ring, at −180° and 180°, are candidates.
+`cacheTiles` holds. Each zone uses its cached tiles first. Zone order
+and the tiles left in the cache affect `usage.reads` for the whole
+request. A later zone must read an evicted tile again if it needs it.
+Processing cells in tile order can change which tiles survive, so even
+a request that used to fit a tight `maxBytes` can now exceed it. Group
+neighbouring zones together to improve reuse, or raise `cacheTiles` or
+`maxBytes` within the caller's limits.
+
+On a 0.25° grid of 1440 × 721 centres, a zone from the equator to 80°N
+spans 36 tiles at `tileSize: 128` and makes 36 reads.
+A zone over the whole grid only needs a `maxCells` of 1,038,961, since
+both ends of its ring, at −180° and 180°, are candidates.
 The native command refuses a `maxCells` or `maxBytes` above the default.
 See [what fits on a global grid and how to go past it](native-terrain.md#check-what-fits-on-a-global-grid).
 
@@ -284,6 +291,13 @@ with [area weights](#weight-cells-by-area). The list of cells, 16 of those
 bytes, grows by doubling and can reserve up to twice its length. Sorting
 it briefly takes about 16 bytes more per cell, which `bufferBytes` leaves
 out.
+
+Listing and sorting the cells take CPU time even for cells with missing
+values. The [measurements in #347](https://github.com/johnymontana/spatially-relate/pull/347)
+put the extra cost at about 0.1 µs per included cell on a busy four-core
+Linux machine (native release build, equal weights, best of three).
+Large zones whose tiles already fit in the cache can run more slowly,
+especially with small tiles or mostly missing values.
 
 ### Stack slices along time and level
 
@@ -529,9 +543,10 @@ the counts retained. Exact percentiles sort valid values and interpolate
 linearly at index `p / 100 * (n - 1)`. Class grids return a histogram of
 original integer codes. Storage is bounded by the
 [cells of one zone](#work-with-tiles), the cache, inputs and summaries.
-The [measurement script](../examples/terrain/measure.mjs) on Node 22.24.0
-with a release WASM build took about 0.5 s and 93,496 KiB peak process
-RSS, the medians of five runs, for 1,000 zones covering 256,000 centres.
+For 1,000 zones covering 256,000 centres, the
+[measurement script](../examples/terrain/measure.mjs) reached a median
+peak process RSS of 93,496 KiB over five runs on Linux with Node 22.24.0
+and a release WASM build.
 Decoded peak cache was 32,768 bytes and the largest zone's `bufferBytes`
 was 7,168.
 Process RSS depends on the runtime and build.
