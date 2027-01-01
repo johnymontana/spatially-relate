@@ -47,6 +47,9 @@ export interface Metadata {
   usage: { reads: number; decodedBytes: number; peakCacheBytes: number; cells: number };
   resolution: XY;
 }
+/** One entry per sample. Each array owns its buffer. A number that is missing
+ * is NaN: `quality` is 0 valid, 1 outside the grid, 2 no data, 3 ambiguous
+ * tangent, and `valid` is 1 only for quality 0. */
 export interface Samples extends Metadata {
   stationM: Float64Array; offsetM: Float64Array;
   x: Float64Array; y: Float64Array; values: Float64Array;
