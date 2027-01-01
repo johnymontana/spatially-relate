@@ -165,6 +165,16 @@ def write_source(out: Path, rows: int, seed: int = 7) -> Path:
     return out / "parcels.json"
 
 
+def peak_mb() -> int:
+    """The peak memory of this program. Linux keeps `ru_maxrss` across exec, so it would show
+    the generator that started this process."""
+    try:
+        status = Path("/proc/self/status").read_text()
+        return int(status.split("VmHWM:")[1].split()[0]) // 1024
+    except OSError:  # macOS, which counts bytes
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 2**20
+
+
 def measure(record: Path, work) -> dict:
     """Run conform, stamp and write; seconds of each and the peak memory in MB."""
     from parcels.pipeline.conform import conform
@@ -183,7 +193,7 @@ def measure(record: Path, work) -> dict:
     return {
         "parcels": report.counts["parcels"],
         "seconds": seconds | {"total": round(sum(seconds.values()), 1)},
-        "peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+        "peak_mb": peak_mb(),
     }
 
 
