@@ -47,8 +47,8 @@ carries owner names, and not whether a release publishes them.
 | --- | --- | --- | --- | --- |
 | British Columbia | `ca-bc-parcels` | `attribution` | no | 2,505,872 polygons. The dashed PID takes precedence over a Crown PIN |
 | British Columbia | `ca-bc-vancouver-tax-report` (table) | `restricted` | no | 2026 values, tax and year built. Supply explicitly with `--table` for a local join |
-| New Brunswick | `ca-nb-assessment` | `attribution` | no | 484,526 assessment accounts with values and tax. Recommended for jurisdiction 13 |
-| New Brunswick | `ca-nb-parcels` | `attribution` | no | 605,580 registry features. Alternative geometry only |
+| New Brunswick | `ca-nb-assessment` | `attribution` | no | 484,526 assessment accounts with values and tax. Sole candidate for a release of jurisdiction 13 |
+| New Brunswick | `ca-nb-parcels` | `attribution` | no | 605,580 registry features. Local recipe only |
 | Nova Scotia | `ca-ns-accounts` | `attribution` | no | 654,642 accounts. The coordinate columns each have 50,995 blanks |
 | Nova Scotia | `ca-ns-assessment`, `ca-ns-residential` (tables) | `attribution` | no | 654,642 accounts in the 2026 roll and 386,186 dwelling rows |
 | Québec | `ca-qc-roll-points` | `attribution` | no | 3,747,008 assessment points in the April 2026 geodatabase |
@@ -60,7 +60,8 @@ Neither source supplies an open cadastral polygon here.
 
 - British Columbia's tax table stays restricted until a person confirms the City
   may sublicense values from BC Assessment. The provincial fabric remains separate.
-- Use one New Brunswick map at a time. Assessment accounts and registry parcels
+- Release only the New Brunswick assessment map after approval. Use separate
+  local stores for the two maps. Assessment accounts and registry parcels
   share 7,821 numbers that can identify different land. The free-text location
   field and sales remain unmapped pending privacy review.
 - Nova Scotia's service limits the response size. Check each record's query

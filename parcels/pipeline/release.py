@@ -294,6 +294,30 @@ def _read_work(root: Path) -> tuple[list[Place], dict[str, Terms]]:
 def _terms(record: Record, credit: dict[str, Any]) -> Terms:
     if record.source_entry(credit["retrieved"], credit["roll_year"]) != credit:
         raise PipelineError(f"{record.id}: its record differs from the files: run conform")
+    if record.id == "ca-nb-parcels":
+        raise PipelineError("registry parcel numbers collide with assessment accounts in New Brunswick")
+    if record.country == "ca" and (record.region == "nb" or record.jurisdiction == "13"):
+        # Allow only the reviewed source fields, including the fixed use lookup.
+        # A record's credits alone do not bind its mapping.
+        expected = {
+            "parcel_id": "Pan",
+            "roll_year": "Assess_Yr",
+            "use_class": {"field": "Descript", "lookup": "nb-assessment-description"},
+            "total_value": {"field": "Assess_Val", "kind": "assessed"},
+            "value_year": "Assess_Yr",
+            "tax_amount": "Tax_Levy",
+            "tax_year": "Assess_Yr",
+        }
+        fields = {k: v for k, v in record.conform.items() if k not in {"srs", "locality"}}
+        locality = record.conform.get("locality")
+        if (
+            record.id != "ca-nb-assessment"
+            or fields != expected
+            or not isinstance(locality, dict)
+            or locality.get("field") != "TA_Desc"
+            or set(locality) - {"field", "nulls"}
+        ):
+            raise PipelineError("New Brunswick requires the assessment account and taxing authority")
     if record.access["protocol"] == "file":
         raise PipelineError(f"{record.id}: a source with the protocol file is not released")
     if record.data["status"] == "candidate" or "reviewed" not in record.data["license"]:
@@ -556,6 +580,22 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
         own = dict(
             con.execute(f"SELECT source_id, count(*) FROM {read([file])} GROUP BY ALL").fetchall()
         )
+        if place["country"] == "ca" and (place["region"] == "nb" or place["jurisdiction"] == "13"):
+            if (
+                place["region"] != "nb" or place["jurisdiction"] != "13"
+                or [c["id"] for c in credits] != ["ca-nb-assessment"]
+                or set(own) != {"ca-nb-assessment"}
+            ):
+                raise PipelineError("only assessment accounts may supply New Brunswick parcels")
+            # Check the file itself, including when verifying a release from an older harvest.
+            if con.execute(
+                f"SELECT 1 FROM {read([file])} WHERE address IS NOT NULL OR number IS NOT NULL "
+                "OR street IS NOT NULL OR unit IS NOT NULL OR postcode IS NOT NULL "
+                "OR use_code IS NOT NULL OR use_desc IS NOT NULL OR owner_name IS NOT NULL "
+                "OR last_sale_date IS NOT NULL OR last_sale_year IS NOT NULL "
+                "OR last_sale_month IS NOT NULL OR last_sale_price IS NOT NULL LIMIT 1"
+            ).fetchone():
+                raise PipelineError("New Brunswick excludes sales and free-text locations")
         try:
             license = contract.object_class(credits)
         except ValueError as e:
@@ -683,6 +723,8 @@ def verify(con, directory: Path, id: str, entry: dict[str, Any]) -> dict[str, An
         | {"jurisdictions": s["coverage"]["jurisdictions"]}
         for s in sources
     ]
+    if any(c["id"] == "ca-nb-parcels" for c in credits):
+        wrong("only assessment accounts may supply New Brunswick parcels")
     if stated != credits:
         wrong(f"{SOURCES} differs from the data objects")
     if document.get("boundaries", []) != boundary.read(directory / o["path"] for o in objects):
