@@ -1,0 +1,66 @@
+{
+  "id": "ca-bc-parcels",
+  "coverage": {
+    "country": "ca",
+    "region": "bc",
+    "jurisdiction": "59"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://pub.data.gov.bc.ca/datasets/4cf233c2-f020-4f7a-9b87-1923252fbc24/pmbc_parcel_fabric_poly_svw.zip",
+    "format": "fgdb",
+    "layer": "PMBC_PARCEL_FABRIC_POLY_SVW"
+  },
+  "cadence": "weekly",
+  "license": {
+    "class": "attribution",
+    "url": "https://www2.gov.bc.ca/gov/content/data/policy-standards/data-policies/open-data/open-government-licence-bc",
+    "text": "You are encouraged to use the Information that is available under this licence with only a few conditions.\n\nThe Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below\n\nYou are free to:\nCopy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose\n\nYou must, where you do any of the above:\nAcknowledge the source of the Information by including any attribution statement specified by the Information Provider(s) and, where possible, provide a link to this licence\n\nIf the Information Provider does not provide a specific attribution statement, or if you are using Information from several Information Providers and multiple attributions are not practical for your product or application, you must use the following attribution statement:\nContains information licensed under the Open Government Licence – British Columbia.\n\nExemptions\nThis licence does not grant you any right to use:\nPersonal Information\nInformation or Records not accessible under the Freedom of Information and Protection of Privacy Act (B.C.)\nthird party rights the Information Provider is not authorized to licence\nthe names, crests, logos, or other official marks of the Information Provider\nInformation subject to other intellectual property rights, including patents, trade-marks and official marks\n\nNon-endorsement\nThis licence does not grant you any right to use the Information in a way that suggests any official status or that the Information Provider endorses you or your use of the Information",
+    "attribution": true,
+    "attribution_text": "Contains information licensed under the Open Government Licence – British Columbia.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "non_parcel": {
+    "field": "PARCEL_CLASS",
+    "values": [
+      "Road",
+      "Highway",
+      "Interest",
+      "Return To Crown"
+    ]
+  },
+  "conform": {
+    "srs": "EPSG:3005",
+    "parcel_id": {
+      "fallback": [
+        "PID_FORMATTED",
+        "PIN"
+      ]
+    },
+    "locality": {
+      "field": "MUNICIPALITY",
+      "nulls": [
+        "Rural"
+      ]
+    },
+    "owner_kind": {
+      "field": "OWNER_TYPE",
+      "lookup": {
+        "Private": "unknown",
+        "Federal": "government",
+        "Crown Provincial": "government",
+        "Crown Agency": "government",
+        "Local Government": "government",
+        "Untitled Provincial": "government",
+        "First Nations": "unknown",
+        "Mixed Ownership": "unknown",
+        "Unclassified": "unknown"
+      }
+    }
+  },
+  "notes": "Publisher: Land Title and Survey Authority of British Columbia (LTSA) as custodian, DataBC (Province of British Columbia) as distributor. The dataset is ParcelMap BC Parcel Fabric. Landing page: https://catalogue.data.gov.bc.ca/dataset/parcelmap-bc-parcel-fabric.\n\nEarlier sample, 2027-01-01: the catalogue entry with its licence and weekly cycle (Sundays); the licence page; the file (347,848,713 bytes, modified 2026-12-28); its layer, fields, EPSG:3005 and 2,505,872 rows, read from the geodatabase with range requests. The province's WFS serves the same rows: https://openmaps.gov.bc.ca/geo/pub/WHSE_CADASTRE.PMBC_PARCEL_FABRIC_POLY_SVW/ows. The counts below are its answers to filters. The whole file was not downloaded. 2,000 features of the WFS, half in Vancouver and half in rural land, were put in a file geodatabase of the same layer name and run through conform, write and check.\n\nThe file host answers 404 to HEAD. A one-byte range GET confirms the file is available.\n\nJurisdiction: the registrar of land titles assigns the PID for the whole province, so the code is the province, 59. PID_FORMATTED is the PID with dashes. It is text in every version of the file, and the field PID was a number until March 2025.\n\nPrefer the dashed title number PID_FORMATTED. Keep it for the 130,397 parcels with both identifiers so that existing keys do not change. Otherwise use PIN, the number of the Crown Land Registry. This covers the 50,631 untitled Crown, reserve and other PIN-only rows in the sample. Rows with neither identifier are dropped, including many parent strata polygons. The Vancouver table joins only on PID_FORMATTED.\n\nRoads (51,289 rows), interests such as rights of way (114,251) and land returned to the Crown (3,323) are not parcels. 16,859 roads and 33,491 interests have a PID and are dropped too. Highway is a documented class with no row today.\n\nEach lot of a building strata has its own PID and the polygon of the whole strata, 768,198 rows in all. They form stacks. Air space parcels (550) lie over other parcels. The dataset https://catalogue.data.gov.bc.ca/dataset/parcelmap-bc-parcel-polygons-ogl has one polygon for each strata instead and no PID of a strata lot, so the Vancouver table could not join its strata lots.\n\nOWNER_TYPE is the only ownership field and holds no name. LTSA explains it at https://help.ltsa.ca/parcelmap-bc/owner-types-parcelmap-bc: Private covers individuals and companies, so it is unknown. First Nations is unknown, as Tribal is in the Utah record. Crown Provincial also holds privately titled land with a forfeiture to the Crown on the title.\n\nFEATURE_AREA_SQM is computed from the polygon and is that of the whole strata for a strata lot, so lot_area_m2 is not mapped. PARCEL_CLASS is a survey class and not a land use. The source has no address, value, use or sale. MUNICIPALITY is where the parcel lies, and Rural means unincorporated land.\n\nThe publisher says that the map is not the authoritative source for a legal boundary: the plan of survey is. The datasets named Fully Attributed have another licence, Access Only, and must not be used in place of this one. The catalogue states no attribution statement of its own, so the one of the licence applies."
+}

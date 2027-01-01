@@ -1,0 +1,67 @@
+{
+  "id": "gb-wls-price-paid",
+  "coverage": {
+    "country": "gb",
+    "region": "wls"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "file",
+    "url": "../out/pp-complete.csv",
+    "format": "csv",
+    "header": [
+      "transaction_id",
+      "price",
+      "transfer_date",
+      "unused_4",
+      "unused_5",
+      "unused_6",
+      "unused_7",
+      "unused_8",
+      "unused_9",
+      "unused_10",
+      "unused_11",
+      "unused_12",
+      "unused_13",
+      "unused_14",
+      "unused_15",
+      "unused_16"
+    ]
+  },
+  "cadence": "monthly",
+  "license": {
+    "class": "attribution",
+    "url": "https://www.gov.uk/government/statistical-data-sets/price-paid-data-downloads",
+    "text": "If you use or publish our Price Paid Data, you must add the following attribution statement:\nContains HM Land Registry data © Crown copyright and database right 2021. This data is licensed under the Open Government Licence v3.0.\nPrice Paid Data is released under the Open Government Licence (OGL). You need to make sure you understand the terms of the OGL before using the data.\nUnder the OGL, HM Land Registry permits you to use the Price Paid Data for commercial or non-commercial purposes. However, OGL does not cover the use of third party rights, which we are not authorised to license. Price Paid Data contains address data processed against Ordnance Survey’s AddressBase Premium product, which incorporates Royal Mail’s PAF® database (Address Data).\nRoyal Mail and Ordnance Survey permit your use of Address Data in the Price Paid Data:\nfor personal and/or non-commercial use\nto display for the purpose of providing residential property price information services\nIf you want to use the Address Data in any other way, you must contact Royal Mail. Email address.management@royalmail.com.\nPlease note that separate licence conditions apply to your use of the UPRN Look Up Table dataset and the INSPIRE ID Look Up Table dataset.",
+    "attribution": true,
+    "attribution_text": "Contains HM Land Registry data © Crown copyright and database right 2021. This data is licensed under the Open Government Licence v3.0.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "gb-wls-inspire",
+  "join_key": {
+    "table": "transaction_id",
+    "geometry": "INSPIREID"
+  },
+  "latest": "last_sale_date",
+  "conform": {
+    "last_sale_date": {
+      "field": "transfer_date",
+      "formats": [
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d"
+      ]
+    },
+    "last_sale_price": "price"
+  },
+  "notes": "HM Land Registry Price Paid Data, England and Wales. For a local join only, use the unmodified headerless file https://price-paid-data.publicdata.landregistry.gov.uk/pp-complete.csv with corrections and deletions applied. The first three of 16 columns are the transaction identifier, price and transfer date. The remaining columns include third-party address data with separate restrictions. No address is mapped. The publisher’s credit says 2021. The INSPIRE ID Look Up Table has its own record, licence and required credit. Supply both tables explicitly. Most sales before the first lookup, and leasehold sales, have no link. Omit transactions linked to several distinct polygons, even if only one appears in this authority. A sale linked to one polygon can still cover other land. Its entire price attaches to that polygon. Keep the latest eligible sale. A missing price does not mean there was no sale. Category B sales are included. VAT charged on top of a price is excluded. Sales stay local pending legal review.",
+  "manual": true,
+  "via": {
+    "source": "gb-wls-inspire-lookup",
+    "field": "transaction_id",
+    "unique": true
+  }
+}

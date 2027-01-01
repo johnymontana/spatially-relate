@@ -41,7 +41,38 @@ Features are rows of the source, from counts read live unless marked. Fewer beco
 because roads, water and rows without a number are dropped. "Owners" says whether the source
 carries owner names, and not whether a release publishes them.
 
-| State | Record | Class | Owners | Features | Verified live on 2027-01-01 |
+### Canada
+
+| Province | Record | Class | Owners | Sample and coverage |
+| --- | --- | --- | --- | --- |
+| British Columbia | `ca-bc-parcels` | `attribution` | no | 2,505,872 polygons. The dashed PID takes precedence over a Crown PIN |
+| British Columbia | `ca-bc-vancouver-tax-report` (table) | `restricted` | no | 2026 values, tax and year built. Supply explicitly with `--table` for a local join |
+| New Brunswick | `ca-nb-assessment` | `attribution` | no | 484,526 assessment accounts with values and tax. Recommended for jurisdiction 13 |
+| New Brunswick | `ca-nb-parcels` | `attribution` | no | 605,580 registry features. Alternative geometry only |
+| Nova Scotia | `ca-ns-accounts` | `attribution` | no | 654,642 accounts. The coordinate columns each have 50,995 blanks |
+| Nova Scotia | `ca-ns-assessment`, `ca-ns-residential` (tables) | `attribution` | no | 654,642 accounts in the 2026 roll and 386,186 dwelling rows |
+| Québec | `ca-qc-roll-points` | `attribution` | no | 3,747,008 assessment points in the April 2026 geodatabase |
+| Québec | `ca-qc-roll-units`, `ca-qc-roll-addresses` (tables) | `attribution` | no | Values, use, building facts and first civic address. Use GDAL 3.12.4 or a version that reads the units table |
+
+Canadian sources await legal review. The samples above describe source rows before
+normalisation. The Nova Scotia and Québec points identify assessment accounts.
+Neither source supplies an open cadastral polygon here.
+
+- British Columbia's tax table stays restricted until a person confirms the City
+  may sublicense values from BC Assessment. The provincial fabric remains separate.
+- Use one New Brunswick map at a time. Assessment accounts and registry parcels
+  share 7,821 numbers that can identify different land. The free-text location
+  field and sales remain unmapped pending privacy review.
+- Nova Scotia's service limits the response size. Check each record's query
+  against the current count before a harvest. The local sample yielded 46 points
+  from 51 accounts and five empty geometries. It passed the pipeline checks.
+- Québec forbids re-identifying owners. Keep the three records on the same vintage.
+  Review unmapped municipality codes before comparing totals. The records explain
+  which codes the pipeline counts as missing a jurisdiction.
+
+### United States
+
+| Region | Record | Class | Owners | Features | Verified live on 2027-01-01 |
 | --- | --- | --- | --- | --- | --- |
 | Connecticut | `us-ct-parcels-cama` | `open` | yes | 1,320,686 | Layer, fields, counts, licence field of the item. Samples fetched and run through the pipeline |
 | Florida | `us-fl-parcels-*` (8 records) | `restricted` | no | 10,951,117 | Terms, file listing, projection and row count of all 67 county files. Nine counties run |
@@ -75,6 +106,42 @@ a fault. No record has been run on a whole state except `us-hi-parcels`, and no 
 through `stamp`. Several mappings were corrected after the sample runs. The notes of a record
 say what was inferred and not read.
 
+### United Kingdom
+
+| Area | Record | Class | Owners | Sample and coverage |
+| --- | --- | --- | --- | --- |
+| England | `gb-eng-inspire` | `restricted` | no | 296 authorities. Rutland and Melton had 52,053 polygons before removing repeats |
+| Wales | `gb-wls-inspire` | `restricted` | no | 22 authorities. Merthyr Tydfil had 28,345 polygons |
+| England and Wales | `gb-*-price-paid` (two tables) | `attribution` | no | Price and transfer date only. No address mapping |
+| England and Wales | `gb-*-inspire-lookup` (two tables) | `attribution` | no | November 2026 had 75,675 links for 70,239 transactions |
+
+HM Land Registry publishes the indicative extents of registered freehold titles.
+A default run reads polygons alone. The licence in each archive grants reuse with
+credit, but older metadata on data.gov.uk restricts Ordnance Survey geometry. A
+person must compare both with the [current conditions](https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions).
+The page refused an automated request. The polygon records remain restricted.
+
+A boundary polygon can appear in two authorities. The sample had 81 IDs in both
+Rutland and Melton. Authority-specific keys preserve those occurrences. For totals
+across authorities, compare footprints for each INSPIRE ID and count an identical
+footprint once. Investigate differing footprints before computing totals.
+The maintainer must decide whether releases should retain both keys.
+
+For a local sale join, copy the region's three JSON files to a private scratch
+directory outside the checkout, preserving the `gb/eng` or `gb/wls` layout.
+Put [pp-complete.csv](https://www.gov.uk/government/statistical-data-sets/price-paid-data-downloads)
+in `gb/out`. Concatenate the available [monthly lookup CSVs](https://www.gov.uk/government/statistical-data-sets/transaction-unique-identifier-and-inspire-id-look-up-table-dataset)
+in that directory as `pp-inspire-id-lookup.csv`. Keep both files headerless.
+Pass both `--table` paths explicitly, one for `price-paid.json` and one for
+`inspire-lookup.json`. Only transactions with one linked polygon qualify.
+The whole price attaches to that polygon even when the sale includes other land.
+Sale prices await legal review. Never commit the inputs or publish this output.
+
+Scotland has no record. Registers of Scotland publishes by registration county,
+while the contract takes a local authority code. Its download site names OGL v3
+and its information sheet points to personal, non-commercial use. A person must
+obtain written confirmation and settle the jurisdiction before adding a record.
+
 ## Parts and continuity
 
 New records may give each part its [coordinate system or join keys](../schema/source.md#joins).
@@ -94,10 +161,44 @@ fresh collection. The Virginia tables now share a download for identical URLs.
   commercial use. The maintainer decided on 2027-01-01 to hold Hawaii until the review settles
   which text applies. This is an exception to the rule above that a record takes the more
   restrictive class. Kauai County's and Honolulu's tables carry terms of their own as well.
+- **Texas** remains unverified. The download host answered HTTP 403. No official county
+  archive was opened. [Check a local county archive](#check-a-texas-county-archive) before
+  considering this source for a release.
 - **Washington** has three known rows with a person's name in the address field. The record
   leaves those parcels out. The pipeline also checks [public text](../schema/parcel.md#public-text).
 - **Wisconsin** lets a judicial officer ask for removal of personal information. The notes name
   the statute, which a person must read.
+
+## Check a Texas county archive
+
+Use this procedure for [issue 306](https://github.com/johnymontana/spatially-relate/issues/306).
+Obtain an official TxGIO county zip only where the publisher permits access. Keep both the
+archive and a private scratch directory outside the repository. In the archive listing, find
+the name of the shapefile without its directory or `.shp` extension. Match the county and
+vintage to [the record](us/tx/stratmap.json), then run from the repository root.
+
+```sh
+python3 -m parcels.sources.verify_texas "$county_fips" "$zip_path" \
+  --layer "$shapefile_stem" --scratch "$scratch_directory"
+```
+
+The checker reads local files only. It compares the layer and `.prj` with the expected
+layout, checks the declared text encoding, counts features before and after the source filter
+and runs `conform`, `write` and `check`. It removes its temporary copies of both profiles on
+exit. The JSON output gives counts and non-null percentages. The county count covers this
+archive only. For a statewide total, sum one official count per listed county of one vintage.
+
+Record the vintage, county, archive digest, confirmed field spelling, projection, encoding,
+counts and fill rates. Keep raw values, paths, profiles and diagnostics private. Check all
+five configured owner redactions, including the two with asterisks, the three general null
+texts, three owner nulls, and year placeholders 1000 and 1799. A zero count leaves a marker
+unconfirmed. Check locally that withheld addresses under Texas Tax Code §25.025 leave the
+four configured address components blank or carry a recognised marker.
+
+Separately, read the publisher's grant and confirm whether it covers the appraisal districts'
+contributions. Record the exact applicable words and URL in `license.text` and `license.url`
+after review. The catalogue label alone cannot settle that question. Keep the source a
+candidate until a maintainer confirms the mapping and signs off on the terms.
 
 ## Add or change a record
 
