@@ -275,6 +275,8 @@ reads those again that the cache has dropped. On a 0.25° grid of
 1440 × 721 centres a zone from the equator to 80°N spans 36 tiles of 128
 and makes 36 reads. A zone over the whole grid only needs a `maxCells` of
 1,038,961, since both ends of its ring, at −180° and 180°, are candidates.
+The native command refuses a `maxCells` or `maxBytes` above the default.
+See [what fits on a global grid and how to go past it](native-terrain.md#check-what-fits-on-a-global-grid).
 
 The cells of one zone are held in memory until it is summarised, reported
 as `bufferBytes`. They take 28 bytes per included cell on the grid, or 44
@@ -399,9 +401,11 @@ refused before the first read when the slices do not fit. Within a slice
 tiles are visited one after the other, so each is read once with any
 cache size, or again only for bilinear samples between two tiles.
 `maxBytes` covers the tiles of all slices: at the default, eight slices
-of a 1440 × 721 grid. Raise both limits for a long series. Slices are
-visited in turn, so a reader whose source chunks span several slices
-should keep decoded chunks between calls. A zone series also holds its
+of a 1440 × 721 grid. Raise both limits for a long series, or
+[split it for the native command](native-terrain.md#go-past-the-ceiling),
+which cannot raise them. Slices are visited in turn, so a reader whose
+source chunks span several slices should keep decoded chunks between
+calls. A zone series also holds its
 cells in memory, reported as `bufferBytes`. Pass `series: false` to
 `pointSeries` with a reduction to return no value per slice, which a trend
 map needs to stay small.
