@@ -176,6 +176,7 @@ def release(
             replaced["withdrawn"],
             row_group,
             full,
+            permissions={"lifted": gate.lifted()},
         )
     if names is None:
         report.warn("no area has a name: give --area-names")
@@ -400,6 +401,7 @@ def assemble(
     withdrawn: Iterable[str],
     row_group: int = schema.MAX_ROW_GROUP_ROWS,
     full: Iterable[Path] = (),
+    permissions: dict | None = None,
 ) -> dict[str, Any]:
     """Write `<base>/<id>/` and then `<base>/latest.json`; returns the manifest.
 
@@ -415,7 +417,7 @@ def assemble(
     directory.mkdir(parents=True)
     try:
         fill(directory)
-        manifest = _index(con, directory, id, created, terms, names, row_group)
+        manifest = _index(con, directory, id, created, terms, names, row_group, permissions)
         entry = digest(directory / MANIFEST)
         roots = [*directory.glob("country=*"), *directory.glob("share-alike/*")]
         problems = check(work, roots, list(full)).detail["problems"]
@@ -444,7 +446,7 @@ def write_latest(base: Path, id: str, entry: dict[str, Any], withdrawn: Iterable
     return document
 
 
-def _index(con, directory, id, created, terms, names, row_group) -> dict[str, Any]:
+def _index(con, directory, id, created, terms, names, row_group, permissions) -> dict[str, Any]:
     """Write areas.parquet, sources.json, ATTRIBUTION.md and manifest.json."""
     objects, credits = describe(con, directory)
     areas = directory / AREAS
@@ -501,6 +503,8 @@ def _index(con, directory, id, created, terms, names, row_group) -> dict[str, An
         },
         "objects": objects,
     }
+    if permissions is not None:
+        manifest["gate"] = permissions
     validate(MANIFEST, manifest)
     write_json(directory / MANIFEST, manifest)
     return manifest
@@ -683,11 +687,35 @@ def verify(con, directory: Path, id: str, entry: dict[str, Any]) -> dict[str, An
         wrong(f"{SOURCES} differs from the data objects")
     if document.get("boundaries", []) != boundary.read(directory / o["path"] for o in objects):
         wrong("boundary credits differ from the data objects")
+    if "gate" in manifest:
+        _check_permissions(con, directory, manifest, credits, wrong)
     text = (directory / ATTRIBUTION).read_bytes()
     if text != contract.attribution(document, manifest["created"]).encode():
         wrong(f"{ATTRIBUTION} is not made from {SOURCES}")
     _verify_areas(con, directory / AREAS, id, manifest["files"]["areas"]["rows"], wrong)
     return manifest
+
+
+def _check_permissions(con, directory, manifest, credits, wrong):
+    """An exception permits values but never requires their presence."""
+    lifted = manifest["gate"]["lifted"]
+    countries = [f.split()[1] for f in lifted if f.startswith("--allow-countries ")]
+    if len(countries) > 1:
+        wrong("the gate lists countries more than once")
+    allowed = {"us"} | (set(countries[0].split(",")) if countries else set())
+    objects = manifest["objects"]
+    if any(o["country"] not in allowed for o in objects):
+        wrong("the gate does not allow a country in the release")
+    if "--allow-presumed" not in lifted and any(c["license_class"] == "presumed" for c in credits):
+        wrong("the gate does not allow presumed sources")
+    files = [directory / o["path"] for o in objects]
+    owner_sql = f"SELECT count(owner_name) FROM {read(files)}"
+    if "--publish-organisation-names" not in lifted and con.execute(owner_sql).fetchall()[0][0]:
+        wrong("the gate does not allow owner names")
+    if "gb" in allowed and "--allow-uk-sale-prices" not in lifted:
+        sql = f"SELECT count(last_sale_price) FROM {read(files)} WHERE country = 'gb'"
+        if con.execute(sql).fetchall()[0][0]:
+            wrong("the gate does not allow UK sale prices")
 
 
 def _verify_areas(con, path: Path, id: str, rows: int, wrong) -> None:

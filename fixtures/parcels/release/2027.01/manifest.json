@@ -158,5 +158,13 @@
       "retrieved": "2027-01-15",
       "roll_year": 2026
     }
-  ]
+  ],
+  "gate": {
+    "lifted": [
+      "--allow-countries ca,gb",
+      "--allow-presumed",
+      "--publish-organisation-names",
+      "--allow-uk-sale-prices"
+    ]
+  }
 }

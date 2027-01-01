@@ -928,6 +928,12 @@
                   "shapefile"
                 ]
               }
+            },
+            "not": {
+              "properties": {
+                "format": {"const": "shapefile"},
+                "encoding": {"const": "utf-16"}
+              }
             }
           }
         }
