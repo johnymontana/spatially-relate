@@ -537,7 +537,8 @@ Pass `select` to read one slice by index or coordinate. `pointSeries`
 and `zoneSeries` read a run of slices in one call and return typed
 columns with a value, or a zone's mean, minimum, maximum and coverage,
 per slice. With `reduce` they add the mean, minimum, maximum, sum or
-least squares trend over the run and the number of valid slices. A tile
+least squares trend over the run and the number of valid slices, and
+count the slices past a threshold, such as days above 35 °C. A tile
 reader receives the slice as `index`. See
 [stack slices](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#stack-slices-along-time-and-level).
 
