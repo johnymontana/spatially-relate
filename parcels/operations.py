@@ -426,7 +426,7 @@ def promote(root, base, bucket):
 
 def catalogue_stores(root, base, bucket):
     current = remote_latest(bucket)
-    require(current, "No current release")
+    require(current and current["release"] is not None, "No current release")
     write_json(base / "latest.json", current)
     directory = _local(bucket, base, current)
     work = Work(root / "stores")
@@ -479,10 +479,9 @@ def main(command):
         listed = private_list(root)
         require(listed, "Withdrawal requires a nonempty private list")
         report = withdraw(Work(root / "withdraw"), base, suppression=listed)
+        # An empty pointer can still name retired IDs on a retry. Count actual work.
         require(
-            report.counts["parcelsRemoved"]
-            or report.counts["releasesDeleted"]
-            or report.counts["objectsDeleted"],
+            report.counts["parcelsRemoved"] or report.counts["objectsDeleted"],
             "Withdrawal removed nothing",
         )
         if report.counts["unmatchedKeys"]:
