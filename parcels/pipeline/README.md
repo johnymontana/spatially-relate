@@ -67,6 +67,24 @@ missing evidence. A standalone file still gets the shape, role, use and
 owner checks that its own columns allow. Reports count faults without
 printing keys. Re-run conform on older work directories before writing.
 
+## Source selection and downloads
+
+By default, the pipeline joins the active, automatic tables beside a geometry
+record. Use `--table RECORD` once per desired table, including any `via`
+lookup it needs, to replace that list. A recipe with `manual: true` is opt-in.
+Use `--no-tables` for geometry-only diagnostics with `conform` or `run`.
+Do not release a diagnostic run that omits tables with redactions.
+Each table reports `parcelsWithoutRow`. The total `parcelsWithoutTableRow`
+counts distinct parcels matched by none of the requested tables.
+
+A fetch shares unchanged bytes for identical download URLs within a work
+directory. Cookies live only for one client session. A metadata request
+that gets 404 on HEAD tries a ranged GET. A refusal ends the request.
+For a record with `access.year`, `probe` reports `nextVintage` separately
+when the next year gives a different URL. Inspect a new vintage before
+changing the year. See the [record contract](../schema/source.md#joins)
+for per-part settings and indirect joins.
+
 ## Files that cannot be read
 
 GDAL opens a download only as the `access.format` of its record, and a GeoPackage with a

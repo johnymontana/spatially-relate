@@ -33,33 +33,14 @@
     "<Null>",
     "#NAME?"
   ],
-  "non_parcel": {
-    "field": "Parcel_Type",
-    "pattern": "(?i)(.*[ _-])?ROW([ -].*)?|PVTROW|PVTRD|RRROW|RR|RAILROAD|RAIL RIGHT OF WAY|((LOCAL|PAPER|INTERSTATE) )?ROAD|CONDOROAD|PAPER STREET|STREET|HIGHWAY|TRAFFIC ISL(AND|E)|WATER( FEATURE)?|HYDRO|HOLE|OUT OF TOWN"
-  },
-  "conform": {
-    "srs": "EPSG:6434",
-    "parcel_id": {
+  "non_parcel": [
+    {
+      "field": "Parcel_Type",
+      "pattern": "(?i)(.*[ _-])?ROW([ -].*)?|PVTROW|PVTRD|RRROW|RR|RAILROAD|RAIL RIGHT OF WAY|((LOCAL|PAPER|INTERSTATE) )?ROAD|CONDOROAD|PAPER STREET|STREET|HIGHWAY|TRAFFIC ISL(AND|E)|WATER( FEATURE)?|HYDRO|HOLE|OUT OF TOWN"
+    },
+    {
       "field": "Link",
-      "nulls": [
-        "0",
-        "-1",
-        "NA",
-        "?",
-        "<Null>",
-        "UNKNOWN",
-        "9999",
-        "99999",
-        "999999",
-        "NOID--",
-        "NOPIN",
-        "No Unique ID",
-        "No Tax Record",
-        "NOT IN CAMA",
-        "Out of Town",
-        "OUTSIDE OF TOWN",
-        "STATE",
-        "State of CT",
+      "values": [
         "ST of CT ROW",
         "ST of CT RR",
         "ROW",
@@ -89,7 +70,33 @@
         "CT-123-ROW",
         "CT-141-ROW",
         "CT-141-RR",
-        "CT-145-ROW",
+        "CT-145-ROW"
+      ]
+    }
+  ],
+  "conform": {
+    "srs": "EPSG:6434",
+    "parcel_id": {
+      "field": "Link",
+      "nulls": [
+        "0",
+        "-1",
+        "NA",
+        "?",
+        "<Null>",
+        "UNKNOWN",
+        "9999",
+        "99999",
+        "999999",
+        "NOID--",
+        "NOPIN",
+        "No Unique ID",
+        "No Tax Record",
+        "NOT IN CAMA",
+        "Out of Town",
+        "OUTSIDE OF TOWN",
+        "STATE",
+        "State of CT",
         "CT-063-"
       ]
     },
@@ -1450,7 +1457,6 @@
     "bedrooms": "Number_of_Bedroom",
     "last_sale_date": {
       "field": "Sale_Date",
-      "format": "%m/%d/%Y %I:%M:%S %p",
       "nulls": [
         "1/1/1800 12:00:00 AM",
         "1/13/1800 12:00:00 AM",
@@ -1463,6 +1469,21 @@
         "1/2/1900 12:00:00 AM",
         "12/25/1900 12:00:00 AM",
         "4/2/2036 12:00:00 AM"
+      ],
+      "formats": [
+        "%m/%d/%Y %I:%M:%S %p",
+        "%m/%d/%Y",
+        "%Y-%m-%d",
+        "%Y-%m-%d %H:%M:%S",
+        "%m/%d/%Y %H:%M:%S",
+        "%Y%m%d",
+        "%m/%d/%y"
+      ],
+      "pivot": 26,
+      "null_years": [
+        1800,
+        1899,
+        1900
       ]
     },
     "last_sale_price": "Sale_Price",
@@ -1485,5 +1506,5 @@
       "Mailing_Zip"
     ]
   },
-  "notes": "Publisher: CT GIS Office, Connecticut Office of Policy and Management (OPM). Landing page: https://geodata.ct.gov/datasets/82a733423a244c43a9d4bf552954cea9_0. Towns file their parcels and CAMA (assessor) table by 1 May each year under Section 7-100l of the General Statutes, and OPM merges them each September.\n\nChecked live on 2027-01-01: the service is the stable URL that OPM says will not change. It held the 2026 collection: 1,320,686 features, 169 towns, EPSG:6434, 2,000 per page, last edited 2026-11-12. The layers of earlier collections have their own items. Licence: the item's licenseInfo is \"CC0\", read through the ArcGIS item API. The second line of license.text is the item's credits field. The data.ct.gov catalogue entry (5ygf-diwu) names https://creativecommons.org/publicdomain/zero/1.0 as the licence. Counts of whole-layer values below come from the service's own statistics.\n\nparcel_id is Link, the field that OPM joins the town's CAMA table by. It is the town's PID, account number, GIS tag or map-block-lot, by town. Old Saybrook uses the street address. Parcel_ID was not used: it is blank in about 126,000 rows, against about 10,000 for Link, and repeats more often. Where several polygons share one Link, such as the condominium units of Bloomfield, each carries the attributes of the one CAMA row and the keys get #2, #3 and so on. CAMA_Link is Link after the Census code of the town.\n\njurisdiction is the 10-digit GEOID of the town from the Census Bureau's 2020 county subdivision list, which has the eight old counties. The layer spells two towns Greenwhich and Deep_river. The lookup has the right spelling too.\n\nnon_parcel tests Parcel_Type. Some towns leave it blank and mark roads and water in Link instead, so the literals of that kind are in the nulls of parcel_id, and those rows are dropped as having no number. A few hundred numbered ones, such as ROW12, HYDRO3 and a number with ROW at its end in Farmington, still pass.\n\nValues are assessed: 70 percent of the appraised land value in each of the 12 towns compared. Not mapped, and why: Assessed_Building is null in every row of this collection, so improvement_value is empty. The layer has appraised land and buildings but no appraised total, so market_value is empty. Land_Acres is rounded to whole acres (0 in 718,000 rows), so lot_area_m2 is empty. Occupancy is close to a count of dwellings for houses but counts something else for commercial rows, so units is empty. Location (the town's parcel file) fills some rows where Location_1 (the CAMA address) is blank, but a mapping cannot fall back from one field to another. Property_Zip has lost its leading zeros, and Waterbury has one ZIP+4 code in most rows, so postcode is ZIP_CODE.\n\nroll_year is the year in which OPM collected the CAMA table. Many towns name 1 October of the year before as the date of their data. Lebanon has the table of 2023. value_year is not mapped. The publisher does not define Valuation_Year: it is the revaluation year in some towns and the current year in others, and 11,228 rows say 2027, which is later than the collection.\n\nSale_Date is text in at least six forms, and a mapping takes one format. The one here fits about 47 percent of the rows, a date of 1900 included. The rest have a price and no date. 1900-01-01 and a few like it mean no date.\n\nOwners: OPM prints Current Owner for a withheld name, and the property address as its mailing address. The other markers were typed by towns. Some rows have a blank owner instead. use_class is a lookup of the 1,132 descriptions that 20 or more rows have: every town writes its own.\n\nThe 2026 table on data.ct.gov (ibe8-9i3q) has exact acres, the appraised total and the parts of the address. It is not a table source here: its catalogue entry states no licence."
+  "notes": "Publisher: CT GIS Office, Connecticut Office of Policy and Management (OPM). Landing page: https://geodata.ct.gov/datasets/82a733423a244c43a9d4bf552954cea9_0. Towns file their parcels and CAMA (assessor) table by 1 May each year under Section 7-100l of the General Statutes, and OPM merges them each September.\n\nChecked live on 2027-01-01: the service is the stable URL that OPM says will not change. It held the 2026 collection: 1,320,686 features, 169 towns, EPSG:6434, 2,000 per page, last edited 2026-11-12. The layers of earlier collections have their own items. Licence: the item's licenseInfo is \"CC0\", read through the ArcGIS item API. The second line of license.text is the item's credits field. The data.ct.gov catalogue entry (5ygf-diwu) names https://creativecommons.org/publicdomain/zero/1.0 as the licence. Counts of whole-layer values below come from the service's own statistics.\n\nparcel_id is Link, the field that OPM joins the town's CAMA table by. It is the town's PID, account number, GIS tag or map-block-lot, by town. Old Saybrook uses the street address. Parcel_ID was not used: it is blank in about 126,000 rows, against about 10,000 for Link, and repeats more often. Where several polygons share one Link, such as the condominium units of Bloomfield, each carries the attributes of the one CAMA row and the keys get #2, #3 and so on. CAMA_Link is Link after the Census code of the town.\n\njurisdiction is the 10-digit GEOID of the town from the Census Bureau's 2020 county subdivision list, which has the eight old counties. The layer spells two towns Greenwhich and Deep_river. The lookup has the right spelling too.\n\nnon_parcel tests both Parcel_Type and the markers for roads and water in Link. A few hundred numbered ones, such as ROW12, HYDRO3 and a number with ROW at its end in Farmington, still pass.\n\nValues are assessed: 70 percent of the appraised land value in each of the 12 towns compared. Not mapped, and why: Assessed_Building is null in every row of this collection, so improvement_value is empty. The layer has appraised land and buildings but no appraised total, so market_value is empty. Land_Acres is rounded to whole acres (0 in 718,000 rows), so lot_area_m2 is empty. Occupancy is close to a count of dwellings for houses but counts something else for commercial rows, so units is empty. Location (the town's parcel file) fills some rows where Location_1 (the CAMA address) is blank, but a mapping cannot fall back from one field to another. Property_Zip has lost its leading zeros, and Waterbury has one ZIP+4 code in most rows, so postcode is ZIP_CODE.\n\nroll_year is the year in which OPM collected the CAMA table. Many towns name 1 October of the year before as the date of their data. Lebanon has the table of 2023. value_year is not mapped. The publisher does not define Valuation_Year: it is the revaluation year in some towns and the current year in others, and 11,228 rows say 2027, which is later than the collection.\n\nSale_Date has at least six forms. The first format alone matched about 47 percent of rows. Test the expanded formats on a fresh collection before verification. A two-digit year through 26 falls in this century. Years 1800, 1899 and 1900 mark absent dates.\n\nOwners: OPM prints Current Owner for a withheld name, and the property address as its mailing address. The other markers were typed by towns. Some rows have a blank owner instead. use_class is a lookup of the 1,132 descriptions that 20 or more rows have: every town writes its own.\n\nThe 2026 table on data.ct.gov (ibe8-9i3q) has exact acres, the appraised total and the parts of the address. It is not a table source here: its catalogue entry states no licence."
 }
