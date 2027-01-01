@@ -308,6 +308,15 @@ and typographic punctuation for comparison only, and counts initials and
 repeated words. Two matching tokens in either order are enough. Generic
 company, civic and street terms alone do not identify a company. The test
 also checks for names split across fields or written without separators.
+A token already withheld in one field can still identify a name split
+across two fields.
+
+For every source, a personal name consisting of one distinctive word
+also counts when that whole word appears in a text field, including
+when it touches a digit. Withhold a use
+code or description consisting entirely of a distinctive word from an
+individual owner's name. A distinctive word has at least three letters,
+contains only letters and is absent from the generic and street word lists.
 
 - Drop the **public row** if the parcel number repeats a name, gives a role
   or looks like prose (a run of four letters, a line break, or over two
@@ -321,8 +330,11 @@ also checks for names split across fields or written without separators.
   (`55133`) it must be followed immediately by seven or ten ASCII digits.
   The number must end there. Drop the row if a source withholds the
   address, the locality itself must be withheld, or the prefix alone
-  matches two tokens of a contributing owner in either order. Also drop
-  it if an owner name contains the prefix after folding and removing spaces.
+  can be assembled from up to four tokens of a contributing owner in
+  any order. Also drop it if an owner name contains the prefix after
+  folding and removing spaces. The Wisconsin source cannot use a prefix
+  split by spaces, punctuation, digits or invisible characters, even
+  elsewhere in a number. Dotted initials count separately too.
   All other checks still apply. [ADR 0097](../../docs/adr/ADR/0097.md)
   gives the evidence and limits.
 - Withhold the line, number, street and unit together for a name, malformed

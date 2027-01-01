@@ -1,5 +1,6 @@
 """Synthetic adversarial checks of Wisconsin's municipal parcel number formats."""
 
+import itertools
 import json
 import re
 
@@ -55,6 +56,13 @@ def test_only_listed_municipalities_and_numeric_layouts():
         {"parcel_id": "ZZZZ9999999"},
         {"parcel_id": "GTNV9999999"},
         {"parcel_id": "wakc9999999"},
+        {"parcel_id": "WA KC9999999"},
+        {"parcel_id": "Wa.K-C9999999"},
+        {"parcel_id": "WA\u200bKC9999999"},
+        {"parcel_id": "W A K C9999999"},
+        {"parcel_id": "1WA-KC9999999"},
+        {"parcel_id": "Q-WA-KC9999999"},
+        {"parcel_id": "W7AKC9999999"},
         {"parcel_id": "WAKC９９９９９９９"},
         {"parcel_id": "WAKC9999999\n"},
         {"parcel_id": "WAKC9999999-HEIRS"},
@@ -80,11 +88,48 @@ def test_municipal_codes_never_override_owner_or_address_rules():
         "C WAK",
     ):
         assert schema.public_faults(row, [owner])["parcel_id"] == "owner name"
+    for parts in (("WA", "K", "C"), ("W", "A", "KC"), tuple("WAKC")):
+        for order in itertools.permutations(parts):
+            for separator in (", ", ".", "’", "-", "\u200b"):
+                owner = separator.join(order)
+                assert schema.public_faults(row, [owner])["parcel_id"] == "owner name"
     assert "parcel_id" in schema.public_faults(row, address_withheld=True)
     assert "parcel_id" in schema.public_faults(row, ["Waukesha City"])
     assert schema.public_faults(row | {"use_desc": "Disabled veteran"}) == {
         "use_desc": "protected status"
     }
+
+
+def test_distinctive_single_token_in_public_text():
+    for number in ("WAKC9999999", "91"):
+        row = municipal(number) | {
+            "address": "31 Xqfaux St",
+            "street": "Xqfaux St",
+            "number": "31",
+            "use_desc": "Xqfaux",
+        }
+        assert set(schema.public_faults(row, ["Xqfaux"])) == {
+            "address",
+            "street",
+            "number",
+            "use_desc",
+        }
+        numeric = row | {
+            "address": "31 Xqfaux9 St",
+            "street": "Xqfaux9 St",
+            "use_desc": "Xqfaux9",
+        }
+        assert {"address", "street", "use_desc"} <= schema.public_faults(
+            numeric, ["Xqfaux"]
+        ).keys()
+        assert "use_desc" in schema.public_faults(row, ["Xqfaux Quuxtest"])
+        assert "street" in schema.public_faults(
+            row | {"use_desc": "Quuxtest"}, ["Xqfaux Quuxtest"]
+        )
+        assert "use_desc" in schema.public_faults(
+            row | {"use_desc": "Quuxtest Commercial"}, ["Xqfaux", "Xqfaux Quuxtest"]
+        )
+        assert not schema.public_faults(row, ["St"])
 
 
 def test_wisconsin_numbers_at_conform_write_and_both_checkers(work, tmp_path):
@@ -116,7 +161,7 @@ def test_wisconsin_numbers_at_conform_write_and_both_checkers(work, tmp_path):
         status="candidate",
     )
     (tmp_path / "extra.csv").write_text(
-        "ID,WHO,Y\nWAKC9999998,W.A.K.C.,2011\nWAKC9999998,Xqfixture,2025\n"
+        "ID,WHO,Y\nWAKC9999998,KC W A,2011\nWAKC9999998,Xqfixture,2025\n"
     )
     extra = record(
         tmp_path,
