@@ -108,6 +108,7 @@ SOURCES = {
 }
 # Unknown types must stop a curated build, even on an otherwise known store.
 LAYERS = {
+    "parcel-city": {"Parcel TOUCHES": "fixture"},
     "fixtures": {
         "Building Connector Junction Division Place Poi Zone PART_OF SEGMENT WITHIN": "fixture"
     },

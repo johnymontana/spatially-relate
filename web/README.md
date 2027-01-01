@@ -43,6 +43,30 @@ or `fixtures` on a first visit. `?tour=<id>&step=<n>` opens a story at a
 step, and adding `&embed=1` leaves only the story and the map, for a page
 that frames the app.
 
+## Synthetic parcel city
+
+From the repository root, use Relate 1.7.0 on `PATH`, the Rust workspace and a
+Python environment with the [pack tools](../examples/tools/requirements.txt).
+The builder installs two local binaries in temporary configuration, imports
+one place from the [generated parcels](../fixtures/parcels/README.md) and
+links neighbouring footprints. It replaces only the generated pack at
+`web/public/stores/parcel-city`. Leave the pack out of source control.
+
+```sh
+python3 -m pip install -r examples/tools/requirements.txt
+cargo build -p parcel-to-graph -p geo-enrich
+python3 examples/tools/parcel_city.py --binaries target/debug
+cd web
+npm ci
+VITE_PARCEL_CITY=1 npm run test:tours
+VITE_PARCEL_CITY=1 npm run dev
+```
+
+Open [the three-step tour](http://localhost:5199/?tour=parcel-city&step=1).
+The browser loads 34 synthetic parcels and 84 neighbour links. The query
+checks run in the same WebAssembly engine with no map or external services.
+The usual build leaves the story out of the registry.
+
 ## How a store loads
 
 The store registry is `src/registry.ts`.

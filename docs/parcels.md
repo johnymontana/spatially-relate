@@ -2,7 +2,8 @@
 
 Load land parcels for one area, add their owners and ask three questions in Cypher.
 
-**No public parcel release exists yet.** This guide uses the repository's
+**No public parcel release exists yet.** See the [parcel catalogue](parcel-catalogue.md)
+for downloads as they become available. This guide uses the repository's
 [synthetic parcels](../fixtures/parcels/README.md). Every parcel, name and address in them is
 invented, and state 99 is not a place. The same commands work on any file in
 [the parcel schema](../parcels/schema/parcel.md). To load parcels you have in another
@@ -66,8 +67,11 @@ $ relate run parcel-to-graph fixtures/parcels/normalised --area us/county/99001 
 merged 43 parcels into :Parcel (0 created), 19 owner links, 42 assessments, 15 sales from …
 ```
 
-These files are of the public profile. They name companies and public bodies. A parcel
-owned by a person has an `ownerKind` and no owner link.
+These synthetic files use the public profile and name invented companies and public
+bodies. A parcel owned by a person has an `ownerKind` and no owner link. The release
+pipeline also removes names of companies and public bodies pending legal review.
+Keep the full profile on the machine where you build it. See the
+[publication policy](parcel-data-policy.md).
 
 ## 5. Ask
 
@@ -120,6 +124,12 @@ ORDER BY price DESC LIMIT 3
 Compare like with like. `valueKind` says what `totalValue` means in each place: a market
 value in one, a fraction of it in another. `marketValue` is the source's own estimate of
 market value beside another kind of value, and many places do not publish one.
+
+## Explore the synthetic city in a browser
+
+The [local browser tour](../web/README.md#synthetic-parcel-city) uses just the public
+fixture files. Count the 34 parcels in a place that spans two counties and see why
+the three units of one building share a single set of neighbours.
 
 ## Read a release
 

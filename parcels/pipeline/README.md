@@ -237,6 +237,27 @@ counted:
 credits, the parcels left out because their terms are share-alike, and the memory estimate. It
 refuses an archive whose `ATTRIBUTION.md` lacks one of the credits.
 
+## Site catalogue
+
+The [parcel catalogue](../../docs/parcel-catalogue.md) lists published files
+and stores. With nothing published, reproduce the page from the repository root
+with `python3 -m parcels.catalogue`. To preview the [synthetic release](../../fixtures/parcels/README.md)
+without downloading anything, run
+
+```sh
+python3 -m parcels.catalogue --mirror fixtures/parcels/release \
+    --public-base https://data.example.org/parcels
+```
+
+After an approved publication, store change or withdrawal, take a fresh local
+copy of the public `latest.json`, the manifest it names and that release's
+`stores.json` if present. Preserve their relative paths. Run the same command
+with that directory and the approved HTTPS base. Check the output against the
+published files before replacing `docs/parcel-catalogue.md`. Update the release
+status in the import guide, source matrix and attribution generator together.
+The renderer checks the manifest digest and metadata, and never opens a parcel
+file or tests whether an archive is available. The publish checks cover those.
+
 ## Memory
 
 Rows are streamed, and each jurisdiction is joined and sorted on its own. `--memory` is what
