@@ -45,6 +45,7 @@ release order. The first has the ordinal 0.
 | `parcels:profile` | `public` or `full` |
 | `parcels:sources` | A JSON array with one object per source that supplied a row or a joined value |
 | `parcels:boundaries` | Optional JSON array of [boundary credits](release.md#sourcesjson) from the prepared layers used to stamp this file. Absent for older files and layers without credits |
+| `parcels:inspire` | Required JSON object of [INSPIRE overlaps](#keys) for English and Welsh INSPIRE geometry sources, `{}` if none. Other sources omit it. Each key is the lowercase SHA-256 hex digest of the UTF-8 parcel key, including any suffix. Each value has exactly `aliases` (other originating authority codes, sorted and distinct) and `conflict` (a boolean) |
 
 Each object of `parcels:sources` has exactly these members:
 
@@ -253,6 +254,14 @@ Conform applies these steps in order and reports each count:
 Two geometries are **identical** when GEOS `Normalize` gives the same bytes for their stored
 forms. The vertex a ring starts at does not matter.
 
+**INSPIRE overlaps.** In one harvest of `gb-eng-inspire` or `gb-wls-inspire`,
+between steps 3 and 4, group rows by INSPIRE ID and identical stored footprint.
+For each pair, retain the rows of the lowest authority code and record each
+other code as a removal alias. Within that authority, steps 4 and 5 apply as
+usual. If an ID has distinct footprints, keep each footprint, flag each as
+a conflict and withhold its sale facts. Only rows with an alias or a conflict
+have entries in `parcels:inspire`. A rewrite keeps entries for survivors only.
+
 **Suppression** removes whole rows after these steps, by key or by owner. To suppress a key
 is to suppress its number. Every row goes whose `<country>/<jurisdiction>/<parcel_id>` is the
 listed key, or the listed key without a `#2`, `#3` and so on at its end. All rows of the number
@@ -260,6 +269,11 @@ may be the same person's, and a suffix can move to another row, or disappear, in
 a list that names `us/55025/X#3` still removes `us/55025/X`. Suppression by owner removes only the rows that name the owner. The suffixes of the
 rows that stay do not change, so the repeats of a number may have a gap, the first included.
 The stack columns describe the rows that stay.
+
+For INSPIRE, a listed number matches a row under any of its originating
+authority codes, including the aliases. This applies to both profiles, to
+release checks and to withdrawals. A different footprint that never had
+the listed authority code does not match that entry.
 
 `parcel_id` never carries the suffix. The importer writes the key it reads and adds no
 suffix of its own.

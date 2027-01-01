@@ -24,7 +24,7 @@ import pyarrow.parquet as pq
 
 from .. import schema
 from ..schema import release as contract
-from . import boundary
+from . import boundary, inspire
 from .check import check
 from .fetch import Client
 from .geometry import CORNERS
@@ -567,6 +567,8 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
         own = dict(
             con.execute(f"SELECT source_id, count(*) FROM {read([file])} GROUP BY ALL").fetchall()
         )
+        if inspire.KEY in metadata or inspire.PREFIX.keys() & own.keys():
+            inspire.read(con, [file])
         try:
             license = contract.object_class(credits)
         except ValueError as e:

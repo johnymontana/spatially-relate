@@ -19,6 +19,7 @@ import shapely
 from .. import schema
 from ..schema import check as reference
 from . import geometry as geo
+from . import inspire
 from .work import PipelineError, Report, Work, sql_name, sql_text
 from .write import TREES, input_rows
 
@@ -97,7 +98,10 @@ def check_place(con, scratch, root, place, parts, expected, problems, report, na
             readable = False
             continue
         report.add("parcels", file.metadata.num_rows)
-        metadata = {k.decode(): v.decode() for k, v in (file.metadata.metadata or {}).items()}
+        metadata = {
+            k.decode(): v.decode() for k, v in (file.metadata.metadata or {}).items()
+            if k != inspire.KEY
+        }
         profile = metadata.get("parcels:profile")
         profiles.add(profile)
         faults = reference.check_layout(file)
@@ -120,6 +124,13 @@ def check_place(con, scratch, root, place, parts, expected, problems, report, na
                 for r in con.execute(f"SELECT DISTINCT source_id FROM {read([path])}").fetchall()
             ]
             faults += reference.check_sources(metadata.get("parcels:sources"), rows, profile)
+            if inspire.KEY in file.metadata.metadata or any(
+                r["source_id"] in inspire.PREFIX for r in rows
+            ):
+                try:
+                    inspire.read(con, [path])
+                except PipelineError as exc:
+                    faults.append(str(exc))
         for fault in faults:
             bad(fault, path=name)
     numbers = sorted(int(m[1]) for p in parts if (m := _PART.search(p.name)))
@@ -254,6 +265,11 @@ def check_public_text(con, place: Path, parts, named: list[Path], bad, report) -
     names, join = "f.owner_name AS name, NULL AS name_2", ""
     audit = None
     if found:
+        if "country=gb" in label.parts:
+            try:
+                inspire.compare(con, parts, found)
+            except PipelineError as exc:
+                bad(str(exc))
         audit = found[0].parents[4] / "privacy" / (place.name.partition("=")[2] + ".parquet")
         con.execute(f"CREATE OR REPLACE TEMP VIEW whole AS SELECT * FROM {read(found)}")
         names = "w.owner_name AS name, w.owner_name_2 AS name_2"
