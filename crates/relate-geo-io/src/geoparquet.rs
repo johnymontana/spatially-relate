@@ -71,6 +71,7 @@ pub struct GeoparquetSource<R: ChunkReader + 'static = File> {
     counters: Arc<Counters>,
     row_groups: Option<(u64, u64)>,
     files: u64,
+    require_geometry: bool,
 }
 
 /// Counters shared with the row filter (which must be `Send + 'static`).
@@ -138,7 +139,14 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
             counters: Arc::new(Counters::default()),
             row_groups: None,
             files: 0,
+            require_geometry: false,
         }
+    }
+
+    /// Yield a row without geometry as a record error that names it. By
+    /// default it is passed over and only counted in the stats.
+    pub fn require_geometry(&mut self) {
+        self.require_geometry = true;
     }
 
     fn metadata(&mut self) -> io::Result<ArrowReaderMetadata> {
@@ -929,6 +937,8 @@ pub(crate) struct Rows {
     /// Rows handed to the decoder so far (for error labels).
     seen: u64,
     done: bool,
+    /// A row without geometry is a record error, not a row to pass over.
+    require_geometry: bool,
 }
 
 impl Rows {
@@ -971,6 +981,7 @@ impl Rows {
             filtered,
             seen: 0,
             done: false,
+            require_geometry: false,
         })
     }
 }
@@ -1030,6 +1041,9 @@ impl Iterator for Rows {
                 self.counters
                     .without_geometry
                     .fetch_add(1, Ordering::Relaxed);
+                if self.require_geometry {
+                    return Some(Err(bad_record(format!("{}: it has no geometry", label()))));
+                }
                 continue;
             }
             let Some(bytes) = binary_at(geom_col.as_ref(), row) else {
@@ -1128,13 +1142,9 @@ impl<R: ChunkReader + 'static> FeatureSource for GeoparquetSource<R> {
         let reader = builder
             .build()
             .map_err(|e| fatal(format!("{}: {e}", self.label)))?;
-        Ok(Box::new(Rows::new(
-            reader,
-            &layout,
-            &self.opts,
-            self.counters.clone(),
-            filtered,
-        )?))
+        let mut rows = Rows::new(reader, &layout, &self.opts, self.counters.clone(), filtered)?;
+        rows.require_geometry = self.require_geometry;
+        Ok(Box::new(rows))
     }
 
     fn stats(&self) -> ReadStats {
@@ -1518,6 +1528,15 @@ mod tests {
             errors[0]
         );
         assert_eq!(items[8].as_ref().unwrap().key, "place-0009");
+        assert_eq!(src.stats().rows_without_geometry, 1);
+
+        // A source whose schema requires a geometry names the row instead.
+        src.require_geometry();
+        let items: Vec<_> = src.features().unwrap().collect();
+        assert_eq!(items.len(), 10);
+        let e = items[6].as_ref().unwrap_err();
+        assert!(crate::is_record_error(e));
+        assert!(e.to_string().contains("'place-0006'"), "{e}");
         assert_eq!(src.stats().rows_without_geometry, 1);
     }
 

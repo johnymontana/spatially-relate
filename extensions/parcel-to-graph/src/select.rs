@@ -180,6 +180,9 @@ pub struct Windowed<'a> {
     pub counted: u64,
     /// The skips since [`Self::take_skips`].
     skips: Skips,
+    /// Skips met while looking past the window, which the next run
+    /// reports if there is one.
+    beyond: Skips,
     /// The run must stop with this error.
     pub fatal: Option<String>,
     /// The window filled, and at least one more parcel follows.
@@ -231,6 +234,7 @@ impl<'a> Windowed<'a> {
             strict,
             counted: 0,
             skips: Skips::default(),
+            beyond: Skips::default(),
             fatal: None,
             more: false,
             done: false,
@@ -258,8 +262,8 @@ impl<'a> Windowed<'a> {
     }
 
     /// The next parcel that passes the selection. A record that cannot be
-    /// decoded has no ordinal: it is noted once the window has begun, and
-    /// not while looking past its end.
+    /// decoded has no ordinal: it is noted once the window has begun. One
+    /// met while looking past the window's end is the next run's to note.
     fn pull(&mut self, looking_ahead: bool) -> Option<(usize, Feature)> {
         while !self.done {
             match self.stream.next()? {
@@ -269,7 +273,9 @@ impl<'a> Windowed<'a> {
                     }
                 }
                 (_, Err(e)) if is_record_error(&e) => {
-                    if !looking_ahead && self.counted >= self.offset {
+                    if looking_ahead {
+                        self.beyond.add(e.to_string());
+                    } else if self.counted >= self.offset {
                         self.reject(e.to_string());
                     }
                 }
@@ -295,6 +301,17 @@ impl Iterator for Windowed<'_> {
             if self.limit.is_some_and(|l| taken >= l) {
                 self.more = self.pull(true).is_some();
                 self.done = true;
+                if !self.more && self.fatal.is_none() {
+                    // No run follows that would report these.
+                    let beyond = std::mem::take(&mut self.beyond);
+                    for reason in beyond.reasons {
+                        self.reject(reason);
+                        if self.fatal.is_some() {
+                            return None;
+                        }
+                    }
+                    self.skips.unlisted += beyond.unlisted;
+                }
                 return None;
             }
             let Some(found) = self.pull(false) else {
@@ -322,12 +339,13 @@ mod tests {
         Ok(f)
     }
 
-    /// Ten parcels, one record that does not decode after p1.
+    /// Ten parcels, a record that does not decode after p1 and after p9.
     fn stream() -> Stream<'static> {
         let mut all: Vec<io::Result<Feature>> = (0..10)
             .map(|i| parcel(i, if i % 3 == 0 { "99003" } else { "99001" }))
             .collect();
         all.insert(2, Err(relate_geo_io::bad_record("row 2: not WKB")));
+        all.push(Err(relate_geo_io::bad_record("row 11: not WKB")));
         Box::new(all.into_iter().map(|f| (0, f)))
     }
 
@@ -351,7 +369,7 @@ mod tests {
                     }
                     offset = w.counted;
                 }
-                assert_eq!((&got, skipped), (&all, 1), "window size {size}");
+                assert_eq!((&got, skipped), (&all, 2), "window size {size}");
             }
         }
     }
@@ -362,6 +380,10 @@ mod tests {
         let mut w = Windowed::over(stream(), &selection, 0, None, true);
         assert_eq!(keys(&mut w), ["p0", "p1"]);
         assert!(w.fatal.unwrap().contains("not WKB (--strict)"));
+        // … and at one that only ends the source, which no run follows.
+        let mut w = Windowed::over(stream(), &selection, 9, Some(1), true);
+        assert_eq!(keys(&mut w), ["p9"]);
+        assert!(w.fatal.unwrap().contains("row 11"));
     }
 
     #[test]

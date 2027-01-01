@@ -163,7 +163,8 @@ pub fn open(path: &Path) -> Result<Source, String> {
             _ => label.clone(),
         };
         let bytes = std::fs::metadata(file).map_err(|e| named(&name, e))?.len();
-        let reader = GeoparquetSource::new(file, &ReadOptions::default());
+        let mut reader = GeoparquetSource::new(file, &ReadOptions::default());
+        reader.require_geometry();
         parts.push(check(
             name,
             bytes,
@@ -531,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_that_does_not_decode_is_skipped_and_named() {
+    fn a_row_with_a_broken_or_missing_geometry_is_skipped_and_named() {
         let dir = tempfile::tempdir().unwrap();
         let mut source = edited(dir.path(), |columns, _| {
             let at = columns
@@ -540,13 +541,11 @@ mod tests {
                 .unwrap();
             let old = columns[at].1.clone();
             let old = old.as_any().downcast_ref::<BinaryArray>().unwrap();
-            let broken: Vec<&[u8]> = (0..old.len())
-                .map(|i| {
-                    if i == 4 {
-                        b"junk".as_slice()
-                    } else {
-                        old.value(i)
-                    }
+            let broken: Vec<Option<&[u8]>> = (0..old.len())
+                .map(|i| match i {
+                    4 => None,
+                    6 => Some(b"junk".as_slice()),
+                    _ => Some(old.value(i)),
                 })
                 .collect();
             replace(columns, "geometry", Arc::new(BinaryArray::from(broken)));
@@ -556,13 +555,14 @@ mod tests {
         source.narrow(&["key"], &selection);
         let mut window =
             crate::select::Windowed::new(&mut source.parts, &selection, 0, None, false);
-        assert_eq!(window.by_ref().count(), 11);
+        assert_eq!(window.by_ref().count(), 10);
         let skips = window.take_skips();
-        assert_eq!(skips.reasons.len(), 1);
-        assert!(skips.reasons[0].contains("us/99003/"), "{skips:?}");
+        assert_eq!(skips.reasons.len(), 2);
+        assert!(skips.reasons.iter().all(|r| r.contains("us/99003/")));
+        assert!(skips.reasons[0].contains("no geometry"), "{skips:?}");
         drop(window);
         let mut window = crate::select::Windowed::new(&mut source.parts, &selection, 0, None, true);
         assert_eq!(window.by_ref().count(), 4);
-        assert!(window.fatal.unwrap().contains("--strict"));
+        assert!(window.fatal.unwrap().contains("no geometry (--strict)"));
     }
 }

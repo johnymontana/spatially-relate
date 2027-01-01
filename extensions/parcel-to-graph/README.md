@@ -116,7 +116,8 @@ $ relate run parcel-to-graph fixtures/parcels/normalised --area us/county/99003 
 estimate: 12 parcels from fixtures/parcels/normalised would be 12 nodes and 0 relationships, …
 ```
 
-`--plan` counts the parcels, nodes and relationships a first import would write. It
+`--plan` counts the parcels, nodes and relationships a first import would write. It reads
+what the import reads and leaves out the same parcels. It
 estimates the memory it takes to open the store at 2.9 GB per million parcels. That figure
 was measured on one US state without owners, assessments, sales or adjacency. A store with
 parcel adjacency took about twice as much.
@@ -126,8 +127,8 @@ parcel adjacency took about twice as much.
 - It reads the footer of every file before it writes anything. It refuses a file with no
   `parcels:schema` metadata, one of an unknown major version, one that lacks a required
   column and one whose geometry is not WGS 84. An unknown column is ignored with a warning.
-- A row whose geometry does not decode, or a parcel over `--max-vertices`, is skipped,
-  counted in `skipped` and named in the warnings. `--strict` makes the first one fatal. A
+- A row whose geometry is missing or does not decode, or a parcel over `--max-vertices`, is
+  skipped, counted in `skipped` and named in the warnings. `--strict` makes the first one fatal. A
   boundary is never simplified unless you pass `--simplify-m`, and neighbours that were
   simplified can stop touching.
 - It refuses a label that holds features in a [local frame](../../docs/conventions.md#local-frames).

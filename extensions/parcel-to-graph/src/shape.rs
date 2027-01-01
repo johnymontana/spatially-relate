@@ -140,7 +140,7 @@ impl Shape {
     }
 
     /// The columns the owner, assessment and sale records come from.
-    pub fn record_columns(&self) -> Vec<&'static str> {
+    fn record_columns(&self) -> Vec<&'static str> {
         let mut names = Vec::new();
         if self.owners {
             names.extend(OWNER_COLUMNS);

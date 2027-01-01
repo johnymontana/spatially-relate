@@ -471,14 +471,7 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
         session.continue_from("offset", next as i64);
     }
 
-    let stats = source.stats();
-    if stats.rows_without_geometry > 0 {
-        session.run().warn(format!(
-            "{} rows have no geometry, which the parcel schema requires, and were not imported",
-            stats.rows_without_geometry
-        ));
-    }
-    session.run().detail("reader", stats.to_json());
+    session.run().detail("reader", source.stats().to_json());
     let (credits, uncredited) = credits(&source, &used);
     if !uncredited.is_empty() {
         session.run().warn(format!(
@@ -627,16 +620,11 @@ fn finish_scan(session: &mut impl Session, window: &mut Windowed) -> Result<(), 
 /// would then take.
 fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
     let shape = &opts.shape;
-    // What the import itself would read …
+    // What the import itself reads, so that the same parcels are left out.
     let mut columns = shape.read();
     columns.extend(opts.selection.columns());
     source.narrow(&columns, &opts.selection);
     let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
-    // … and the few columns it takes to count its nodes.
-    let mut columns = vec!["key", "jurisdiction"];
-    columns.extend(shape.record_columns());
-    columns.extend(opts.selection.columns());
-    source.narrow(&columns, &opts.selection);
 
     let (mut parcels, mut links, mut assessments, mut sales) = (0_u64, 0_u64, 0_u64, 0_u64);
     let mut owners: HashSet<String> = HashSet::new();
@@ -647,7 +635,11 @@ fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
         opts.limit,
         opts.strict,
     );
-    for (_, f) in window.by_ref() {
+    while let Some((_, f)) = window.next() {
+        if let Err(reason) = shape.parcel(&f) {
+            window.reject(reason);
+            continue;
+        }
         parcels += 1;
         for owner in shape.owners(&f) {
             links += 1;

@@ -567,6 +567,23 @@ fn a_parcel_over_the_vertex_cap_is_skipped_and_named() {
         env.count(&store, "MATCH (p:Parcel) RETURN count(p) AS c"),
         31 - skipped
     );
+    // The plan leaves out the same parcels, and their records.
+    for thinned in [&[][..], &["--simplify-m", "1"]] {
+        let args = [
+            &[source.as_str(), "--max-vertices", "5"],
+            ALL_RECORDS,
+            thinned,
+        ]
+        .concat();
+        let planned = env.run_json(PKG, &store, &[&args[..], &["--plan"]].concat());
+        let plan = &planned["details"]["plan"];
+        let fresh = env.store(&format!("cap-plan{}", thinned.len()));
+        let done = env.run_checked(PKG, &fresh, &args);
+        assert_eq!(planned["skipped"], done["skipped"]);
+        assert_eq!(planned["warnings"], done["warnings"]);
+        assert_eq!(plan["nodes"], done["nodesCreated"]);
+        assert_eq!(plan["relationships"], done["relationshipsCreated"]);
+    }
     // It still has its place in the window.
     let windowed = env.store("cap-window");
     let first = env.run_checked(
@@ -579,6 +596,12 @@ fn a_parcel_over_the_vertex_cap_is_skipped_and_named() {
         &env,
         &store,
         &[&source, "--max-vertices", "5", "--strict"],
+        "(--strict)",
+    );
+    refused(
+        &env,
+        &store,
+        &[&source, "--max-vertices", "5", "--strict", "--plan"],
         "(--strict)",
     );
     let coarse = env.run_checked(PKG, &store, &[&source, "--simplify-m", "1"]);
