@@ -3,7 +3,7 @@
 use super::{
     axes::{Along, Run, Select},
     sample::Method,
-    stats::{Footprint, Weights, Zone},
+    stats::{Cell, Footprint, Weights, Zone},
     Kind, Raster, Reader,
 };
 use relate_geo::{Error, Result};
@@ -343,26 +343,25 @@ fn finite(v: f64) -> Result<f64> {
     Ok(v)
 }
 
-/// One included cell of the grid with its area.
-struct Cell {
-    col: u32,
-    row: u32,
-    area: f64,
-}
-
 impl<R: Reader> Raster<R> {
     fn run(&mut self, select: &Select, along: &Along) -> Result<Run> {
         self.choose(select, Some(along))?
             .ok_or_else(|| Error::msg("supply the axis of the series"))
     }
 
-    /// The order that visits places tile by tile, so that one slice reads
-    /// a tile once even when the cache holds a single tile. Only bilinear
-    /// samples between two tiles can read one again. Results are stored by
-    /// place and do not depend on the order.
-    fn by_tile(&self, places: impl Iterator<Item = (u32, u32)>) -> Vec<u32> {
+    /// The order that visits places tile by tile, so that a zone or
+    /// one slice reads a tile once even when the cache holds a single tile.
+    /// Only bilinear samples between two tiles can read one again. Tiles in
+    /// the cache come first, before reading another drops them. Results are
+    /// stored by place and do not depend on the order.
+    pub(crate) fn by_tile(&self, places: impl Iterator<Item = (u32, u32)>) -> Vec<u32> {
         let n = self.limits.tile_size;
-        let keys: Vec<_> = places.map(|(col, row)| (row / n, col / n)).collect();
+        let held = self.cache.iter().filter(|t| t.window.index == self.index);
+        let held: Vec<_> = held.map(|t| (t.window.y / n, t.window.x / n)).collect();
+        let keys: Vec<_> = places
+            .map(|(col, row)| (row / n, col / n))
+            .map(|tile| (!held.contains(&tile), tile))
+            .collect();
         let mut order: Vec<u32> = (0..keys.len() as u32).collect();
         order.sort_by_key(|&i| keys[i as usize]);
         order
@@ -450,7 +449,6 @@ impl<R: Reader> Raster<R> {
         let slices = run.coordinates.len();
         let mut folds = Folds::new(q.reduce, self.band.kind, slices, q.zones.len())?;
         let by_area = q.weights == Weights::Area;
-        let (width, height) = (self.band.width as i32, self.band.height as i32);
         // Test geometry once. The cells of zone `z` are `ends[z - 1]..ends[z]`.
         let mut ids = HashSet::new();
         let mut heads = vec![];
@@ -461,38 +459,13 @@ impl<R: Reader> Raster<R> {
                 return Err(Error::msg("zone IDs must be unique and non-empty"));
             }
             let footprint = Footprint::new(&self.band, &q.frame, &zone)?;
-            let (mut included, mut outside, mut total) = (0, 0, 0.);
-            for (i, &(x0, y0, x1, y1)) in footprint.boxes.iter().enumerate() {
-                if x0 > x1 {
-                    continue;
-                }
-                for y in y0..=y1 {
-                    for x in x0..=x1 {
-                        self.tick().await?;
-                        if !footprint.includes(&self.band, i, x, y) {
-                            continue;
-                        }
-                        included += 1;
-                        let area = self.band.area_m2(x as f64, y as f64);
-                        total += area;
-                        if x < 0 || y < 0 || x >= width || y >= height {
-                            outside += 1;
-                        } else {
-                            cells.push(Cell {
-                                col: x as u32,
-                                row: y as u32,
-                                area,
-                            });
-                        }
-                    }
-                }
-            }
+            let included = self.include(&footprint, q.weights, &mut cells).await?;
             ends.push(cells.len());
             heads.push(ZoneHead {
                 id: zone.id,
-                included,
-                outside,
-                included_area_m2: by_area.then_some(total),
+                included: included.count,
+                outside: included.outside,
+                included_area_m2: included.area_m2,
             });
         }
         let empty = {

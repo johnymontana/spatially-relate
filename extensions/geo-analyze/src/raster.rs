@@ -322,6 +322,31 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_zone_reads_each_tile_once() {
+        // Ten tiles across and two down, with a cache of one and bytes for
+        // a single pass over the grid.
+        let mut q = json!({
+            "band": {
+                "source": "model", "layer": "field", "kind": "continuous", "frame": "yard",
+                "datum": "unknown", "units": "K", "affine": [1, 0, 0, 0, 1, 0],
+                "pixel": "center", "width": 80, "height": 16
+            },
+            "data": (0..1280).map(|i| f64::from(i) * 0.1).collect::<Vec<_>>(),
+            "input": {"frame": "yard", "weights": "area", "zones": [{"id": "all", "geometries": [
+                "POLYGON((-0.5 -0.5,79.5 -0.5,79.5 15.5,-0.5 15.5,-0.5 -0.5))"
+            ]}]},
+            "limits": {"tileSize": 8, "cacheTiles": 1, "maxBytes": 10_240, "maxCells": 1280}
+        });
+        let narrow = run("zones", q.clone()).unwrap();
+        assert_eq!(narrow["usage"]["reads"], 20);
+        assert_eq!(narrow["usage"]["cells"], 1280);
+        q["limits"] = json!({});
+        let whole = run("zones", q).unwrap();
+        assert_eq!(whole["usage"]["reads"], 1);
+        assert_eq!(narrow["zones"], whole["zones"]);
+    }
+
+    #[test]
     fn series_use_the_same_kernel_and_write_missing_values_as_null() {
         // Two cells at three times, with one value missing.
         let mut q = json!({
