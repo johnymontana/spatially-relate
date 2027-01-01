@@ -1035,9 +1035,9 @@ This included 462 of 42,361 unit addresses (1.09%).
 
 The repeat sample covered 300 named rows (242 legal suffixes and 58
 government forms) and 300 distinct addresses, all with a street or route
-term. Automated checks found no confirmed personal name. Seven company
-labels also matched individual-name patterns in the private file. These
-remain ambiguous. Keep organisation names out of the release.
+term. Automated checks found no confirmed personal name. In seven sampled rows,
+part of a company label also appeared as an individual owner in the
+private file. Those matches remain ambiguous. Keep organisation names out of the release.
 
 One suppression key per repeated Milwaukee number again matched all 698
 rows in both profiles. The default release refused the unreviewed licence
