@@ -25,16 +25,37 @@ pub(crate) fn narrower(g: &Geometry, rect: Rect) -> Option<(Geometry, Rect)> {
 /// Prepare a feature once before indexing or querying. An RFC 7946 cut
 /// introduces a synthetic boundary along 180°. Dissolve that boundary so
 /// points there remain interior and do not inflate shared lengths.
+/// Refuses a feature at least 180° wide. [`crate::wide::Shape::prepare`]
+/// takes those too.
 pub fn prepare(g: Geometry, space: Space) -> Result<Geometry, &'static str> {
+    narrow(g, space)?.map_err(|_| {
+        "at least 180° wide, which full-geometry distances do not cover. Split into smaller features or use representative points"
+    })
+}
+
+/// The planar geometry of a feature narrower than 180°, or the feature
+/// as stored when it is at least that wide in both intervals.
+pub(crate) fn narrow(
+    g: Geometry,
+    space: Space,
+) -> Result<Result<Geometry, Geometry>, &'static str> {
     if space == Space::Planar {
-        return Ok(g);
+        return Ok(Ok(g));
     }
     let r = g.bounding_rect().ok_or("empty geometry")?;
     let shifted = narrower(&g, r);
-    let (g, r) = shifted.unwrap_or((g, r));
-    if r.width() >= 180. {
-        return Err("ambiguous WGS 84 extent (at least 180° wide). Split into smaller features before joining");
+    // Adding 360° folds a box or a parallel drawn from -180° to 180° onto
+    // one meridian, where nothing of it is left.
+    let area = matches!(g, Geometry::Polygon(_) | Geometry::MultiPolygon(_));
+    let line = matches!(g, Geometry::LineString(_) | Geometry::MultiLineString(_));
+    let folded = |r: &Rect| r.width() == 0. && (area || line && r.height() == 0.);
+    if shifted
+        .as_ref()
+        .map_or(r.width() >= 180., |(_, r)| r.width() >= 180. || folded(r))
+    {
+        return Ok(Err(g));
     }
+    let (g, r) = shifted.unwrap_or((g, r));
     if let Geometry::MultiPolygon(mp) = &g {
         // An unsplit multipart need not pay for a union, which can
         // introduce rounding at vertices away from the cut.
@@ -45,10 +66,10 @@ pub fn prepare(g: Geometry, space: Space) -> Result<Geometry, &'static str> {
         {
             let oriented = mp.orient(Direction::Default);
             let joined = geo::algorithm::bool_ops::unary_union(&oriented);
-            return Ok(Geometry::MultiPolygon(joined));
+            return Ok(Ok(Geometry::MultiPolygon(joined)));
         }
     }
-    Ok(g)
+    Ok(Ok(g))
 }
 
 pub(crate) fn offsets(ra: Rect, rb: Rect) -> (f64, f64) {
