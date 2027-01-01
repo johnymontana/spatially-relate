@@ -74,6 +74,49 @@ def remote_latest(bucket: Bucket) -> dict[str, Any] | None:
     return None if data is None else parse(LATEST, data)
 
 
+STORE_LIMIT = 16_000_000
+
+
+def publish_stores(
+    bucket: Bucket, directory: Path, manifest: dict, current: dict, previous: bytes | None,
+    selection: set[str],
+) -> None:
+    """Add one protected batch. Do not rewrite the release pointer or parcel objects."""
+    release = current["release"]
+    key = f"{release}/{STORES}"
+
+    def unchanged():
+        if remote_latest(bucket) != current or bucket.read(key, STORE_LIMIT) != previous:
+            raise PipelineError("release or store catalogue changed during the batch")
+
+    data = (directory / STORES).read_bytes()
+    if len(data) > STORE_LIMIT:
+        raise PipelineError("store catalogue is too large")
+    entries = read_stores(directory, manifest)
+    if not selection or not selection <= {e["area"] for e in entries}:
+        raise PipelineError("missing selected store")
+    prior = parse(STORES, previous) if previous is not None else {"release": release, "stores": []}
+    if not release or manifest["release"] != release or prior["release"] != release:
+        raise PipelineError("wrong release for store batch")
+    if [e for e in entries if e["area"] not in selection] != [
+        e for e in prior["stores"] if e["area"] not in selection
+    ]:
+        raise PipelineError("store batch changed an unselected area")
+    unchanged()
+    for entry in entries:
+        if entry["area"] in selection:
+            path = entry["path"]
+            archive = f"{release}/{path}"
+            if not bucket.matches(archive, entry):
+                bucket.put(archive, directory / path, entry, KINDS[".gz"], FIXED)
+                if not bucket.matches(archive, entry):
+                    raise PipelineError("missing uploaded store")
+    unchanged()
+    bucket.put(key, directory / STORES, digest(directory / STORES), KINDS[".json"], POINTER)
+    if remote_latest(bucket) != current or bucket.read(key, STORE_LIMIT) != data:
+        raise PipelineError("could not confirm the store catalogue")
+
+
 def upload(
     work: Work, base: Path, bucket: Bucket, given: Settings, web: Client, report: Report,
     *, withdraw_from: dict | None = None,

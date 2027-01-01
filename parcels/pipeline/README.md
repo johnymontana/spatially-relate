@@ -346,6 +346,13 @@ terms and stays out. An area with only share-alike parcels gets no archive.
 
 ### Describe the stores
 
+The [protected workflow](../../docs/parcel-operations.md) accepts up to 200
+areas per dispatch. It verifies and retains previously catalogued archives
+of the current release, including credits and share-alike omissions. It
+checks every new upload by reading it back before switching the catalogue.
+It does not change the release pointer. Keep a single writer and inspect
+the origin before retrying an interrupted batch.
+
 `stores` reads a directory with two files for each store. `us-county-55025.tar.gz` holds the
 directory `us-county-55025` and `ATTRIBUTION.md`. `us-county-55025.json` holds what the builder
 counted:

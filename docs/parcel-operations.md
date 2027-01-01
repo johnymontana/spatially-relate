@@ -65,13 +65,22 @@ pending job with a later one even when running jobs cannot be cancelled.
    last. Verify the public manifest, owner null counts and HTTPS area
    import from a clean machine. Stop on any failed check.
 4. Dispatch **parcels-stores** with comma-separated selectors such as
-   `us/county/55025`. Use place cuts for oversized counties. Include all
-   areas to keep when rebuilding a catalogue. The protected matrix builds
+   `us/county/55025`. Use place cuts for oversized counties. Choose up to
+   200 areas per batch. Use smaller batches when approval or build time
+   could exceed the one-day artifact lifetime. The protected matrix builds
    parcels and stack-lead adjacency only, with Relate 1.7.0. Approve the
    catalogue after checking the selection. Review the archive credits,
    memory measurements and the current release ID before announcing it.
    The job summary lists measured open memory and the planning estimate in
    bytes. Investigate warnings privately before approving publication.
+5. Wait for the catalogue job to finish. Verify the expected areas and
+   archive digests in `stores.json`. Repeat step 4 for each remaining batch
+   on the same release. A batch replaces only its selected areas. The job
+   downloads and checks earlier archives and preserves their entries. It
+   needs room for the release, earlier stores and the new batch. A missing
+   archive, failed check or changed index stops the job. Inspect the
+   origin and retry the same batch after resolving the problem. Start
+   with a fresh selection after a release change or withdrawal.
 
 ## Handle a removal
 

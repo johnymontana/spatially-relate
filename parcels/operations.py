@@ -25,10 +25,10 @@ from .pipeline.bucket import Bucket, connect, missing, settings
 from .pipeline.check import check
 from .pipeline.conform import conform
 from .pipeline.fetch import Client, fetch, probe
-from .pipeline.publish import publish, remote_latest
+from .pipeline.publish import STORE_LIMIT, publish, publish_stores, remote_latest
 from .pipeline.record import load, tables_of
-from .pipeline.release import _copy, read_names, release
-from .pipeline.stores import stores
+from .pipeline.release import _copy, entry_of, read_names, release, verify
+from .pipeline.stores import restore_stores, stores
 from .pipeline.suppress import given_list, suppress
 from .pipeline.withdraw import _local, withdraw
 from .pipeline.work import PipelineError, Work, write_json
@@ -379,13 +379,16 @@ def check_selection(item, selection, received):
 
 
 def check_archives(archives, selection):
+    selected = identifiers(selection, 200)
+    require(all(AREA.fullmatch(area) for area in selected), "Expected US counties or places")
     expected = {
-        area.replace("/", "-") + ext
-        for area in identifiers(selection, 200)
-        for ext in [".tar.gz", ".json"]
+        area.replace("/", "-") + ext for area in selected for ext in [".tar.gz", ".json"]
     }
+    require(not archives.is_symlink() and archives.is_dir(), "Invalid store artifact directory")
+    files = list(archives.iterdir())
     require(
-        expected == {p.name for p in archives.iterdir() if p.is_file()},
+        all(not p.is_symlink() and p.is_file() for p in files)
+        and expected == {p.name for p in files},
         "Store artifact set incomplete or inconsistent",
     )
 
@@ -430,22 +433,20 @@ def catalogue_stores(root, base, bucket):
     write_json(base / "latest.json", current)
     directory = _local(bucket, base, current)
     work = Work(root / "stores")
-    # Replacing a catalogue with one batch would silently lose prior stores.
     archives = root / "archives"
-    check_archives(archives, os.environ["SELECTION"])
-    from .pipeline.release import parse
-
-    data = bucket.read(f"{directory.name}/stores.json", 16_000_000)
+    selected = os.environ["SELECTION"]
+    check_archives(archives, selected)
+    with work.scratch("catalogue") as scratch, work.duckdb(scratch) as con:
+        manifest = verify(con, directory, current["release"], entry_of(current))
+    require(manifest.get("gate") == {"lifted": []}, "Expected the default release gate")
+    data = bucket.read(f"{directory.name}/stores.json", STORE_LIMIT)
     if data is not None:
-        previous = parse("stores.json", data)
-        require(previous["release"] == current["release"], "Stale catalogue")
-        for entry in previous["stores"]:
-            require(
-                (archives / (entry["id"] + ".tar.gz")).is_file(),
-                "Include all previously catalogued areas in this run",
-            )
+        require(len(data) <= STORE_LIMIT, "Previous store catalogue is too large")
+        restore_stores(directory, manifest, bucket, data)
+    elif (directory / "stores.json").exists():
+        raise PipelineError("stale local catalogue")
     stores(work, base, archives)
-    require(not publish(work, base).detail["skipped"], "Publish skipped")
+    publish_stores(bucket, directory, manifest, current, data, set(identifiers(selected, 200)))
 
 
 def main(command):
