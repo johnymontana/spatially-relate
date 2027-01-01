@@ -33,7 +33,8 @@ export const LANDING_NODES =
 
 export const LANDING_EDGES =
   "MATCH (a)-[r]->(b)\n" +
-  "RETURN id(r) AS id, a.key AS `from`, b.key AS `to`, type(r) AS type, properties(r) AS props\n" +
+  "RETURN id(r) AS id, a.key AS `from`, labels(a)[0] AS fromLabel,\n" +
+  "  b.key AS `to`, labels(b)[0] AS toLabel, type(r) AS type, properties(r) AS props\n" +
   "ORDER BY coalesce(r.rank, r.seq, r.distanceM, r.costS, r.lengthM)";
 
 /** What the store holds, by label set and by relationship pattern: how a
@@ -240,24 +241,21 @@ export function snapshotNode({ label, props }: Snapshot["nodes"][number]): [stri
   ];
 }
 
-export function snapshotEdge(
-  { type, from, to, props }: Snapshot["edges"][number],
-  sourceLabel: string,
-  targetLabel: string,
-): [string, string, string] {
+export function snapshotEdge(edge: Snapshot["edges"][number]): [string, string, string] {
+  const { type, from, fromLabel, to, toLabel, props } = edge;
   // Preserve parallel segments, ordered route steps, and separate travel
   // profiles and weights using the same identities as the spatial tools.
   const keys = ["key", "seq", "profile", "weight"].filter((k) => k in props);
   const identity = keys.length ? " {" + keys.map((k) => k + ": row.props." + k).join(", ") + "}" : "";
   const merge = [
-    `MATCH (a:${schemaName(sourceLabel)} {key: row.a})`,
-    `MATCH (b:${schemaName(targetLabel)} {key: row.b})`,
+    `MATCH (a:${schemaName(fromLabel)} {key: row.a})`,
+    `MATCH (b:${schemaName(toLabel)} {key: row.b})`,
     `MERGE (a)-[r:${schemaName(type)}${identity}]->(b)`,
     "SET r += row.props",
   ].join("\n");
   return [
     merge,
-    `${type} relationships · ${sourceLabel} → ${targetLabel}`,
+    `${type} relationships · ${fromLabel} → ${toLabel}`,
     `{a: ${literal(from)}, b: ${literal(to)}, props: ${properties(props)}}`,
   ];
 }

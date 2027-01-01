@@ -4,7 +4,6 @@ import { snapshotEdge, snapshotNode, snapshotWrite } from "../store/queries";
 import type { Snapshot } from "./model";
 
 export function cypher({ nodes, edges }: Snapshot): string[] {
-  const labels = new Map(nodes.map((node) => [node.id, node.label]));
   const groups = new Map<string, { caption: string; rows: string[] }>();
   const add = (merge: string, caption: string, row: string) => {
     const group = groups.get(merge);
@@ -13,14 +12,10 @@ export function cypher({ nodes, edges }: Snapshot): string[] {
   };
 
   // The order of first insertion guarantees all nodes (including isolates)
-  // precede any relationships. Resolve endpoints by label as well as key.
+  // precede any relationships. Keys are unique only within a label, so
+  // each relationship carries both endpoint labels from the query.
   for (const node of nodes) add(...snapshotNode(node));
-  for (const edge of edges) {
-    const from = labels.get(edge.from);
-    const to = labels.get(edge.to);
-    if (!from || !to) throw new Error("Missing relationship endpoint in the graph export.");
-    add(...snapshotEdge(edge, from, to));
-  }
+  for (const edge of edges) add(...snapshotEdge(edge));
 
   // Bound both the number of rows and the size of each pasted query.
   // A single large geometry stays intact, even if it needs its own batch.

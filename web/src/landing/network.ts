@@ -9,7 +9,7 @@ type Point = Place["at"];
 type Ref = { connector_id: string; at: number };
 type Rule = {
   access_type: string;
-  between?: [number, number];
+  between?: [number, number] | null;
   when?: {
     mode?: string[];
     heading?: "forward" | "backward";
@@ -17,8 +17,8 @@ type Rule = {
     vehicle?: unknown;
     using?: string[];
     recognized?: string[];
-  };
-};
+  } | null;
+} | null;
 
 function list<T>(value: unknown): T[] {
   // Nested Overture properties are JSON strings in Mapbox vector tiles.
@@ -61,9 +61,11 @@ function access(road: string, rules: Rule[], start: number, end: number) {
   let allowed = defaults[road] ?? all;
   const denied = { forward: 0, backward: 0 };
   let oneway = false;
-  for (const { access_type, when = {}, between = [0, 1] } of rules) {
-    if (when.during || when.vehicle) continue;
-    const { heading, mode, recognized, using } = when;
+  for (const rule of rules) {
+    if (!rule) continue;
+    const { access_type, when, between } = rule;
+    if (when?.during || when?.vehicle) continue;
+    const { heading, mode, recognized, using } = when ?? {};
     let close = access_type === "denied";
     if (close) {
       if (recognized?.length || using?.length) continue;
@@ -75,7 +77,8 @@ function access(road: string, rules: Rule[], start: number, end: number) {
       );
       if (!close && using?.length) continue;
     }
-    const extent = Math.min(end, between[1]) - Math.max(start, between[0]);
+    const [low, high] = between ?? [0, 1];
+    const extent = Math.min(end, high) - Math.max(start, low);
     if (close ? extent <= 1e-9 : extent < end - start - 1e-9) continue;
     const mask = mode?.length
       ? mode.reduce((bits, m) => bits | (modes[m] ?? 0), 0)
@@ -109,7 +112,7 @@ function metres([x, y]: Point, [u, v]: Point) {
 // Segment geometry may be clipped at a tile edge or simplified between
 // junctions. Locate each end on the fragment instead of applying the full
 // road's linear references to its clipped length.
-function locate(line: Ring, [x, y]: Point) {
+function locate(line: Ring, [x, y]: Point, after = -1) {
   let offset = 0,
     error = Infinity;
   const cos = Math.cos(y * radians);
@@ -122,8 +125,11 @@ function locate(line: Ring, [x, y]: Point) {
       py = y - b;
     const t = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy || 1)));
     const dist = Math.hypot(px - t * dx, py - t * dy);
-    if (dist < error) {
-      offset = i - 1 + t;
+    const candidate = i - 1 + t;
+    // A loop visits its first connector twice. On a tie, prefer the first
+    // projection after the piece's start so the return leg keeps its bends.
+    if (dist < error || (dist === error && offset <= after && candidate > after)) {
+      offset = candidate;
       error = dist;
     }
   }
@@ -138,7 +144,7 @@ function piece(lines: Ring[], from: Point, to: Point): Ring {
   let bends: Ring = [];
   for (const line of lines) {
     const a = locate(line, from),
-      b = locate(line, to);
+      b = locate(line, to, a.offset);
     if (a.error + b.error >= best || b.offset <= a.offset) continue;
     best = a.error + b.error;
     bends = line.slice(Math.floor(a.offset) + 1, Math.ceil(b.offset));
