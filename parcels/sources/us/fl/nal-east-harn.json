@@ -1,0 +1,122 @@
+{
+  "id": "us-fl-nal-east-harn",
+  "coverage": {
+    "country": "us",
+    "region": "fl"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Tax%20Roll%20Data%20Files/NAL/2026F/{part}%20Final%20NAL%202026.zip",
+    "format": "csv",
+    "parts": {
+      "12009": "Brevard%2015",
+      "12011": "Broward%2016",
+      "12019": "Clay%2020",
+      "12031": "Duval%2026",
+      "12035": "Flagler%2028",
+      "12051": "Hendry%2036",
+      "12069": "Lake%2045",
+      "12085": "Martin%2053",
+      "12087": "Monroe%2054",
+      "12095": "Orange%2058",
+      "12097": "Osceola%2059",
+      "12099": "Palm%20Beach%2060",
+      "12107": "Putnam%2064",
+      "12109": "Saint%20Johns%2065",
+      "12127": "Volusia%2074"
+    }
+  },
+  "cadence": "irregular",
+  "license": {
+    "class": "presumed",
+    "url": "https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx",
+    "text": "There are no restrictions on the use of tax rolls or public records unless specified here: Ch. 119, F.S. - Public Records",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true
+  },
+  "joins": "us-fl-parcels-east-harn",
+  "join_key": {
+    "table": "PARCEL_ID",
+    "geometry": "PARCELNO"
+  },
+  "conform": {
+    "roll_year": "ASMNT_YR",
+    "address": {
+      "field": [
+        "PHY_ADDR1",
+        "PHY_ADDR2"
+      ],
+      "nulls": [
+        "-",
+        ".",
+        "0",
+        "0000",
+        "N/A",
+        "Unassigned Location RE",
+        "VACANT LAND"
+      ]
+    },
+    "locality": {
+      "field": "PHY_CITY",
+      "nulls": [
+        "Unincorporated County"
+      ]
+    },
+    "postcode": "PHY_ZIPCD",
+    "use_code": "DOR_UC",
+    "use_desc": {
+      "field": "DOR_UC",
+      "lookup": "fl-dor-use-desc"
+    },
+    "use_class": {
+      "field": "DOR_UC",
+      "lookup": "fl-dor-use-class"
+    },
+    "land_value": {
+      "field": "LND_VAL",
+      "nulls": [
+        "0"
+      ],
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "AV_NSD",
+      "kind": "assessed"
+    },
+    "value_year": "ASMNT_YR",
+    "market_value": "JV",
+    "year_built": "ACT_YR_BLT",
+    "building_area_m2": {
+      "field": "TOT_LVG_AREA",
+      "scale": 0.09290304
+    },
+    "building_count": "NO_BULDNG",
+    "units": "NO_RES_UNTS",
+    "lot_area_m2": {
+      "field": "LND_SQFOOT",
+      "scale": 0.09290304
+    },
+    "last_sale_year": "SALE_YR1",
+    "last_sale_month": "SALE_MO1",
+    "last_sale_price": "SALE_PRC1",
+    "owner_name": {
+      "field": "OWN_NAME",
+      "nulls": [
+        "REFERENCE ONLY",
+        "UNKNOWN"
+      ]
+    },
+    "owner_mailing": [
+      "OWN_ADDR1",
+      "OWN_ADDR2",
+      "OWN_CITY",
+      "OWN_STATE",
+      "OWN_ZIPCD"
+    ]
+  },
+  "notes": "The tax roll of the counties of us-fl-parcels-east-harn.\n\nPublisher: Florida Department of Revenue, Property Tax Oversight. The NAL file (name, address, legal) is the real property roll of one county as a zipped CSV. Landing page: https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx. Guide: https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/User%20Guides/2026%20Users%20guide%20and%20quick%20reference/2026_NAL_SDF_NAP_Users_Guide.pdf. Checked live on 2027-01-01: both, and the listing of the 2026 folder, which has one file for each of the 67 counties, all named Final and dated 2026-09-23 to 2026-12-16. Fourteen were downloaded and read, 2,151,609 rows: the nine of the shapes, and Columbia, Leon, Miami-Dade, Orange and St. Johns. Every PARCEL_ID is unique in its file. The start of each of the other 53 was read too: all 67 have the same header of 167 fields, and no character outside ASCII was seen.\n\nCadence: preliminary rolls come in July, first final rolls in October, and a second final roll after the value adjustment board ends. Only the newest is online. The year and the word Final are in the file name, so access.url needs an edit when a new kind is published.\n\nTerms: see the notes of us-fl-parcels-east-harn.\n\nJoin: PARCEL_ID equals PARCELNO as text. In the nine counties 99.4 % of parcels have a roll row. Shapes are of April and the roll is of autumn, so new numbers miss on one side. The readme says that a parcel whose owner is exempt from disclosure is left out of the roll, although its shape stays. Such a parcel has no attributes here and a null owner_kind, and nothing tells it from another parcel without a row.\n\nValues: JV, just value, is the appraiser's opinion of market value and goes to market_value. AV_NSD, the assessed value for taxes other than school taxes, is total_value. State law caps its yearly growth, so it can be far below market value. LND_VAL is the market value of the land, or its use value where the land is classed as agricultural, so it is an assessed value and not a market value. It is not capped: it exceeds total_value on 16 % of rows. Its 0 stands for no value, mostly on condominiums, and is null. The building's value is not published on its own, and nothing is subtracted to get one. The roll has no tax amount.\n\nSale: the roll holds up to two sales, and only of this year and the year before, by year and month. A parcel without one may still have been sold earlier. The guide says that the two are chosen for the Department's statistics and not by date. Sale 1 is mapped. Sale 2 is later on 16,348 of 285,579 rows with a sale (6 %), and there last_sale is not the last one. A record cannot take the later of two sets of fields. The separate Sale Data File has every sale and was not tried.\n\nUse: DOR_UC is the Department's code of three digits. The lookups are written from the table in the guide. A multi-family building of 10 units or more (003) is residential here, though the Department lists it as commercial. Vacant government land (080) is public. Land not zoned for agriculture (099) is vacant.\n\nAreas: TOT_LVG_AREA is an effective area. The appraiser may weight garages and porches by a factor before they are added. LND_SQFOOT is the site in square feet. Both are converted. Some counties leave LND_SQFOOT blank for condominiums.\n\nAddress: PHY_ADDR1 and PHY_ADDR2 are on one line, and the parts are not published. Placeholders (VACANT LAND, a dash, N/A) and the city Unincorporated County are nulls. In Franklin County a few values of PHY_CITY are a lot, a street or a business and not a place. Some road names hold the same two words as the owner's name, which looks like private roads named after a resident. The public address can therefore repeat an owner's name.\n\nOwners: OWN_NAME holds one text of at most 30 characters, and longer names are cut. It may name two people, and then it counts as individual. No redaction marker was found: the source leaves the whole row out. REFERENCE ONLY, 6,382 rows of Miami-Dade, and UNKNOWN stand for no owner. Many public bodies are written in forms that owner_names.json does not recognise (USA, a county's name alone, TIITF, water management districts), so they count as individual. The FIDU fields are blank by law since 2012."
+}

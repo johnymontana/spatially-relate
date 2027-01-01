@@ -1,0 +1,108 @@
+{
+  "id": "us-fl-nal-east-2011",
+  "coverage": {
+    "country": "us",
+    "region": "fl"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Tax%20Roll%20Data%20Files/NAL/2026F/{part}%20Final%20NAL%202026.zip",
+    "format": "csv",
+    "parts": {
+      "12043": "Glades%2032"
+    }
+  },
+  "cadence": "irregular",
+  "license": {
+    "class": "presumed",
+    "url": "https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx",
+    "text": "There are no restrictions on the use of tax rolls or public records unless specified here: Ch. 119, F.S. - Public Records",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true
+  },
+  "joins": "us-fl-parcels-east-2011",
+  "join_key": {
+    "table": "PARCEL_ID",
+    "geometry": "PARCELNO"
+  },
+  "conform": {
+    "roll_year": "ASMNT_YR",
+    "address": {
+      "field": [
+        "PHY_ADDR1",
+        "PHY_ADDR2"
+      ],
+      "nulls": [
+        "-",
+        ".",
+        "0",
+        "0000",
+        "N/A",
+        "Unassigned Location RE",
+        "VACANT LAND"
+      ]
+    },
+    "locality": {
+      "field": "PHY_CITY",
+      "nulls": [
+        "Unincorporated County"
+      ]
+    },
+    "postcode": "PHY_ZIPCD",
+    "use_code": "DOR_UC",
+    "use_desc": {
+      "field": "DOR_UC",
+      "lookup": "fl-dor-use-desc"
+    },
+    "use_class": {
+      "field": "DOR_UC",
+      "lookup": "fl-dor-use-class"
+    },
+    "land_value": {
+      "field": "LND_VAL",
+      "nulls": [
+        "0"
+      ],
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "AV_NSD",
+      "kind": "assessed"
+    },
+    "value_year": "ASMNT_YR",
+    "market_value": "JV",
+    "year_built": "ACT_YR_BLT",
+    "building_area_m2": {
+      "field": "TOT_LVG_AREA",
+      "scale": 0.09290304
+    },
+    "building_count": "NO_BULDNG",
+    "units": "NO_RES_UNTS",
+    "lot_area_m2": {
+      "field": "LND_SQFOOT",
+      "scale": 0.09290304
+    },
+    "last_sale_year": "SALE_YR1",
+    "last_sale_month": "SALE_MO1",
+    "last_sale_price": "SALE_PRC1",
+    "owner_name": {
+      "field": "OWN_NAME",
+      "nulls": [
+        "REFERENCE ONLY",
+        "UNKNOWN"
+      ]
+    },
+    "owner_mailing": [
+      "OWN_ADDR1",
+      "OWN_ADDR2",
+      "OWN_CITY",
+      "OWN_STATE",
+      "OWN_ZIPCD"
+    ]
+  },
+  "notes": "The tax roll of the counties of us-fl-parcels-east-2011.\n\nThe rest is in the notes of us-fl-nal-east-harn."
+}
