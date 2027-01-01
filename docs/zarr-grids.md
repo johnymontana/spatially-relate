@@ -5,7 +5,7 @@ query it with the [raster module](terrain.md#sample-a-grid). Only the chunks tha
 a query touches are requested. Nothing is written to a graph.
 
 [Typed API](../browser/zarr.d.ts) · [Synthetic stores](../fixtures/zarr) ·
-[Tests](../browser/test/zarr.test.js) · [ADR 0081](adr/ADR/0081.md) · [ADR 0083](adr/ADR/0083.md)
+[Tests](../browser/test/zarr.test.js) · [ADR 0081](adr/ADR/0081.md) · [ADR 0086](adr/ADR/0086.md)
 
 ## Open an array and sample it
 
