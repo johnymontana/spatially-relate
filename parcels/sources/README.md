@@ -123,10 +123,12 @@ person must compare both with the [current conditions](https://use-land-property
 The page refused an automated request. The polygon records remain restricted.
 
 A boundary polygon can appear in two authorities. The sample had 81 IDs in both
-Rutland and Melton. Authority-specific keys preserve those occurrences. For totals
-across authorities, compare footprints for each INSPIRE ID and count an identical
-footprint once. Investigate differing footprints before computing totals.
-The maintainer must decide whether releases should retain both keys.
+Rutland and Melton. Within one English or Welsh harvest, conform counts
+each ID and identical footprint once under the lowest authority code. A
+removal can name any originating authority. Investigate distinct footprints
+of the same ID before computing totals. They stay separate, flagged as
+[conflicts](../schema/parcel.md#keys), without sale facts. Rebuild older
+work directories to obtain the aliases.
 
 For a local sale join, copy the region's three JSON files to a private scratch
 directory outside the checkout, preserving the `gb/eng` or `gb/wls` layout.

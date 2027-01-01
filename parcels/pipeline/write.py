@@ -13,7 +13,7 @@ import shapely
 
 from .. import schema
 from ..schema import release as contract
-from . import boundary
+from . import boundary, inspire
 from . import geometry as geo
 from .conform import PUBLIC_DROP, PUBLIC_NAME, PUBLIC_WITHHELD
 from .record import Record, load
@@ -36,6 +36,12 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
     if not files:
         raise PipelineError(f"{source} is empty: run conform")
     credits = read_json(source / "sources.json")
+    for path in files:
+        primary = credits[path.stem][0]["id"]
+        if (primary in inspire.PREFIX or record.id in inspire.PREFIX) and (
+            primary != record.id or primary != f"{record.country}-{record.region}-inspire"
+        ):
+            raise PipelineError("the supplied record differs from the INSPIRE harvest")
     work.clear(*TREES.values(), "privacy")
     # What an earlier suppression reported is not true of the new files.
     work.path("reports/suppress.json").unlink(missing_ok=True)
@@ -45,6 +51,8 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
         for path in files:
             code = path.stem
             boundaries = boundary.read([path], record.country)
+            primary = credits[code][0]["id"]
+            overlaps = inspire.read(con, [path]) if primary in inspire.PREFIX else {}
             reason = not_public(credits[code])
             if reason and "public" in profiles:
                 refused[code] = reason
@@ -74,6 +82,7 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
                     credits[code],
                     public_name=PUBLIC_NAME,
                     boundaries=boundaries,
+                    overlaps=overlaps,
                 )
                 report.add("parcels" if profile == "full" else "publicParcels", rows)
                 if not rows:
@@ -147,7 +156,8 @@ def partition(root: Path, country: str, region: str, jurisdiction: str, part: in
 
 
 def write_partition(
-    con, relation: str, target: Path, profile: str, sources: list[dict], public_name=None, boundaries=None
+    con, relation: str, target: Path, profile: str, sources: list[dict], public_name=None,
+    boundaries=None, overlaps=None,
 ) -> int:
     """Sort `relation`, the rows of one jurisdiction, and write them as one file.
 
@@ -183,10 +193,14 @@ def write_partition(
         kinds: set[int] = set()
         box = [np.inf, np.inf, -np.inf, -np.inf]
         written = 0
+        has_inspire = any(s["id"] in inspire.PREFIX for s in sources)
+        retained = {}
         with pq.ParquetWriter(temporary, fields, compression="zstd") as out:
             for table in groups(reader, fields):
                 if profile == "public":
                     guard(table)
+                if overlaps:
+                    retained.update({k: overlaps[k] for k in table["key"].to_pylist() if k in overlaps})
                 shapes = geo.read_wkb(table["geometry"].to_pylist())
                 kinds.update(shapely.get_type_id(shapes).tolist())
                 here = shapely.total_bounds(shapes)
@@ -196,6 +210,7 @@ def write_partition(
             out.add_key_value_metadata(
                 {
                     **boundary.metadata(boundaries or []),
+                    **(inspire.metadata(retained) if has_inspire else {}),
                     "geo": json.dumps(geoparquet(kinds, box)),
                     "parcels:schema": schema.version(),
                     "parcels:profile": profile,

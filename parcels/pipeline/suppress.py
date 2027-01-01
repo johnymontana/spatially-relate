@@ -16,7 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .. import schema
-from . import boundary
+from . import boundary, inspire
 from .work import PipelineError, Report, Work, sql_text
 from .write import TREES, restacked, write_partition
 
@@ -132,7 +132,9 @@ def read(paths: list[Path]) -> str:
     return f"read_parquet([{', '.join(map(sql_text, paths))}], hive_partitioning = false)"
 
 
-def of_numbers(con, paths: list[Path], keys: set[str]) -> tuple[set[str], set[str]]:
+def of_numbers(
+    con, paths: list[Path], keys: set[str], historical: set[str] | None = None
+) -> tuple[set[str], set[str]]:
     """The keys of every row whose number the list names, in the files of one jurisdiction,
     and the entries that matched. All rows of a number may be the same person's."""
     entries = [(number, key) for key in sorted(keys) for number in schema.suppressed_numbers(key)]
@@ -148,6 +150,16 @@ def of_numbers(con, paths: list[Path], keys: set[str]) -> tuple[set[str], set[st
         ON concat(f.country, '/', f.jurisdiction, '/', f.parcel_id) = l.number"""
     ).fetchall()
     con.unregister("listed")
+    if any("country=gb" in p.parts for p in paths) or any(k.startswith("gb/") for k in keys):
+        by_number = {}
+        for number, entry in entries:
+            by_number.setdefault(number, set()).add(entry)
+        for key, overlap in inspire.read(con, paths).items():
+            numbers = overlap.numbers(key)
+            for number in numbers & by_number.keys():
+                rows.extend((key, entry) for entry in by_number[number])
+                if historical is not None:
+                    historical.update(numbers)
     return {r[0] for r in rows}, {r[1] for r in rows}
 
 
@@ -212,7 +224,8 @@ def rewrite(con, paths: list[Path], profile: str, gone: set[str]) -> None:
     )
     target = paths[0].with_name("part-0.parquet")
     rows = write_partition(
-        con, "stay", target, profile, sources_of(paths), boundaries=boundary.read(paths)
+        con, "stay", target, profile, sources_of(paths), boundaries=boundary.read(paths),
+        overlaps=inspire.read(con, paths),
     )
     con.execute("DROP VIEW stay")
     con.unregister("gone")

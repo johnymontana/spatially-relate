@@ -77,6 +77,16 @@ Do not release a diagnostic run that omits tables with redactions.
 Each table reports `parcelsWithoutRow`. The total `parcelsWithoutTableRow`
 counts distinct parcels matched by none of the requested tables.
 
+For an English or Welsh [INSPIRE harvest](../sources/README.md#united-kingdom),
+`inspireDuplicates` counts rows discarded from other authorities for identical
+ID and footprint pairs. `inspireConflictingIds` counts IDs with multiple
+footprints. Inspect the `conflict` flags in
+[`parcels:inspire`](../schema/parcel.md#keys) before computing totals.
+Run all authorities of one region together so the pipeline can record every
+removal alias. A release takes at most one work directory per regional
+INSPIRE source. Rebuild older local INSPIRE files before use. The release
+gate stays in force.
+
 A fetch shares unchanged bytes for identical download URLs within a work
 directory. Cookies live only for one client session. A metadata request
 that gets 404 on HEAD tries a ranged GET. A refusal ends the request.

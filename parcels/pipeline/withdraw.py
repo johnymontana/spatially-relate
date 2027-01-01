@@ -93,7 +93,7 @@ def withdraw(
         trees = [Path(f) for f in full]
         for place, paths in places.items():
             files = [directory / p for p in paths]
-            drop, matched = of_numbers(con, files, keys)
+            drop, matched = of_numbers(con, files, keys, historical=numbers)
             found_keys |= matched
             named, matched = owners_by_full(con, files, trees, owners)
             found_owners |= matched
@@ -203,10 +203,13 @@ def _holds(con, bucket: Bucket, id: str, numbers: set[str], scratch: Path) -> bo
     """Whether a release of the bucket has a parcel with one of `numbers`. It goes by the
     objects and not by a manifest, which an upload that stopped lacks."""
     places = {tuple(n.split("/")[:2]) for n in numbers}
+    # An INSPIRE alias can point to a different authority's directory.
+    inspect_gb = any(country == "gb" for country, _ in places)
     for key in bucket.keys(f"{id}/"):
         parts = dict(p.split("=", 1) for p in key.split("/") if "=" in p)
         if not key.endswith(".parquet") or (
             (parts.get("country"), parts.get("jurisdiction")) not in places
+            and not (inspect_gb and parts.get("country") == "gb")
         ):
             continue
         path = scratch / "object.parquet"

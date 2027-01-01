@@ -24,7 +24,7 @@ import pyarrow.parquet as pq
 
 from .. import schema
 from ..schema import release as contract
-from . import boundary
+from . import boundary, inspire
 from .check import check
 from .fetch import Client
 from .geometry import CORNERS
@@ -351,11 +351,16 @@ def _one_directory_each(places: list[Place]) -> None:
     """A jurisdiction lies in one place, so that a key occurs once; and a release holds one
     retrieval of a source."""
     seen, credits = set(), {}
+    regions = {}
     for place in places:
         if place.label in seen:
             raise PipelineError(f"{place.label} comes from two inputs")
         seen.add(place.label)
         for credit in place.credits:
+            if credit["id"] in inspire.PREFIX:
+                root = place.root.resolve()
+                if regions.setdefault(credit["id"], root) != root:
+                    raise PipelineError("INSPIRE authorities must come from one regional harvest")
             if credits.setdefault(credit["id"], credit) != credit:
                 raise PipelineError(f"{credit['id']}: two retrievals of one source")
 
@@ -571,6 +576,7 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
     box = ", ".join(f"{'min' if c.endswith('min') else 'max'}(bbox.{c})" for c in CORNERS)
     paths = [p.relative_to(directory).as_posix() for p in directory.rglob("part-*.parquet")]
     objects, sources = [], {}
+    review = inspire.Review()
     for path in sorted(paths, key=contract.object_order):
         file = directory / path
         metadata = pq.read_metadata(file).metadata
@@ -591,6 +597,8 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
         own = dict(
             con.execute(f"SELECT source_id, count(*) FROM {read([file])} GROUP BY ALL").fetchall()
         )
+        if inspire.KEY in metadata or inspire.PREFIX.keys() & own.keys():
+            review.add(con, file)
         if place["country"] == "ca" and (place["region"] == "nb" or place["jurisdiction"] == "13"):
             if (
                 place["region"] != "nb" or place["jurisdiction"] != "13"
@@ -636,6 +644,7 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
                 {code}, {sql_text(path)}, count(*), {box}
                 FROM {read([file])} WHERE {code} IS NOT NULL GROUP BY {code}"""
             )
+    review.verify(con)
     if not objects:
         raise PipelineError("a release without a parcel")
     directories = {(o["country"], o["jurisdiction"], o["path"].rpartition("/")[0]) for o in objects}
