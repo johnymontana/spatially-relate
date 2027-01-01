@@ -468,7 +468,9 @@ impl<R: Reader> Raster<R> {
                 out.valid[at] = valid;
                 out.coverage[at] = coverage;
                 out.valid_area_m2[at] = area;
-                if valid == 0 || coverage < q.min_coverage {
+                // Cells without area cannot weigh anything.
+                let weighs = !by_area || area > 0.;
+                if valid == 0 || !weighs || coverage < q.min_coverage {
                     continue;
                 }
                 let mean = finite(sum / if by_area { area } else { valid as f64 })?;

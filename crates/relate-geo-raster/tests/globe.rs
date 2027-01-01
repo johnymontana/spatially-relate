@@ -214,6 +214,22 @@ fn cells_without_area_give_no_area_weighted_values() {
     assert_eq!(all.included_area_m2, Some(0.));
     assert!(all.values.is_none());
     assert!(zone(&band, &data, &[WORLD], json!({})).values.is_some());
+    // A series leaves such a slice without a value, and does not fail.
+    let mut stack = serde_json::to_value(&band).unwrap();
+    stack["axes"] = json!([{"name": "time", "units": "days", "values": [0, 1]}]);
+    let stack: Band = serde_json::from_value(stack).unwrap();
+    for (weights, valued) in [("area", false), ("equal", true)] {
+        let q = json!({"frame": "WGS84", "weights": weights, "along": {"axis": "time"},
+            "zones": [{"id": "zone", "geometries": [WORLD]}]});
+        let twice = [data.clone(), data.clone()].concat();
+        let series =
+            now(open(&stack, &twice).zone_series(serde_json::from_value(q).unwrap())).unwrap();
+        assert_eq!(
+            (series.valid, series.valid_area_m2),
+            (vec![18; 2], vec![0.; 2])
+        );
+        assert!(series.mean.iter().all(|mean| mean.is_finite() == valued));
+    }
     band.kind = Kind::Class;
     let all = zone(&band, &data, &[WORLD], json!({"weights": "area"}));
     assert!(all.values.is_none());
