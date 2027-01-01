@@ -175,6 +175,7 @@ def release(
             replaced["withdrawn"],
             row_group,
             full,
+            permissions={"lifted": gate.lifted()},
         )
     if names is None:
         report.warn("no area has a name: give --area-names")
@@ -398,6 +399,7 @@ def assemble(
     withdrawn: Iterable[str],
     row_group: int = schema.MAX_ROW_GROUP_ROWS,
     full: Iterable[Path] = (),
+    permissions: dict | None = None,
 ) -> dict[str, Any]:
     """Write `<base>/<id>/` and then `<base>/latest.json`; returns the manifest.
 
@@ -413,7 +415,7 @@ def assemble(
     directory.mkdir(parents=True)
     try:
         fill(directory)
-        manifest = _index(con, directory, id, created, terms, names, row_group)
+        manifest = _index(con, directory, id, created, terms, names, row_group, permissions)
         entry = digest(directory / MANIFEST)
         roots = [*directory.glob("country=*"), *directory.glob("share-alike/*")]
         problems = check(work, roots, list(full)).detail["problems"]
@@ -442,7 +444,7 @@ def write_latest(base: Path, id: str, entry: dict[str, Any], withdrawn: Iterable
     return document
 
 
-def _index(con, directory, id, created, terms, names, row_group) -> dict[str, Any]:
+def _index(con, directory, id, created, terms, names, row_group, permissions) -> dict[str, Any]:
     """Write areas.parquet, sources.json, ATTRIBUTION.md and manifest.json."""
     objects, credits = describe(con, directory)
     areas = directory / AREAS
@@ -497,6 +499,8 @@ def _index(con, directory, id, created, terms, names, row_group) -> dict[str, An
         },
         "objects": objects,
     }
+    if permissions is not None:
+        manifest["gate"] = permissions
     validate(MANIFEST, manifest)
     write_json(directory / MANIFEST, manifest)
     return manifest

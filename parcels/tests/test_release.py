@@ -110,6 +110,7 @@ def test_the_stage_reproduces_the_fixture_release(finished):
 def test_by_default_no_owner_name_leaves(work, tmp_path, base):
     report = release(work, fixture_works(tmp_path / "in", *US), base, created="2027-02-03")
     assert report.detail["release"] == "2027.02" and report.detail["gate"] == {"lifted": []}
+    assert read_json(base / "2027.02/manifest.json")["gate"] == {"lifted": []}
     got = rows(base / "2027.02")
     before = rows(CURRENT)
     named = [r for k, r in before.items() if k in got and r["owner_name"]]
@@ -549,6 +550,7 @@ def withdrawn(work, base, s3, path, **more):
 def test_a_takedown_replaces_the_release(made, work, tmp_path):
     s3 = FakeS3()
     published(work, made, s3)
+    initial_gate = read_json(made / "2027.01/manifest.json")["gate"]
     before = rows(made / "2027.01")
     path = listed(tmp_path, "key\nus/99001/022-101\nus/99001/030-100#2\nus/99007/C-1\nus/1/x\n")
     report = withdrawn(work, made, s3, path)
@@ -561,6 +563,7 @@ def test_a_takedown_replaces_the_release(made, work, tmp_path):
     assert not [k for k in s3.objects if k.startswith("2027.01/")]
     assert not (made / "2027.01").exists()
     verified(work, made)
+    assert read_json(made / "2027.01.1/manifest.json")["gate"] == initial_gate
     after = rows(made / "2027.01.1")
     gone = {"us/99001/022-101", "us/99001/030-100", "us/99001/030-100#2", "us/99007/C-1"}
     assert before.keys() - after.keys() == gone
