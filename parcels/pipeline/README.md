@@ -48,6 +48,20 @@ Each stage also runs alone: `python3 -m parcels.pipeline <stage> ... --work <dir
 `probe` and `fetch` take one record. Run them for each table record too, or use `run`, which
 does.
 
+## Files that cannot be read
+
+GDAL opens a download only as the `access.format` of its record, and a GeoPackage with a
+virtual table of SpatiaLite is refused. Otherwise the content of a download could make GDAL
+read another file of your machine.
+
+These stop a run: an `access.where` that fails or names an unknown field, a JSON file beside
+the record that does not parse, and a join field with a value that cannot be read. Each of
+them could hide a table row that withholds a name. An `access.where` that matches no row is a
+warning.
+
+Any other value that is not UTF-8 text, or that is a list or an object, becomes null and is
+counted as `unreadableValues`. In an owner field it withholds the owner.
+
 ## Area codes beyond the block
 
 The block gives the codes that are a prefix of its own. The others need a file each. Without
@@ -73,7 +87,9 @@ which has the names.
 Give its path with `--list` or in `PARCELS_SUPPRESSION_LIST`. Keep it outside the
 repository, because it identifies the people it protects. The stage refuses a list inside
 the repository, and no report repeats an entry. Without a list the stage changes nothing and
-says so. After it has run, `write` needs a new `conform`, and `suppress` must follow again.
+says so. If a list was given and the stage fails, it removes `normalised/`. `run` reads the
+list before it fetches anything. After `suppress` has run, `write` needs a new `conform`, and
+`suppress` must follow again.
 
 ## Memory
 

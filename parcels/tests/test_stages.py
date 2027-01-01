@@ -18,6 +18,7 @@ from parcels.pipeline import geometry as geo
 from parcels.pipeline import stamp as stamping
 from parcels.pipeline.check import check
 from parcels.pipeline.conform import conform
+from parcels.pipeline.fetch import Client
 from parcels.pipeline.run import run
 from parcels.pipeline.stamp import Table, stamp
 from parcels.pipeline.suppress import suppress
@@ -116,6 +117,19 @@ def test_an_edge_belongs_to_the_smallest_code_and_tables_give_the_rest(work, tmp
         stamp(path, work, tmp_path / "blocks.gpkg", assign={"csd": assign["zcta"]})
     with pytest.raises(PipelineError, match="no field GEOID20"):
         stamp(path, work, tmp_path / "blocks.gpkg")
+    (tmp_path / "latin.csv").write_bytes(b"b,z\n990010001001002,\xe9\n")
+    for wrong in (
+        Table(tmp_path / "zcta.csv", "nope", "z"),
+        Table(tmp_path / "latin.csv", "b", "z"),
+    ):
+        with pytest.raises(PipelineError, match="zcta: .* is not a UTF-8 table with the columns"):
+            stamp(
+                path,
+                work,
+                tmp_path / "blocks.gpkg",
+                block_field="CODE",
+                assign={"zcta": wrong},
+            )
 
 
 def test_a_layer_that_blocks_do_not_nest_in_has_its_own_test(work, tmp_path):
@@ -305,6 +319,22 @@ def test_a_bad_list_is_refused_without_repeating_it(copy, tmp_path, text, messag
 def test_a_list_in_the_repository_is_refused(copy):
     with pytest.raises(PipelineError, match="inside the repository"):
         suppress(copy, ROOT / "parcels/list.csv")
+
+
+def test_a_list_that_fails_leaves_no_public_tree(copy, tmp_path):
+    with pytest.raises(PipelineError, match="cannot be read"):
+        suppress(copy, tmp_path / "nofile.csv")
+    assert not copy.path("normalised").exists() and tree(copy, "full")
+
+
+def test_a_run_reads_the_list_before_anything_else(work, tmp_path):
+    def refuse(*_):
+        raise AssertionError("a request was sent")
+
+    with pytest.raises(PipelineError, match="cannot be read"):
+        run(RECORD, work, suppression=tmp_path / "nofile.csv", client=Client(refuse, sleep=refuse))
+    assert read_json(work.path("reports/run.json"))["stages"] == {}
+    assert [p.name for p in work.root.iterdir()] == ["reports"]
 
 
 # --- check -----------------------------------------------------------------------------------

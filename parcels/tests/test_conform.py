@@ -3,17 +3,21 @@
 import datetime
 import json
 import random
+import sqlite3
 import subprocess
+import sys
 import zipfile
 
 import numpy as np
 import pyarrow.parquet as pq
+import pyogrio
 import pytest
 import shapely
 
 from parcels import schema
 from parcels.pipeline import geometry as geo
 from parcels.pipeline.conform import conform
+from parcels.pipeline.gdal import convert_layer
 from parcels.pipeline.record import load, tables_of
 from parcels.pipeline.work import PipelineError, Work
 from parcels.pipeline.write import write
@@ -21,6 +25,7 @@ from parcels.schema.check import check_file
 from parcels.tests.pipeline import (
     EXPECTED,
     RECORD,
+    ROOT,
     TABLE,
     conformed,
     lot,
@@ -423,6 +428,183 @@ def test_a_zipped_geodatabase(work, tmp_path, inside):
     assert conform(path, work).counts["parcels"] == 3
 
 
+# --- what an upstream server or a bad file can do ---------------------------------------------
+
+
+def hostile(path, private):
+    """A GeoPackage with a layer that SpatiaLite reads from another file."""
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA writable_schema = 1")
+    con.execute(
+        "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES "
+        "('table', 'private', 'private', 0, ?)",
+        [f"CREATE VIRTUAL TABLE private USING VirtualText('{private}', 'UTF-8', 1)"],
+    )
+    con.commit()
+    con.close()
+
+
+@pytest.mark.parametrize("zipped", [False, True])
+@pytest.mark.parametrize("format", ["geojson", "csv", "gpkg"])
+def test_a_download_cannot_read_another_file(work, tmp_path, format, zipped):
+    """The content of a download is the upstream server's to choose."""
+    private = tmp_path / "private.csv"
+    private.write_text("ID,X,Y\nLOCAL-1,-87.5,43.2\n")
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    data = json.loads(path.read_text())
+    if format == "gpkg":
+        file = tmp_path / "features.gpkg"
+        hostile(file, private)
+    else:
+        file = tmp_path / f"data.{format}"
+        file.write_text(
+            "<OGRVRTDataSource><OGRVRTLayer name='private'><SrcDataSource>"
+            f"{private}</SrcDataSource><GeometryType>wkbPoint</GeometryType>"
+            "<GeometryField encoding='PointFromColumns' x='X' y='Y'/>"
+            "</OGRVRTLayer></OGRVRTDataSource>"
+        )
+    url = file.name
+    if zipped:
+        url += ".zip"
+        with zipfile.ZipFile(tmp_path / url, "w") as z:
+            z.write(file, file.name)
+    data["access"] = {"protocol": "file", "url": url, "format": format}
+    if format == "csv":
+        data["access"]["geometry"] = {"x": "X", "y": "Y"}
+    path.write_text(json.dumps(data))
+    with pytest.raises(PipelineError) as e:
+        conform(path, work)
+    assert "LOCAL" not in str(e.value) and not conformed(work)
+    out = tmp_path / "out.gpkg"
+    if format == "csv" and not zipped:  # the text itself is a table, of no use and no harm
+        assert "LOCAL" not in str(pyogrio.raw.read(convert_layer(tmp_path / url, out)))
+    else:
+        with pytest.raises(PipelineError):
+            convert_layer(tmp_path / url, out)
+
+
+@pytest.mark.parametrize(
+    "where", ["STATUSS = 'ACTIVE'", "\"STATUSS\" = 'ACTIVE'", "STATUS =", "STATUS = 'ACTIVE'"]
+)
+@pytest.mark.parametrize("format", ["gpkg", "csv"])
+def test_a_filter_that_fails_does_not_empty_a_table(work, tmp_path, where, format):
+    """The table withholds the name that the geometry source gives."""
+    path = source(tmp_path, [({"ID": "1", "OWN": "ALDER ROW LLC"}, lot(0))], {"owner_name": "OWN"})
+    text = "ID,O,STATUS\n1,WITHHELD,ACTIVE\n2,WITHHELD,OLD\n"
+    joined = table(tmp_path, "t", text, {"owner_name": "O"}, access={"where": where})
+    if format == "gpkg":
+        subprocess.run(["ogr2ogr", tmp_path / "t.gpkg", tmp_path / "t.csv"], check=True)
+        data = json.loads(joined.read_text())
+        data["access"] |= {"url": "t.gpkg", "format": "gpkg"}
+        joined.write_text(json.dumps(data))
+    if where == "STATUS = 'ACTIVE'":
+        assert conform(path, work).counts["tableRows"] == 1
+        (row,) = conformed(work).values()
+        assert (row["owner_name"], row["owner_kind"]) == (None, "unknown")
+    else:
+        with pytest.raises(PipelineError, match="us-zz-t: "):
+            conform(path, work)
+        assert not conformed(work)
+
+
+def test_a_filter_that_matches_nothing_is_told(work, tmp_path):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    table(tmp_path, "t", "ID,USE\n1,a\n", {"use_code": "USE"}, access={"where": "USE = 'b'"})
+    assert "us-zz-t: no rows under access.where" in conform(path, work).warnings
+
+
+def test_text_that_is_not_utf8_is_null_counted_and_withholds(work, tmp_path):
+    rows = [({"ID": str(i), "OWN": "ALDER ROW LLC", "CITY": "x"}, lot(i)) for i in range(4)]
+    path = source(tmp_path, rows, {"owner_name": "OWN", "locality": "CITY"})
+    table(tmp_path, "t", "", {"owner_name": "O", "locality": ["C", "D"]})
+    (tmp_path / "t.csv").write_bytes(
+        b"ID,O,C,D\n0,Jos\xe9 Example,a,b\n1,ALDER ROW LLC,Montr\xe9al,b\n2,BIRCH LLC,a,b\n"
+    )
+    report = conform(path, work)
+    assert report.counts["unreadableValues"] == 2
+    assert report.detail["unreadableValues"] == {"us-zz-t:owner_name": 1, "us-zz-t:locality": 1}
+    assert "2 values could not be used: unreadableValues" in report.warnings
+    got = {k[-1]: (r["owner_name"], r["locality"]) for k, r in conformed(work).items()}
+    assert got == {
+        "0": (None, "a b"),
+        "1": ("ALDER ROW LLC", "b"),
+        "2": ("BIRCH LLC", "a b"),
+        "3": ("ALDER ROW LLC", "x"),
+    }
+    # A key that cannot be read would lose what its row withholds.
+    (tmp_path / "t.csv").write_bytes(b"ID,O,C,D\n\xe9,WITHHELD,a,b\n")
+    with pytest.raises(PipelineError, match="us-zz-t: the join field ID"):
+        conform(path, work)
+    (tmp_path / "t.csv").write_bytes(b"ID,O,C,D,\xe9\n0,WITHHELD,a,b,c\n")
+    with pytest.raises(PipelineError, match="us-zz-t: data that cannot be read"):
+        conform(path, work)
+    done = subprocess.run(
+        [sys.executable, "-m", "parcels.pipeline", "conform", path, "--work", work.root],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 2 and "Traceback" not in done.stderr
+
+
+def test_unmapped_text_that_is_not_utf8_leaves_the_raw_column(work, tmp_path):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    (tmp_path / "d.csv").write_bytes(b"ID,NOTE,MORE,X,Y\n1,caf\xe9,ok,-87.5,43.2\n")
+    data = json.loads(path.read_text())
+    data["access"] = {
+        "protocol": "file",
+        "url": "d.csv",
+        "format": "csv",
+        "geometry": {"x": "X", "y": "Y"},
+    }
+    path.write_text(json.dumps(data))
+    report = conform(path, work)
+    assert report.detail["unreadableValues"] == {"us-zz-test:raw": 1}
+    raw = json.loads(conformed(work)["us/99001/1"]["raw"])
+    assert raw["MORE"] == "ok" and "NOTE" not in raw
+
+
+def test_nested_json_is_null_and_counted(work, tmp_path):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"ID": str(i), "L": units, "OWN": own, "T": {"a": 1}},
+            "geometry": shapely.geometry.mapping(lot(i)),
+        }
+        for i, (units, own) in enumerate(
+            [([1, 2], ["WITHHELD", "ALDER LLC"]), ([3], ["ALDER LLC"]), (None, None)]
+        )
+    ]
+    (tmp_path / "d.geojson").write_text(
+        json.dumps({"type": "FeatureCollection", "features": features})
+    )
+    data = json.loads(path.read_text())
+    data["access"] = {"protocol": "file", "url": "d.geojson", "format": "geojson"}
+    data["conform"] |= {"units": "L", "owner_name": "OWN"}
+    path.write_text(json.dumps(data))
+    report = conform(path, work)
+    assert report.detail["unreadableValues"] == {
+        "us-zz-test:units": 2,
+        "us-zz-test:owner_name": 2,
+    }
+    for row in conformed(work).values():
+        assert (row["units"], row["owner_name"], row["owner_kind"]) == (None, None, "unknown")
+        assert json.loads(json.loads(row["raw"])["T"]) == {"a": 1}
+
+
+def test_a_file_that_is_not_its_format_is_an_error(work, tmp_path):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    data = json.loads(path.read_text())
+    for name, format in (("x.parquet", "geoparquet"), ("x.gpkg", "gpkg"), ("x.geojson", "geojson")):
+        for content in (b"garbage", b"PAR1garbage\x00\x00PAR1", b"SQLite format 3\x00garbage"):
+            (tmp_path / name).write_bytes(content)
+            data["access"] = {"protocol": "file", "url": name, "format": format}
+            path.write_text(json.dumps(data))
+            with pytest.raises(PipelineError):
+                conform(path, work)
+
+
 # --- records -------------------------------------------------------------------------------
 
 
@@ -469,6 +651,15 @@ def test_tables_are_found_beside_the_record():
     assert tables_of(load(RECORD), []) == []
     with pytest.raises(PipelineError, match="is a table source"):
         tables_of(load(TABLE))
+
+
+@pytest.mark.parametrize("fault", ['{"joins": "us-zz-test",}', "[]", b"\xff\xfe"])
+def test_a_file_beside_the_record_that_cannot_be_read_is_an_error(tmp_path, fault):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    (tmp_path / "t.json").write_bytes(fault if isinstance(fault, bytes) else fault.encode())
+    with pytest.raises(PipelineError, match="t.json, beside the record"):
+        tables_of(load(path))
+    assert tables_of(load(path), []) == []
 
 
 # --- geometry --------------------------------------------------------------------------------
