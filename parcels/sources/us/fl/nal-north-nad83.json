@@ -1,0 +1,121 @@
+{
+  "id": "us-fl-nal-north-nad83",
+  "coverage": {
+    "country": "us",
+    "region": "fl"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Tax%20Roll%20Data%20Files/NAL/2026F/{part}%20Final%20NAL%202026.zip",
+    "format": "csv",
+    "parts": {
+      "12001": "Alachua%2011",
+      "12005": "Bay%2013",
+      "12013": "Calhoun%2017",
+      "12029": "Dixie%2025",
+      "12037": "Franklin%2029",
+      "12041": "Gilchrist%2031",
+      "12047": "Hamilton%2034",
+      "12059": "Holmes%2040",
+      "12067": "Lafayette%2044",
+      "12077": "Liberty%2049",
+      "12091": "Okaloosa%2056",
+      "12121": "Suwannee%2071",
+      "12123": "Taylor%2072",
+      "12125": "Union%2073",
+      "12129": "Wakulla%2075",
+      "12131": "Walton%2076",
+      "12133": "Washington%2077"
+    }
+  },
+  "cadence": "irregular",
+  "license": {
+    "class": "restricted",
+    "url": "https://floridarevenue.com/Pages/conditions.aspx",
+    "text": "No material from MyFlorida.com or any Web site owned, operated, licensed or controlled by THE STATE OF FLORIDA or DMS may be copied, reproduced, republished, uploaded, posted, transmitted, or distributed in any way. Materials may be downloaded on any single personal computer, for non-commercial use only providing all copyright and other proprietary notices are kept intact.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true
+  },
+  "joins": "us-fl-parcels-north-nad83",
+  "join_key": {
+    "table": "PARCEL_ID",
+    "geometry": "PARCELNO"
+  },
+  "conform": {
+    "roll_year": "ASMNT_YR",
+    "address": {
+      "field": [
+        "PHY_ADDR1",
+        "PHY_ADDR2"
+      ],
+      "nulls": [
+        "-",
+        ".",
+        "0",
+        "0000",
+        "N/A",
+        "Unassigned Location RE",
+        "VACANT LAND"
+      ]
+    },
+    "locality": {
+      "field": "PHY_CITY",
+      "nulls": [
+        "Unincorporated County"
+      ]
+    },
+    "postcode": "PHY_ZIPCD",
+    "use_code": "DOR_UC",
+    "use_desc": {
+      "field": "DOR_UC",
+      "lookup": "fl-dor-use-desc"
+    },
+    "use_class": {
+      "field": "DOR_UC",
+      "lookup": "fl-dor-use-class"
+    },
+    "land_value": {
+      "field": "LND_VAL",
+      "nulls": [
+        "0"
+      ],
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "AV_NSD",
+      "kind": "assessed"
+    },
+    "value_year": "ASMNT_YR",
+    "market_value": "JV",
+    "year_built": "ACT_YR_BLT",
+    "building_area_m2": {
+      "field": "TOT_LVG_AREA",
+      "scale": 0.09290304
+    },
+    "building_count": "NO_BULDNG",
+    "units": "NO_RES_UNTS",
+    "lot_area_m2": {
+      "field": "LND_SQFOOT",
+      "scale": 0.09290304
+    },
+    "owner_name": {
+      "field": "OWN_NAME",
+      "nulls": [
+        "REFERENCE ONLY",
+        "UNKNOWN"
+      ]
+    },
+    "owner_mailing": [
+      "OWN_ADDR1",
+      "OWN_ADDR2",
+      "OWN_CITY",
+      "OWN_STATE",
+      "OWN_ZIPCD"
+    ]
+  },
+  "notes": "The tax roll of the counties of us-fl-parcels-north-nad83.\n\nThe rest is in the notes of us-fl-nal-east-harn. The class is restricted until a person decides between two conflicting texts of the Department: see Terms in the notes of us-fl-parcels-east-harn."
+}

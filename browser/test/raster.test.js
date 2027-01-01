@@ -232,6 +232,128 @@ test("area weights give a global mean, coverage by area and weighted percentiles
   await assert.rejects(dem.zones({ ...zones, weights: "cell" }), /unknown variant/);
 });
 
+// value = f(latitude, longitude) + g(time) - lapse(level) on 10° cells.
+const days = [54786.5, 54816, 54845.5, 54906.5];
+const levels = [1000, 500];
+const stack = { source: "model", layer: "ta", kind: "continuous", frame: "WGS84", datum: "unknown",
+  units: "K", affine: [10,0,0,0,-10,90], pixel: "corner", width: 36, height: 18,
+  axes: [{ name: "time", values: Float64Array.from(days), units: "days since 1850-01-01", calendar: "noleap" },
+    { name: "level", values: levels, units: "hPa" }] };
+const still = (row, col) => 280 + 30 * Math.cos((85 - 10 * row) * Math.PI / 180) + col / 10;
+const stacked = Float64Array.from({ length: 4 * 2 * 648 }, (_, i) => still(Math.floor(i % 648 / 36), i % 36)
+  + 0.03 * (days[Math.floor(i / 1296)] - days[0]) - 20 * (Math.floor(i / 648) % 2));
+const close = (a, b, tolerance = 1e-9) => assert.ok(Math.abs(a - b) <= tolerance, `${a} is not ${b}`);
+
+test("stacks select a slice and give typed series with closed-form reductions", async () => {
+  const mask = new Uint8Array(stacked.length).fill(1);
+  mask[1296 + 4 * 36 + 1] = 0; // 15°E 45°N at the second time, 1000 hPa
+  const model = await openRaster(stack, { data: stacked, valid: mask }, assets);
+  assert.deepEqual(model.band.axes[0].values, days);
+  assert.ok(Object.isFrozen(model.band.axes[0].values));
+  const at = { frame: "WGS84", points: [[15,45],[105,-15]] };
+  const aloft = await model.points({ ...at, select: { time: { index: 3 }, level: { value: 600, match: "nearest" } } });
+  assert.deepEqual(aloft.selection, [{ axis: "time", index: 3, value: 54906.5 }, { axis: "level", index: 1, value: 500 }]);
+  close(aloft.values[0], still(4, 1) + 0.03 * 120 - 20);
+  await assert.rejects(model.points(at), /along axis time/);
+  await assert.rejects(model.points({ ...at, select: { time: { value: 54787 }, level: { index: 0 } } }), /nearest/);
+
+  const request = { ...at, select: { level: { value: 1000 } }, along: { axis: "time" },
+    reduce: { statistics: ["mean","min","max","sum","trend"] } };
+  const series = await model.pointSeries(request);
+  for (const key of ["coordinates","x","y","values","coverage"]) assert.ok(series[key] instanceof Float64Array, key);
+  assert.ok(series.quality instanceof Uint8Array && series.reduced.count instanceof Uint32Array);
+  assert.deepEqual([...series.coordinates], days);
+  assert.deepEqual([...series.quality], [0,2,0,0, 0,0,0,0]);
+  assert.deepEqual([...series.coverage], [1,0.5,1,1]);
+  assert.ok(Number.isNaN(series.values[1]));
+  assert.deepEqual(series.selection, [{ axis: "level", index: 0, value: 1000 }]);
+  const { reduced } = series;
+  assert.deepEqual([reduced.minCount, ...reduced.count], [4, 3, 4]);
+  for (const key of request.reduce.statistics) assert.ok(Number.isNaN(reduced[key][0]), key);
+  const warming = 0.03 * (days.reduce((a, b) => a + b) / 4 - days[0]);
+  close(reduced.mean[1], still(10, 10) + warming);
+  close(reduced.sum[1], 4 * (still(10, 10) + warming));
+  close(reduced.max[1] - reduced.min[1], 0.03 * 120);
+  close(reduced.trend[1], 0.03, 1e-12);
+  const partial = await model.pointSeries({ ...request, series: false, reduce: { statistics: ["trend"], minCount: 3 } });
+  assert.deepEqual([partial.values.length, partial.quality.length, partial.reduced.mean], [0, 0, undefined]);
+  close(partial.reduced.trend[0], 0.03, 1e-12);
+
+  const zones = [{ id: "north", geometries: ["POLYGON((0 0,90 0,179 0,179 90,90 90,0 90,0 0))"] },
+    { id: "tiny", geometries: ["POLYGON((1 1,2 1,2 2,1 1))"] }];
+  const base = { frame: "WGS84", zones, weights: "area", select: { level: { index: 0 } } };
+  const all = await model.zoneSeries({ ...base, along: { axis: "time", range: [54800, 60000] },
+    reduce: { statistics: ["mean","trend"] } });
+  assert.deepEqual([all.firstIndex, ...all.coordinates], [1, ...days.slice(1)]);
+  assert.ok(all.valid instanceof Uint32Array);
+  for (const key of ["coverage","validAreaM2","mean","min","max"]) assert.ok(all[key] instanceof Float64Array, key);
+  for (let t = 0; t < 3; t++) {
+    const { zones: [one] } = await model.zones({ ...base, select: { level: { index: 0 }, time: { index: t + 1 } } });
+    assert.deepEqual([all.valid[t], all.coverage[t], all.validAreaM2[t], all.min[t], all.max[t]],
+      [one.valid, one.coverage, one.validAreaM2, one.values.min, one.values.max]);
+    close(all.mean[t], one.values.mean);
+  }
+  assert.deepEqual([all.zones[0].included, all.zones[1].included, all.valid[3]], [162, 0, 0]);
+  close(all.reduced.mean[0], (all.mean[0] + all.mean[1] + all.mean[2]) / 3);
+  assert.ok(Number.isNaN(all.reduced.trend[1]));
+  // The result transfers, and a band without axes has no selection.
+  const moved = structuredClone(all.mean, { transfer: [all.mean.buffer] });
+  assert.equal(moved.length, 6);
+  assert.ok(!("selection" in await (await grid()).points({ frame: "yard", points: [[0,0]] })));
+});
+
+test("tile readers receive the slice and budgets count every one", async () => {
+  const seen = [];
+  const reader = { readWindow({ x, y, width, height, index }) {
+    seen.push(index.join());
+    const start = (index[0] * 2 + index[1]) * 648;
+    return { data: Float64Array.from({ length: width * height },
+      (_, i) => stacked[start + (y + Math.floor(i / width)) * 36 + x + i % width]) };
+  } };
+  const tiles = await openRaster(stack, reader, assets);
+  const memory = await openRaster(stack, { data: stacked }, assets);
+  const query = { frame: "WGS84", points: [[15,45],[-175,-85],[16,44]], method: "bilinear",
+    select: { level: { index: 1 } }, along: { axis: "time", indices: [1,3] } };
+  const result = await tiles.pointSeries(query, { tileSize: 18, cacheTiles: 1 });
+  assert.deepEqual(result.values, (await memory.pointSeries(query)).values);
+  assert.deepEqual(new Set(seen), new Set(["1,1","2,1","3,1"]));
+  assert.equal(result.usage.cells, 9);
+
+  seen.length = 0;
+  await assert.rejects(tiles.pointSeries(query, { maxCells: 8 }), /cell budget/);
+  assert.equal(seen.length, 0);
+  await assert.rejects(tiles.pointSeries(query, { maxBytes: 2 * 648 * 8 }), /byte budget/);
+  assert.equal(seen.length, 2);
+
+  const controller = new AbortController();
+  const aborting = await openRaster(stack, { readWindow(window) {
+    controller.abort();
+    return reader.readWindow(window);
+  } }, assets);
+  await assert.rejects(aborting.pointSeries(query, { signal: controller.signal }), { name: "AbortError" });
+
+  // A band without axes calls its reader with the arguments it always had.
+  const flat = await openRaster(band, { readWindow(window) {
+    assert.deepEqual(Object.keys(window).sort(), ["height","signal","width","x","y"]);
+    return { data: new Uint8Array(window.width * window.height) };
+  } }, assets);
+  await flat.points({ frame: "yard", points: [[0,0]] });
+  await assert.rejects(openRaster(stack, { data: stacked.subarray(1) }, assets), RangeError);
+  await assert.rejects(openRaster({ ...stack, axes: [{ name: "time", values: [2,2], units: "1" }] },
+    { data: stacked }, assets), /increasing or decreasing/);
+});
+
+test("ground and height add up only for the same slice", async () => {
+  const axes = [{ name: "time", values: [1990,2020], units: "year" }];
+  const pixels = Float64Array.from([...data, ...data]);
+  const ground = await openRaster({ ...band, axes }, { data: pixels }, assets);
+  const height = await openRaster({ ...band, axes, kind: "height" }, { data: pixels }, assets);
+  const on = value => ({ frame: "yard", points: [[1,0]], select: { time: { value } } });
+  assert.equal(surfaceFromHeight(await ground.points(on(1990)), await height.points(on(1990))).values[0], 2);
+  const [old, recent] = [await ground.points(on(1990)), await height.points(on(2020))];
+  assert.throws(() => surfaceFromHeight(old, recent), /slice/);
+});
+
 test("approach windows, self exclusion, gaps, terrain and incomplete ray budgets", async () => {
   const plane = new Float64Array(25);
   const flat = await grid({},plane);

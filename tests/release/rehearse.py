@@ -1,7 +1,7 @@
 """Pack every extension and install the exact archives through Relate's GitHub test endpoints.
 
 Run on the named target with a directory of built executables. One release tag
-carries all ten packages. The loopback server serves only the expected
+carries all eleven packages. The loopback server serves only the expected
 responses, with no credentials, GitHub release or change to the user registry.
 The rendered install.sh, a plain install, an upgrade and the refusals all run
 against it before each command reads or writes a fixture.
@@ -243,6 +243,7 @@ def fixture(name, work, env):
         "overture-to-graph": ["fixtures/overture/places", "--theme", "places"],
         "osm-to-graph": ["fixtures/osm/contract.osm.pbf", "--network", "drive"],
         "gtfs-to-graph": [str(work / "feed.zip")],
+        "parcel-to-graph": ["fixtures/parcels/normalised/country=us", "--owners"],
         "geo-enrich": ["--from", "Place", "--predicate", "dwithin", "--distance-m", "100"],
         "geo-describe": ["--label", "Place"],
         "geo-analyze": ["--operation", "substring", "--request", "@examples/geometry/substring.json"],
@@ -264,7 +265,8 @@ def fixture(name, work, env):
         require(len(json.loads((work / "out.geojson").read_bytes())["features"]) == 2, "bad export")
     pattern, expected = {
         "geo-import": ("(n:Place)", 4), "overture-to-graph": ("(n:Place)", 10),
-        "gtfs-to-graph": ("(n:Stop)", 2), "osm-to-graph": ("()-[n:SEGMENT]->()", 23),
+        "gtfs-to-graph": ("(n:Stop)", 2), "parcel-to-graph": ("(n:Parcel)", 43),
+        "osm-to-graph": ("()-[n:SEGMENT]->()", 23),
         "geo-enrich": ("()-[n:NEAR]->()", 1), "geo-route": ("(n:Junction)", 5),
         "geo-describe": ("(n:Place)", 2), "geo-export": ("(n:Place)", 2),
     }.get(name, ("(n)", 0))
@@ -312,7 +314,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("version")
     parser.add_argument("target", choices=PLATFORMS)
-    parser.add_argument("binaries", type=Path, help="directory that holds the ten built executables")
+    parser.add_argument("binaries", type=Path, help="directory that holds the eleven built executables")
     parser.add_argument("output", type=Path)
     parser.add_argument("--glibc-floor", metavar="X.Y", help="newest glibc a Linux executable may need")
     options = parser.parse_args()

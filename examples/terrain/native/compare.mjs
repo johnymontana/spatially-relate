@@ -1,5 +1,5 @@
 // Run from a checkout after building the browser package and installing
-// geo-analyze. All five requests use the same grids in both hosts.
+// geo-analyze. All seven requests use the same grids in both hosts.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -23,7 +23,8 @@ async function browser(operation, request) {
     const sample = async grid => (await open(grid))[method](input, limits);
     return surfaceFromHeight(await sample(request.ground), await sample(request.height));
   }
-  return (await open(request))[operation](input, limits);
+  const method = operation.replace(/-(.)/, (_, letter) => letter.toUpperCase());
+  return (await open(request))[method](input, limits);
 }
 
 // The JSON wire format represents typed arrays as arrays and NaN as null.
@@ -32,7 +33,7 @@ const asJSON = result => JSON.parse(JSON.stringify(result, (_, value) =>
 
 const dir = mkdtempSync(join(tmpdir(), "relate-terrain-"));
 try {
-  for (const op of ["points", "profile", "zones", "visibility", "surface-from-height"]) {
+  for (const op of ["points", "profile", "zones", "point-series", "zone-series", "visibility", "surface-from-height"]) {
     const path = fileURLToPath(new URL(`./${op}.json`, import.meta.url));
     const request = JSON.parse(readFileSync(path, "utf8"));
     const actual = execFileSync(process.env.RELATE_BIN || "relate", [

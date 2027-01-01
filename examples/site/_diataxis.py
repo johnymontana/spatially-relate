@@ -22,7 +22,7 @@ KINDS = {
 GENERATED = {
     "first-graph": "tutorials", "first-route": "tutorials",
     "concepts": "explanation", "why-relationships": "explanation", "how-it-works": "explanation",
-    "decisions": "explanation",
+    "decisions": "explanation", "parcel-data-policy": "explanation",
     "conventions": "reference", "source-matrix": "reference", "benchmarks": "reference",
     "column-benchmark": "reference", "flags": "reference", "agent-skill": "reference", "mcp": "reference",
 }
@@ -35,7 +35,7 @@ SECTIONS = {
         ("Find a task", ["tasks.qmd", "recipe-readme", "counting.qmd", "troubleshooting.qmd"]),
         ("Load data", [
             "recipe-overture", "recipe-regional-imports", "regional-workflows", "native-imports",
-            "native-planning", "native-cache", "recipe-addresses", "recipe-attributes",
+            "native-planning", "native-cache", "parcels", "recipe-addresses", "recipe-attributes",
             "recipe-neo4j-spatial", "rejections", "recipe-source-history",
         ]),
         ("Relate features", [
@@ -52,13 +52,14 @@ SECTIONS = {
             "recipe-browser-import", "browser-imports",
         ]),
         ("Export and share", ["derivatives"]),
+        ("Published parcel data", ["parcel-removal"]),
         ("With an agent", ["agents.qmd", "recipe-mcp-agent"]),
         ("Deploy and release", ["offline.qmd", "native-releases", "npm-releases"]),
     ],
     "reference": [
         ("Commands", [
             "geo-inspect", "geo-import", "overture-to-graph", "osm-to-graph",
-            "gtfs-to-graph", "geo-enrich", "geo-route", "geo-analyze", "geo-export", "geo-describe", "flags",
+            "gtfs-to-graph", "parcel-to-graph", "geo-enrich", "geo-route", "geo-analyze", "geo-export", "geo-describe", "flags",
         ]),
         ("The stored graph", ["conventions", "predicates.qmd", "source-matrix"]),
         ("Versions and limits", ["compatibility.qmd", "benchmarks", "column-benchmark"]),
@@ -66,7 +67,7 @@ SECTIONS = {
     ],
     "explanation": [
         ("Ideas", ["why-relationships", "concepts", "how-it-works"]),
-        ("Choices", ["runtime.qmd", "decisions"]),
+        ("Choices", ["runtime.qmd", "parcel-data-policy", "decisions"]),
     ],
 }
 # Hand-written pages outside the four kinds: the landing page and the showcase.

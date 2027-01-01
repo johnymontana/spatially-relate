@@ -1,0 +1,163 @@
+{
+  "id": "us-va-roanoke-city-roll",
+  "coverage": {
+    "country": "us",
+    "region": "va",
+    "jurisdiction": "51770"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://www.arcgis.com/sharing/rest/content/items/523d89ebf23d4d84957f9fe5b9158bd9/data",
+    "format": "fgdb",
+    "layer": "TBL_Roanoke_City"
+  },
+  "cadence": "quarterly",
+  "license": {
+    "class": "open",
+    "url": "https://www.arcgis.com/home/item.html?id=523d89ebf23d4d84957f9fe5b9158bd9",
+    "text": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true,
+    "upstream_redaction": [
+      "N/A"
+    ]
+  },
+  "joins": "us-va-statewide",
+  "join_key": {
+    "table": "VGIN_QPID",
+    "geometry": "VGIN_QPID"
+  },
+  "conform": {
+    "address": "LOCADDR",
+    "number": {
+      "field": "ADDRNBR",
+      "nulls": [
+        "0"
+      ]
+    },
+    "street": [
+      "ADDRSTREET",
+      "ADDRSUFFIX",
+      "ADDRQUAD"
+    ],
+    "use_desc": "PROPERTYDE",
+    "use_class": {
+      "field": "PROPERTYDE",
+      "lookup": {
+        "100-Vacant Land": "vacant",
+        "140-Commercial Vacant": "vacant",
+        "151-Vacant-SFR-City": "public",
+        "152-Vacant-State": "public",
+        "153-Vacant-Federal": "public",
+        "154-Vacant-Regional": "public",
+        "155-Vacant-Religious": "vacant",
+        "156-Vacant-Charitable": "vacant",
+        "157-Vacant-Educational": "vacant",
+        "158-Vacant-Other": "vacant",
+        "159-Vacant Land-SCC": "vacant",
+        "200-SingleFamily": "residential",
+        "220-Res-NonlivingArea": "residential",
+        "2260-Res Condo Parent": "residential",
+        "251-SFR-City": "public",
+        "253-SFR-Federal": "public",
+        "254-SFR-Regional": "public",
+        "255-SFR-Religious": "other",
+        "256-SFR-Charitable": "other",
+        "258-SFR-Other": "residential",
+        "300-Multifamily": "residential",
+        "353-Multifamily-Federal": "public",
+        "354-Multifamily-Regional": "public",
+        "355-Multifamily-Religious": "other",
+        "356-Multifamily-Charitable": "other",
+        "400-Commercial/Industrial": "commercial",
+        "420-Comm/Ind-MiscImp": "commercial",
+        "4460-Comm Condo Parent": "commercial",
+        "451-Comm/Indust-City": "public",
+        "452-Comm/Indust-State": "public",
+        "453-Comm/Indust-Federal": "public",
+        "454-Comm/Indust-Regional": "public",
+        "455-Comm/Indust-Religious": "other",
+        "456-Comm/Indust-Charitable": "other",
+        "457-Comm/Indust-Educational": "other",
+        "458-Comm/Indust-Other": "commercial",
+        "459-Comm/Indust-SCC": "other",
+        "460-Commercial Condo": "commercial",
+        "5560-Vacant SCLT-Charitable": "vacant",
+        "5580-Vacant SCLT-Other": "vacant",
+        "6358-SCLT-Multifamily": "residential",
+        "6550-SCLT-Religious": "other",
+        "6560-SCLT-Charitable": "other",
+        "6580-SCLT-Other": "other",
+        "Comm Condo Parent - City": "public",
+        "Multi-Family Duplex": "residential"
+      }
+    },
+    "land_value": {
+      "field": "LANDVAL1",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "DWELLINGVA",
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "TOTALVAL1",
+      "kind": "assessed"
+    },
+    "value_year": {
+      "field": "ASSESSMENT",
+      "lookup": {
+        "01/01/2026": 2026
+      }
+    },
+    "lot_area_m2": {
+      "field": "SQFT",
+      "nulls": [
+        "0"
+      ],
+      "scale": 0.09290304
+    },
+    "last_sale_date": {
+      "field": "SALEDATE1",
+      "format": "%Y-%m-%dT%H:%M:%SZ",
+      "nulls": [
+        "1776-07-04T00:00:00Z",
+        "1900-01-01T00:00:00Z"
+      ]
+    },
+    "last_sale_price": "SALEAMT1",
+    "owner_name": {
+      "field": "OWNER",
+      "nulls": [
+        "N/A",
+        "UNKNOWN",
+        "UNKNOWN OWNER",
+        "UNKNOWN NAME",
+        "OWNER UNKNOWN",
+        "Unknown Owner"
+      ]
+    },
+    "owner_name_2": {
+      "field": "OWNER2",
+      "nulls": [
+        "N/A",
+        "UNKNOWN",
+        "UNKNOWN OWNER",
+        "UNKNOWN NAME",
+        "OWNER UNKNOWN",
+        "Unknown Owner"
+      ]
+    },
+    "owner_mailing": [
+      "OWNERADDR1",
+      "MAILCITY",
+      "MAILSTATE",
+      "MAINZIPCOD"
+    ]
+  },
+  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. All 44,492 rows were read on 2027-01-01. 377 rows print N/A for the owner. SALEDATE1 1776-07-04 stands for no date. Of the values the newest (suffix 1) are used. The year comes from ASSESSMENT: 43,976 rows say 01/01/2026 and other dates give null. Add the next year to the lookup when the table changes. SQFT follows the drawn polygon closely."
+}

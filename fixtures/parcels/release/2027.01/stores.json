@@ -1,0 +1,53 @@
+{
+  "version": "0.1",
+  "release": "2027.01",
+  "stores": [
+    {
+      "id": "us-county-99001",
+      "area": "us/county/99001",
+      "path": "stores/relate-1.7.0/us-county-99001-f3b84089f47c.tar.gz",
+      "bytes": 12345,
+      "sha256": "f3b84089f47c066e2482ae98a841ec87d88abd551a88359bbd0004b65619a2db",
+      "relate_version": "1.7.0",
+      "parcels": 31,
+      "parcels_left_out": 1,
+      "relationships": {
+        "TOUCHES": 90,
+        "WITHIN": 20
+      },
+      "layers": [
+        {
+          "name": "parcels",
+          "origin": "parcels 2027.01",
+          "nodes": 31,
+          "credits": [
+            {
+              "id": "us-zz-example",
+              "license_class": "open",
+              "license_url": "https://example.org/licence",
+              "attribution": null,
+              "retrieved": "2027-01-15",
+              "roll_year": 2026
+            }
+          ]
+        },
+        {
+          "name": "buildings",
+          "origin": "overture 2026-11-18.0",
+          "nodes": 20,
+          "credits": [
+            {
+              "id": "overture-buildings",
+              "license_class": "share-alike",
+              "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+              "attribution": "Synthetic data, in place of Overture Maps buildings",
+              "retrieved": "2027-01-20",
+              "roll_year": null
+            }
+          ]
+        }
+      ],
+      "memory_estimate_bytes": 176700
+    }
+  ]
+}

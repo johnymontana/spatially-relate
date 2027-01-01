@@ -33,6 +33,8 @@ OPERATIONS = {
     "points": "band, data, valid?, input, limits?",
     "profile": "band, data, valid?, input, limits?",
     "zones": "band, data, valid?, input, limits?",
+    "point-series": "band, data, valid?, input (points, along, select?, reduce?, series?), limits?",
+    "zone-series": "band, data, valid?, input (zones, along, select?, reduce?, weights?), limits?",
     "visibility": "band, data, valid?, input, limits?",
     "surface-from-height": "ground, height, input, limits?",
 }
@@ -118,6 +120,10 @@ def catalogue(sources, releases, allow_writes, grant=None):
                  "network bbox no-simplify pois way-tag tags turn-restrictions max-ways offset")
         importer("gtfs-to-graph", "Plan a transit feed import.",
                  "date transfer-m walk-to walk-max-m time-expanded max-trips offset")
+        # --polygon can name a local file, which a client must not choose.
+        importer("parcel-to-graph", "Plan an import of normalised parcel files by area code or box.",
+                 "area bbox max-rows offset label field owners history sales raw-props provenance "
+                 "simplify-m max-vertices strict")
     if grant:
         alias, label = grant
         add("geo-import", "Plan one configured source. Pass plan=false to write only this label.",

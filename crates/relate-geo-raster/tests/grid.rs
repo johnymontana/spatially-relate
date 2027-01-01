@@ -662,9 +662,8 @@ fn area_weights_give_the_mean_over_the_globe() {
     let all = weighted(&mut grid, &[WORLD], json!({}));
     // Every centre alike gives 1/2. The mean over a sphere is 2/3.
     assert!((mean(&plain) - 0.5).abs() < 1e-12);
-    // Two things separate the result from the exact mean on the ellipsoid:
-    // a cell holds the value at its centre, and its sides are geodesics
-    // where a cell of the grid follows parallels. Each is of the order of
+    // A cell holds the value at its centre, which separates the result from
+    // the exact mean on the ellipsoid. The difference is of the order of
     // the squared cell size in radians over 24, about 1.3e-5 here.
     assert!((mean(&all) - ellipsoid_mean(-90., 90.)).abs() < 1e-5);
     // The flattening of the ellipsoid moves the mean from the sphere's.

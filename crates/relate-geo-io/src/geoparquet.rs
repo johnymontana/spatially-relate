@@ -71,6 +71,9 @@ pub struct GeoparquetSource<R: ChunkReader + 'static = File> {
     counters: Arc<Counters>,
     row_groups: Option<(u64, u64)>,
     files: u64,
+    require_geometry: bool,
+    /// Read only these row groups, in ascending order (`None`: all).
+    groups: Option<Vec<usize>>,
 }
 
 /// Counters shared with the row filter (which must be `Send + 'static`).
@@ -138,6 +141,51 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
             counters: Arc::new(Counters::default()),
             row_groups: None,
             files: 0,
+            require_geometry: false,
+            groups: None,
+        }
+    }
+
+    /// Yield a row without geometry as a record error that names it. By
+    /// default it is passed over and only counted in the stats.
+    pub fn require_geometry(&mut self) {
+        self.require_geometry = true;
+    }
+
+    /// Read only these row groups, in ascending order (`None`: all). The
+    /// clip still prunes among them.
+    pub fn set_row_groups(&mut self, groups: Option<Vec<usize>>) {
+        self.groups = groups;
+    }
+
+    /// The row groups whose box statistics meet every one of `boxes`. One
+    /// without such statistics may hold anything and is among them.
+    pub fn row_groups_meeting(&mut self, boxes: &[Rect<f64>]) -> io::Result<Vec<usize>> {
+        let meta = self.metadata()?;
+        let layout = self.layout(&meta)?;
+        let parquet = meta.metadata();
+        let leaves = layout.covering.and_then(|c| covering_leaves(parquet, &c));
+        Ok((0..parquet.num_row_groups())
+            .filter(|&i| {
+                leaves
+                    .and_then(|l| row_group_box(parquet.row_group(i), l))
+                    .is_none_or(|b| boxes.iter().all(|r| rects_intersect(&b, r)))
+            })
+            .collect())
+    }
+
+    /// The number of rows the footer states.
+    pub fn num_rows(&mut self) -> io::Result<u64> {
+        let rows = self.metadata()?.metadata().file_metadata().num_rows();
+        Ok(rows.max(0) as u64)
+    }
+
+    /// The row groups a pass may read, before the clip.
+    fn allowed(&self, parquet: &ParquetMetaData) -> Vec<usize> {
+        let total = parquet.num_row_groups();
+        match &self.groups {
+            Some(groups) => groups.iter().copied().filter(|g| *g < total).collect(),
+            None => (0..total).collect(),
         }
     }
 
@@ -150,6 +198,33 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
             .map_err(|e| fatal(format!("{}: not a Parquet file: {e}", self.label)))?;
         self.meta = Some(meta.clone());
         Ok(meta)
+    }
+
+    /// One entry of the footer's key-value metadata.
+    pub fn key_value(&mut self, key: &str) -> io::Result<Option<String>> {
+        Ok(self
+            .metadata()?
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .and_then(|kvs| kvs.iter().find(|kv| kv.key == key))
+            .and_then(|kv| kv.value.clone()))
+    }
+
+    /// Every top-level column of the file, the geometry and the covering
+    /// included ([`FeatureSource::schema`] lists the properties only).
+    /// A type with no property form, such as binary, is `None`.
+    pub fn file_columns(&mut self) -> io::Result<Vec<Column>> {
+        Ok(self
+            .metadata()?
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| Column {
+                name: f.name().clone(),
+                ty: column_type(f.data_type()),
+            })
+            .collect())
     }
 
     fn layout(&self, meta: &ArrowReaderMetadata) -> io::Result<Layout> {
@@ -192,6 +267,7 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
         let mut leaves: Vec<usize> = (0..descr.num_columns())
             .filter(|leaf| mask.leaf_included(*leaf))
             .collect();
+        let allowed = self.allowed(parquet_meta);
         let groups: Vec<usize> = match self.opts.clip.and_then(|clip| {
             let covering = layout.covering.clone()?;
             let leaves = covering_leaves(parquet_meta, &covering)?;
@@ -203,17 +279,15 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
                         leaves.push(leaf);
                     }
                 }
-                parquet_meta
-                    .row_groups()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, rg)| {
-                        row_group_box(rg, covering).is_none_or(|b| rects_intersect(&b, &clip))
+                allowed
+                    .into_iter()
+                    .filter(|&i| {
+                        row_group_box(parquet_meta.row_group(i), covering)
+                            .is_none_or(|b| rects_intersect(&b, &clip))
                     })
-                    .map(|(i, _)| i)
                     .collect()
             }
-            None => (0..parquet_meta.num_row_groups()).collect(),
+            None => allowed,
         };
         let mut ranges: Vec<std::ops::Range<u64>> = groups
             .iter()
@@ -249,7 +323,76 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
             ranges,
             row_groups: parquet_meta.num_row_groups() as u64,
             row_groups_read: groups.len() as u64,
+            groups,
         })
+    }
+
+    /// The stream behind [`FeatureSource::features`], which holds no
+    /// borrow of the source.
+    pub(crate) fn rows(&mut self) -> io::Result<Rows> {
+        let meta = self.metadata()?;
+        let layout = self.layout(&meta)?;
+        let parquet_meta = meta.metadata().clone();
+        let descr = parquet_meta.file_metadata().schema_descr_ptr();
+
+        // Projection: geometry, id, and the wanted property columns.
+        let mask = projection_mask(&meta, &layout, &self.opts);
+        let mut builder =
+            ParquetRecordBatchReaderBuilder::new_with_metadata((self.opener)()?, meta.clone())
+                .with_projection(mask);
+
+        // Pruning and the row filter, when there is a clip and a covering.
+        self.counters = Arc::new(Counters::default());
+        let total = parquet_meta.num_row_groups() as u64;
+        let mut read = total;
+        let mut filtered = false;
+        let clip_plan = self.opts.clip.and_then(|clip| {
+            let covering = layout.covering.clone()?;
+            let leaves = covering_leaves(&parquet_meta, &covering)?;
+            Some((clip, covering, leaves))
+        });
+        if let Some((clip, covering, leaves)) = clip_plan {
+            let keep: Vec<usize> = self
+                .allowed(&parquet_meta)
+                .into_iter()
+                .filter(|&i| {
+                    row_group_box(parquet_meta.row_group(i), leaves)
+                        .is_none_or(|b| rects_intersect(&b, &clip))
+                })
+                .collect();
+            read = keep.len() as u64;
+            let counters = self.counters.clone();
+            let predicate = ArrowPredicateFn::new(
+                ProjectionMask::leaves(&descr, leaves),
+                move |batch: RecordBatch| -> Result<BooleanArray, ArrowError> {
+                    let mask = clip_mask(&batch, &covering, &clip);
+                    counters
+                        .scanned
+                        .fetch_add(batch.num_rows() as u64, Ordering::Relaxed);
+                    counters
+                        .clipped
+                        .fetch_add(mask.false_count() as u64, Ordering::Relaxed);
+                    Ok(mask)
+                },
+            );
+            builder = builder
+                .with_row_groups(keep)
+                .with_row_filter(RowFilter::new(vec![Box::new(predicate)]));
+            filtered = true;
+        } else if self.groups.is_some() {
+            let keep = self.allowed(&parquet_meta);
+            read = keep.len() as u64;
+            builder = builder.with_row_groups(keep);
+        }
+        self.row_groups = Some((total, read));
+        self.files = 1;
+
+        let reader = builder
+            .build()
+            .map_err(|e| fatal(format!("{}: {e}", self.label)))?;
+        let mut rows = Rows::new(reader, &layout, &self.opts, self.counters.clone(), filtered)?;
+        rows.require_geometry = self.require_geometry;
+        Ok(rows)
     }
 }
 
@@ -268,6 +411,8 @@ pub struct DataPlan {
     /// Row groups the clip's statistics leave (all of them without a
     /// clip or a covering column).
     pub row_groups_read: u64,
+    /// … and their indices.
+    pub groups: Vec<usize>,
 }
 
 impl DataPlan {
@@ -902,6 +1047,8 @@ pub(crate) struct Rows {
     /// Rows handed to the decoder so far (for error labels).
     seen: u64,
     done: bool,
+    /// A row without geometry is a record error, not a row to pass over.
+    require_geometry: bool,
 }
 
 impl Rows {
@@ -944,6 +1091,7 @@ impl Rows {
             filtered,
             seen: 0,
             done: false,
+            require_geometry: false,
         })
     }
 }
@@ -1003,6 +1151,9 @@ impl Iterator for Rows {
                 self.counters
                     .without_geometry
                     .fetch_add(1, Ordering::Relaxed);
+                if self.require_geometry {
+                    return Some(Err(bad_record(format!("{}: it has no geometry", label()))));
+                }
                 continue;
             }
             let Some(bytes) = binary_at(geom_col.as_ref(), row) else {
@@ -1044,70 +1195,7 @@ impl<R: ChunkReader + 'static> FeatureSource for GeoparquetSource<R> {
     }
 
     fn features(&mut self) -> io::Result<FeatureIter<'_>> {
-        let meta = self.metadata()?;
-        let layout = self.layout(&meta)?;
-        let parquet_meta = meta.metadata().clone();
-        let descr = parquet_meta.file_metadata().schema_descr_ptr();
-
-        // Projection: geometry, id, and the wanted property columns.
-        let mask = projection_mask(&meta, &layout, &self.opts);
-        let mut builder =
-            ParquetRecordBatchReaderBuilder::new_with_metadata((self.opener)()?, meta.clone())
-                .with_projection(mask);
-
-        // Pruning and the row filter, when there is a clip and a covering.
-        self.counters = Arc::new(Counters::default());
-        let total = parquet_meta.num_row_groups() as u64;
-        let mut read = total;
-        let mut filtered = false;
-        let clip_plan = self.opts.clip.and_then(|clip| {
-            let covering = layout.covering.clone()?;
-            let leaves = covering_leaves(&parquet_meta, &covering)?;
-            Some((clip, covering, leaves))
-        });
-        if let Some((clip, covering, leaves)) = clip_plan {
-            let keep: Vec<usize> = parquet_meta
-                .row_groups()
-                .iter()
-                .enumerate()
-                .filter(|(_, rg)| {
-                    row_group_box(rg, leaves).is_none_or(|b| rects_intersect(&b, &clip))
-                })
-                .map(|(i, _)| i)
-                .collect();
-            read = keep.len() as u64;
-            let counters = self.counters.clone();
-            let predicate = ArrowPredicateFn::new(
-                ProjectionMask::leaves(&descr, leaves),
-                move |batch: RecordBatch| -> Result<BooleanArray, ArrowError> {
-                    let mask = clip_mask(&batch, &covering, &clip);
-                    counters
-                        .scanned
-                        .fetch_add(batch.num_rows() as u64, Ordering::Relaxed);
-                    counters
-                        .clipped
-                        .fetch_add(mask.false_count() as u64, Ordering::Relaxed);
-                    Ok(mask)
-                },
-            );
-            builder = builder
-                .with_row_groups(keep)
-                .with_row_filter(RowFilter::new(vec![Box::new(predicate)]));
-            filtered = true;
-        }
-        self.row_groups = Some((total, read));
-        self.files = 1;
-
-        let reader = builder
-            .build()
-            .map_err(|e| fatal(format!("{}: {e}", self.label)))?;
-        Ok(Box::new(Rows::new(
-            reader,
-            &layout,
-            &self.opts,
-            self.counters.clone(),
-            filtered,
-        )?))
+        Ok(Box::new(self.rows()?))
     }
 
     fn stats(&self) -> ReadStats {
@@ -1491,6 +1579,15 @@ mod tests {
             errors[0]
         );
         assert_eq!(items[8].as_ref().unwrap().key, "place-0009");
+        assert_eq!(src.stats().rows_without_geometry, 1);
+
+        // A source whose schema requires a geometry names the row instead.
+        src.require_geometry();
+        let items: Vec<_> = src.features().unwrap().collect();
+        assert_eq!(items.len(), 10);
+        let e = items[6].as_ref().unwrap_err();
+        assert!(crate::is_record_error(e));
+        assert!(e.to_string().contains("'place-0006'"), "{e}");
         assert_eq!(src.stats().rows_without_geometry, 1);
     }
 

@@ -1,10 +1,7 @@
 //! Centre-in-polygon zonal statistics with an explicit denominator.
-use super::{Kind, Raster, Reader};
-use geo::{Contains, Coord, CoordsIter, Geometry, Point, Validation};
-use relate_geo::{
-    overlay::{edges, validate_frame},
-    wkt_io, Error, Result,
-};
+use super::{axes::Select, Band, Kind, Raster, Reader, EDGE_TOLERANCE};
+use geo::{Contains, Coord, CoordsIter, Geometry, LinesIter, Point, Polygon, Validation};
+use relate_geo::{overlay::validate_frame, wkt_io, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -29,7 +26,7 @@ pub enum Weights {
 }
 
 impl Weights {
-    fn is_equal(&self) -> bool {
+    pub(crate) fn is_equal(&self) -> bool {
         *self == Self::Equal
     }
 }
@@ -45,6 +42,9 @@ pub struct Zones {
     pub percentiles: Vec<f64>,
     #[serde(default)]
     pub weights: Weights,
+    /// One slice per axis of a stacked band.
+    #[serde(default)]
+    pub select: Select,
 }
 
 /// The optional fields are present with area weights only.
@@ -101,12 +101,20 @@ pub(crate) fn polygons(frame: &str, s: &str) -> Result<Geometry> {
     Ok(g)
 }
 
-/// Whether ring edges along one edge of the chart cover the points just
-/// before and just after `at`. `level` is a pole's latitude, or the
-/// longitude of one side of the ±180° meridian.
-fn covered(shapes: &[Geometry], pole: bool, level: f64, at: f64) -> (bool, bool) {
+fn parts(shape: &Geometry) -> &[Polygon] {
+    match shape {
+        Geometry::Polygon(p) => std::slice::from_ref(p),
+        Geometry::MultiPolygon(m) => &m.0,
+        _ => unreachable!(),
+    }
+}
+
+/// Whether one polygon's ring edges along one edge of the chart cover the
+/// points just before and just after `at`. `level` is a pole's latitude, or
+/// the longitude of one side of the ±180° meridian.
+fn covered(polygon: &Polygon, pole: bool, level: f64, at: f64) -> (bool, bool) {
     let mut sides = (false, false);
-    for edge in shapes.iter().flat_map(edges) {
+    for edge in polygon.lines_iter() {
         let (fixed, run) = if pole {
             ([edge.start.y, edge.end.y], [edge.start.x, edge.end.x])
         } else {
@@ -126,17 +134,23 @@ fn covered(shapes: &[Geometry], pole: bool, level: f64, at: f64) -> (bool, bool)
 /// is split there, and a pole is drawn as a parallel. A centre on either
 /// is on a ring, so no polygon contains it. It counts when ring edges along
 /// the chart edge cover it, from both sides of the meridian or along the
-/// pole, excluding the ends of that cover.
+/// pole, excluding the ends of that cover. One polygon has to cover both
+/// directions: where two members meet end to end, the centre lies on their
+/// common boundary, as its neighbours off the chart edge do.
 fn on_chart_edge(shapes: &[Geometry], p: Coord) -> bool {
+    let any = |pole, level, at, test: fn((bool, bool)) -> bool| {
+        let mut polygons = shapes.iter().flat_map(parts);
+        polygons.any(|polygon| test(covered(polygon, pole, level, at)))
+    };
     if p.y.abs() != 90. {
         return [-180., 180.]
             .into_iter()
-            .all(|lon| covered(shapes, false, lon, p.y) == (true, true));
+            .all(|lon| any(false, lon, p.y, |s| s.0 && s.1));
     }
     if p.x.abs() == 180. {
-        return covered(shapes, true, p.y, 180.).0 && covered(shapes, true, p.y, -180.).1;
+        return any(true, p.y, 180., |s| s.0) && any(true, p.y, -180., |s| s.1);
     }
-    covered(shapes, true, p.y, p.x) == (true, true)
+    any(true, p.y, p.x, |s| s.0 && s.1)
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -178,6 +192,160 @@ fn weighted_percentile(placed: &[(f64, f64)], p: f64) -> f64 {
     a + (b - a) * ((at - position) / (next - position))
 }
 
+/// The parsed geometry of one zone and the boxes of cells to visit.
+pub(crate) struct Footprint {
+    shapes: Vec<Geometry>,
+    exclude: Vec<Geometry>,
+    /// Columns and rows from the first to the last, both included.
+    pub boxes: Vec<(i32, i32, i32, i32)>,
+    /// Rounding error of a column near ±180°, in columns.
+    slack: f64,
+}
+
+impl Footprint {
+    pub fn new(band: &Band, frame: &str, zone: &Zone) -> Result<Self> {
+        let parse = |geoms: &[String]| {
+            geoms
+                .iter()
+                .map(|g| polygons(frame, g))
+                .collect::<Result<Vec<_>>>()
+        };
+        let shapes = parse(&zone.geometries)?;
+        let exclude = parse(&zone.exclude)?;
+        // One box per component avoids visiting the empty gap between
+        // distant group members. Each centre is owned by its first box.
+        let period = band.period();
+        let cyclic = band.full_circle();
+        let last = band.width as f64 - 1.;
+        // Rounding error of a column near ±180°, in columns: a few units
+        // of the last place of a full turn, which outgrows any fixed
+        // fraction of a cell as the step shrinks.
+        let slack = period.map_or(0., |p| (4. * f64::EPSILON * p).max(1e-9));
+        let mut boxes = vec![];
+        for shape in &shapes {
+            for poly in parts(shape) {
+                let (mut x0, mut y0, mut x1, mut y1) = (
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                );
+                // Rounding may put a row or column on the edge of the
+                // chart just past a zone that ends there. Visit it too.
+                let (mut rows, mut columns) = (0., 0.);
+                for coord in poly.exterior().coords_iter() {
+                    if period.is_some() && coord.y.abs() == 90. {
+                        rows = EDGE_TOLERANCE;
+                    }
+                    if period.is_some() && coord.x.abs() == 180. {
+                        columns = slack;
+                    }
+                    let Coord { x, y } = band.pixel_at(coord);
+                    if !x.is_finite()
+                        || !y.is_finite()
+                        || x.abs() > i32::MAX as f64
+                        || y.abs() > i32::MAX as f64
+                    {
+                        return Err(Error::msg("zone outside supported pixel index range"));
+                    }
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+                if x0 <= x1 {
+                    let (y0, y1) = ((y0 - rows).ceil() as i32, (y1 + rows).floor() as i32);
+                    let (mut c0, mut c1) = ((x0 - columns).ceil(), (x1 + columns).floor());
+                    if cyclic {
+                        // Every column beyond the seam is a real one.
+                        (c0, c1) = (c0.max(0.), c1.min(last));
+                    }
+                    // Leave out columns beyond the grid that a turn
+                    // puts on it. The boxes below visit the real ones.
+                    for &p in period.iter().filter(|_| !cyclic) {
+                        for turn in [-p, p] {
+                            let a = (turn - 0.5 + slack).ceil().max(c0);
+                            let b = (turn + last + 0.5 - slack).ceil() - 1.;
+                            let b = b.min(c1);
+                            if a <= b {
+                                boxes.push((c0 as i32, y0, a as i32 - 1, y1));
+                                c0 = b + 1.;
+                            }
+                        }
+                    }
+                    boxes.push((c0 as i32, y0, c1 as i32, y1));
+                    // Zones use -180..180. Where the grid's own
+                    // longitudes are a turn away, visit those columns.
+                    for turn in period.iter().flat_map(|&p| [-p, p]) {
+                        let c0 = (x0 + turn - slack).ceil().max(0.);
+                        let c1 = (x1 + turn + slack).floor().min(last);
+                        if c0 <= c1 {
+                            boxes.push((c0 as i32, y0, c1 as i32, y1));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            shapes,
+            exclude,
+            boxes,
+            slack,
+        })
+    }
+
+    /// Whether the zone includes this centre and box `i` is the first one
+    /// to visit it.
+    pub fn includes(&self, band: &Band, i: usize, x: i32, y: i32) -> bool {
+        if self.boxes[..i]
+            .iter()
+            .any(|&(a, b, c, d)| a <= x && x <= c && b <= y && y <= d)
+        {
+            return false;
+        }
+        let mut p = band.world(x as f64, y as f64);
+        let mut edge = false;
+        if band.period().is_some() {
+            if 0 <= x && x < band.width as i32 {
+                // A real column: its centre in the zones'
+                // -180..180.
+                if p.x.abs() > 180. {
+                    p.x = (p.x + 180.).rem_euclid(360.) - 180.;
+                }
+            } else {
+                // A turn of longitude may put a position
+                // beyond the columns on a real one, which
+                // another box visits.
+                if band.wrap(x as f64) < band.width as f64 - 0.5 {
+                    return false;
+                }
+                // Both sides of the meridian may have such
+                // a column. Count the one at 180°.
+                if (p.x.abs() - 180.).abs() <= self.slack * band.affine[0].abs() {
+                    let east = band.pixel_at(Coord { x: 180., y: p.y }).x;
+                    if p.x < 0. && (east - east.round()).abs() <= self.slack {
+                        return false;
+                    }
+                    p.x = 180_f64.copysign(p.x);
+                }
+            }
+            // No row lies beyond a pole. One on it, with or
+            // without rounding, ends there.
+            let row = 0 <= y && y < band.height as i32;
+            let past = p.y.abs() - 90.;
+            if !row && past > EDGE_TOLERANCE * band.affine[4].abs() {
+                return false;
+            }
+            p.y = p.y.clamp(-90., 90.);
+            edge = p.x.abs() == 180. || p.y.abs() == 90.;
+        }
+        let inside = |zone: &[Geometry]| {
+            zone.iter().any(|g| g.contains(&Point(p))) || edge && on_chart_edge(zone, p)
+        };
+        inside(&self.shapes) && !inside(&self.exclude)
+    }
+}
+
 impl<R: Reader> Raster<R> {
     pub async fn zones(&mut self, q: Zones) -> Result<Vec<Summary>> {
         self.band.check(&q.frame)?;
@@ -191,6 +359,7 @@ impl<R: Reader> Raster<R> {
         if self.band.kind == Kind::Class && !q.percentiles.is_empty() {
             return Err(Error::msg("class codes have a histogram, no percentiles"));
         }
+        self.choose(&q.select, None)?;
         let by_area = q.weights == Weights::Area;
         let mut ids = HashSet::new();
         let mut out = vec![];
@@ -198,67 +367,7 @@ impl<R: Reader> Raster<R> {
             if zone.id.trim().is_empty() || !ids.insert(zone.id.clone()) {
                 return Err(Error::msg("zone IDs must be unique and non-empty"));
             }
-            let parse = |geoms: &[String]| {
-                geoms
-                    .iter()
-                    .map(|g| polygons(&q.frame, g))
-                    .collect::<Result<Vec<_>>>()
-            };
-            let shapes = parse(&zone.geometries)?;
-            let exclude = parse(&zone.exclude)?;
-            // One box per component avoids visiting the empty gap between
-            // distant group members. Each centre is owned by its first box.
-            let period = self.band.period();
-            let cyclic = self.band.full_circle();
-            let last = self.band.width as f64 - 1.;
-            let mut boxes = vec![];
-            for shape in &shapes {
-                let parts = match shape {
-                    Geometry::Polygon(p) => std::slice::from_ref(p),
-                    Geometry::MultiPolygon(m) => &m.0,
-                    _ => unreachable!(),
-                };
-                for poly in parts {
-                    let (mut x0, mut y0, mut x1, mut y1) = (
-                        f64::INFINITY,
-                        f64::INFINITY,
-                        f64::NEG_INFINITY,
-                        f64::NEG_INFINITY,
-                    );
-                    for coord in poly.exterior().coords_iter() {
-                        let Coord { x, y } = self.band.pixel_at(coord);
-                        if !x.is_finite()
-                            || !y.is_finite()
-                            || x.abs() > i32::MAX as f64
-                            || y.abs() > i32::MAX as f64
-                        {
-                            return Err(Error::msg("zone outside supported pixel index range"));
-                        }
-                        x0 = x0.min(x);
-                        y0 = y0.min(y);
-                        x1 = x1.max(x);
-                        y1 = y1.max(y);
-                    }
-                    if x0 <= x1 {
-                        let (y0, y1) = (y0.ceil() as i32, y1.floor() as i32);
-                        let (mut c0, mut c1) = (x0.ceil(), x1.floor());
-                        if cyclic {
-                            // Every column beyond the seam is a real one.
-                            (c0, c1) = (c0.max(0.), c1.min(last));
-                        }
-                        boxes.push((c0 as i32, y0, c1 as i32, y1));
-                        // Zones use -180..180. Where the grid's own
-                        // longitudes are a turn away, visit those columns.
-                        for turn in period.iter().flat_map(|&p| [-p, p]) {
-                            let c0 = (x0 + turn - 1e-9).ceil().max(0.);
-                            let c1 = (x1 + turn + 1e-9).floor().min(last);
-                            if c0 <= c1 {
-                                boxes.push((c0 as i32, y0, c1 as i32, y1));
-                            }
-                        }
-                    }
-                }
-            }
+            let footprint = Footprint::new(&self.band, &q.frame, &zone)?;
             let mut summary = Summary {
                 id: zone.id,
                 included: 0,
@@ -275,46 +384,14 @@ impl<R: Reader> Raster<R> {
             let mut samples = Vec::new();
             // Each valid value with its cell area.
             let mut weighted = Vec::new();
-            for (i, &(x0, y0, x1, y1)) in boxes.iter().enumerate() {
+            for (i, &(x0, y0, x1, y1)) in footprint.boxes.iter().enumerate() {
                 if x0 > x1 || y0 > y1 {
                     continue;
                 }
                 for y in y0..=y1 {
                     for x in x0..=x1 {
                         self.tick().await?;
-                        if boxes[..i]
-                            .iter()
-                            .any(|&(a, b, c, d)| a <= x && x <= c && b <= y && y <= d)
-                        {
-                            continue;
-                        }
-                        let mut p = self.band.world(x as f64, y as f64);
-                        // A real column: its centre in the zones' -180..180,
-                        // and no further than a pole.
-                        let mut turned = false;
-                        if period.is_some() {
-                            turned = 0 <= x && x < self.band.width as i32;
-                            if !turned {
-                                // A turn of longitude may put a position
-                                // beyond the columns on a real one, which
-                                // another box visits.
-                                if self.band.wrap(x as f64) < last + 0.5 {
-                                    continue;
-                                }
-                            } else {
-                                if p.x.abs() > 180. {
-                                    p.x = (p.x + 180.).rem_euclid(360.) - 180.;
-                                }
-                                p.y = p.y.clamp(-90., 90.);
-                            }
-                        }
-                        let row = 0 <= y && y < self.band.height as i32;
-                        let edge = turned && (p.x.abs() == 180. || row && p.y.abs() == 90.);
-                        let inside = |zone: &[Geometry]| {
-                            zone.iter().any(|g| g.contains(&Point(p)))
-                                || edge && on_chart_edge(zone, p)
-                        };
-                        if !inside(&shapes) || inside(&exclude) {
+                        if !footprint.includes(&self.band, i, x, y) {
                             continue;
                         }
                         summary.included += 1;
@@ -352,7 +429,9 @@ impl<R: Reader> Raster<R> {
                 Some(_) => 0.,
                 None => summary.valid as f64 / summary.included.max(1) as f64,
             };
-            if summary.valid > 0 && summary.coverage >= q.min_coverage {
+            // Cells without area cannot weigh anything.
+            let weighs = !by_area || summary.valid_area_m2 > 0.;
+            if summary.valid > 0 && weighs && summary.coverage >= q.min_coverage {
                 summary.values = Some(if self.band.kind == Kind::Class {
                     let mut histogram = BTreeMap::new();
                     let mut area_m2 = by_area.then(BTreeMap::new);

@@ -7,6 +7,7 @@ use crate::privacy;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 /// The current time as milliseconds since the epoch. On wasm32 the wall
 /// clock comes from `Date.now()` (std's clocks are unsupported there).
@@ -127,6 +128,10 @@ pub struct Run {
     /// `complete` and stores no `GeoImportRun` node.
     pub read_only: bool,
     pub(crate) details: Map<String, Value>,
+    /// The names of the details that are public as they are.
+    pub(crate) public: BTreeSet<String>,
+    /// Public text that ends the message.
+    pub(crate) credit: String,
 }
 
 /// The run's public summary: what `--json` prints and what the
@@ -205,6 +210,8 @@ impl Run {
             dry_run: false,
             read_only: false,
             details: Map::new(),
+            public: BTreeSet::new(),
+            credit: String::new(),
         }
     }
 
@@ -268,9 +275,32 @@ impl Run {
         self.skipped
     }
 
+    /// Replace an argument that named a moving thing (the latest release)
+    /// by what it was resolved to, so that the command which continues the
+    /// run and its record name the same source.
+    pub fn resolve_arg(&mut self, name: &str, value: impl Into<Value>) {
+        if let Some(args) = self.args.as_object_mut() {
+            args.insert(name.to_string(), value.into());
+        }
+    }
+
     /// Attach a package-specific fact to the summary's `details`.
     pub fn detail(&mut self, name: &str, value: impl Into<Value>) {
         self.details.insert(name.to_string(), value.into());
+    }
+
+    /// A detail that is public and must stay as it is, such as the credit a
+    /// licence requires. In any other an address with a query, which may
+    /// hold a secret, is masked.
+    pub fn public_detail(&mut self, name: &str, value: impl Into<Value>) {
+        self.detail(name, value);
+        self.public.insert(name.to_string());
+    }
+
+    /// End the run's message with this text, word for word. It must be
+    /// public, as [`Self::public_detail`] says.
+    pub fn credit(&mut self, text: impl Into<String>) {
+        self.credit = text.into();
     }
 
     /// Update a structured summary while computing a bounded aggregate.
@@ -302,7 +332,7 @@ impl Run {
         }
         let mut details = self.details.clone();
         for (key, value) in &mut details {
-            if key != "result" {
+            if key != "result" && !self.public.contains(key) {
                 privacy::scrub_addresses(value);
             }
         }
@@ -327,7 +357,7 @@ impl Run {
             continuation,
             elapsed_ms: now_ms().saturating_sub(self.started_at_ms),
             details,
-            message: privacy::message(message, &self.source),
+            message: privacy::message(message, &self.source) + &self.credit,
         }
     }
 }

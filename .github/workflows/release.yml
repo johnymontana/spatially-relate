@@ -1,6 +1,6 @@
 name: Native release
 
-# A push to main that adds a dated heading to CHANGELOG.md releases all ten
+# A push to main that adds a dated heading to CHANGELOG.md releases all eleven
 # extensions under one tag. A manual run is always a dry run: it builds and
 # rehearses the same archives and publishes nothing. See docs/native-releases.md.
 on:
@@ -92,7 +92,7 @@ jobs:
       - uses: ./.github/actions/install-relate
         with:
           version: v1.7.0
-      - name: Build the ten extensions
+      - name: Build the eleven extensions
         shell: bash
         run: |
           set -euo pipefail

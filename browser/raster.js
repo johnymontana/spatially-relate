@@ -9,11 +9,11 @@ function checkArray(data, valid, count) {
   }
 }
 
-function readTile(pixels, stride, x, y, width, height) {
+function readTile(pixels, stride, x, y, width, height, start = 0) {
   const { data, valid } = pixels;
   const tile = new Float64Array(width * height);
   for (let row = 0, j = 0; row < height; row++) {
-    let i = (row + y) * stride + x;
+    let i = start + (row + y) * stride + x;
     for (let col = 0; col < width; col++, i++, j++) {
       tile[j] = valid && !valid[i] ? NaN : data[i];
     }
@@ -27,17 +27,23 @@ export async function openRaster(spec, pixels, { rasterWasm } = {}) {
     throw error;
   });
   await ready;
-  const band = JSON.parse(checkBand(JSON.stringify(spec)));
+  // Coordinates may come as a typed array, which JSON would write as an object.
+  const axes = spec.axes?.map(axis => ({ ...axis, values: Array.from(axis.values) }));
+  const band = JSON.parse(checkBand(JSON.stringify(axes ? { ...spec, axes } : spec)));
+  for (const axis of band.axes ?? []) Object.freeze(Object.freeze(axis).values);
+  Object.freeze(band.axes);
   Object.freeze(band.affine);
   Object.freeze(band);
   const remote = typeof pixels.readWindow === "function";
-  if (!remote) checkArray(pixels.data, pixels.valid, band.width * band.height);
+  const cells = band.width * band.height;
+  const sizes = (band.axes ?? []).map(axis => axis.values.length);
+  if (!remote) checkArray(pixels.data, pixels.valid, sizes.reduce((n, size) => n * size, cells));
 
   async function run(operation, input, { signal, ...limits } = {}) {
     signal?.throwIfAborted();
     const offset = input.offset ?? 0;
     let checkpoint = performance.now();
-    const read = async (x, y, width, height) => {
+    const read = async (x, y, width, height, index) => {
       signal?.throwIfAborted();
       if (x === undefined) {
         // Return to the worker event loop even on a fully cached grid.
@@ -48,8 +54,11 @@ export async function openRaster(spec, pixels, { rasterWasm } = {}) {
         }
         return;
       }
-      if (!remote) return readTile(pixels, band.width, x, y, width, height);
-      const tile = await pixels.readWindow({ x, y, width, height, signal });
+      if (!remote) {
+        const slice = sizes.reduce((at, size, i) => at * size + index[i], 0);
+        return readTile(pixels, band.width, x, y, width, height, slice * cells);
+      }
+      const tile = await pixels.readWindow({ x, y, width, height, signal, ...(index && { index }) });
       signal?.throwIfAborted();
       checkArray(tile.data, tile.valid, width * height);
       return readTile(tile, width, 0, 0, width, height);
@@ -76,6 +85,8 @@ export async function openRaster(spec, pixels, { rasterWasm } = {}) {
     points: (input, options) => run("points", input, options),
     profile: (input, options) => run("profile", input, options),
     zones: (input, options) => run("zones", input, options),
+    pointSeries: (input, options) => run("pointSeries", input, options),
+    zoneSeries: (input, options) => run("zoneSeries", input, options),
     visibility: (input, options) => run("visibility", input, options),
   };
 }
@@ -87,6 +98,9 @@ export function surfaceFromHeight(ground, height) {
     throw new Error("Expected ground and height observations");
   }
   checkBand(JSON.stringify(ground.band), JSON.stringify(height.band));
+  if (JSON.stringify(ground.selection) !== JSON.stringify(height.selection)) {
+    throw new Error("Select the same slice of both rasters");
+  }
   if (ground.method !== height.method || ground.values.length !== height.values.length ||
       ground.x.some((v, i) => !Object.is(v, height.x[i]) || !Object.is(ground.y[i], height.y[i]))) {
     throw new Error("Use the same sampling method and positions");

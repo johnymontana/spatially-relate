@@ -1,0 +1,336 @@
+{
+  "version": "0.1",
+  "selector": "<country>/<kind>/<code>",
+  "areas": [
+    {
+      "country": "us",
+      "kind": "state",
+      "column": "area_state",
+      "property": "areaState",
+      "pattern": "^\\d{2}$",
+      "example": "55",
+      "description": "2-digit state FIPS code.",
+      "derivation": "Block that contains the parcel's interior point, first 2 digits.",
+      "source": {
+        "name": "US Census Bureau, TIGER/Line 2020 tabulation blocks",
+        "license": "public domain (US government work)",
+        "url": "https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html"
+      }
+    },
+    {
+      "country": "us",
+      "kind": "county",
+      "column": "area_county",
+      "property": "areaCounty",
+      "pattern": "^\\d{5}$",
+      "example": "55025",
+      "description": "5-digit county FIPS code, 2020 vintage. Where the parcel lies: it can differ from jurisdiction.",
+      "derivation": "Block that contains the parcel's interior point, first 5 digits.",
+      "source": {
+        "name": "US Census Bureau, TIGER/Line 2020 tabulation blocks",
+        "license": "public domain (US government work)",
+        "url": "https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html"
+      }
+    },
+    {
+      "country": "us",
+      "kind": "place",
+      "column": "area_place",
+      "property": "areaPlace",
+      "pattern": "^\\d{7}$",
+      "example": "5548000",
+      "description": "7-digit code of the incorporated place or census designated place. Null outside one.",
+      "derivation": "Block assignment file INCPLACE_CDP: the state code of the block, then PLACEFP. An empty PLACEFP is null.",
+      "source": {
+        "name": "US Census Bureau, 2020 block assignment files",
+        "license": "public domain (US government work)",
+        "url": "https://www.census.gov/geographies/reference-files/time-series/geo/block-assignment-files.html"
+      }
+    },
+    {
+      "country": "us",
+      "kind": "zcta",
+      "column": "area_zcta",
+      "property": "areaZcta",
+      "pattern": "^\\d{5}$",
+      "example": "53703",
+      "description": "5-digit ZIP Code Tabulation Area, 2020. The Census Bureau's area approximation of a ZIP code, not a ZIP code. Null outside one.",
+      "derivation": "2020 ZCTA to tabulation block relationship file, by block code.",
+      "source": {
+        "name": "US Census Bureau, 2020 relationship files",
+        "license": "public domain (US government work)",
+        "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.html"
+      }
+    },
+    {
+      "country": "us",
+      "kind": "tract",
+      "column": "area_tract",
+      "property": "areaTract",
+      "pattern": "^\\d{11}$",
+      "example": "55025001704",
+      "description": "11-digit census tract code.",
+      "derivation": "Block that contains the parcel's interior point, first 11 digits.",
+      "source": {
+        "name": "US Census Bureau, TIGER/Line 2020 tabulation blocks",
+        "license": "public domain (US government work)",
+        "url": "https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html"
+      }
+    },
+    {
+      "country": "us",
+      "kind": "block_group",
+      "column": "area_block_group",
+      "property": "areaBlockGroup",
+      "pattern": "^\\d{12}$",
+      "example": "550250017041",
+      "description": "12-digit census block group code.",
+      "derivation": "Block that contains the parcel's interior point, first 12 digits.",
+      "source": {
+        "name": "US Census Bureau, TIGER/Line 2020 tabulation blocks",
+        "license": "public domain (US government work)",
+        "url": "https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html"
+      }
+    },
+    {
+      "country": "us",
+      "kind": "block",
+      "column": "area_block",
+      "property": "areaBlock",
+      "pattern": "^\\d{15}$",
+      "example": "550250017041003",
+      "description": "15-digit census block code.",
+      "derivation": "Block that contains the parcel's interior point, the whole code.",
+      "source": {
+        "name": "US Census Bureau, TIGER/Line 2020 tabulation blocks",
+        "license": "public domain (US government work)",
+        "url": "https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html"
+      }
+    },
+    {
+      "country": "ca",
+      "kind": "province",
+      "column": "area_province",
+      "property": "areaProvince",
+      "pattern": "^\\d{2}$",
+      "example": "13",
+      "description": "2-digit province or territory code.",
+      "derivation": "Dissemination block that contains the parcel's interior point, first 2 digits.",
+      "source": {
+        "name": "Statistics Canada, 2021 dissemination block boundary file",
+        "license": "Statistics Canada Open Licence",
+        "url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      }
+    },
+    {
+      "country": "ca",
+      "kind": "cd",
+      "column": "area_cd",
+      "property": "areaCd",
+      "pattern": "^\\d{4}$",
+      "example": "1310",
+      "description": "4-digit census division code.",
+      "derivation": "Dissemination block that contains the parcel's interior point, first 4 digits.",
+      "source": {
+        "name": "Statistics Canada, 2021 dissemination block boundary file",
+        "license": "Statistics Canada Open Licence",
+        "url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      }
+    },
+    {
+      "country": "ca",
+      "kind": "csd",
+      "column": "area_csd",
+      "property": "areaCsd",
+      "pattern": "^\\d{7}$",
+      "example": "1310032",
+      "description": "7-digit census subdivision (municipality) code.",
+      "derivation": "Geographic Attribute File, by dissemination block code.",
+      "source": {
+        "name": "Statistics Canada, 2021 Geographic Attribute File",
+        "license": "Statistics Canada Open Licence",
+        "url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      }
+    },
+    {
+      "country": "ca",
+      "kind": "ct",
+      "column": "area_ct",
+      "property": "areaCt",
+      "pattern": "^\\d{7}\\.\\d{2}$",
+      "example": "3200001.00",
+      "description": "Census tract code: 3-digit metropolitan area, 4 digits, a full stop, 2 digits. Null outside a tracted area.",
+      "derivation": "Geographic Attribute File, by dissemination block code.",
+      "source": {
+        "name": "Statistics Canada, 2021 Geographic Attribute File",
+        "license": "Statistics Canada Open Licence",
+        "url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      }
+    },
+    {
+      "country": "ca",
+      "kind": "da",
+      "column": "area_da",
+      "property": "areaDa",
+      "pattern": "^\\d{8}$",
+      "example": "13100304",
+      "description": "8-digit dissemination area code.",
+      "derivation": "Dissemination block that contains the parcel's interior point, first 8 digits.",
+      "source": {
+        "name": "Statistics Canada, 2021 dissemination block boundary file",
+        "license": "Statistics Canada Open Licence",
+        "url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      }
+    },
+    {
+      "country": "ca",
+      "kind": "db",
+      "column": "area_db",
+      "property": "areaDb",
+      "pattern": "^\\d{11}$",
+      "example": "13100304002",
+      "description": "11-digit dissemination block code (2021 vintage: a 3-digit block number after the dissemination area).",
+      "derivation": "Dissemination block that contains the parcel's interior point, the whole code.",
+      "source": {
+        "name": "Statistics Canada, 2021 dissemination block boundary file",
+        "license": "Statistics Canada Open Licence",
+        "url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      }
+    },
+    {
+      "country": "ca",
+      "kind": "fsa",
+      "column": "area_fsa",
+      "property": "areaFsa",
+      "pattern": "^[ABCEGHJKLMNPRSTVXY]\\d[ABCEGHJKLMNPRSTVWXYZ]$",
+      "example": "E3B",
+      "description": "Forward sortation area: the first 3 characters of a postal code, upper case.",
+      "derivation": "Forward sortation area that contains the parcel's interior point: its own point-in-polygon test.",
+      "source": {
+        "name": "Statistics Canada, 2021 forward sortation area boundary file",
+        "license": "Statistics Canada Open Licence",
+        "url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "country",
+      "column": "area_country",
+      "property": "areaCountry",
+      "pattern": "^(E92000001|W92000004|S92000003|N92000002)$",
+      "example": "E92000001",
+      "description": "GSS code of the country.",
+      "derivation": "ONS lookup, by output area code.",
+      "source": {
+        "name": "Office for National Statistics, output area lookup; National Records of Scotland for Scotland",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "region",
+      "column": "area_region",
+      "property": "areaRegion",
+      "pattern": "^E12\\d{6}$",
+      "example": "E12000007",
+      "description": "GSS code of the English region. Null outside England.",
+      "derivation": "ONS lookup, by output area code.",
+      "source": {
+        "name": "Office for National Statistics, output area lookup; National Records of Scotland for Scotland",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "lad",
+      "column": "area_lad",
+      "property": "areaLad",
+      "pattern": "^(E0[6-9]|W06|S12|N09)\\d{6}$",
+      "example": "E09000033",
+      "description": "GSS code of the local authority district as of 1 April 2023. Where the parcel lies: it can differ from jurisdiction.",
+      "derivation": "ONS lookup, by output area code.",
+      "source": {
+        "name": "Office for National Statistics, output area lookup; National Records of Scotland for Scotland",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "ward",
+      "column": "area_ward",
+      "property": "areaWard",
+      "pattern": "^(E05|W05|S13|N08)\\d{6}$",
+      "example": "E05013806",
+      "description": "GSS code of the electoral ward.",
+      "derivation": "Ward that contains the parcel's interior point: its own point-in-polygon test, because wards do not follow output areas.",
+      "source": {
+        "name": "Ordnance Survey, Boundary-Line",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "msoa",
+      "column": "area_msoa",
+      "property": "areaMsoa",
+      "pattern": "^(E02|W02|S02)\\d{6}$",
+      "example": "E02000977",
+      "description": "GSS code of the middle layer super output area. In Scotland, the intermediate zone.",
+      "derivation": "ONS lookup, by output area code.",
+      "source": {
+        "name": "Office for National Statistics, output area lookup; National Records of Scotland for Scotland",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "lsoa",
+      "column": "area_lsoa",
+      "property": "areaLsoa",
+      "pattern": "^(E01|W01|S01)\\d{6}$",
+      "example": "E01004736",
+      "description": "GSS code of the lower layer super output area. In Scotland, the data zone.",
+      "derivation": "ONS lookup, by output area code.",
+      "source": {
+        "name": "Office for National Statistics, output area lookup; National Records of Scotland for Scotland",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "oa",
+      "column": "area_oa",
+      "property": "areaOa",
+      "pattern": "^(E00|W00|S00)\\d{6}$",
+      "example": "E00023938",
+      "description": "GSS code of the output area.",
+      "derivation": "Output area that contains the parcel's interior point: the whole code.",
+      "source": {
+        "name": "Office for National Statistics, 2021 output area boundaries (England and Wales); National Records of Scotland, 2022 output areas",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    },
+    {
+      "country": "gb",
+      "kind": "postcode_district",
+      "column": "area_postcode_district",
+      "property": "areaPostcodeDistrict",
+      "pattern": "^[A-Z]{1,2}\\d[0-9A-Z]?$",
+      "example": "SW1A",
+      "description": "Outward part of a postcode, upper case.",
+      "derivation": "The district most of the UPRNs inside the parcel have; the smallest code in byte order on a tie. Null when no UPRN falls inside.",
+      "source": {
+        "name": "Office for National Statistics, UPRN Directory (Great Britain rows); Ordnance Survey, OS Open UPRN",
+        "license": "Open Government Licence v3.0",
+        "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      }
+    }
+  ]
+}

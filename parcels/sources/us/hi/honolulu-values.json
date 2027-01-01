@@ -1,0 +1,44 @@
+{
+  "id": "us-hi-honolulu-values",
+  "coverage": {
+    "country": "us",
+    "region": "hi",
+    "jurisdiction": "15003"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/CadastralTables/FeatureServer/9",
+    "format": "esri-json",
+    "where": "suffix = '0000'"
+  },
+  "cadence": "weekly",
+  "license": {
+    "class": "presumed",
+    "url": "https://www.arcgis.com/home/item.html?id=11a667cc8ab0434c9c40c8566dc0d375",
+    "text": "Information contained in these files is derived from public records that are constantly undergoing change. The City and County of Honolulu does not guarantee the positional or thematic accuracy of the data. These files and the features therein are not legal representations and do not replace a site survey. Any implied warranties, including those of merchantability or fitness for a particular purpose, shall be expressly excluded. The City and County of Honolulu encourages GIS data users to verify the suitability of the data before use.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "us-hi-parcels",
+  "join_key": {
+    "table": "tmk",
+    "geometry": "cty_tmk"
+  },
+  "conform": {
+    "roll_year": "taxyr",
+    "land_value": {
+      "field": "landvalue",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "buildingvalue",
+      "kind": "assessed"
+    },
+    "value_year": "taxyr"
+  },
+  "notes": "City and County of Honolulu, ASMTGIS table: the total assessed values of each parcel, from the Real Property Assessment Division. Verified live 2027-01-01: 325,569 rows, 172,201 with suffix 0000, tax year 2026 throughout, last edited 2026-12-18. tnettaxval is the value after exemptions. It is a taxable value and cannot stand beside assessed ones, so it is not mapped. pittsqft and pittacre are 0 in every row. Only suffix 0000, the parcel itself, is read: other suffixes are condominium units, which have no polygon of their own. Licence, read 2027-01-01: the item has a disclaimer, no licence and nothing that forbids redistribution. The class is therefore presumed, and it makes the public file of the City and County presumed too. Without the four Honolulu tables that file would have the class of the geometry. The City's open data portal has its own terms (https://data.honolulu.gov/terms-of-use, dated 2015-03-01). They ask for an indemnity and for a fixed disclaimer on any site that shows the data. They define their site as data.honolulu.gov, and this record reads an ArcGIS service, so they were not taken to apply. The legal review must decide that."
+}

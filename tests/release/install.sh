@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install or upgrade the spatially-relate extensions for Relate.
 #
-#   sh install.sh                        all ten extensions
+#   sh install.sh                        all eleven extensions
 #   sh install.sh geo-import geo-enrich  only the named ones
 #   sh install.sh --replace              also replace copies installed another way
 #
@@ -15,7 +15,7 @@ set -eu
 VERSION="@VERSION@"
 COMMIT="@COMMIT@"
 REPO="johnymontana/spatially-relate"
-PACKAGES="geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph geo-enrich geo-route geo-analyze geo-export geo-describe"
+PACKAGES="geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph parcel-to-graph geo-enrich geo-route geo-analyze geo-export geo-describe"
 
 fail() {
   echo "error: $*" >&2

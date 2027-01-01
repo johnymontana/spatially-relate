@@ -1,0 +1,10 @@
+{
+  "version": "0.1",
+  "release": "2027.01",
+  "manifest": "2027.01/manifest.json",
+  "manifest_bytes": 4018,
+  "manifest_sha256": "54e5b106daf8557b6124693f57cb084b63105bb1bdac278b8d0254464aaa8466",
+  "withdrawn": [
+    "2026.12"
+  ]
+}

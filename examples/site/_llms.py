@@ -68,7 +68,7 @@ def publish():
     lines = [
         "# spatially-relate", "",
         "> " + CONFIG["description"] + " Compute a spatial relationship once, store it as a graph "
-        "relationship, then answer questions with Cypher traversals. Ten native commands run under "
+        "relationship, then answer questions with Cypher traversals. Eleven native commands run under "
         "the Relate CLI; nine of them also run in a browser through an npm package.", "",
         "Every page listed here is plain Markdown. " + f"[llms-full.txt]({URL}llms-full.txt) holds the core pages in one file. "
         "Commands print one JSON object with `--json`. Check its `status` before acting on a result.", "",

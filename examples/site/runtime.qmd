@@ -35,17 +35,17 @@ is a contributor interface. Historical plans, audit reports and measured
 recipes describe their named revisions. Use the current manifests and
 this guide for installation.
 
-## From two commands to ten
+## From two commands to eleven
 
 The four-place walkthrough only installs `geo-import` and `geo-enrich`.
-If you used the install script, run it with no names to add the other eight.
+If you used the install script, run it with no names to add the other nine.
 
 ```sh
 curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
 ```
 
 If you built from source, run this from the same checkout. Start with
-[all ten](https://github.com/johnymontana/spatially-relate#install-all-ten-extensions)
+[all eleven](https://github.com/johnymontana/spatially-relate#install-all-eleven-extensions)
 on a new host. Confirm the host prints `Relate v1.7.0` before proceeding.
 
 ```sh
@@ -53,7 +53,7 @@ relate --version
 relate extension list
 cargo build --release --locked --workspace
 for name in geo-inspect overture-to-graph osm-to-graph gtfs-to-graph \
-            geo-route geo-analyze geo-export geo-describe; do
+            parcel-to-graph geo-route geo-analyze geo-export geo-describe; do
   mkdir -p "dist/$name"
   cp "extensions/$name/package/extension.json" "target/release/$name" "dist/$name/"
   relate extension check "./dist/$name" &&
@@ -91,6 +91,7 @@ workflow, which can cover a subset of the flags.
 | `overture-to-graph` `--theme` | Extract or release → selected features or network and report | `run`, `plan` | `run` | Import | Plan |
 | `osm-to-graph` FILE `--network drive` | PBF → junctions and directed segments, optional POIs and report | `run`, `plan` | `run`, then `to_networkx` | Import | Plan |
 | `gtfs-to-graph` FILE `--date` | Feed → service-day graph and report | `run`, `plan` | `run`, then `trips` | Import, Time | Plan |
+| `parcel-to-graph` PATH `--area` | Normalised parcel files → parcels, and on request owners, assessments and sales, and report | — | `run` | — | Plan |
 | `geo-enrich` `--from` `--predicate` | Two layers → spatial links or cells and report. `match` compares sources. `--dry-run` previews | `run`, `reconcile` | `run`, then `relationships` | Build | Match |
 | `geo-route` `--mode` | Network → pairs, snap, isochrone, matrix, nearest facility or transit results. Use `--no-write` where supported to avoid storing results | `run`, `router` | `run`, `routes`, `isochrones` | Build, Time | Only the searches below |
 | `geo-analyze` `--operation` | JSON request → read-only operation result under `details.result` | Typed APIs below, no command | `run` | — | Analysis |
@@ -120,6 +121,7 @@ tools do not expose all these analyses.
 | `buffer`, `union`, `clip`, `difference`, `simplify` | `deriveGeometry` (matching main build, newer than 0.4.0) | [Features and masks](https://github.com/johnymontana/spatially-relate/blob/main/docs/derivatives.md) → derived parts with source IDs, limits and warnings. Requires matching native and MCP versions. |
 | `feature-page` | `featurePage`, `transferList` | Label and optional join → bounded columns, geometry, keys and cursor. Python `to_geoarrow` reads a separate Arrow result |
 | `points`, `profile`, `zones` | Raster methods with the same names | Supplied grid and mask → samples, longitudinal profile or zonal summaries |
+| `point-series`, `zone-series` | Raster methods `pointSeries` and `zoneSeries` | Stacked grid with time or level axes → values per slice, means, extremes, sums and trends |
 | `surface-from-height`, `visibility` | Raster module `surfaceFromHeight` and raster `visibility` | Ground and height samples or sightlines → surface or visibility evidence |
 
 See [Roads, routes and visibility](javascript-fieldwork.qmd) for data
