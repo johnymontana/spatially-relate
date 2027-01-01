@@ -42,7 +42,7 @@ changes and leave no `GeoImportRun`, including on invalid requests.
 | [geo-describe](../extensions/geo-describe/README.md) | Optional `label`, `field` list, `rel-type`, `length-weighted`, `inferred-field` or `runs`. |
 | [geo-enrich](../docs/recipes/derived-evidence.md) | `from` and `to` with optional match thresholds, distance, extent and cursor. The default predicate is `match`. Writing predicates require `--allow-writes`. |
 | geo-inspect | Select a configured local `source`. |
-| geo-import, osm-to-graph, gtfs-to-graph, overture-to-graph | Select a configured `source` and supply command flags. Each defaults to a read-only plan. Execution requires `--allow-writes` **and** `"plan": false`. |
+| geo-import, osm-to-graph, gtfs-to-graph, overture-to-graph, parcel-to-graph | Select a configured `source` and supply command flags. Each defaults to a read-only plan. Execution requires `--allow-writes` **and** `"plan": false`. |
 
 Use `tools/list` for the exact schema for this session. Use CLI names
 without leading dashes, arrays for repeatable flags, and JSON booleans for

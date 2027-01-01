@@ -1,9 +1,9 @@
 # Native extension releases
 
-All ten extensions ship together under one tag, such as `v0.5.0`. Prebuilt
+All eleven extensions ship together under one tag, such as `v0.5.0`. Prebuilt
 packages start with that version. Check the
 [releases page](https://github.com/johnymontana/spatially-relate/releases)
-for what is available, or [build from source](../README.md#install-all-ten-extensions).
+for what is available, or [build from source](../README.md#install-all-eleven-extensions).
 
 ## Install a release
 
@@ -20,7 +20,7 @@ on your PATH.
 Relate's GitHub install does not support Windows.
 
 ```sh
-# All ten, or only the ones you name
+# All eleven, or only the ones you name
 curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
 curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh -s -- geo-import geo-enrich
 ```

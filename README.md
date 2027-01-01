@@ -154,7 +154,7 @@ relate query -d ./pdx "
   RETURN p.name AS nearby"
 ```
 
-For routing, inspection and the other commands, [install all ten extensions](#install-all-ten-extensions).
+For routing, inspection and the other commands, [install all eleven extensions](#install-all-eleven-extensions).
 
 ## Combine a join with a route
 
@@ -168,7 +168,7 @@ This example uses small synthetic files included in the checkout.
 3. A route tests the drive from `a` to `b` and back, with road a–b open and closed.
 
 [Try the closure in the browser](https://johnymontana.github.io/spatially-relate/#detour). Select **Close a–b**, then **Reset · open**.
-To replay it with the CLI, [install the extensions](#install-all-ten-extensions) and run
+To replay it with the CLI, [install the extensions](#install-all-eleven-extensions) and run
 `python3 examples/routing/inspect_shift.py` from the checkout. The
 [script](examples/routing/inspect_shift.py) shows every command and checks the results.
 
@@ -222,7 +222,7 @@ Try [shared walls and nearest neighbors](docs/recipes/buildings-and-zoning.md) w
 
 Which places lie inside an 800 m walk from Pioneer Courthouse Square? Import streets and places from Overture Maps. The routing step creates an `Isochrone` node with a polygon. The enrichment step connects each place inside that polygon to the new node.
 
-Install `overture-to-graph` and `geo-route` using the [full installation](#install-all-ten-extensions) below. This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release. `latest` resolves at import time. For repeatable results, pass the same explicit release ID to both imports and retain the run records.
+Install `overture-to-graph` and `geo-route` using the [full installation](#install-all-eleven-extensions) below. This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release. `latest` resolves at import time. For repeatable results, pass the same explicit release ID to both imports and retain the run records.
 
 ```sh
 bb="-122.70,45.50,-122.64,45.54"
@@ -358,6 +358,7 @@ Read its document with `CALL db.ontology.get('json')`.
 | [`overture-to-graph`](extensions/overture-to-graph/README.md) | Import selected Base layers, places, addresses, buildings and parts, divisions or streets. Optionally retain source provenance and road attribute intervals. |
 | [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network from a PBF extract. Select way tags for directed arcs independently of points of interest. |
 | [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | Import a service day with stops, routes, frequencies, transfers and an optional timetable. |
+| [`parcel-to-graph`](extensions/parcel-to-graph/README.md) | Import land parcels from normalised files, by area code, box or polygon. Optionally keep owners, assessments and sales. |
 | [`geo-enrich`](extensions/geo-enrich/README.md) | Join nearby or intersecting features, review possible matches, refresh derived links, or compute H3 cells and mesh adjacency. |
 | [`geo-analyze`](extensions/geo-analyze/README.md) | Buffer, cut and project lines, inspect encounters and crossings, query supplied terrain grids or page joined features. |
 | [`geo-route`](extensions/geo-route/README.md) | Snap locations to junctions or street edges, route via ordered stops, compare alternatives, match tracks, compute isochrones and cost matrices, or find the earliest transit arrival. |
@@ -368,9 +369,9 @@ Read its document with `CALL db.ontology.get('json')`.
 
 Run `relate run <package> --help` for flags. Use `--flag value` with a space, even for negative coordinates. Boolean flags stand alone. For example, add `--dry-run --json` to a `geo-enrich` command to inspect candidate pairs before writing.
 
-### Install all ten extensions
+### Install all eleven extensions
 
-With the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path, one command installs or upgrades all ten on macOS or Linux. No Rust toolchain is needed.
+With the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path, one command installs or upgrades all eleven on macOS or Linux. No Rust toolchain is needed.
 
 ```sh
 curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
@@ -378,13 +379,13 @@ curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/down
 
 Prebuilt packages start with version 0.5.0. Check the [releases page](https://github.com/johnymontana/spatially-relate/releases). The [install guide](docs/native-releases.md#install-a-release) covers choosing packages, reading the script first and pinning one package yourself.
 
-To build from source, use a current stable Rust toolchain (1.99 or later) and a C compiler. From the repository root, build and install the ten extensions. Each package consists of a manifest and an executable.
+To build from source, use a current stable Rust toolchain (1.99 or later) and a C compiler. From the repository root, build and install the eleven extensions. Each package consists of a manifest and an executable.
 
 ```sh
 relate --version
 cargo build --release --locked
 for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
-           geo-enrich geo-route geo-analyze geo-export geo-describe; do
+           parcel-to-graph geo-enrich geo-route geo-analyze geo-export geo-describe; do
   dir="dist/$pkg"
   mkdir -p "$dir"
   cp "extensions/$pkg/package/extension.json" "target/release/$pkg" "$dir/"

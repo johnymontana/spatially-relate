@@ -40,3 +40,4 @@ bypass-selection = true
 "../extensions/gtfs-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/gtfs-to-graph.json"
 "../extensions/osm-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/osm-to-graph.json"
 "../extensions/overture-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/overture-to-graph.json"
+"../extensions/parcel-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/parcel-to-graph.json"
