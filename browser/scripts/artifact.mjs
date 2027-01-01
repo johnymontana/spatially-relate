@@ -27,13 +27,13 @@ mkdirSync(out,{recursive:true});
 const [packed] = JSON.parse(execFileSync("npm",["pack","--ignore-scripts","--pack-destination",out,"--json"]));
 const archive = join(out,packed.filename);
 const entries = new Set(packed.files.map(f=>f.path));
-for (const name of [".","./bridge","./ontology","./local","./local.wasm","./analysis","./raster","./spatial.wasm","./raster.wasm"]) {
+for (const name of [".","./bridge","./ontology","./local","./local.wasm","./analysis","./raster","./zarr","./spatial.wasm","./raster.wasm"]) {
   const item = pkg.exports[name];
   for (const path of typeof item === "string" ? [item] : [item.default,item.types]) {
     assert.ok(entries.has(path.slice(2)),path+" missing from package");
   }
 }
-for (const file of ["LICENSE","NOTICE","CHANGELOG.md","generated/flags.d.ts","generated/commands.js","operations.d.ts"]) assert.ok(entries.has(file),file);
+for (const file of ["LICENSE","NOTICE","CHANGELOG.md","generated/flags.d.ts","generated/commands.js","operations.d.ts","zstd.js","blosc.js"]) assert.ok(entries.has(file),file);
 const sizes = data => ({raw:data.length,gzip:gzipSync(data).length,brotli:brotliCompressSync(data,{ params: { [constants.BROTLI_PARAM_QUALITY]: 6 } }).length});
 const report = {version,runtime,spatialVersion:spatial,archive:packed.size,integrity:packed.integrity,
   js:sizes(Buffer.concat([...entries].filter(p=>p.endsWith(".js")).sort().map(p=>readFileSync(p)))),

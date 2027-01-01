@@ -77,6 +77,15 @@ sensitive data. Use neutral filenames and credential-free inputs.
   and rounding. An import can still fail on a vertex limit, H3, a schema
   error or a write. A fatal source error or `--strict` stops the command.
   Use non-strict inspection to obtain a full report first.
+- For `invalid_geometry` the `hint` names the rule that was broken, such
+  as a ring that crosses itself or two parts that overlap. A strict
+  import puts the same words in its error.
+- Topology is checked on the coordinates as written. Sides along ±180°
+  or a pole are ordinary edges, and a region cut in two at the
+  antimeridian is valid. A polygon with an edge across the antimeridian
+  is checked as one continuous shape. A ring that goes round the globe
+  without sides along ±180° and the pole is rejected, because either
+  side of it could be the inside.
 - `record_decode` and `crs_transform` happen before selection.
   `missing_key`, `invalid_geometry` and `geometry_encoding` follow selection.
   Only the latter three consume feature offsets. Capacity stops exclude

@@ -1,6 +1,6 @@
 //! Horizontal view cone followed by a 3-D prism and grid traversal.
 //! Rays use local metres and absolute elevations in the band's datum.
-use super::{stats::polygons, Kind, Raster, Reader};
+use super::{axes::Select, stats::polygons, Kind, Raster, Reader};
 use geo::line_intersection::{line_intersection, LineIntersection};
 use geo::{BoundingRect, Contains, Coord, Geometry, Line, Point};
 use relate_geo::{index::SpatialIndex, overlay::edges, Error, Result, Space};
@@ -54,6 +54,9 @@ pub struct SightLines {
     pub max_rays: usize,
     #[serde(default)]
     pub offset: usize,
+    /// One slice per axis of a stacked band.
+    #[serde(default)]
+    pub select: Select,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
@@ -305,6 +308,7 @@ impl<R: Reader> Raster<R> {
 
     pub async fn visibility(&mut self, q: SightLines) -> Result<Visibility> {
         self.band.check(&q.frame)?;
+        self.choose(&q.select, None)?;
         if self.band.space() != Space::Planar
             || self.band.kind != Kind::Ground
             || self.band.units != "m"

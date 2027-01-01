@@ -1,0 +1,2 @@
+# Some compressed chunks look like text. Never convert their line endings.
+*.zarr/** -text

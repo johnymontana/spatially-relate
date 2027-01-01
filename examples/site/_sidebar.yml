@@ -39,6 +39,7 @@ website:
             - how-to/native-imports.qmd
             - how-to/native-planning.qmd
             - how-to/native-cache.qmd
+            - how-to/parcels.qmd
             - how-to/recipe-addresses.qmd
             - how-to/recipe-attributes.qmd
             - how-to/recipe-neo4j-spatial.qmd
@@ -67,6 +68,7 @@ website:
         - section: "Lines and terrain"
           contents:
             - how-to/terrain.qmd
+            - how-to/zarr-grids.qmd
             - how-to/native-terrain.qmd
             - how-to/native-geometry.qmd
         - section: "In the browser"
@@ -83,6 +85,9 @@ website:
         - section: "Export and share"
           contents:
             - how-to/derivatives.qmd
+        - section: "Published parcel data"
+          contents:
+            - how-to/parcel-removal.qmd
         - section: "With an agent"
           contents:
             - agents.qmd
@@ -106,6 +111,7 @@ website:
             - reference/overture-to-graph.qmd
             - reference/osm-to-graph.qmd
             - reference/gtfs-to-graph.qmd
+            - reference/parcel-to-graph.qmd
             - reference/geo-enrich.qmd
             - reference/geo-route.qmd
             - reference/geo-analyze.qmd
@@ -144,4 +150,5 @@ website:
         - section: "Choices"
           contents:
             - process-boundary.qmd
+            - explanation/parcel-data-policy.qmd
             - explanation/decisions.qmd

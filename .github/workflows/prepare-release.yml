@@ -1,0 +1,54 @@
+name: Prepare native or Python release
+
+# Opens a PR that moves every version string and dates the changelog. Merging
+# it requests publication (docs/native-releases.md). The browser package has
+# its own workflow, prepare-npm.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: What to release
+        type: choice
+        required: true
+        options: [native, python]
+      bump:
+        description: Version increment (initial keeps the current version for a first release)
+        type: choice
+        required: true
+        options: [patch, minor, major, initial]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Move the version and open a release PR
+        env:
+          TRACK: ${{ inputs.track }}
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 tests/release/version.py prepare "$TRACK" "$BUMP")
+          cargo metadata --locked --format-version 1 > /dev/null
+          case "$TRACK" in
+            native) title="Release spatial extensions v$version" ;;
+            python) title="Release Python helper v$version" ;;
+          esac
+          branch="release/$TRACK-v$version"
+          git switch -c "$branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "$title"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "$title" \
+            --body "Review the changelog and version. Merging builds and tests the release, then waits for approval before anything is published."

@@ -299,6 +299,34 @@ fn street(env: &Env, name: &str) -> PathBuf {
     store
 }
 
+/// A relationship whose own box crosses the antimeridian is found from
+/// either side of it, and not from the far side of the globe.
+#[test]
+fn a_bbox_finds_relationships_across_the_antimeridian() {
+    let Some((_serial, env)) = env() else { return };
+    let store = env.store("ferry");
+    env.query(
+        &store,
+        "CREATE (:Port {key: 'a', loc: point({longitude: 179.0, latitude: -17.0})}) \
+         -[:FERRY {key: 'f', geom: 'LINESTRING(179 -17,-179 -17)', \
+                   bbox: [179.0, -17.0, -179.0, -17.0]}]-> \
+         (:Port {key: 'b', loc: point({longitude: -179.0, latitude: -17.0})})",
+    );
+    for (i, (bbox, found)) in [
+        ("179.2,-18,180,-16", 1),
+        ("-180,-18,-179.2,-16", 1),
+        ("-10,-18,10,-16", 0),
+        ("179.2,0,180,1", 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = env.path(&format!("ferry-{i}.geojson"));
+        export(&env, &store, &out, &["--rel-type", "FERRY", "--bbox", bbox]);
+        assert_eq!(features(&out).len(), found, "{bbox}");
+    }
+}
+
 #[test]
 fn relationships_with_geometry_export_as_lines() {
     let Some((_serial, env)) = env() else { return };

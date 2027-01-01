@@ -48,7 +48,9 @@ index and run `python3 tests/check_adr.py`.
   else `relate` on `PATH`. It must be relate >= 1.2.0; otherwise the e2e tests skip with a
   note. CI sets `SPATIALLY_RELATE_REQUIRE_HOST=1` to make an absent or incompatible
   host a failure. MCP tests also need Python 3.10 or newer. The harness runs the built executables, so build the packages first.
-- `relate extension check ./dist/<name>` must pass before any release.
+- `relate extension check ./dist/<name>` must pass before any release. With the eleven release
+  executables built, `python3 tests/release/rehearse.py VERSION TARGET BINARIES OUTPUT` runs
+  `tests/release/install.sh` against a staged release (docs/native-releases.md).
 - `cargo build --target wasm32-unknown-unknown -p relate-geo-web` — the browser bridge;
   `wasm-pack test --node` in `crates/relate-geo-web` (after `npm install` there) runs its
   wasm-bindgen suite against `@relate/relate-wasm`.
@@ -80,9 +82,11 @@ index and run `python3 tests/check_adr.py`.
 - **Commit policy is `per-batch` everywhere; never `whole-import`.** A per-batch session has
   no whole-run byte cap (relate >= 1.2.0), so there is no byte budget. The session stops
   cleanly when the store runs out of capacity and reports status `capacity`.
-- All writes `MERGE` on a stable `key`. The one exception is `geo-import --attach`, which
-  matches stored nodes by `key` and sets properties without creating anything
-  ([ADR 0074](docs/adr/ADR/0074.md)). A package that windows its input (`--limit`,
+- All writes `MERGE` on a stable `key`, with two exceptions. `geo-import --attach` matches
+  stored nodes by `key` and sets properties without creating anything
+  ([ADR 0074](docs/adr/ADR/0074.md)). `parcel-to-graph --owners` also deletes the `OWNED_BY`
+  links from the parcels it imports to owners that the file no longer names, and never a
+  node ([ADR 0083](docs/adr/ADR/0083.md)). A package that windows its input (`--limit`,
   `--offset`, `--max-*`, `--from-cursor`) uses one cursor unit, ends a partial run with
   `Session::continue_from`, and a windowed sequence must equal one full run. Exceptions to
   "every package accepts `--bbox`/`--limit`/`--offset`": `geo-enrich` windows its from-side
@@ -156,6 +160,11 @@ web/                      the one browser app (Vite + MapLibre, static, no backe
                           the map, a graph view and the result table, routing and
                           what-if in the tab, a timetable view, a Cypher console,
                           export (dev/test in web/README.md)
+parcels/                  public parcel data: the contract of a normalised parcel file and
+                          of a release (parcels/schema), and the Python pipeline that
+                          writes both, to a bucket if asked (parcels/pipeline). No
+                          package, bridge or Cargo crate depends on it
+                          (test: python3 -m pytest parcels/tests -q)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary
 fixtures/                 small, original or synthetic test data
@@ -164,14 +173,18 @@ fixtures/                 small, original or synthetic test data
 ## Status
 
 Shipped: `geo-import`, `geo-enrich`, `geo-inspect`, `geo-describe`, `osm-to-graph`,
-`gtfs-to-graph`, `overture-to-graph`, `geo-route`, `geo-export`, and the browser app
+`gtfs-to-graph`, `overture-to-graph`, `parcel-to-graph` (normalised parcel files; no
+public parcel release exists yet), `geo-route`, `geo-export`, and the browser app
 (`web/` over the `crates/relate-geo-web` bridge, which also runs enrich, route and describe
 and holds an in-memory router; ADR 0015). Curated stores reach the browser as packs
 (ADR 0016). Deliberately deferred, with the deferral noted in the relevant package docs:
 contraction hierarchies (`fast_paths`), OSM boundary relations (ring assembly) and
 multipolygon relations, turn restrictions in routing (stored, not honoured),
 `geo-enrich-py` (docs/geo-enrich-py.md is the design), a FlatGeobuf *writer* (`geo-export` writes GeoParquet natively; the browser export is text only).
-Release automation exists but is untested until the first tag.
+The eleven extensions share one version and one `vX.Y.Z` tag (ADR 0075, ADR 0083). `prepare-release.yml`
+opens the version PR, and merging it runs `release.yml`, which waits for approval. Never
+edit a version by hand: `python3 tests/release/version.py check` compares every copy.
+Neither workflow has published yet.
 
 `relate-spatial-experience-plan.md` has a progress table for the browser, notebook, agent
 and robotics work, and says what of it is not built. Two things to know before relying on

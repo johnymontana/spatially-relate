@@ -1,0 +1,43 @@
+[project]
+name = "spatially-relate-mcp"
+# The version of the extensions whose manifests the wheel bundles.
+# tests/release/version.py keeps it in step.
+version = "0.4.0"
+description = "Local MCP server for the spatially-relate extensions of the Relate graph database"
+readme = "PYPI.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["mcp", "geospatial", "graph", "relate", "cypher"]
+
+[project.urls]
+Documentation = "https://github.com/johnymontana/spatially-relate/blob/main/mcp/README.md"
+Source = "https://github.com/johnymontana/spatially-relate"
+Changelog = "https://github.com/johnymontana/spatially-relate/blob/main/CHANGELOG.md"
+
+[project.scripts]
+spatially-relate-mcp = "spatially_relate_mcp.server:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+# The checkout runs server.py in place and reads ../extensions. A wheel has no
+# checkout, so it carries the manifests. Publish the wheel only: a source
+# archive cannot reach ../extensions.
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"server.py" = "spatially_relate_mcp/server.py"
+"../extensions/geo-analyze/package/extension.json" = "spatially_relate_mcp/manifests/geo-analyze.json"
+"../extensions/geo-describe/package/extension.json" = "spatially_relate_mcp/manifests/geo-describe.json"
+"../extensions/geo-enrich/package/extension.json" = "spatially_relate_mcp/manifests/geo-enrich.json"
+"../extensions/geo-export/package/extension.json" = "spatially_relate_mcp/manifests/geo-export.json"
+"../extensions/geo-import/package/extension.json" = "spatially_relate_mcp/manifests/geo-import.json"
+"../extensions/geo-inspect/package/extension.json" = "spatially_relate_mcp/manifests/geo-inspect.json"
+"../extensions/geo-route/package/extension.json" = "spatially_relate_mcp/manifests/geo-route.json"
+"../extensions/gtfs-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/gtfs-to-graph.json"
+"../extensions/osm-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/osm-to-graph.json"
+"../extensions/overture-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/overture-to-graph.json"
+"../extensions/parcel-to-graph/package/extension.json" = "spatially_relate_mcp/manifests/parcel-to-graph.json"

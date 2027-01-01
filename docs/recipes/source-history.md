@@ -1,6 +1,6 @@
 # Reconstruct an earlier spatial decision
 
-Install the [native extensions](../../README.md#install-all-ten-extensions)
+Install the [native extensions](../../README.md#install-all-eleven-extensions)
 and `pip install -e 'examples/py[geo]'`. Run
 `python examples/refresh_history.py`. The [example](../../examples/refresh_history.py)
 checks an earlier A–B link at 55.66 m, moves B, clears its height,

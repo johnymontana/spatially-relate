@@ -224,7 +224,7 @@ pub fn overlap_in(a: &Geometry<f64>, b: &Geometry<f64>, tol_m: f64, space: Space
     }
 }
 
-fn as_multi_polygon(g: &Geometry<f64>) -> Option<MultiPolygon<f64>> {
+pub(crate) fn as_multi_polygon(g: &Geometry<f64>) -> Option<MultiPolygon<f64>> {
     match g {
         Geometry::Polygon(p) => Some(MultiPolygon(vec![p.clone()])),
         Geometry::MultiPolygon(mp) => Some(mp.clone()),
@@ -275,7 +275,7 @@ fn to_metric(mp: &MultiPolygon<f64>, frame: &LocalFrame) -> MultiPolygon<f64> {
     )
 }
 
-fn rings(mp: &MultiPolygon<f64>) -> impl Iterator<Item = &geo::LineString<f64>> {
+pub(crate) fn rings(mp: &MultiPolygon<f64>) -> impl Iterator<Item = &geo::LineString<f64>> {
     mp.0.iter()
         .flat_map(|p: &Polygon<f64>| std::iter::once(p.exterior()).chain(p.interiors().iter()))
 }
@@ -327,7 +327,7 @@ fn segment_bbox(l: &Line<f64>, pad: f64) -> Rect<f64> {
 /// coordinates). `b`'s endpoints are projected onto `a`'s line; the part
 /// of `b` inside `a`'s extent must stay within `tol` of the line at both
 /// ends of the shared interval.
-fn segment_overlap(a: &Line<f64>, b: &Line<f64>, tol: f64) -> f64 {
+pub(crate) fn segment_overlap(a: &Line<f64>, b: &Line<f64>, tol: f64) -> f64 {
     let da = (a.end.x - a.start.x, a.end.y - a.start.y);
     let len_a = (da.0 * da.0 + da.1 * da.1).sqrt();
     if len_a == 0.0 {

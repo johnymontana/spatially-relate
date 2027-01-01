@@ -22,6 +22,8 @@ contents directly when using MCP.
 | [points](../examples/terrain/native/points.json) | `points` | Bilinear sampling with scale and offset returns `[3,8,27]`. |
 | [profile](../examples/terrain/native/profile.json) | `profile` | Positive offsets are left of travel. Each station retains caller offset order. |
 | [zones](../examples/terrain/native/zones.json) | `zones` | Seven of eight roof centres have data. The median is 4. |
+| [point-series](../examples/terrain/native/point-series.json) | `pointSeries` | The first point warms by 0.5 K a year. The second has a gap, so its trend is `null`. The first is above 10.5 K in one of three years and at least 10.5 K in two. |
+| [zone-series](../examples/terrain/native/zone-series.json) | `zoneSeries` | Slice means `[10.5,11.5,12]`. Coverage falls to 0.5 in the last year. Two of the three means are above 11 K. |
 | [visibility](../examples/terrain/native/visibility.json) | `visibility` | A shed blocks the first two views. The model has incomplete obstacle coverage. |
 | [surface-from-height](../examples/terrain/native/surface-from-height.json) | `surfaceFromHeight` | The height mask removes the middle sample, giving `[3,null,39]`. |
 
@@ -36,7 +38,17 @@ directly. `data` is a flat array of raw pixels in row order, with
 `width * height` entries. A JSON `null`, a raw `noData` value or a zero
 in the corresponding `valid` byte mask marks a missing pixel. An elevation
 of zero is valid by default. `input` is the query passed to the browser
-method, including the coordinate frame.
+method, including the coordinate frame. A WGS 84 grid can cover the
+globe in either [longitude convention](terrain.md#use-a-global-grid).
+A `zones` input takes `"weights": "area"` to
+[weight cells by area](terrain.md#weight-cells-by-area).
+
+A band can declare [time, level or other axes](terrain.md#stack-slices-along-time-and-level).
+`data` then holds one grid per slice, the last axis varying fastest.
+`select` names a slice for the other operations, and `point-series` and
+`zone-series` [run along one axis](terrain.md#follow-points-and-zones-along-an-axis).
+The 32 MiB request and 768 KiB result suit short stacks. The browser's
+tile reader takes longer ones.
 
 ```json
 {
@@ -85,5 +97,5 @@ accepting a visible window.
 See [terrain conventions](terrain.md) for coverage and sight-line
 semantics and [native geometry](native-geometry.md) for route encounters.
 With the browser package built and the extension installed, run
-`node examples/terrain/native/compare.mjs` to compare all five complete
+`node examples/terrain/native/compare.mjs` to compare all seven complete
 results, including metadata, against the browser WASM API.

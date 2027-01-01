@@ -173,11 +173,74 @@ includes the lower half-pixel edge and excludes the upper edge in index
 space. Bilinear interpolation clamps at edge centres within the footprint.
 Any missing neighbour with nonzero weight makes the result missing.
 
+`points` returns one entry per position, in request order, in typed
+arrays. `x`, `y` and `values` are Float64 arrays, and `valid` and
+`quality` are byte arrays. A sample without a value is NaN in `values`
+with 0 in `valid`. `quality` gives the reason: 1 for a position outside
+the grid and 2 for a cell without data. A valid sample is never NaN and
+has quality 0, so an elevation of zero stays a value. Each array owns
+its buffer and can be transferred from a worker.
+
+These columns leave the WASM module as typed arrays. No sample is
+written as text and parsed again, which keeps large batches cheap. With
+Node 22.24.0 and a release build, 100,000 nearest samples of a cached
+1440 × 721 grid took 65 ms. Passing the same result as text took 135 ms.
+The rest is mostly the request, whose positions are still JSON. `zones`
+and `visibility` return short summaries as before.
+
 Use `surfaceFromHeight` only with co-registered ground and height samples.
 It checks dimensions, affine transform, pixel convention, frame, units,
 known datum, positions and interpolation method. Align layers upstream
 when they differ. Keep bare earth, object height and surface elevations
 distinct. The kernel neither guesses a CRS nor applies a datum shift.
+
+### Use a global grid
+
+A WGS 84 grid whose columns run along parallels (`b` and `d` are zero)
+can use either longitude convention. Its corner longitudes lie between
+−540° and 540° and its columns span at most 360°. Sampling moves each
+position by whole turns of longitude onto the grid, so `[-170, 10]`
+reads a 0–360° grid at 190°. `points` also accepts longitudes up to
+360°. Results return positions as the caller wrote them.
+
+```js
+const model = await openRaster({
+  source: "model", layer: "tas", kind: "continuous", frame: "WGS84",
+  datum: "unknown", units: "K", pixel: "center",
+  affine: [0.25, 0, 0, 0, -0.25, 90], width: 1440, height: 721,
+}, { data: field }); // 1440 × 721 values in row order
+const seam = await model.points({ frame: "WGS84", method: "bilinear",
+  points: [[-0.1, 51.5], [359.9, 51.5], [180, -90]] });
+console.log(seam.valid); // 1, 1, 1: both seam positions blend columns 1439 and 0
+```
+
+A grid is a full circle when its columns span 360° to within a hundredth
+of a cell. This allows for a step read from single-precision metadata up
+to 160,000 columns. On a wider grid such a step can miss by more, and the
+grid is refused or treated as regional. Pass `360 / width` instead. The
+last column of a full circle neighbours its first. Nearest and bilinear sampling continue
+across that seam, and a tile read there requests the last and the first
+tile of the row, never a window beyond the grid. This includes a −180°
+to 180° global grid, whose bilinear samples near ±180° used to clamp at
+the edge columns. A grid that stops short of the full circle never
+wraps. Bilinear sampling clamps at its edge columns and a position in
+the gap is outside. A span above 360° is refused, so drop a repeated
+closing column first.
+
+Rows can reach the poles. A position on a pole belongs to the row that
+meets it, as does one in a sliver that rounding leaves between that row
+and the pole. A grid with a row of samples on a pole is accepted,
+although half of each of those cells would pass the pole. The cells end
+at the pole and `validAreaM2` counts them as polar caps. Row centres beyond a
+pole are refused. A rotated or skewed WGS 84 grid, or one stored with
+latitude along its rows, has no seam along a meridian here. It must stay
+within ±180° and ±90° and never wraps.
+
+Profile lines and zone polygons use −180° to 180° whatever the grid
+uses, and a line or ring that crosses the antimeridian is split there
+first. [ADR 0077](adr/ADR/0077.md) records these rules. Cells of such a
+grid shrink towards the poles, so [weight zones by area](#weight-cells-by-area)
+for a mean over a wide range of latitudes.
 
 ### Work with tiles
 
@@ -195,7 +258,7 @@ Pass the signal through and enforce transport byte limits in that reader.
 | `tileSize` | 128 | Tile edge in pixels, 1 to 2048 |
 | `cacheTiles` | 8 | Decoded tiles retained by the LRU cache, 1 to 256 |
 | `maxBytes` | 67,108,864 | Cumulative decoded tile reads at eight bytes per sample, including rereads |
-| `maxCells` | 1,000,000 | Point or profile samples, zone candidate centres, or rays plus traversed terrain cells |
+| `maxCells` | 1,000,000 | Point or profile samples, zone candidate centres, or rays plus traversed terrain cells. A [series](#follow-points-and-zones-along-an-axis) counts every slice |
 
 The kernel checks the byte budget before requesting a tile. `usage`
 reports reads, decoded bytes, peak cache bytes and work units. The
@@ -204,6 +267,186 @@ request and result buffers. JS calls use a fresh cache. Native limits
 and usage persist for one `Raster` instance. A failed read, exhausted
 cell or byte budget, or cancellation rejects the call. Use a worker
 and an `AbortSignal` to cancel reads and yield during long cached loops.
+
+Zones are read row by row across their full width, so a zone that spans
+more than `cacheTiles` tiles rereads every tile on every row. Set
+`cacheTiles` to at least the number of tiles across the zone. A 0.25° grid
+from −180° to 180° has 1440 columns, or 12 tiles of 128. With
+`cacheTiles: 12` a zone from the equator to 80°N reads each of its 36
+tiles once. With the default of 8 it exhausts `maxBytes`. A zone over that
+whole grid of 1440 × 721 centres also needs a `maxCells` of 1,038,961,
+since both ends of its ring, at −180° and 180°, are candidates.
+
+### Stack slices along time and level
+
+A band can hold a stack of grids with one shared transform. Declare up
+to four `axes`, slowest first. Each has a unique `name`, `units` and one
+coordinate per slice in `values`, strictly increasing or decreasing. The
+pixels hold one grid after the other, with the last axis varying
+fastest, the order a (time, level, latitude, longitude) array has.
+Scale, offset, units and `noData` apply to every slice.
+
+```js
+const warming = await openRaster({
+  source: "model", layer: "ta", kind: "continuous", frame: "WGS84",
+  datum: "unknown", units: "K", pixel: "corner",
+  affine: [90, 0, -180, 0, -90, 90], width: 4, height: 2,
+  axes: [
+    { name: "time", values: [0, 365, 730], units: "days since 2000-01-01", calendar: "noleap" },
+    { name: "level", values: [1000, 500], units: "hPa" },
+  ],
+}, { data: Float64Array.from({ length: 48 }, (_, i) =>
+  280 + Math.floor(i / 16) - 20 * (Math.floor(i / 8) % 2)) }); // 1 K a year, 20 K colder at 500 hPa
+const aloft = await warming.points({ frame: "WGS84", points: [[10, 40]],
+  select: { time: { index: 2 }, level: { value: 600, match: "nearest" } } });
+console.log(aloft.values[0], aloft.selection[1]); // 262, { axis: "level", index: 1, value: 500 }
+```
+
+`points`, `profile`, `zones` and `visibility` read one slice. Name it in
+`select`, with one selector per axis. An axis of a single slice may be
+left out. Omitting any other axis is an error.
+
+| Selector | Slice |
+| --- | --- |
+| `{ index }` | By zero-based index |
+| `{ value }` | The coordinate must be on the axis exactly |
+| `{ value, match: "nearest" }` | The closest coordinate, a tie going to the higher index |
+
+An index or value beyond the ends of the axis is refused, also with
+`nearest`. The result's `selection` gives the index and coordinate read.
+
+Coordinates are numbers in the units you declare. `units` and `calendar`
+are carried into the result as text. The kernel does no date arithmetic,
+so convert a date with the calendar of the source first. Number
+categories such as scenarios yourself and use the unit `"1"`.
+
+A [tile reader](#work-with-tiles) for a stack also receives `index`, an
+array with the slice along each axis in the order of `axes`. Each tile
+belongs to one slice and the cache holds tiles of any slices within
+`cacheTiles`. A band without axes calls the reader as before.
+
+### Follow points and zones along an axis
+
+`pointSeries` and `zoneSeries` evaluate a run of slices in one call.
+`along` names the axis. All of its slices are read unless you add
+`range: [low, high]`, a closed interval of coordinates, or
+`indices: [first, last]`, both included. A range may pass the ends of
+the axis, so check `coordinates` for what was read. It is refused when
+it contains no slice. Other axes still need a selector.
+
+```js
+const level = { value: 1000 };
+const series = await warming.pointSeries({ frame: "WGS84", points: [[10, 40], [100, -40]],
+  select: { level }, along: { axis: "time", range: [0, 730] },
+  reduce: { statistics: ["mean", "trend"] } });
+const slices = series.coordinates.length;
+console.log(series.values.subarray(slices, 2 * slices)); // second point: 280, 281, 282
+console.log(series.reduced.mean[1], series.reduced.trend[1] * 365); // 281, 1 K a year
+const east = "POLYGON((0 -80,90 -80,179 -80,179 80,90 80,0 80,0 -80))";
+const means = await warming.zoneSeries({ frame: "WGS84", weights: "area",
+  zones: [{ id: "east", geometries: [east] }], select: { level }, along: { axis: "time" } });
+console.log(means.mean, means.coverage); // one of each per year
+```
+
+Columns are typed arrays. Point or zone `i` and slice `s` are at
+`i * coordinates.length + s`, so one series is a contiguous `subarray`.
+
+| Result | Per point or zone and slice | Per slice | Per point or zone |
+| --- | --- | --- | --- |
+| `pointSeries` | `values`, `quality` | `coverage`, the share of points with a value | `x`, `y` |
+| `zoneSeries` | `valid`, `coverage`, `validAreaM2`, `mean`, `min`, `max` | | `zones`: `id`, `included`, `outside` and, with area weights, `includedAreaM2` |
+
+Each slice has the value of the same single-slice request, a zone's
+`mean` to within rounding. `weights` and `minCoverage` work
+[as in `zones`](#weight-cells-by-area), per slice. For a median,
+percentiles, a standard deviation or a class histogram, call `zones` with
+one slice selected. A class grid has a point series only.
+
+`reduce` adds `reduced`, with a column for each of the `statistics`
+`mean`, `min`, `max`, `sum` and `trend`. It can also
+[count slices past a threshold](#count-slices-above-or-below-a-threshold).
+Every slice counts alike, whatever its spacing. `trend` is the least
+squares slope per unit of the axis coordinate, per day for `days since`.
+Missing values enter as follows.
+
+- A slice without a value is left out. `count` says how many had one.
+- A result needs `minCount` valid slices, by default all of them. With
+  fewer it is NaN. A trend needs two in any case.
+- `sum` adds the valid slices and does not fill gaps. With a lower
+  `minCount` it is a partial total.
+- A zone is **averaged over space first**. The reduction runs over the
+  slice means in `mean`, and a slice without data or below `minCoverage`
+  is missing. `min` is thus the lowest slice mean, not the lowest cell.
+
+Averaging each cell over time first gives the same mean, sum and trend
+when no data are missing. With gaps it does not. Cells with values
+`[0, 4, 8]` and `[–, –, 6]` have slice means 0, 4 and 7, so the zone mean
+is 3.67. The cell means are 4 and 6, which average to 5. Set
+`minCoverage` to drop slices with too few cells. To average over time
+first, reduce a `pointSeries` at the cell centres and weigh the results
+yourself. Extremes differ between the two orders without any gap.
+
+A point series costs one unit of `maxCells` per point and slice. A zone
+series costs its candidate centres once, then each included cell on the
+grid per slice, and at least one unit per zone and slice. The call is
+refused before the first read when the slices do not fit. Within a slice
+tiles are visited one after the other, so each is read once with any
+cache size, or again only for bilinear samples between two tiles.
+`maxBytes` covers the tiles of all slices: at the default, eight slices
+of a 1440 × 721 grid. Raise both limits for a long series. Slices are
+visited in turn, so a reader whose source chunks span several slices
+should keep decoded chunks between calls. A zone series also holds its
+cells in memory, reported as `bufferBytes`. Pass `series: false` to
+`pointSeries` with a reduction to return no value per slice, which a trend
+map needs to stay small.
+
+[ADR 0082](adr/ADR/0082.md) records these choices.
+
+### Count slices above or below a threshold
+
+Put up to 16 `thresholds` in `reduce`, with or without `statistics`, to
+count slices such as days above 35 °C. Each is an object with one key,
+`greaterThan`, `atLeast`, `lessThan` or `atMost`, and a number in the
+band's units after scale and offset.
+
+```js
+const hot = await openRaster({
+  source: "model", layer: "tasmax", kind: "continuous", frame: "yard",
+  datum: "unknown", units: "degC", pixel: "center",
+  affine: [1, 0, 0, 0, 1, 0], width: 2, height: 1,
+  axes: [{ name: "time", values: [0, 1, 2], units: "days since 2000-07-01" }],
+}, { data: Float64Array.of(36, 30, 36, 32, 38, 34) }); // west, east, once a day
+const reduce = { thresholds: [{ greaterThan: 35 }] };
+const cells = await hot.pointSeries({ frame: "yard", points: [[0, 0], [1, 0]],
+  along: { axis: "time" }, reduce });
+console.log(cells.reduced.thresholds[0].passed, cells.reduced.count); // 3, 0 of 3, 3 days
+const both = await hot.zoneSeries({ frame: "yard", along: { axis: "time" }, reduce,
+  zones: [{ id: "both", geometries: ["POLYGON((-1 -1,2 -1,2 1,-1 1,-1 -1))"] }] });
+console.log(both.mean, both.reduced.thresholds[0].passed); // 33, 34, 36 and 1 day
+```
+
+`reduced.thresholds` repeats each threshold in the order of the request
+and adds `passed`, one number per point or zone. It is out of
+`reduced.count`, the valid slices, so the fraction is `passed / count`. A
+missing slice neither passes nor fails. With fewer than `minCount` valid
+slices `passed` is NaN, or `null` in native JSON.
+
+For a point, the sample in each slice is compared. For a zone it is the
+slice's `mean`, the only statistic a threshold takes. **The count is not
+the share of the zone's area above the threshold.** In the example the
+west half is above 35 °C every day, so half of the area always is. The
+mean of the zone is above 35 °C on one day. For days per cell, count a
+`pointSeries` at the cell centres, and average those counts with the cell
+areas as weights for the mean days over the area. To count days on which
+any cell is above 35 °C, count the slices of `zoneSeries` whose `max` is above it.
+
+Values are compared as 64-bit floats without a tolerance, and a value
+equal to the threshold passes `atLeast` and `atMost` only. Rounding can
+put a value just beside the decimal you have in mind. A raw 3 with a
+`scale` of 0.1 decodes to slightly more than 0.3, a `Float32Array` holds
+308.15 as slightly less, and the mean of equal cells can miss their value
+by a few last digits. Where that matters, put the threshold between two
+values the data can take, such as 0.35.
 
 ### Profile and signed offsets
 
@@ -256,9 +499,19 @@ interiors of all optional `exclude` polygons. This handles holes and
 dissolves overlap across group members. Use an outer survey buffer as
 a separate zone and exclude the building footprint to sample a ground
 ring. A centre exactly on a ring boundary is outside that polygon.
+The antimeridian and the poles are edges of the chart, not of a zone.
+On a WGS 84 grid, a centre on the ±180° meridian counts when the edges
+of a zone split there cover it from both sides. A centre on a pole
+counts where an edge of the zone runs along that pole. The ends of such
+an edge remain boundary, also where two polygons of a zone meet end to
+end. The rule is the same for a centre on the meridian or a pole that the
+grid has no column or row for. It counts once, as out of bounds.
+A zone in −180° to 180° also finds the columns of a 0–360° grid,
+including a zone that straddles Greenwich.
 Excluded centres leave the denominator. No-data and out-of-bounds
 centres remain in `included`. `validAreaM2` sums whole valid cell areas,
-using ellipsoidal areas for WGS 84. Statistics weight each centre equally.
+using ellipsoidal areas for WGS 84. Statistics weight each centre equally
+unless the request [weights cells by area](#weight-cells-by-area).
 
 Empty and subpixel zones with no included centres have zero coverage.
 Missing data or coverage below `minCoverage` yields `values: null` with
@@ -270,6 +523,62 @@ on Node 24.22.3 with a debug WASM build measured 65,564 KiB peak process
 RSS for 1,000 zones covering 256,000 centres. Decoded peak cache was
 32,768 bytes and the largest zone's sample buffer used 2,048 bytes.
 Process RSS depends on the runtime and build.
+
+### Weight cells by area
+
+On a longitude and latitude grid a cell near a pole covers far less
+ground than one at the equator. Equal weights then pull a mean towards
+high latitudes. Set `weights: "area"` to weigh each included centre by
+the area of its cell. The default, `"equal"`, returns exactly the fields
+and values described above.
+
+```js
+const north = "POLYGON((-180 0,-90 0,0 0,90 0,180 0,180 80,90 80,0 80,-90 80,-180 80,-180 0))";
+const { zones: [zone] } = await model.zones({ frame: "WGS84", weights: "area",
+  zones: [{ id: "north", geometries: [north] }] });
+const { mean, integralM2 } = zone.values;
+console.log(mean === integralM2 / zone.validAreaM2, zone.coverage); // true, 1
+```
+
+The weight is the area that `validAreaM2` sums. In WGS 84 it is the exact
+area on the ellipsoid between the cell's two parallels and two meridians,
+ending at a pole. It holds for cells of any size, including the single
+360° column of a zonal mean, and for a grid stored with latitude along
+its rows. All cells add up to the ellipsoid. A rotated or skewed
+WGS 84 grid uses the geodesic polygon through a cell's
+four corners instead, so keep its cells to a few degrees. In a local
+frame every cell has the same area. Inclusion still tests the centre, so
+a cell counts whole or not at all. Valid cells without any area yield
+`values: null`.
+
+| Field | With `weights: "area"` |
+| --- | --- |
+| `weights` | `"area"`. Absent from a default result |
+| `includedAreaM2` | Area of all included cells, with or without data and beyond the grid |
+| `coverage` | `validAreaM2 / includedAreaM2`. `minCoverage` applies to this share |
+| `included`, `valid`, `outside` | Counts of centres, as before |
+| `values.min`, `values.max` | Unchanged |
+| `values.integralM2` | Sum of value × cell area, in the band's units × m² |
+| `values.mean` | `integralM2 / validAreaM2` |
+| `values.std` | Square root of the weighted mean of squared differences from `mean` |
+| `values.median`, `values.percentiles` | Weighted percentiles, by the rule below |
+| `values.areaM2` | Class grids only: valid area per code, beside the `histogram` counts |
+
+Weighted percentiles sort the valid samples by value, then by weight.
+The first sample is at position 0. Each next one lies further by the
+mean of its weight and the previous sample's. The percentile `p` is
+interpolated linearly at `p / 100` of the last position. Values 10, 20
+and 30 with weights 1, 1 and 2 lie at 0, 1 and 2.5, so the median is at
+1.25 and equals 20 + 10 × 0.25 / 1.5 = 21.67. With equal weights the
+positions are the indices of the unweighted rule. Area weights in a
+local frame therefore return the unweighted mean, median and
+percentiles to within rounding, and add `std` and `integralM2`.
+
+`std` divides by the total weight, with no sample correction. The
+result has no sum of plain values. For a grid of densities, such as
+millimetres of rain, `integralM2` is the total. Each sample keeps its
+area, which doubles `bufferBytes` for a zone. [ADR 0078](adr/ADR/0078.md)
+records these choices.
 
 ## Trace directional visibility
 
@@ -315,7 +624,8 @@ The Rust APIs are `relate_geo::overlay::{Overlay, coverage}`,
 `relate_geo::crossing::Crossing` and `relate_geo_raster::Raster`. Deserialize
 the same JSON requests or construct typed arguments. Call `Overlay::run`
 or `cursor()?.advance(limit)`, `Crossing::assess` and the async raster
-methods `points`, `profile`, `zones` and `visibility`. Use
+methods `points`, `profile`, `zones`, `point_series`, `zone_series` and
+`visibility`. Use
 `Raster::from_array` for row-major data, or implement `Reader` for custom
 windows. Native missing samples use `Option`. Check `Band::compatible`
 before combining grids, or call `sample::surface_from_height` to validate and

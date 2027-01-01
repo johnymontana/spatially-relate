@@ -16,6 +16,7 @@ use rstar::{PointDistance, RTree, RTreeObject, AABB};
 
 use crate::measure;
 use crate::space::Space;
+use crate::wide::Shape;
 
 /// One indexed feature: its bbox and its position in the caller's table.
 #[derive(Debug, Clone, Copy)]
@@ -51,9 +52,26 @@ impl SpatialIndex {
     /// Index prepared geographic shapes on both sides of a cut. Use
     /// candidates_wrapping or candidates_near to deduplicate the hits.
     pub fn bulk_load_in(geoms: &[Geometry], space: Space) -> Self {
-        let mut entries = Vec::with_capacity(geoms.len());
-        for (idx, g) in geoms.iter().enumerate() {
-            let Some(r) = g.bounding_rect() else { continue };
+        let rects = geoms.iter().enumerate();
+        Self::from_rects(
+            rects.filter_map(|(idx, g)| Some((idx, g.bounding_rect()?))),
+            space,
+        )
+    }
+
+    /// [`Self::bulk_load_in`] for shapes that may be wide. Ask with
+    /// [`Self::candidates_for`].
+    pub fn bulk_load_shapes(shapes: &[Shape], space: Space) -> Self {
+        let rects = shapes.iter().enumerate();
+        Self::from_rects(
+            rects.flat_map(|(idx, s)| s.boxes().into_iter().map(move |r| (idx, r))),
+            space,
+        )
+    }
+
+    fn from_rects(rects: impl Iterator<Item = (usize, Rect)>, space: Space) -> Self {
+        let mut entries = Vec::with_capacity(rects.size_hint().0);
+        for (idx, r) in rects {
             let mut add = |rect| {
                 entries.push(Entry {
                     bbox: rect_to_aabb(&rect),
@@ -124,6 +142,30 @@ impl SpatialIndex {
                 out
             }
         }
+    }
+}
+
+impl SpatialIndex {
+    /// Indexes of the shapes whose boxes come within `radius_m` of the
+    /// boxes of `shape`, or meet them when there is no radius.
+    /// Deduplicated. Ascending, except in a local frame without a radius.
+    pub fn candidates_for(&self, shape: &Shape, radius_m: Option<f64>, space: Space) -> Vec<usize> {
+        let boxes = shape.boxes();
+        let mut out: Vec<usize> = boxes
+            .iter()
+            .flat_map(|r| match radius_m {
+                Some(m) => self.candidates_near(r, m, space),
+                None if space == Space::Geographic => {
+                    self.candidates_wrapping(r.min().x, r.min().y, r.max().x, r.max().y)
+                }
+                None => self.candidates(r).collect(),
+            })
+            .collect();
+        if boxes.len() > 1 {
+            out.sort_unstable();
+            out.dedup();
+        }
+        out
     }
 }
 

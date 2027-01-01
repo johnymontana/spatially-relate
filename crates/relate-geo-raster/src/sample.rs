@@ -1,5 +1,8 @@
 //! Point, longitudinal and signed transverse sampling.
-use super::{Band, Kind, Raster, Reader};
+use super::{
+    axes::{Select, Slice},
+    Band, Kind, Raster, Reader, EDGE_TOLERANCE,
+};
 use geo::{Coord, Geometry, LineString};
 use relate_geo::{
     linear::{valid_point, LineIndex},
@@ -23,6 +26,9 @@ pub struct Points {
     pub points: Vec<[f64; 2]>,
     #[serde(default)]
     pub method: Method,
+    /// One slice per axis of a stacked band.
+    #[serde(default)]
+    pub select: Select,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +43,9 @@ pub struct Profile {
     pub tangents: Option<Vec<Option<[f64; 2]>>>,
     #[serde(default)]
     pub method: Method,
+    /// One slice per axis of a stacked band.
+    #[serde(default)]
+    pub select: Select,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -55,23 +64,33 @@ pub struct Samples {
     pub step_m: Option<f64>,
     pub valid_metres: Vec<f64>,
     pub method: Method,
+    /// The slice read, which `Raster::selection` also reports.
+    #[serde(skip)]
+    pub selection: Vec<Slice>,
 }
 
-enum Observation {
+pub(crate) enum Observation {
     Valid(f64),
     Outside,
     Missing,
     Cusp,
 }
 
-impl Samples {
-    fn push(&mut self, xy: Option<Coord>, obs: Observation) {
-        let (v, q) = match obs {
+impl Observation {
+    /// The value and its quality code.
+    pub(crate) fn split(self) -> (Option<f64>, u8) {
+        match self {
             Observation::Valid(v) => (Some(v), 0),
             Observation::Outside => (None, 1),
             Observation::Missing => (None, 2),
             Observation::Cusp => (None, 3),
-        };
+        }
+    }
+}
+
+impl Samples {
+    fn push(&mut self, xy: Option<Coord>, obs: Observation) {
+        let (v, q) = obs.split();
         self.x.push(xy.map(|p| p.x));
         self.y.push(xy.map(|p| p.y));
         self.values.push(v);
@@ -123,39 +142,63 @@ fn tangent(index: &LineIndex, space: Space, m: f64, at: Coord) -> Result<Option<
 }
 
 impl<R: Reader> Raster<R> {
-    fn check_method(&self, method: Method) -> Result<()> {
+    pub(crate) fn check_method(&self, method: Method) -> Result<()> {
         if self.band.kind == Kind::Class && method != Method::Nearest {
             return Err(Error::msg("use nearest for categorical grids"));
         }
         Ok(())
     }
 
-    async fn observe(&mut self, p: Coord, method: Method) -> Result<Observation> {
-        let Coord { x, y } = self.band.pixel_at(p);
+    /// The pixel position that a sample reads, or `None` off the grid.
+    pub(crate) fn locate(&self, p: Coord) -> Option<Coord> {
+        let Coord { x, mut y } = self.band.pixel_at(p);
         let (w, h) = (self.band.width as f64, self.band.height as f64);
-        if !(-0.5..w - 0.5).contains(&x) || !(-0.5..h - 0.5).contains(&y) {
-            return Ok(Observation::Outside);
+        // Longitude is periodic: take the turn that falls on the grid.
+        let x = self.band.wrap(x);
+        // No row lies beyond a pole, so an edge that meets one is closed,
+        // for the pole itself and for a position between the two.
+        if self.band.period().is_some() && !(-0.5..h - 0.5).contains(&y) {
+            let edge = if y < 0. { -0.5 } else { h - 0.5 };
+            let pole = Coord {
+                x: p.x,
+                y: 90_f64.copysign(p.y),
+            };
+            if (self.band.pixel_at(pole).y - edge).abs() <= EDGE_TOLERANCE {
+                y = y.clamp(0., h - 1.);
+            }
         }
+        let on_grid = (-0.5..w - 0.5).contains(&x) && (-0.5..h - 0.5).contains(&y);
+        on_grid.then_some(Coord { x, y })
+    }
+
+    pub(crate) async fn observe(&mut self, p: Coord, method: Method) -> Result<Observation> {
+        let Some(Coord { x, y }) = self.locate(p) else {
+            return Ok(Observation::Outside);
+        };
+        let (w, h) = (self.band.width as f64, self.band.height as f64);
+        let cyclic = self.band.full_circle();
         if method == Method::Nearest {
-            let cell = self
-                .cell((x + 0.5).floor() as u32, (y + 0.5).floor() as u32)
-                .await?;
+            // Just below half a cell the sum can round up to the next one.
+            let index = |v: f64, dim: f64| (v + 0.5).floor().min(dim - 1.) as u32;
+            let cell = self.cell(index(x, w), index(y, h)).await?;
             return Ok(cell.map_or(Observation::Missing, Observation::Valid));
         }
-        // Clamp to edge centres inside the physical footprint only.
-        let axis = |v: f64, dim: f64| {
-            let v = v.clamp(0., dim - 1.);
+        // Clamp to edge centres inside the physical footprint only. The
+        // columns of a full circle have no edge: the last meets the first.
+        let axis = |v: f64, dim: f64, cyclic: bool| {
+            let v = if cyclic { v } else { v.clamp(0., dim - 1.) };
             let v = if (v - v.round()).abs() < 1e-10 {
                 v.round()
             } else {
                 v
             };
-            let base = v.floor() as u32;
-            [(base, 1. - v.fract()), (base + 1, v.fract())]
+            let base = v.floor();
+            let index = |i: f64| if cyclic { i.rem_euclid(dim) } else { i } as u32;
+            [(index(base), 1. - (v - base)), (index(base + 1.), v - base)]
         };
         let mut value = 0.;
-        for (row, wy) in axis(y, h) {
-            for (col, wx) in axis(x, w) {
+        for (row, wy) in axis(y, h, false) {
+            for (col, wx) in axis(x, w, cyclic) {
                 if wx * wy == 0. {
                     continue;
                 }
@@ -168,19 +211,29 @@ impl<R: Reader> Raster<R> {
         Ok(Observation::Valid(value))
     }
 
+    /// Accept a position in the band's coordinates.
+    pub(crate) fn position(&self, p: [f64; 2]) -> Result<Coord> {
+        let p = Coord::from(p);
+        // A grid with periodic longitude also takes 0–360° positions.
+        let turned = self.band.period().is_some() && (180.0..=360.).contains(&p.x);
+        if !valid_point(p, self.band.space()) && !(turned && p.y.abs() <= 90.) {
+            return Err(Error::msg("invalid sample position"));
+        }
+        Ok(p)
+    }
+
     pub async fn points(&mut self, q: Points) -> Result<Samples> {
         self.band.check(&q.frame)?;
         self.check_method(q.method)?;
+        self.choose(&q.select, None)?;
         let mut result = Samples {
             method: q.method,
+            selection: self.selection.clone(),
             ..Samples::default()
         };
         for p in q.points {
             self.tick().await?;
-            let p = Coord::from(p);
-            if !valid_point(p, self.band.space()) {
-                return Err(Error::msg("invalid sample position"));
-            }
+            let p = self.position(p)?;
             result.push(Some(p), self.observe(p, q.method).await?);
         }
         Ok(result.finish())
@@ -189,6 +242,7 @@ impl<R: Reader> Raster<R> {
     pub async fn profile(&mut self, q: Profile) -> Result<Samples> {
         self.band.check(&q.frame)?;
         self.check_method(q.method)?;
+        self.choose(&q.select, None)?;
         let line = LineString::from(q.line);
         let space = validate_frame(&q.frame, &Geometry::LineString(line.clone()))?;
         let index = LineIndex::new(&line, space)?;
@@ -230,6 +284,7 @@ impl<R: Reader> Raster<R> {
             length_m: Some(length),
             step_m: q.step_m,
             method: q.method,
+            selection: self.selection.clone(),
             valid_metres: vec![0.; offsets.len()],
             ..Samples::default()
         };
@@ -287,6 +342,9 @@ pub fn surface_from_height(
         return Err(Error::msg("expected ground and object height"));
     }
     ground_band.compatible(height_band)?;
+    if a.selection != b.selection {
+        return Err(Error::msg("select the same time, level or other slice"));
+    }
     if a.method != b.method || a.x != b.x || a.y != b.y || a.values.len() != b.values.len() {
         return Err(Error::msg("use the same sampling positions and method"));
     }

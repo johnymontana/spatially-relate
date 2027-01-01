@@ -56,6 +56,10 @@ Relationships and rendered products inherit review of all contributing endpoints
 | pdx | WALK | gtfs overture |
 | pdx | IN_WALKSHED | overture places parcels |
 
+## Parcel releases
+
+No parcel release exists yet, and this table does not cover one. The `parcels` entry above is the taxlot layer of the `pdx` pack only. Each release will carry its own `ATTRIBUTION.md` with the credit, terms and retrieval date of every source, and each parcel file names its sources. Keep both with any copy. See the [publication policy](parcel-data-policy.md), the [licence classes](../parcels/schema/source.md#licence-classes) and the [release layout](../parcels/schema/release.md#attributionmd).
+
 ## Artwork
 
 All previews are held for reuse review, including derived maps and identifiable traces. Verify permission with the maintainer and providers before external distribution. For illustrations confirm authorship and generation tool output terms. Keep a record for each replacement.

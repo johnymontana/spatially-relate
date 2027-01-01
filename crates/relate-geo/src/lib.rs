@@ -24,6 +24,8 @@
 //! - [`arcs`] — the one builder of `SEGMENT` relationship rows (the
 //!   network contract).
 //! - [`budget`] — row sizing for chunked writes and the read pager.
+//! - [`wide`] — pair joins for features at least 180° wide or around a
+//!   pole, cut into windows whose edges never act as boundaries.
 //! - [`wire`] — decode Relate's wire-JSON point forms, encode `point()`
 //!   parameter maps.
 //! - [`wkt_io`] — the one WKT codec: rounding writer (7 decimals) and a
@@ -39,6 +41,7 @@ pub mod grid;
 pub mod hull;
 pub mod index;
 pub mod linear;
+pub mod longitude;
 pub mod measure;
 pub mod mesh;
 pub mod model;
@@ -50,6 +53,7 @@ pub mod rejections;
 pub mod seam;
 pub mod simplify;
 pub mod space;
+pub mod wide;
 pub mod wire;
 pub mod wkt_io;
 

@@ -1,0 +1,162 @@
+{
+  "version": "0.1",
+  "release": "2027.01",
+  "created": "2027-01-20",
+  "profile": "public",
+  "parcel_schema": "0.1",
+  "totals": {
+    "objects": 6,
+    "bytes": 174802,
+    "rows": 61,
+    "jurisdictions": 5,
+    "sources": 6
+  },
+  "files": {
+    "areas": {
+      "path": "areas.parquet",
+      "bytes": 15951,
+      "sha256": "3bd7504b9b613deada0b835208d57dd2b5a0976e79858b00f2db5ae406a6305b",
+      "rows": 58
+    },
+    "sources": {
+      "path": "sources.json",
+      "bytes": 3567,
+      "sha256": "fdd391d7eee1719bbdbe2a9620e7761785a389e462ea27fedb721959a8148218"
+    },
+    "attribution": {
+      "path": "ATTRIBUTION.md",
+      "bytes": 2797,
+      "sha256": "59e9493d1d38b5e28627a9bf421bd3ed5fa87352dd69a37b465876436d70f8a8"
+    }
+  },
+  "objects": [
+    {
+      "path": "country=ca/region=zz/jurisdiction=9901001/part-0.parquet",
+      "bytes": 19610,
+      "sha256": "62f8c67583a67020aebf9fd3cab8f164747d5db0c30da4eb21fb82a8c7549f09",
+      "rows": 6,
+      "bbox": [
+        -61.5,
+        48.0,
+        -61.497,
+        48.002
+      ],
+      "country": "ca",
+      "region": "zz",
+      "jurisdiction": "9901001",
+      "license_class": "attribution",
+      "source_ids": [
+        "ca-zz-exemple"
+      ],
+      "retrieved": "2027-01-15",
+      "roll_year": 2026
+    },
+    {
+      "path": "country=gb/region=eng/jurisdiction=E09999001/part-0.parquet",
+      "bytes": 18524,
+      "sha256": "fc8a48d207a897a1ba63b9e12f971a22139d4a984d112e5822b8a5f02d783b74",
+      "rows": 6,
+      "bbox": [
+        -4.7,
+        53.9,
+        -4.697,
+        53.902
+      ],
+      "country": "gb",
+      "region": "eng",
+      "jurisdiction": "E09999001",
+      "license_class": "attribution",
+      "source_ids": [
+        "gb-eng-example"
+      ],
+      "retrieved": "2027-01-15",
+      "roll_year": null
+    },
+    {
+      "path": "country=us/region=zz/jurisdiction=99001/part-0.parquet",
+      "bytes": 61521,
+      "sha256": "369d1a4209451b220fd82c9731b18e365b967b54b72ad9f4d75759598e7d1813",
+      "rows": 31,
+      "bbox": [
+        -87.5,
+        43.2,
+        -87.494,
+        43.205
+      ],
+      "country": "us",
+      "region": "zz",
+      "jurisdiction": "99001",
+      "license_class": "open",
+      "source_ids": [
+        "us-zz-example"
+      ],
+      "retrieved": "2027-01-15",
+      "roll_year": 2026
+    },
+    {
+      "path": "country=us/region=zz/jurisdiction=99003/part-0.parquet",
+      "bytes": 33354,
+      "sha256": "e3ea8a4071e99ac9198ff06058c48eb4568abbea949a94d6ef0a48789eac39f3",
+      "rows": 12,
+      "bbox": [
+        -87.494,
+        43.2,
+        -87.49,
+        43.203
+      ],
+      "country": "us",
+      "region": "zz",
+      "jurisdiction": "99003",
+      "license_class": "attribution",
+      "source_ids": [
+        "us-zz-sample"
+      ],
+      "retrieved": "2027-01-15",
+      "roll_year": 2026
+    },
+    {
+      "path": "share-alike/us-zz-commons/country=us/region=zz/jurisdiction=99007/part-0.parquet",
+      "bytes": 21315,
+      "sha256": "e23239678158213b90a3e2adaf21f6a0ead7f392188510d674239c9192cbbfd1",
+      "rows": 4,
+      "bbox": [
+        -87.5,
+        43.205,
+        -87.498,
+        43.207
+      ],
+      "country": "us",
+      "region": "zz",
+      "jurisdiction": "99007",
+      "license_class": "share-alike",
+      "source_ids": [
+        "us-zz-commons",
+        "us-zz-commons-roll"
+      ],
+      "retrieved": "2027-01-15",
+      "roll_year": 2026
+    },
+    {
+      "path": "share-alike/us-zz-commons/country=us/region=zz/jurisdiction=99007/part-1.parquet",
+      "bytes": 20478,
+      "sha256": "154f6fc1ab455cf2ba43032b4cd1dbe51447f138fc26c7d97aa486a3f70bde1f",
+      "rows": 2,
+      "bbox": [
+        -87.498,
+        43.205,
+        -87.497,
+        43.207
+      ],
+      "country": "us",
+      "region": "zz",
+      "jurisdiction": "99007",
+      "license_class": "share-alike",
+      "source_ids": [
+        "us-zz-commons",
+        "us-zz-commons-roll"
+      ],
+      "retrieved": "2027-01-15",
+      "roll_year": 2026
+    }
+  ]
+}

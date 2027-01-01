@@ -1,12 +1,18 @@
 ---
 diataxis: how-to
-title: "Install all ten extensions"
-description: "Build and install the eight commands the quick start leaves out, then check them through the MCP adapter."
+title: "Install all eleven extensions"
+description: "Install the nine commands the quick start leaves out, then check them through the MCP adapter."
 ---
 
 The [four-place quick start](index.qmd#quick-start) only installs `geo-import` and `geo-enrich`.
-Run this from the same checkout to add the other eight. Start with
-[all ten](https://github.com/johnymontana/spatially-relate#install-all-ten-extensions)
+If you used the install script, run it with no names to add the other nine.
+
+```sh
+curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
+```
+
+If you built from source, run this from the same checkout. Start with
+[all eleven](https://github.com/johnymontana/spatially-relate#install-all-eleven-extensions)
 on a new host. Confirm the host prints `Relate v1.7.0` before proceeding.
 
 ```sh
@@ -14,7 +20,7 @@ relate --version
 relate extension list
 cargo build --release --locked --workspace
 for name in geo-inspect overture-to-graph osm-to-graph gtfs-to-graph \
-            geo-route geo-analyze geo-export geo-describe; do
+            parcel-to-graph geo-route geo-analyze geo-export geo-describe; do
   mkdir -p "dist/$name"
   cp "extensions/$name/package/extension.json" "target/release/$name" "dist/$name/"
   relate extension check "./dist/$name" &&

@@ -24,6 +24,11 @@ flag types from this checkout. Put `relate` on the server's PATH or set
 }
 ```
 
+From the 0.5.0 release on, you can run the same server without a checkout once
+the [package](PYPI.md) is on PyPI. Set `"command": "uvx"` and
+`"args": ["spatially-relate-mcp", "--database", "/path/to/roadside"]`.
+Use the version that matches the installed extensions.
+
 Use a trusted local client. It can read the configured graph and any
 sources you expose. The server serializes commands to one store. Avoid
 concurrent writers, including a separate Relate server holding that store.
@@ -37,7 +42,7 @@ changes and leave no `GeoImportRun`, including on invalid requests.
 | [geo-describe](../extensions/geo-describe/README.md) | Optional `label`, `field` list, `rel-type`, `length-weighted`, `inferred-field` or `runs`. |
 | [geo-enrich](../docs/recipes/derived-evidence.md) | `from` and `to` with optional match thresholds, distance, extent and cursor. The default predicate is `match`. Writing predicates require `--allow-writes`. |
 | geo-inspect | Select a configured local `source`. |
-| geo-import, osm-to-graph, gtfs-to-graph, overture-to-graph | Select a configured `source` and supply command flags. Each defaults to a read-only plan. Execution requires `--allow-writes` **and** `"plan": false`. |
+| geo-import, osm-to-graph, gtfs-to-graph, overture-to-graph, parcel-to-graph | Select a configured `source` and supply command flags. Each defaults to a read-only plan. Execution requires `--allow-writes` **and** `"plan": false`. |
 
 Use `tools/list` for the exact schema for this session. Use CLI names
 without leading dashes, arrays for repeatable flags, and JSON booleans for

@@ -51,6 +51,38 @@ fn raster_examples_are_read_only_and_return_the_browser_columns() {
     assert_eq!(zones["zones"][0]["values"]["median"], 4.0);
     assert!(zones["zones"][2]["values"].is_null());
 
+    let points = run("point-series");
+    assert_eq!(points["coordinates"], json!([2000.0, 2001.0, 2004.0]));
+    assert_eq!(
+        points["values"],
+        json!([10.0, 10.5, 12.0, 11.0, 12.5, null])
+    );
+    assert_eq!(points["selection"][0]["value"], 1000.0);
+    let reduced = &points["reduced"];
+    assert_eq!(reduced["count"], json!([3, 2]));
+    assert!((reduced["trend"][0].as_f64().unwrap() - 0.5).abs() < 1e-12);
+    assert!(reduced["trend"][1].is_null());
+    // The middle slice of the first point is exactly on the threshold.
+    assert_eq!(
+        reduced["thresholds"],
+        json!([
+            {"greaterThan": 10.5, "passed": [1.0, null]},
+            {"atLeast": 10.5, "passed": [2.0, null]},
+        ])
+    );
+
+    let zones = run("zone-series");
+    assert_eq!(zones["mean"], json!([10.5, 11.5, 12.0]));
+    assert_eq!(zones["coverage"], json!([1.0, 1.0, 0.5]));
+    assert_eq!(zones["reduced"]["sum"], json!([34.0]));
+    assert_eq!(
+        zones["reduced"]["thresholds"],
+        json!([
+            {"greaterThan": 11.0, "passed": [2.0]},
+            {"atMost": 11.5, "passed": [2.0]},
+        ])
+    );
+
     let sight = run("visibility");
     assert_eq!(sight["rows"][0]["blocker"], "shed");
     assert_eq!(sight["rows"][2]["state"], "outOfView");

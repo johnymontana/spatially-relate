@@ -37,6 +37,14 @@ loop, the rules that prevent wrong answers and a question-to-command table.
 Copy the folder to wherever your agent loads skills. For Claude Code, use a
 project or personal skills directory.
 
+In Claude Code, install it as a plugin.
+
+```text
+/plugin install spatially-relate --marketplace johnymontana/spatially-relate
+```
+
+For another agent, copy the folder to where it reads skills.
+
 ```sh
 git clone https://github.com/johnymontana/spatially-relate.git
 mkdir -p .claude/skills

@@ -28,7 +28,9 @@ async function run(store, command, flags, input) {
 
 test("the public command and flag table tracks the shared manifests", () => {
   const extensions = new URL("../../extensions/", import.meta.url);
-  assert.deepEqual([...commands].sort(), readdirSync(extensions).filter(name => name !== "geo-analyze").sort());
+  // The native commands that browser/scripts/build.mjs leaves out.
+  const native = ["geo-analyze", "parcel-to-graph"];
+  assert.deepEqual([...commands].sort(), readdirSync(extensions).filter(name => !native.includes(name)).sort());
   for (const name of commands) {
     const spec = JSON.parse(readFileSync(new URL(name + "/package/extension.json", extensions)));
     const controls = ["geo-import", "osm-to-graph", "gtfs-to-graph", "overture-to-graph"].includes(name)
@@ -337,10 +339,34 @@ test("antimeridian containment and distance agree across WKT, split GeoJSON and 
   for (const { m } of near.rows) assert.ok(Math.abs(m - 22.263898) < 0.001);
 });
 
+// The native suite expects the same pairs and lengths from this fixture.
+test("circumpolar regions join their neighbours and hold the poles", async t => {
+  const graph = await open(t, { ontology: false });
+  await run(graph, "geo-import", { label: "Area", key: "id", strict: true }, file("circumpolar.csv"));
+  const region = "n.kind = 'region'";
+  const sides = { from: "Area", "to-where": region };
+  await run(graph, "geo-enrich", { ...sides, "from-where": region, predicate: "touches", props: ["sharedBoundaryM"] });
+  const { rows } = await graph.query(
+    "MATCH (a)-[r:TOUCHES]->(b) RETURN a.key AS a, b.key AS b, r.sharedBoundaryM AS m ORDER BY a.key, b.key");
+  assert.deepEqual(rows.map(({ a, b }) => a + " " + b), ["arctic siberia", "cape pacific", "cape southern",
+    "east-ice southern", "east-ice west-ice", "pacific southern", "southern west-ice"]);
+  for (const [i, metres] of [[2, 1435034], [4, 4032188], [5, 6969384]]) {
+    assert.ok(Math.abs(rows[i].m / metres - 1) < 1e-4, JSON.stringify(rows[i]));
+  }
+  await run(graph, "geo-enrich", { ...sides, "from-where": "n.kind <> 'region'", predicate: "within" });
+  const within = await graph.query("MATCH (a)-[:WITHIN]->(b) RETURN a.key AS a, b.key AS b ORDER BY a.key");
+  assert.deepEqual(within.rows.map(({ a, b }) => a + " " + b), ["cap arctic", "pin-arctic-seam arctic",
+    "pin-east-ice east-ice", "pin-north-pole arctic", "pin-south-pole east-ice", "pin-southern southern",
+    "pin-southern-seam southern", "pin-west-ice west-ice"]);
+});
+
 test("full geometry refuses ambiguous geographic extents and keeps local metres", async t => {
   const graph = await open(t, { ontology: false });
-  await graph.query("CREATE (:Large {key:'wide', geom:'LINESTRING(-90 0,90 0)'})");
+  await graph.query("CREATE (:Large {key:'wide', geom:'LINESTRING(-180 0,180 0)'})");
   await assert.rejects(graph.run("geo-enrich", { from: "Large", predicate: "intersects" }), /wide.*180/);
+  await graph.query("MATCH (n:Large) SET n.geom = 'LINESTRING(-90 0,90 0)'");
+  const far = { from: "Large", predicate: "dwithin", "distance-m": 10, geometry: true };
+  await assert.rejects(graph.run("geo-enrich", far), /wide.*180/);
   await graph.query("CREATE (:Polar {key:'ice', geom:'LINESTRING(0 86,0 86.001)'}), " +
     "(:Buoy {key:'buoy', geom:'POINT(0.0001 86)'})");
   const flags = { from: "Polar", to: "Buoy", predicate: "dwithin", "distance-m": 10, geometry: true };

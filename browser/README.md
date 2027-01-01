@@ -222,6 +222,7 @@ before resuming. File and range byte counts cannot predict peak memory.
 - [Review matches and refresh derived facts with graph.reconcile](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/derived-evidence.md).
 - [Trace crossings, sample elevations and assess visibility](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md).
   Import the optional `/raster` entry point and `/raster.wasm` only for raster operations.
+- [Sample a gridded array from a Zarr store](https://github.com/johnymontana/spatially-relate/blob/main/docs/zarr-grids.md).
 
 ## Independent databases and persistence
 
@@ -517,6 +518,35 @@ from RMS and maxima. Signed residuals are observed minus reference in pixels
 (du,dv) and frame units (dx,dy). Limit 10,000 controls. Account separately for
 survey uncertainty, roof overhangs and your acceptance threshold.
 
+A north-up WGS84 grid can use 0–360° longitudes. `planWindows` repeats a
+polygon written in −180..180 one turn either way, so it also finds blocks
+beyond the grid's seam. The atlas then spans the columns between them.
+`registration` measures column residuals the shorter way round. A window
+cannot wrap, so `cropGrid` rejects one that would continue past the last
+column. Crop each side separately.
+
+Zone statistics count every included centre once. On a longitude and
+latitude grid, pass `weights: "area"` to `zones` to weigh each centre by
+the ellipsoidal area of its cell. Coverage, mean, median and percentiles
+then follow area, and the result adds `includedAreaM2`, `std` and
+`integralM2`, or `areaM2` per code of a class grid. See
+[weight cells by area](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#weight-cells-by-area).
+
+A band can stack grids along `axes` such as time and pressure level.
+Pass `select` to read one slice by index or coordinate. `pointSeries`
+and `zoneSeries` read a run of slices in one call and return typed
+columns with a value, or a zone's mean, minimum, maximum and coverage,
+per slice. With `reduce` they add the mean, minimum, maximum, sum or
+least squares trend over the run and the number of valid slices, and
+count the slices past a threshold, such as days above 35 °C. A tile
+reader receives the slice as `index`. See
+[stack slices](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#stack-slices-along-time-and-level).
+
+`points` and `profile` return typed arrays that own their buffers, so a
+worker can transfer them. A missing number is NaN. `quality` tells a
+position outside the grid (1) from a cell without data (2). See
+[sample a grid](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#sample-a-grid).
+
 The [terrain worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/terrain/worker.ts) samples across two synthetic
 Terrarium tiles. Supply unmodified row-major RGB or RGBA bytes, never filtered,
 gamma-corrected or premultiplied. Red × 256 + green + blue / 256 − 32768 gives
@@ -531,6 +561,25 @@ check source rights and carry required attribution separately.
 Visibility rows include the absolute zero-based observerIndex even after resuming
 at nextStation. Pair it with target for identity. Strictly increasing finite
 stationM values also round-trip exactly across the JSON boundary.
+
+### Sampling a Zarr array
+
+The `/zarr` entry point opens one array of a Zarr store over HTTP and returns
+the band and tile reader for `openRaster`. It loads no WASM and adds no dependency.
+
+```js
+import { openZarr } from "@johnymontana/spatially-relate/zarr"
+const store = await openZarr("https://data.example/monthly.zarr", { array: "tas" })
+const { band, pixels } = store.slab({ select: { time: 6 } })
+const raster = await openRaster(band, pixels)
+```
+
+The array needs evenly spaced longitude and latitude coordinates. Arrays in
+`zstd`, `blosc`, `gzip`, `zlib` or no compression open without options. The first
+two load a small JavaScript decoder (4 kB and 6 kB with gzip) when a store first
+needs it, so Vite needs `worker: { format: "es" }` for a worker that imports `/zarr`. Any other codec is refused by name unless you supply a decoder in `codecs`. Use `verify` to check each object before it is decoded
+and `resolve` to map store keys to addresses. The
+[guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/zarr-grids.md) lists the supported formats, missing-value rules and limits.
 
 ### Reviewing directed routes offline
 

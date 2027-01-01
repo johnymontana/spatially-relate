@@ -224,7 +224,8 @@ fingerprint and cannot detect same-size replacements. Rebuild them to
 enable revision checks. See [Coverage](../../web/README.md) for query scope.
 
 The borders pack retains all 177 Natural Earth country outlines. The polar
-outline of Antarctica spans every longitude. The regional topology engine
-requires extents under 180°, so both sides of the border join and the list
+outline of Antarctica spans every longitude. The pack was built when joins
+required extents under 180°, so both sides of the border join and the list
 of countries without a recorded border exclude `ATA`. The other 176 outlines
-yield 314 pairs. An untested country has unknown adjacency.
+yield 314 pairs. `geo-enrich` now accepts `ATA` too and finds no neighbour
+for it, which leaves those pairs unchanged.

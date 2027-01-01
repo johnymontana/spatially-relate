@@ -27,7 +27,7 @@ is enough (radius and nearest-neighbour joins, snapping, export as a point).
 | `loc` | `POINT` (SRID 4326) | The representative point: the point itself; a line's midpoint by length; a polygon's centroid, or its interior point when the centroid falls outside. `POINT INDEX`, `point.distance` and `point.withinBBox` operate here |
 | `geom` | `STRING` | The full geometry as WKT, lon/lat order, coordinates rounded to 7 decimals (~1 cm) |
 | `geomType` | `STRING` | `Point`, `LineString`, `Polygon`, `MultiPolygon`, … |
-| `bbox` | `LIST<FLOAT>` | `[west, south, east, north]` — pre-filter in Cypher without parsing WKT. For a geometry that crosses the antimeridian, west is greater than east (RFC 7946) |
+| `bbox` | `LIST<FLOAT>` | `[west, south, east, north]` — pre-filter in Cypher without parsing WKT. For a geometry that crosses the antimeridian, west is greater than east (RFC 7946). See [the longitudes a box covers](#the-longitudes-a-box-covers) |
 | `srid` | `INTEGER` | Always `4326`. The source CRS rides as metadata |
 | `sourceSrid` | `INTEGER` | The source's EPSG code. Absent when the source was already 4326, undeclared, or described only by a `.prj` without a code |
 | `lengthM` | `FLOAT` | Geodesic length in metres (lines) |
@@ -45,15 +45,30 @@ Rules:
   never stored.
 - **WKT only.** One encoding, a third the size of GeoJSON on the wire. Use `geo-export` when
   a web map needs GeoJSON.
-- **Longitude seam.** For WGS 84 WKT spanning more than 180° in the
-  ordinary interval, the encoder tries adding 360° to western longitudes.
-  If the resulting span is smaller, the representative point, bbox and
-  `geo-enrich` pair joins use that interval. A ring from 179° to −179°
-  enclosing the seam is two degrees wide. Both signs of 180° identify
-  the same meridian. A split polygon's cut is internal where the two
-  sides meet. Geodesic area follows the short edges. Split a feature
-  into smaller features before a full-shape join if both spans are
-  at least 180°. See [ADR 0048](adr/ADR/0048.md).
+- **Longitude seam.** An edge with a longitude difference of more than
+  180° runs the short way, across the antimeridian. A ring from 179° to
+  −179° enclosing the seam is two degrees wide. The encoder adds 360° to
+  western longitudes when an edge crosses the seam, or when that gives a
+  smaller span and no edge passes longitude 0. A shape that crosses both
+  is cut at the widest range it leaves out. The representative point, bbox
+  and `geo-enrich` pair joins use that interval. Both signs of 180°
+  identify the same meridian. A split polygon's cut is internal where the
+  two sides meet. Geodesic area follows the short edges.
+  See [ADR 0048](adr/ADR/0048.md).
+- **Features around the globe.** `geo-enrich` predicates also take
+  features at least 180° wide in that interval, and read their edges the
+  same way. Neither an edge along a pole nor a cut is a boundary. A cut is
+  a stretch of ±180°, or of the meridian where a ring around the globe
+  closes, with the feature on both sides. A ring that only circles a pole
+  encloses the pole of the hemisphere where it mostly lies, as its `bbox`
+  and `loc` do: north when the mean sine of latitude along its edges is
+  positive. `areaM2` measures the smaller side of the geodesic polygon,
+  which can be the other one when edges are very long. One edge from 180° to −180°
+  that its `bbox` takes all the way around is stored as written, but a
+  predicate refuses it in a feature this wide unless it follows a pole.
+  Add vertices along it. Full-shape distances still need a narrower
+  feature.
+  See [ADR 0080](adr/ADR/0080.md).
 - **One winding.** Polygon rings are stored oriented per RFC 7946 (exterior
   counter-clockwise, holes clockwise) whatever the source used, and areas are measured
   independently of winding.
@@ -64,6 +79,34 @@ Rules:
 - **Reserved names.** The properties above, plus `key`, belong to the convention. A source
   column with one of those names is stored as `src_<name>` and the run warns about it.
 
+### The longitudes a box covers
+
+A stored `bbox` contains every vertex, every edge and the inside of its
+feature. With west greater than east it runs from west across ±180° to
+east. The range it leaves out, from east to west, is then a range the
+feature does not cover. Space between two vertices does not count: the
+edge that joins them covers it.
+
+| Feature | Stored longitudes |
+| --- | --- |
+| Stays on one side of the antimeridian, or only touches it | `[west, east]` |
+| Crosses it, or is cut in two at it, and does not pass longitude 0 | `[west, east]` with west greater than east when that is narrower |
+| Crosses it and passes longitude 0 as well | West greater than east, leaving out the widest range not covered |
+| Covers every longitude | `[-180, 180]` |
+
+A region round a pole is written as one ring with sides along −180° and
+180° and a side along the pole, and reads as written. So does a belt
+with sides along both meridians, or a box of four corners. A ring that
+only circles the pole (0°, 90°, 180°, −90° and back to 0°) has no inside
+on a flat map. It is stored with the longitudes `[-180, 180]` and
+latitudes up to the pole of the hemisphere where it mostly lies, and
+`geo-enrich` joins it as that region. `--validate` rejects it.
+
+Versions up to 0.4.0 judged the range left out by the vertices alone. A
+region that circles the globe could then have a box that misses a sliver
+near longitude 0, or the pole that it encloses. Import such a layer again to correct its
+`bbox` and `loc`. Other features keep their values.
+
 ## Relationship vocabulary
 
 | Relationship | Written by | Properties |
@@ -73,6 +116,7 @@ Rules:
 | `IN_CELL` | `geo-enrich --predicate h3` | `res` |
 | `ADJACENT` | H3 lattice; Delaunay/Voronoi (`geo-enrich`) | `distanceM` (mesh modes) |
 | `PART_OF` | Overture divisions and building parts, GTFS parent stations | Building part links carry `source: "overture"` |
+| `OWNED_BY`, `HAS_ASSESSMENT`, `HAS_SALE` | `parcel-to-graph` | see [Parcels](#parcels) |
 | `SEGMENT` | `osm-to-graph`, `overture-to-graph` | see [Network](#network) |
 | `NO_TURN`, `ONLY_TURN` | `osm-to-graph --turn-restrictions` | `via`, `fromWay`, `toWay`, `kind` |
 | `NEXT_STOP`, `TRANSFER`, `WALK`, `AT`, `RIDE`, `WAIT` | `gtfs-to-graph` | see [Transit](#transit) |
@@ -306,6 +350,44 @@ For places, addresses, buildings and Base, `--field` selects specific mapped pro
 and ordered `sourcesJson`. The [regional recipe](recipes/regional-imports.md)
 covers windows, field selection, matching parts and missing values
 ([ADR 0036](adr/ADR/0036.md)).
+
+## Parcels
+
+A parcel is one piece of land as a land or tax office records it. `parcel-to-graph` writes
+these labels from files in [the parcel schema](../parcels/schema/parcel.md), which defines
+each property, its unit and the key rules ([ADR 0085](adr/ADR/0085.md)).
+
+| Label | Key | Properties beyond the geometry convention |
+| --- | --- | --- |
+| `Parcel` | `<country>/<jurisdiction>/<parcelId>` | `parcelId`, `country`, `region`, `jurisdiction`, `source`, `rollYear`; the groups address, use, value, tax, improvements, lot, sale, owner kind, stack and area codes |
+| `Owner` | `owner/<jurisdiction>/<hash of the normalised name>` | `name`, `kind` (`individual`, `company`, `government` or `unknown`) |
+| `Assessment` | `<parcel key>/<roll year>` | `year`, `landValue`, `improvementValue`, `totalValue`, `valueKind`, `valueYear`, `marketValue`, `currency`, `taxAmount`, `taxYear` |
+| `Sale` | `<parcel key>/<date, month or year>` | `date`, `year`, `month`, `price`, `currency` |
+
+| Relationship | Meaning |
+| --- | --- |
+| `(:Parcel)-[:OWNED_BY {rank, mailing}]->(:Owner)` | `rank` is 1 for the first owner the source names and 2 for the second |
+| `(:Parcel)-[:HAS_ASSESSMENT]->(:Assessment)` | One per roll year imported |
+| `(:Parcel)-[:HAS_SALE]->(:Sale)` | One per sale imported |
+
+- **A parcel is a feature.** Its source can publish a polygon or only a point. A point
+  parcel has `loc` and no `areaM2` or `perimeterM`. Owners, assessments and sales are
+  records: a key and no location.
+- **Parcels that share a footprint form a stack.** `stackId` names it, `stackSize` counts it
+  and `stackLead` is true for one of its parcels. A parcel on its own is its own lead.
+- **Values carry their meaning.** `valueKind` is `market`, `assessed`, `taxable` or
+  `acquisition`, and `currency` an ISO 4217 code. Values of different kinds are not
+  comparable.
+- **`jurisdiction` numbers the parcel. An `area…` property says where it lies.** An owner is
+  one name within one jurisdiction, so the same name elsewhere is another `Owner`.
+- **Owner names and records are written on request.** `ownerKind` is a property of the parcel
+  either way. An absent owner link does not say that nobody owns the parcel.
+- **`--provenance` adds `retrieved` and `releaseId`.** `retrieved` is the day the source was
+  read. `releaseId` is the id of the [published release](../parcels/schema/release.md) the
+  parcel was imported from, such as `2027.01`. Importing the parcel again from another input
+  with `--provenance` removes it. Without the flag neither property is touched.
+- **The run record of a release** has `<base>/<release>` as its `source`, and its message
+  credits every source of each file that a written parcel came from.
 
 ## Routing results
 

@@ -1,53 +1,86 @@
-name: Native archive rehearsal and release
+name: Native release
 
-# A manual dry run is the default. Publishing uses only the archives
-# that the pinned host installed and exercised on all four targets.
+# A push to main that adds a dated heading to CHANGELOG.md releases all eleven
+# extensions under one tag. A manual run is always a dry run: it builds and
+# rehearses the same archives and publishes nothing. See docs/native-releases.md.
 on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
   workflow_dispatch:
-    inputs:
-      package:
-        description: Package to release (crate name under extensions/)
-        required: true
-        type: choice
-        options:
-          - geo-import
-          - geo-enrich
-          - geo-inspect
-          - geo-describe
-          - osm-to-graph
-          - gtfs-to-graph
-          - overture-to-graph
-          - geo-route
-          - geo-analyze
-          - geo-export
-      version:
-        description: Version (must match package/extension.json, e.g. 0.1.0)
-        required: true
-
-      publish:
-        type: boolean
-        description: Publish the tested artifacts from main as a new release
-        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: native-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
-  PKG: ${{ inputs.package }}
-  VER: ${{ inputs.version }}
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Find the version to build
+        id: version
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 tests/release/version.py requested native
+            if [[ -f notes.md ]]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            python3 tests/release/version.py check
+            sed -n 's/^version = "\(.*\)"$/version=\1/p' Cargo.toml >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check that the tag is free and the published guides are current
+        if: steps.version.outputs.publish
+        env:
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            echo "::error::Tag $TAG already exists. Never move it. Prepare a new patch release"
+            exit 1
+          fi
+          python3 tests/check_runtime.py --published
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.publish
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
   build:
+    needs: version
+    if: needs.version.outputs.version
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, target: aarch64-apple-darwin, os: darwin, arch: arm64 }
-          - { runner: macos-15-intel, target: x86_64-apple-darwin, os: darwin, arch: amd64 }
-          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, os: linux, arch: arm64 }
-          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, os: linux, arch: amd64 }
+          - { runner: macos-15, target: aarch64-apple-darwin, platform: darwin-arm64 }
+          # GitHub retires Intel macOS runners with the macos-15 image in fall 2027.
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, platform: darwin-amd64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, platform: linux-arm64 }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, platform: linux-amd64 }
     runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      # Relate's own Linux floor (its CLI spec, "Platform requirements").
+      GLIBC_FLOOR: "2.34"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -59,65 +92,207 @@ jobs:
       - uses: ./.github/actions/install-relate
         with:
           version: v1.7.0
-      - name: Build and install through the staged GitHub release
-        env:
-          TARGET: ${{ matrix.target }}
-          PLATFORM: ${{ matrix.os }}-${{ matrix.arch }}
+      - name: Build the eleven extensions
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --locked -p "$PKG" --target "$TARGET"
+          packages=()
+          for manifest in extensions/*/package/extension.json; do
+            name=${manifest#extensions/}
+            packages+=(-p "${name%%/*}")
+          done
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # The runner's glibc is newer than the floor. Zig links against the older symbols.
+            python3 -m pip install --quiet cargo-zigbuild==0.25.1 ziglang==0.17.1
+            cargo zigbuild --release --locked "${packages[@]}" --target "$TARGET.$GLIBC_FLOOR"
+          else
+            cargo build --release --locked "${packages[@]}" --target "$TARGET"
+          fi
+      - name: Start each Linux executable on the oldest supported glibc
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          for manifest in extensions/*/package/extension.json; do
+            name=${manifest#extensions/}; name=${name%%/*}
+            docker run --rm --network none -v "$PWD/target/$TARGET/release:/bin-under-test:ro" \
+              almalinux:9 "/bin-under-test/$name" --license > /dev/null
+          done
+      - name: Install and exercise the exact archives through a staged GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          floor=()
+          if [[ "$RUNNER_OS" == Linux ]]; then floor=(--glibc-floor "$GLIBC_FLOOR"); fi
           mkdir -p evidence
-          python3 tests/release/rehearse.py "$PKG" "$VER" "$TARGET" \
-            "target/$TARGET/release/$PKG" evidence 2>&1 | tee "evidence/$PLATFORM.log"
-          test -s "evidence/$PKG-$VER-$PLATFORM.tar.gz.json"
+          # macOS ships bash 3.2, where an empty array counts as unset.
+          python3 tests/release/rehearse.py "$VERSION" "$TARGET" "target/$TARGET/release" evidence \
+            ${floor[@]+"${floor[@]}"} 2>&1 | tee "evidence/$PLATFORM.log"
       - uses: actions/upload-artifact@v4
         with:
-          name: native-${{ matrix.os }}-${{ matrix.arch }}
+          name: native-${{ matrix.platform }}
           path: evidence/
           if-no-files-found: error
 
   verify:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
           path: evidence
           merge-multiple: true
-      - run: python3 tests/release/verify.py evidence "$PKG" "$VER" "$GITHUB_SHA"
-      - name: Check runtime versions and published onboarding links
-        if: inputs.publish
-        run: python3 tests/check_runtime.py --published
+      - name: Require all 40 archives from this commit
+        run: python3 tests/release/verify.py evidence "$VERSION" "$GITHUB_SHA"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: verified
           path: evidence/
           if-no-files-found: error
+      - name: Build and start the MCP package
+        run: |
+          python3 -m pip install --quiet build
+          python3 -m build --wheel --outdir mcp-dist mcp
+          python3 tests/release/check_mcp.py mcp-dist/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp-dist
+          path: mcp-dist/
+          if-no-files-found: error
+
+  gate:
+    needs: [version, verify]
+    if: needs.version.outputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/release-gate
+        with:
+          environment: release
 
   release:
-    needs: verify
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: [version, gate]
     runs-on: ubuntu-24.04
+    environment: release
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: verified
-      - name: Create a new release at the tested commit
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+      - name: Publish the tested archives under one tag
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          sha256sum -c SHA256SUMS
-          tag="$PKG-v$VER"
-          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
-          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
-            echo "Tag $tag already exists. Check the published revision." >&2
-            exit 1
-          fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$PKG v$VER" --generate-notes ./*.tar.gz SHA256SUMS LICENSE NOTICE
+          (cd verified && sha256sum -c SHA256SUMS)
+          cat >> notes.md <<EOF
+
+          ### Install or upgrade
+
+          \`\`\`sh
+          curl -fsSL https://github.com/$GH_REPO/releases/download/$TAG/install.sh | sh
+          \`\`\`
+
+          Built for Relate 1.7.0 on macOS and Linux (glibc 2.34 or newer), amd64 and arm64. See the [install guide](https://github.com/$GH_REPO/blob/$TAG/docs/native-releases.md#install-a-release) to choose packages or pin them yourself.
+          EOF
+          # A retry may find the draft an interrupted run left. Never touch a published release.
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case "$draft" in
+            true) gh release delete "$TAG" --yes ;;
+            false) echo "::error::$TAG is already published"; exit 1 ;;
+          esac
+          # Assets go on a draft first, so an immutable release is complete when it appears.
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Spatial extensions $TAG" \
+            --notes-file notes.md verified/*.tar.gz verified/SHA256SUMS verified/LICENSE verified/NOTICE verified/install.sh
+          gh release edit "$TAG" --draft=false --latest
+
+  smoke:
+    needs: [version, release]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-relate
+        with:
+          version: v1.7.0
+      - name: Install the public release with the documented command
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DO_NOT_TRACK: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh" | sh
+          test "$(relate extension list | grep -c " $VERSION github-pin ")" = 10
+          relate run geo-import fixtures/downtown-pois.csv --label Place --key name -d ./pdx
+          relate run geo-enrich --from Place --predicate dwithin --distance-m 100 -d ./pdx
+          relate query -d ./pdx --mode jsonl \
+            "MATCH (:Place {name: 'Pioneer Square'})-[:NEAR]-(p:Place) RETURN p.name AS nearby" |
+            grep -F 'Pioneer Courthouse'
+
+  # Turned on by the repository variable PUBLISH_MCP once PyPI trusts this workflow.
+  publish-mcp:
+    needs: [version, smoke]
+    if: vars.PUBLISH_MCP == 'true'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mcp-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
+
+  register-mcp:
+    needs: publish-mcp
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISHER_VERSION: v1.8.62
+      PUBLISHER_SHA256: 5cde7ce9e8a4e5e0829d654ad51a93daf745346d359f3f14631ff8a6611e1420
+    steps:
+      - uses: actions/checkout@v4
+      - name: List the new version in the MCP registry
+        working-directory: mcp
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/mcp-publisher.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  $archive" | sha256sum -c
+          tar xzf "$archive" -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          # The registry reads the package from PyPI, which can lag the upload.
+          for attempt in 1 2 3 4 5; do
+            if "$RUNNER_TEMP/mcp-publisher" publish; then exit 0; fi
+            echo "Attempt $attempt failed"; sleep 30
+          done
+          exit 1

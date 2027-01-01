@@ -118,10 +118,19 @@ If Vite moves the WebAssembly files during development, add both packages to
 
 ### On device with Relate extensions
 
-With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0),
-[Rust 1.99 or newer](https://rustup.rs/) and a C compiler on your PATH, build and install the two
-command extensions for this example. Run these commands in a POSIX shell.
-If you already have a checkout, start at `cargo build` in the repository root.
+With [Relate 1.7.0](https://github.com/relatedb/relate/releases/tag/v1.7.0) on macOS or Linux,
+install the two command extensions for this example. The checkout supplies the sample file.
+
+```sh
+git clone https://github.com/johnymontana/spatially-relate.git
+cd spatially-relate
+curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh -s -- geo-import geo-enrich
+```
+
+Prebuilt packages start with version 0.5.0. If the
+[releases page](https://github.com/johnymontana/spatially-relate/releases) does not list it yet, or to
+run your own changes, build the same two from source with
+[Rust 1.99 or newer](https://rustup.rs/) and a C compiler. If you already have a checkout, start at `cargo build`.
 
 ```sh
 git clone https://github.com/johnymontana/spatially-relate.git
@@ -145,7 +154,7 @@ relate query -d ./pdx "
   RETURN p.name AS nearby"
 ```
 
-For routing, inspection and the other commands, [install all ten extensions](#install-all-ten-extensions).
+For routing, inspection and the other commands, [install all eleven extensions](#install-all-eleven-extensions).
 
 ## Combine a join with a route
 
@@ -159,7 +168,7 @@ This example uses small synthetic files included in the checkout.
 3. A route tests the drive from `a` to `b` and back, with road a–b open and closed.
 
 [Try the closure in the browser](https://johnymontana.github.io/spatially-relate/#detour). Select **Close a–b**, then **Reset · open**.
-To replay it with the CLI, [install the extensions](#install-all-ten-extensions) and run
+To replay it with the CLI, [install the extensions](#install-all-eleven-extensions) and run
 `python3 examples/routing/inspect_shift.py` from the checkout. The
 [script](examples/routing/inspect_shift.py) shows every command and checks the results.
 
@@ -213,7 +222,7 @@ Try [shared walls and nearest neighbors](docs/recipes/buildings-and-zoning.md) w
 
 Which places lie inside an 800 m walk from Pioneer Courthouse Square? Import streets and places from Overture Maps. The routing step creates an `Isochrone` node with a polygon. The enrichment step connects each place inside that polygon to the new node.
 
-Install `overture-to-graph` and `geo-route` using the [full installation](#install-all-ten-extensions) below. This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release. `latest` resolves at import time. For repeatable results, pass the same explicit release ID to both imports and retain the run records.
+Install `overture-to-graph` and `geo-route` using the [full installation](#install-all-eleven-extensions) below. This example needs internet access. The bounding box limits the area read from Overture’s public bucket. Results vary with the release. `latest` resolves at import time. For repeatable results, pass the same explicit release ID to both imports and retain the run records.
 
 ```sh
 bb="-122.70,45.50,-122.64,45.54"
@@ -275,7 +284,7 @@ access to two inputs and a writable graph.
 ## For coding agents
 
 - **Read the docs as Markdown.** The site serves [`llms.txt`](https://johnymontana.github.io/spatially-relate/llms.txt), [`llms-full.txt`](https://johnymontana.github.io/spatially-relate/llms-full.txt) and a `.md` twin of every guide page.
-- **Load the skill.** [`skills/spatially-relate`](skills/spatially-relate/SKILL.md) gives the loop, the rules that prevent wrong answers and [what every flag means](skills/spatially-relate/flags.md).
+- **Load the skill.** [`skills/spatially-relate`](skills/spatially-relate/SKILL.md) gives the loop, the rules that prevent wrong answers and [what every flag means](skills/spatially-relate/flags.md). In Claude Code, run `/plugin install spatially-relate --marketplace johnymontana/spatially-relate`.
 - **Parse JSON.** Every command accepts `--json`. Check `status`, `skipped` and `warnings`, and read `starters` for ready-to-run Cypher.
 - **Connect over MCP.** The [adapter](mcp/README.md) exposes the commands as tools and starts read-only.
 
@@ -349,6 +358,7 @@ Read its document with `CALL db.ontology.get('json')`.
 | [`overture-to-graph`](extensions/overture-to-graph/README.md) | Import selected Base layers, places, addresses, buildings and parts, divisions or streets. Optionally retain source provenance and road attribute intervals. |
 | [`osm-to-graph`](extensions/osm-to-graph/README.md) | Build a street network from a PBF extract. Select way tags for directed arcs independently of points of interest. |
 | [`gtfs-to-graph`](extensions/gtfs-to-graph/README.md) | Import a service day with stops, routes, frequencies, transfers and an optional timetable. |
+| [`parcel-to-graph`](extensions/parcel-to-graph/README.md) | Import land parcels from normalised files, by area code, box or polygon. Optionally keep owners, assessments and sales. |
 | [`geo-enrich`](extensions/geo-enrich/README.md) | Join nearby or intersecting features, review possible matches, refresh derived links, or compute H3 cells and mesh adjacency. |
 | [`geo-analyze`](extensions/geo-analyze/README.md) | Buffer, cut and project lines, inspect encounters and crossings, query supplied terrain grids or page joined features. |
 | [`geo-route`](extensions/geo-route/README.md) | Snap locations to junctions or street edges, route via ordered stops, compare alternatives, match tracks, compute isochrones and cost matrices, or find the earliest transit arrival. |
@@ -359,15 +369,23 @@ Read its document with `CALL db.ontology.get('json')`.
 
 Run `relate run <package> --help` for flags. Use `--flag value` with a space, even for negative coordinates. Boolean flags stand alone. For example, add `--dry-run --json` to a `geo-enrich` command to inspect candidate pairs before writing.
 
-### Install all ten extensions
+### Install all eleven extensions
 
-Use a current stable Rust toolchain (1.99 or later), a C compiler and the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path. From the repository root, build and install the ten extensions. Each package consists of a manifest and an executable.
+With the [Relate 1.7.0 CLI](https://github.com/relatedb/relate/releases/tag/v1.7.0) on your path, one command installs or upgrades all eleven on macOS or Linux. No Rust toolchain is needed.
+
+```sh
+curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
+```
+
+Prebuilt packages start with version 0.5.0. Check the [releases page](https://github.com/johnymontana/spatially-relate/releases). The [install guide](docs/native-releases.md#install-a-release) covers choosing packages, reading the script first and pinning one package yourself.
+
+To build from source, use a current stable Rust toolchain (1.99 or later) and a C compiler. From the repository root, build and install the eleven extensions. Each package consists of a manifest and an executable.
 
 ```sh
 relate --version
 cargo build --release --locked
 for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
-           geo-enrich geo-route geo-analyze geo-export geo-describe; do
+           parcel-to-graph geo-enrich geo-route geo-analyze geo-export geo-describe; do
   dir="dist/$pkg"
   mkdir -p "$dir"
   cp "extensions/$pkg/package/extension.json" "target/release/$pkg" "$dir/"
@@ -375,9 +393,7 @@ for pkg in geo-inspect geo-import overture-to-graph osm-to-graph gtfs-to-graph \
 done
 ```
 
-For packaged installs, first check the [native archive support table and
-rehearsal procedure](docs/native-releases.md). A target needs its own
-successful installation record for the selected version.
+A copy built this way counts as a local install. To move from it to a release, run the install script with `--replace`.
 
 ### What gets stored
 
