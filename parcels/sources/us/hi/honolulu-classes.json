@@ -1,0 +1,80 @@
+{
+  "id": "us-hi-honolulu-classes",
+  "coverage": {
+    "country": "us",
+    "region": "hi",
+    "jurisdiction": "15003"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/CadastralTables/FeatureServer/10",
+    "format": "esri-json",
+    "where": "suffix = '0000'"
+  },
+  "cadence": "weekly",
+  "license": {
+    "class": "presumed",
+    "url": "https://www.arcgis.com/home/item.html?id=5290f71eb2cb460aa41e8f2e4f146e04",
+    "text": "Information contained in these files is derived from public records that are constantly undergoing change. The City and County of Honolulu does not guarantee the positional or thematic accuracy of the data. These files and the features therein are not legal representations and do not replace a site survey. Any implied warranties, including those of merchantability or fitness for a particular purpose, shall be expressly excluded. The City and County of Honolulu encourages GIS data users to verify the suitability of the data before use.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "us-hi-parcels",
+  "join_key": {
+    "table": "tmk",
+    "geometry": "cty_tmk"
+  },
+  "conform": {
+    "use_code": [
+      "taxratecode",
+      "ovrclass"
+    ],
+    "use_desc": {
+      "field": [
+        "taxratecode",
+        "ovrclass"
+      ],
+      "lookup": {
+        "1": "Residential",
+        "1 1": "Residential",
+        "1 11": "Residential A",
+        "1 12": "Bed and Breakfast Home",
+        "1 14": "Transient Vacation",
+        "3": "Commercial",
+        "4": "Industrial",
+        "5": "Agricultural",
+        "5 5": "Agricultural",
+        "6": "Preservation",
+        "7": "Hotel and Resort",
+        "9": "Public Service",
+        "0": "Vacant Agricultural"
+      }
+    },
+    "use_class": {
+      "field": [
+        "taxratecode",
+        "ovrclass"
+      ],
+      "lookup": {
+        "1": "residential",
+        "1 1": "residential",
+        "1 11": "residential",
+        "1 12": "residential",
+        "1 14": "residential",
+        "3": "commercial",
+        "4": "industrial",
+        "5": "agricultural",
+        "5 5": "agricultural",
+        "6": "other",
+        "7": "commercial",
+        "9": "other",
+        "0": "vacant"
+      }
+    }
+  },
+  "notes": "City and County of Honolulu, ASMTPITT table: the tax class of each parcel. Verified live 2027-01-01: 327,182 rows, 173,623 with suffix 0000, last edited 2026-12-18. A parcel with several classes has one row for each, so it gets no class here. The city publishes no list of the codes that was found. Their meaning is inferred: the number of taxable rows per code agrees with the city's own count of records per class for tax year 2026-27 (state-report-fy27-final_records.pdf), for example 30,586 rows of 1 with 11 against 30,603 records of Residential A. Code 0 is the weakest match: 92 rows against 82 records of Vacant Agricultural. Codes that the report does not explain, such as 22, give unknown. Only suffix 0000, the parcel itself, is read: other suffixes are condominium units, which have no polygon of their own. Licence, read 2027-01-01: the item has a disclaimer, no licence and nothing that forbids redistribution. The class is therefore presumed, and it makes the public file of the City and County presumed too. Without the four Honolulu tables that file would have the class of the geometry."
+}
