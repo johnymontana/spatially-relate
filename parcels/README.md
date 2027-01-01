@@ -16,8 +16,9 @@ The schema directory:
 | --- | --- |
 | [`parcel.md`](schema/parcel.md) | The normalised parcel file and the graph it becomes |
 | [`source.md`](schema/source.md) | The source record |
-| `columns.json`, `areas.json`, `owner_names.json`, `source.schema.json` | The same rules for machines. Where prose and JSON differ, the JSON is right |
-| `__init__.py`, `check.py` | A Python loader, the reference functions, and a checker for one file |
+| [`release.md`](schema/release.md) | The published release: manifest, area index, attribution, prebuilt stores. Its own version, 0.1 |
+| `columns.json`, `areas.json`, `owner_names.json`, `source.schema.json`, `release.schema.json` | The same rules for machines. Where prose and JSON differ, the JSON is right |
+| `__init__.py`, `release.py`, `check.py` | A Python loader, the reference functions, and a checker for one file |
 
 Synthetic data in every shape the schema allows is in
 [`fixtures/parcels/`](../fixtures/parcels/README.md).

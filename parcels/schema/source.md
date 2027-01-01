@@ -20,6 +20,7 @@ JSON keys use the spelling `license`, as OpenAddresses does.
 | `access.layer` | no | Layer name. Needed when the file has several | `PARCELS` |
 | `access.where` | no | Row filter in the source's own field names, applied while reading | `STATUS = 'ACTIVE'` |
 | `access.parts` | no | For a source with one file per jurisdiction. An object from `jurisdiction` code to the text that replaces `{part}` in `access.url`, which must contain it. The code becomes the `jurisdiction` of the rows. In a table source, a part's rows attach only to parcels of its jurisdiction | `{"12001": "Alachua"}` |
+| `access.encoding` | no | The encoding of the text, for a `csv` or a table source: `utf-8` (the default), `utf-16`, `iso-8859-1`, `iso-8859-15`, `windows-1250`, `windows-1252`, `mac-roman`, `cp437` or `cp850`. Not allowed otherwise. A byte order mark at the start is not part of the text. See [conform](#conform) | `windows-1252` |
 | `access.geometry` | for a geometry source in `csv` | The fields that hold the geometry, in `conform.srs`: `x` (easting or longitude) and `y`, or `wkt`. Not allowed otherwise. A row with a blank in one has no geometry | `{"x": "LONGITUDE", "y": "LATITUDE"}` |
 | `cadence` | yes | How often the source changes: `daily`, `weekly`, `monthly`, `quarterly`, `annual`, `irregular` or `unknown` | `annual` |
 | `license` | yes | See [licence classes](#licence-classes) | |
@@ -42,6 +43,11 @@ JSON keys use the spelling `license`, as OpenAddresses does.
 | `share-alike` | A grant that binds derived data to the same terms | Separate files, never merged |
 | `presumed` | Public with a disclaimer and no licence. A person read the terms and found nothing that forbids redistribution | After the legal review, flagged, removed on request |
 | `restricted` | The terms forbid redistribution, resale or commercial use | Never. The record is a recipe for the user's own machine |
+
+When the sources of a jurisdiction have classes that may not share a public file (a
+`restricted` source, or a `share-alike` source beside one of another class), the jurisdiction
+gets no public file, and the report names the reason. The full profile is still written.
+[release.md](release.md#licences) says how a release keeps the classes apart.
 
 | Field of `license` | Required | Meaning |
 | --- | --- | --- |
@@ -79,6 +85,12 @@ A geometry source needs `srs` (`EPSG:<code>`, the coordinate system of the sourc
 - Text is trimmed, and blank text is null, before any step. Then the redaction markers are
   tested, then `nulls`, and then the steps run in the order `lookup`, `format`, `scale`.
 - A value that does not convert to the column's type gives null and is counted.
+- Text that the source's encoding cannot decode is null and counted. In an owner field it
+  withholds the owner, as a redaction marker does. In a field of a `join_key` it is an error
+  that stops the run, because a row that withholds a name could fail to join.
+- A mapped `value_kind` that is blank or not in its lookup makes `land_value`,
+  `improvement_value` and `total_value` null in that row, and the row is counted. A number
+  whose meaning is unknown is not published.
 - `year_built` 0 is null. Any other 0 is kept.
 - When `address` is not mapped and its parts are, it is `number`, `street` and `unit` joined
   by one space. The parts are never parsed out of `address`.

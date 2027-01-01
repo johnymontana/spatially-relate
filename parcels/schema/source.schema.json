@@ -112,6 +112,20 @@
           },
           "description": "One file per jurisdiction: from jurisdiction code to the text that replaces {part} in url."
         },
+        "encoding": {
+          "enum": [
+            "utf-8",
+            "utf-16",
+            "iso-8859-1",
+            "iso-8859-15",
+            "windows-1250",
+            "windows-1252",
+            "mac-roman",
+            "cp437",
+            "cp850"
+          ],
+          "description": "The encoding of the text of a csv or a table source. utf-8 when absent."
+        },
         "geometry": {
           "description": "Where a csv geometry source keeps its geometry.",
           "oneOf": [
@@ -768,6 +782,37 @@
             ]
           }
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "access": {
+            "required": [
+              "encoding"
+            ]
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "joins"
+            ]
+          },
+          {
+            "properties": {
+              "access": {
+                "properties": {
+                  "format": {
+                    "const": "csv"
+                  }
+                }
+              }
+            }
+          }
+        ]
       }
     }
   ],

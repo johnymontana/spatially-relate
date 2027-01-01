@@ -285,6 +285,8 @@ def record(name: str) -> dict:
         ("parcels.json", lambda r: r.update(comment="unknown field")),
         ("tax-roll.json", lambda r: r.pop("join_key")),
         ("tax-roll.json", lambda r: r.pop("joins")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="latin-1")),
+        ("parcels.json", lambda r: r["access"].update(encoding="utf-8")),
         ("tax-roll.json", lambda r: r["conform"].update(parcel_id="PARCEL_NO")),
         ("tax-roll.json", lambda r: r["access"].update(geometry={"wkt": "SHAPE"})),
         ("tax-roll.json", lambda r: r.update(latest="bedrooms")),
@@ -322,6 +324,9 @@ def by_part(r):
         ("parcels.json", lambda r: r["conform"].update(year_built={"field": "Y", "nulls": ["9999"]})),
         ("parcels.json", lambda r: r["conform"].update(owner_kind={"field": "T", "lookup": {"P": "unknown"}})),
         ("tax-roll.json", lambda r: r.pop("latest")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="windows-1252")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="cp850", format="shapefile", url="roll.dbf")),
+        ("parcels.json", lambda r: r["access"].update(format="csv", geometry={"wkt": "G"}, encoding="iso-8859-1")),
     ],
 )  # fmt: skip
 def test_a_variant_source_record_is_valid(name, change):
@@ -410,6 +415,10 @@ def content(path: Path):
         meta, _, wkb, values = pyogrio.raw.read(path)
         cells = [["" if v != v or v is None else v for v in column] for column in values]
         return meta["crs"], list(meta["fields"]), [bytes(g) for g in wkb], cells
+    if path.name in ("latest.json", "manifest.json"):
+        # Sizes and digests of Parquet files change with the library that wrote them.
+        text = re.sub(r'"(\w*(?:bytes|sha256))": [^,\n]+', r'"\1": 0', path.read_text("utf-8"))
+        return json.loads(text)
     return path.read_bytes()
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import hashlib
 import itertools
 import json
 import random
@@ -28,6 +29,7 @@ import pyogrio  # noqa: E402
 import shapely  # noqa: E402
 
 from parcels import schema  # noqa: E402
+from parcels.schema import release as contract  # noqa: E402
 
 SEED = 20270101
 CELL = 0.001
@@ -305,14 +307,14 @@ def public(row: dict) -> dict:
     return row
 
 
-def write(root: Path, rows: list[dict], profile: str, source: dict) -> None:
+def write(root: Path, rows: list[dict], profile: str, *sources: dict, part: int = 0) -> None:
     first = rows[0]
     path = (
         root
         / f"country={first['country']}"
         / f"region={first['region']}"
         / f"jurisdiction={first['jurisdiction']}"
-        / "part-0.parquet"
+        / f"part-{part}.parquet"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = schema.arrow_schema(profile)
@@ -340,7 +342,7 @@ def write(root: Path, rows: list[dict], profile: str, source: dict) -> None:
             "geo": json.dumps(geo),
             "parcels:schema": schema.version(),
             "parcels:profile": profile,
-            "parcels:sources": json.dumps([source]),
+            "parcels:sources": json.dumps(list(sources)),
         }
     )
     pq.write_table(table, path, compression="zstd", row_group_size=ROW_GROUP)
@@ -406,6 +408,235 @@ def count(rows: list[dict], shapes: list[dict]) -> dict:
         "sales": sum(r.get("last_sale_year") is not None for r in rows),
         "touchingLeadPairs": sum(a.touches(b) for a, b in itertools.combinations(leads, 2)),
     }
+
+
+# --- a release ---------------------------------------------------------------------------
+
+RELEASE = "2027.01"
+CREATED = "2027-01-20"
+CORNERS = ("xmin", "ymin", "xmax", "ymax")
+#: The terms and the upstream address of each source that a release file names.
+TERMS = {
+    "open": "Synthetic data. There are no use restrictions.",
+    "attribution": "Synthetic data. Use it for any purpose.\nCredit: Synthetic data, Example "
+    "Land Office.",
+    "share-alike": "Synthetic data. Share what you derive from it under these terms.",
+}
+#: Names of areas. The others have none, as in a real index.
+AREA_NAMES = {
+    ("us", "state", "99"): "Example State",
+    ("us", "county", "99001"): "Example County",
+    ("us", "county", "99003"): "Sample County",
+    ("us", "county", "99007"): "Commons County",
+    ("us", "place", "9900100"): "Exampleton",
+    ("ca", "province", "99"): "Exemple",
+    ("ca", "csd", "9901001"): "Exempleville",
+    ("gb", "lad", "E09999001"): "Example District",
+}
+
+
+def county_99007() -> list[tuple]:
+    """Lattice 3 by 2 north of 99001. The parcel at (0, 0) is numbered by 99007 and lies in
+    the county 99001: an area is where a parcel lies and not who numbers it."""
+    rng = random.Random(SEED + 3)
+    x0, y0 = -87.5, 43.205
+    out = []
+    for n, (j, i) in enumerate(itertools.product(range(2), range(3))):
+        row = us_row(rng, n, "99001" if n == 0 else "99007", i, j)
+        out.append((row | {"parcel_id": f"C-{n + 1}", "value_kind": "assessed"}, box(x0, y0, i, j)))
+    return out
+
+
+def release(out: Path) -> dict:
+    """Writes release/ from the files of normalised/ and one share-alike jurisdiction in two
+    parts, and returns what a reader should find."""
+    base = out / "release"
+    root = base / RELEASE
+    for file in sorted((out / "normalised").rglob("*.parquet")):
+        target = root / file.relative_to(out / "normalised")
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(file, target)
+    rows = finish("us", "zz", "99007", "us-zz-commons", county_99007())
+    credits = [
+        source_entry(s, "share-alike", 2026) for s in ("us-zz-commons", "us-zz-commons-roll")
+    ]
+    for part, some in enumerate((rows[:4], rows[4:])):
+        write(root / "share-alike/us-zz-commons", some, "public", *credits, part=part)
+
+    objects, areas, sources, held = [], {}, {}, {}
+    files = {p.relative_to(root).as_posix(): p for p in root.rglob("part-*.parquet")}
+    for path in sorted(files, key=contract.object_order):
+        file = pq.ParquetFile(files[path])
+        rows = held[path] = file.read().to_pylist()
+        credits = json.loads(file.metadata.metadata[b"parcels:sources"])
+        first = rows[0]
+        place = {k: first[k] for k in ("country", "region", "jurisdiction")}
+        objects.append(
+            {"path": path}
+            | digest(files[path])
+            | {"rows": len(rows), "bbox": bounds(rows)}
+            | place
+            | {
+                "license_class": contract.object_class(c["license_class"] for c in credits),
+                "source_ids": sorted(c["id"] for c in credits),
+                "retrieved": min(r["retrieved"] for r in rows).isoformat(),
+                "roll_year": max((r["roll_year"] for r in rows if r["roll_year"]), default=None),
+            }
+        )
+        for a in schema.areas(first["country"]):
+            for row in rows:
+                if code := row[a["column"]]:
+                    areas.setdefault((a["country"], a["kind"], code, path), []).append(row)
+        for credit in credits:
+            own = sum(r["source_id"] == credit["id"] for r in rows)
+            entry = sources.setdefault(
+                credit["id"],
+                {
+                    "id": credit["id"],
+                    "role": "geometry" if own else "table",
+                    "coverage": {
+                        "country": first["country"],
+                        "region": first["region"],
+                        "jurisdictions": [],
+                    },
+                    "license_class": credit["license_class"],
+                    "license_url": credit["license_url"],
+                    "license_text": TERMS[credit["license_class"]],
+                    "attribution": credit["attribution"],
+                    "retrieved": credit["retrieved"],
+                    "roll_year": credit["roll_year"],
+                    "url": f"https://example.org/parcels/{credit['id']}.zip",
+                    "parcels": 0,
+                },
+            )
+            entry["parcels"] += own or len(rows)
+            if first["jurisdiction"] not in entry["coverage"]["jurisdictions"]:
+                entry["coverage"]["jurisdictions"].append(first["jurisdiction"])
+
+    index = [
+        dict(zip(("country", "kind", "code", "path"), key, strict=True))
+        | {"name": AREA_NAMES.get(key[:3]), "parcels": len(rows)}
+        | {"bbox": dict(zip(CORNERS, bounds(rows), strict=True))}
+        for key, rows in sorted(areas.items())
+    ]
+    table = pa.Table.from_pylist(index, schema=contract.areas_schema()).replace_schema_metadata(
+        {"parcels:release": RELEASE, "parcels:release-schema": contract.version()}
+    )
+    pq.write_table(table, root / "areas.parquet", compression="zstd", row_group_size=ROW_GROUP)
+    head = {"version": contract.version(), "release": RELEASE}
+    listed = head | {"sources": [sources[s] for s in sorted(sources)]}
+    dump(root / "sources.json", listed)
+    (root / "ATTRIBUTION.md").write_text(contract.attribution(listed, CREATED), encoding="utf-8")
+    manifest = head | {
+        "created": CREATED,
+        "profile": "public",
+        "parcel_schema": schema.version(),
+        "totals": {
+            "objects": len(objects),
+            "bytes": sum(o["bytes"] for o in objects),
+            "rows": sum(o["rows"] for o in objects),
+            "jurisdictions": len({(o["country"], o["jurisdiction"]) for o in objects}),
+            "sources": len(sources),
+        },
+        "files": {
+            "areas": {"path": "areas.parquet"}
+            | digest(root / "areas.parquet")
+            | {"rows": len(index)},
+            "sources": {"path": "sources.json"} | digest(root / "sources.json"),
+            "attribution": {"path": "ATTRIBUTION.md"} | digest(root / "ATTRIBUTION.md"),
+        },
+        "objects": objects,
+    }
+    dump(root / "manifest.json", manifest)
+    made = digest(root / "manifest.json")
+    dump(
+        base / "latest.json",
+        head
+        | {
+            "manifest": f"{RELEASE}/manifest.json",
+            "manifest_bytes": made["bytes"],
+            "manifest_sha256": made["sha256"],
+            "withdrawn": [],
+        },
+    )
+
+    def found(objects: list[str], rows: list[dict]) -> dict:
+        used = {o for o in objects if any(r in held[o] for r in rows)}
+        named = {s for o in manifest["objects"] if o["path"] in used for s in o["source_ids"]}
+        keys = [r["key"] for r in rows]
+        return {"objects": objects, "parcels": len(rows), "keys": keys, "sources": sorted(named)}
+
+    county = [r for path in held for r in held[path] if r["area_county"] == "99001"]
+    where = [p for c, k, code, p in sorted(areas) if (c, k, code) == ("us", "county", "99001")]
+    window = [-87.4955, 43.2005, -87.4935, 43.2015]
+    dump(root / "stores.json", head | {"stores": [store(len(county), listed["sources"])]})
+    return {
+        "release": RELEASE,
+        "objects": [o["path"] for o in objects],
+        "rows": manifest["totals"]["rows"],
+        "areaRows": len(index),
+        "area": {"us/county/99001": found(where, county)},
+        "bbox": {"bbox": window}
+        | found(
+            [o["path"] for o in objects if meets(o["bbox"], window)],
+            [r for p in held for r in held[p] if meets([r["bbox"][c] for c in CORNERS], window)],
+        ),
+    }
+
+
+def store(parcels: int, sources: list[dict]) -> dict:
+    """An invented catalogue entry: there is no such archive."""
+
+    def credit(source: dict) -> dict:
+        return {k: source[k] for k in ("id", "license_class", "license_url", "attribution")}
+
+    buildings = {
+        "id": "overture-buildings",
+        "license_class": "share-alike",
+        "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "Synthetic data, in place of Overture Maps buildings",
+    }
+    used = ("us-zz-commons", "us-zz-commons-roll", "us-zz-example")
+    return {
+        "id": "us-county-99001",
+        "area": "us/county/99001",
+        "path": "stores/relate-1.7.0/us-county-99001.tar.gz",
+        "bytes": 12345,
+        "sha256": hashlib.sha256(b"no such archive").hexdigest(),
+        "relate_version": "1.7.0",
+        "parcels": parcels,
+        "relationships": {"TOUCHES": 90, "WITHIN": 20},
+        "layers": [
+            {
+                "name": "parcels",
+                "origin": f"parcels {RELEASE}",
+                "nodes": parcels,
+                "credits": [credit(s) for s in sources if s["id"] in used],
+            },
+            {
+                "name": "buildings",
+                "origin": "overture 2026-11-18.0",
+                "nodes": 20,
+                "credits": [buildings],
+            },
+        ],
+        "memory_estimate_bytes": parcels * contract.MEMORY_PER_PARCEL_WITH_ADJACENCY,
+    }
+
+
+def digest(path: Path) -> dict:
+    data = path.read_bytes()
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def bounds(rows: list[dict]) -> list[float]:
+    low = [min(r["bbox"][c] for r in rows) for c in CORNERS[:2]]
+    return low + [max(r["bbox"][c] for r in rows) for c in CORNERS[2:]]
+
+
+def meets(a: list[float], b: list[float]) -> bool:
+    """Whether two boxes share a point, an edge included."""
+    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
 
 # --- a raw source ------------------------------------------------------------------------
@@ -661,13 +892,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=HERE, help="where to write (default: here)")
     out = parser.parse_args().out
-    for part in ("normalised", "full", "raw", "sources"):
+    for part in ("normalised", "full", "raw", "sources", "release"):
         shutil.rmtree(out / part, ignore_errors=True)
     counts = normalised(out)
+    found = release(out)
     raw(out)
     for name, record in SOURCES.items():
         dump(out / "sources/us/zz" / name, record)
-    dump(out / "expected.json", {"import": counts, "conform": {"raw": RAW_COUNTS, "parcels": RAW_PARCELS}})
+    conform = {"raw": RAW_COUNTS, "parcels": RAW_PARCELS}
+    dump(out / "expected.json", {"import": counts, "conform": conform, "release": found})
 
 
 if __name__ == "__main__":

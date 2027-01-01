@@ -19,12 +19,22 @@ generated from the first two.
 | Null | An empty string, a blank and the markers that the source record lists in `nulls` are null, never `""` |
 
 The order of rows in the files is the **release order**: partitions by path in byte order,
-parts by number, rows as stored. A reader never sorts. `--offset` and `--max-rows` count the
-parcels that pass `--area`, `--bbox` and `--polygon`, in release order.
+parts by number, rows as stored. A reader never sorts. In a published release the manifest
+lists the files in this order: see [release.md](release.md).
 
 A reader treats a missing nullable column as null, refuses a file that lacks a required
 column, and ignores a column it does not know with a warning. "Null: no" is a rule about
 the data. A writer may still declare the Parquet field OPTIONAL.
+
+### Windows
+
+`--offset` and `--max-rows` count the parcels that pass `--area`, `--bbox` and `--polygon`, in
+release order. The first has the ordinal 0.
+
+- A parcel that passes the selection has an ordinal, also when it is then skipped for its
+  geometry, for example over `--max-vertices`.
+- A row that cannot be decoded, its geometry included, has no ordinal. The window that reads
+  it skips and reports it.
 
 ### File metadata
 
@@ -90,6 +100,9 @@ takes the name of a group and limits the properties of the `Parcel` node to the 
 - `--field` does not limit `--owners`, `--history` or `--sales`. They read the columns they
   need.
 - Without `--field`, every group is written.
+- Money is always written with its currency. A run that writes a money property (`landValue`,
+  `improvementValue`, `totalValue`, `marketValue`, `taxAmount` or `lastSalePrice`) writes
+  `currency` too, whatever `--field` names.
 
 <!-- begin columns -->
 
@@ -235,9 +248,13 @@ Conform applies these steps in order and reports each count:
 Two geometries are **identical** when GEOS `Normalize` gives the same bytes for their stored
 forms. The vertex a ring starts at does not matter.
 
-**Suppression** removes whole rows after these steps. The suffixes of the rows that stay do
-not change, so the repeats of a number may have a gap, the first included. The stack columns
-describe the rows that stay.
+**Suppression** removes whole rows after these steps, by key or by owner. To suppress a key
+is to suppress its number. Every row of the jurisdiction with the same `parcel_id` goes, `#2`,
+`#3` and so on included, when the named key equals the key of one of them with or without its
+suffix. They may be the same person's, and a suffix can move to another row in a later
+release. Suppression by owner removes only the rows that name the owner. The suffixes of the
+rows that stay do not change, so the repeats of a number may have a gap, the first included.
+The stack columns describe the rows that stay.
 
 `parcel_id` never carries the suffix. The importer writes the key it reads and adds no
 suffix of its own.
@@ -306,6 +323,28 @@ has `sourceSrid`, because the file is in WGS 84. Dates are strings, `YYYY-MM-DD`
 `address`, `number`, `street`, `unit`, `locality` and `postcode` have the names and meaning
 of the `Address` label. `country` and `region` do not: here they are lower-case codes.
 
+**A second import** of a parcel merges on its key. A column that is null in the file removes
+the property that an earlier run stored, for the columns this run selected. Properties that
+the run did not select stay as they are. With `--owners`, `OWNED_BY` links to owners that the
+file no longer names are removed. The `Owner` node stays, with its name, until the store is
+built anew. Assessments and sales accumulate.
+
+### Provenance
+
+| Property | Written | From |
+| --- | --- | --- |
+| `source` | Always | `source_id` |
+| `rollYear` | Always, when not null | `roll_year` |
+| `retrieved` | Only with `--provenance` | `retrieved` |
+| `releaseId` | Only with `--provenance`, when the input is a [release](release.md) | `release` in `manifest.json` |
+
+`releaseId` is a string such as `2027.01`. It belongs to the group `identity` and no column
+holds it: `columns.json` describes it under `manifest_properties`. A run with `--provenance`
+whose input is not a release removes a stored `releaseId`, as a null column would. A run
+without `--provenance` leaves `retrieved` and `releaseId` as an earlier run wrote them.
+
+### Related nodes
+
 Three options add nodes. They have no geometry.
 
 | Option | Node | Key | Properties | Relationship | Written when |
@@ -355,3 +394,4 @@ The version is `<major>.<minor>`.
   a new enum value, a change to the key, stack or owner-key rules.
 - The importer refuses a file whose major version it does not know, and a file with no
   `parcels:schema`.
+- The layout of a release has [its own version](release.md#versions).

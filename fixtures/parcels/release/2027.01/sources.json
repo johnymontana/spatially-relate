@@ -1,0 +1,120 @@
+{
+  "version": "0.1",
+  "release": "2027.01",
+  "sources": [
+    {
+      "id": "ca-zz-exemple",
+      "role": "geometry",
+      "coverage": {
+        "country": "ca",
+        "region": "zz",
+        "jurisdictions": [
+          "9901001"
+        ]
+      },
+      "license_class": "attribution",
+      "license_url": "https://example.org/licence",
+      "license_text": "Synthetic data. Use it for any purpose.\nCredit: Synthetic data, Example Land Office.",
+      "attribution": "Synthetic data, Example Land Office",
+      "retrieved": "2027-01-15",
+      "roll_year": 2026,
+      "url": "https://example.org/parcels/ca-zz-exemple.zip",
+      "parcels": 6
+    },
+    {
+      "id": "gb-eng-example",
+      "role": "geometry",
+      "coverage": {
+        "country": "gb",
+        "region": "eng",
+        "jurisdictions": [
+          "E09999001"
+        ]
+      },
+      "license_class": "attribution",
+      "license_url": "https://example.org/licence",
+      "license_text": "Synthetic data. Use it for any purpose.\nCredit: Synthetic data, Example Land Office.",
+      "attribution": "Synthetic data, Example Land Office",
+      "retrieved": "2027-01-15",
+      "roll_year": null,
+      "url": "https://example.org/parcels/gb-eng-example.zip",
+      "parcels": 6
+    },
+    {
+      "id": "us-zz-commons",
+      "role": "geometry",
+      "coverage": {
+        "country": "us",
+        "region": "zz",
+        "jurisdictions": [
+          "99007"
+        ]
+      },
+      "license_class": "share-alike",
+      "license_url": "https://example.org/licence",
+      "license_text": "Synthetic data. Share what you derive from it under these terms.",
+      "attribution": "Synthetic data, Example Land Office",
+      "retrieved": "2027-01-15",
+      "roll_year": 2026,
+      "url": "https://example.org/parcels/us-zz-commons.zip",
+      "parcels": 6
+    },
+    {
+      "id": "us-zz-commons-roll",
+      "role": "table",
+      "coverage": {
+        "country": "us",
+        "region": "zz",
+        "jurisdictions": [
+          "99007"
+        ]
+      },
+      "license_class": "share-alike",
+      "license_url": "https://example.org/licence",
+      "license_text": "Synthetic data. Share what you derive from it under these terms.",
+      "attribution": "Synthetic data, Example Land Office",
+      "retrieved": "2027-01-15",
+      "roll_year": 2026,
+      "url": "https://example.org/parcels/us-zz-commons-roll.zip",
+      "parcels": 6
+    },
+    {
+      "id": "us-zz-example",
+      "role": "geometry",
+      "coverage": {
+        "country": "us",
+        "region": "zz",
+        "jurisdictions": [
+          "99001"
+        ]
+      },
+      "license_class": "open",
+      "license_url": "https://example.org/licence",
+      "license_text": "Synthetic data. There are no use restrictions.",
+      "attribution": null,
+      "retrieved": "2027-01-15",
+      "roll_year": 2026,
+      "url": "https://example.org/parcels/us-zz-example.zip",
+      "parcels": 31
+    },
+    {
+      "id": "us-zz-sample",
+      "role": "geometry",
+      "coverage": {
+        "country": "us",
+        "region": "zz",
+        "jurisdictions": [
+          "99003"
+        ]
+      },
+      "license_class": "attribution",
+      "license_url": "https://example.org/licence",
+      "license_text": "Synthetic data. Use it for any purpose.\nCredit: Synthetic data, Example Land Office.",
+      "attribution": "Synthetic data, Example Land Office",
+      "retrieved": "2027-01-15",
+      "roll_year": 2026,
+      "url": "https://example.org/parcels/us-zz-sample.zip",
+      "parcels": 12
+    }
+  ]
+}
