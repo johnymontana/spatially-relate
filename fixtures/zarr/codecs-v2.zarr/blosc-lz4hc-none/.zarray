@@ -1,0 +1,23 @@
+{
+  "shape": [
+    19,
+    36
+  ],
+  "chunks": [
+    250,
+    270
+  ],
+  "dtype": "<i2",
+  "fill_value": -32768,
+  "order": "C",
+  "filters": null,
+  "dimension_separator": ".",
+  "compressor": {
+    "id": "blosc",
+    "cname": "lz4hc",
+    "clevel": 5,
+    "shuffle": 0,
+    "blocksize": 65536
+  },
+  "zarr_format": 2
+}

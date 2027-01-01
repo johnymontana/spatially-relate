@@ -212,7 +212,7 @@ test("missing-value attributes agree with the stored precision", async () => {
 
 test("unsupported codecs are named before any chunk is requested", async () => {
   const little = { name: "bytes", configuration: { endian: "little" } };
-  const cases = [[[little, { name: "zstd" }], "zstd"], [[little, { name: "blosc" }], "blosc"],
+  const cases = [[[little, { name: "lz4" }], "lz4"], [[little, { name: "crc32c" }], "crc32c"],
     [[{ name: "sharding_indexed" }], "sharding_indexed"], [[{ name: "transpose" }, little], "transpose"],
     [[little, { name: "constructor" }], "constructor"]];
   for (const [codecs, name] of cases) {
@@ -222,9 +222,9 @@ test("unsupported codecs are named before any chunk is requested", async () => {
     assert.deepEqual(store.hits, ["f/zarr.json"]);
   }
   const old = { zarr_format: 2, shape: [2,3], chunks: [2,3], dtype: "<f4", order: "C", fill_value: null,
-    filters: null, compressor: { id: "blosc", cname: "lz4" } };
+    filters: null, compressor: { id: "bz2", level: 1 } };
   const v2 = (meta, options) => open({ ...small(), "f/zarr.json": undefined, "f/.zarray": { ...old, ...meta } }, options);
-  await assert.rejects(v2({}), /codec "blosc"/);
+  await assert.rejects(v2({}), /codec "bz2"/);
   await assert.rejects(v2({ compressor: null, filters: [{ id: "delta" }] }), /codec "delta"/);
   await assert.rejects(v2({ compressor: null, order: "F" }), /memory order "F"/);
   await assert.rejects(v2({ compressor: null, dtype: "<M8[ns]" }), /data type "<M8\[ns\]"/);
@@ -483,6 +483,6 @@ test("an undefined band field keeps the store's value", async () => {
 
 test("a coordinate array's codec is refused under the coordinate's name", async () => {
   const files = small();
-  files["lon/zarr.json"].codecs.push({ name: "zstd" });
-  await assert.rejects(open(files), /^Error: lon: unsupported Zarr codec "zstd".*coordinates with gzip/);
+  files["lon/zarr.json"].codecs.push({ name: "lz4" });
+  await assert.rejects(open(files), /^Error: lon: unsupported Zarr codec "lz4".*coordinates with gzip/);
 });

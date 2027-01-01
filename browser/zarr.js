@@ -1,5 +1,6 @@
 // Optional entry point. Read one array of a Zarr store over HTTP as the band and
-// tile reader that openRaster takes. It loads no WASM and needs no dependency.
+// tile reader that openRaster takes. It loads no WASM and needs no dependency. The
+// zstd and blosc decoders are separate files that only a store using them requests.
 const MiB = 1024 * 1024;
 const METADATA_LIMIT = 4 * MiB;
 const CONCURRENCY = 6;
@@ -8,7 +9,6 @@ const TYPES = {
   uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array, uint64: BigUint64Array,
   float32: Float32Array, float64: Float64Array,
 };
-const FORMATS = { gzip: "gzip", zlib: "deflate" };
 const BAND_KEYS = ["source", "layer", "kind", "frame", "datum", "units", "pixel", "scale", "offset", "noData"];
 const LITTLE = new Uint8Array(Uint16Array.of(1).buffer)[0] === 1;
 
@@ -43,6 +43,18 @@ async function collect(stream, limit, received) {
 
 const inflate = (bytes, format, limit) =>
   collect(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format)), limit);
+
+/** Decoders by codec name. Each returns at most `limit` bytes or throws. The platform has gzip
+ * and zlib. The others are files of this package, loaded when a store first needs them. */
+const DECODERS = {
+  gzip: (bytes, limit) => inflate(bytes, "gzip", limit),
+  zlib: (bytes, limit) => inflate(bytes, "deflate", limit),
+  zstd: async (bytes, limit) => (await import("./zstd.js")).decodeZstd(bytes, limit),
+  blosc: async (bytes, limit, signal) => (await import("./blosc.js")).decodeBlosc(bytes, limit, (part, size) => {
+    signal.throwIfAborted();
+    return inflate(part, "deflate", size);
+  }),
+};
 
 /** Zarr writers in Python may leave bare NaN and Infinity tokens in attributes. */
 function parse(key, bytes) {
@@ -142,10 +154,10 @@ function checked(array, codecs, cacheBytes) {
   }
   const [first, ...rest] = array.codecs;
   const unsupported = [first, ...rest].find((codec, i) => i === 0 ? codec?.name !== "bytes" :
-    !Object.hasOwn(codecs, codec?.name) && !Object.hasOwn(FORMATS, codec?.name));
+    !Object.hasOwn(codecs, codec?.name) && !Object.hasOwn(DECODERS, codec?.name));
   if (unsupported || !first) {
-    throw Error(`${where}: unsupported Zarr codec "${unsupported?.name}". This reader decodes bytes, gzip ` +
-      "and zlib. Supply a decoder for another compressor in the codecs option, or store the array " +
+    throw Error(`${where}: unsupported Zarr codec "${unsupported?.name}". This reader decodes bytes, gzip, ` +
+      "zlib, zstd and blosc. Supply a decoder for another compressor in the codecs option, or store the array " +
       "and its coordinates with gzip");
   }
   const width = TYPES[type].BYTES_PER_ELEMENT, endian = first.configuration?.endian;
@@ -262,9 +274,9 @@ export async function openZarr(store, { array: name = "", version, dimensions, x
       const { name, configuration } = array.codecs[i];
       try {
         bytes = Object.hasOwn(codecs, name) ? await codecs[name](bytes, configuration ?? {})
-          : await inflate(bytes, FORMATS[name], i ? slack : array.bytes);
+          : await DECODERS[name](bytes, i ? slack : array.bytes, signal);
       } catch (cause) {
-        throw Error(`${key}: cannot decode ${name}: ${cause.message}`, { cause });
+        throw Error(`${key}: cannot decode ${name}: ${cause.message || "corrupt data"}`, { cause });
       }
     }
     if (!(bytes instanceof Uint8Array) || bytes.length !== array.bytes) {

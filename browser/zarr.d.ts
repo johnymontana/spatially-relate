@@ -28,7 +28,7 @@ export interface ZarrOptions {
   verify?: ZarrVerifier;
   /** Default: the global fetch. Requests omit credentials. */
   fetch?(url: string | URL, init: RequestInit): Promise<Response>;
-  /** Decoders by codec name, for compressors other than gzip and zlib. */
+  /** Decoders by codec name, for compressors other than gzip, zlib, zstd and blosc, or to replace one. */
   codecs?: Readonly<Record<string, ZarrDecoder>>;
   /** Decoded chunks kept in memory, and the largest single chunk. Default: 64 MiB. */
   cacheBytes?: number;

@@ -96,6 +96,20 @@ async function zarrPlane() {
   return [band.width, band.height, band.units, ...data, store.usage.requests];
 }
 
+// The same cells under Zstandard and Blosc, and the decoder files that each store made the page load.
+async function zarrCodecs() {
+  const loaded = () => performance.getEntriesByType("resource").map(entry => new URL(entry.name).pathname)
+    .flatMap(path => /\/(zstd|blosc)-[^/]*\.js$/.exec(path)?.[1] ?? []).sort();
+  const out: unknown[] = [loaded()];
+  for (const [name, array] of [["codecs-v3.zarr", "zstd-checksum"], ["codecs-v2.zarr", "blosc-lz4-byte"],
+    ["codecs-v2.zarr", "blosc-zlib-bit"], ["codecs-v2.zarr", "blosc-zstd-byte"]] as const) {
+    const store = await openZarr(new URL("/fixtures/zarr/" + name, self.location.origin), { array });
+    const { data } = await store.slab().pixels.readWindow({ x: 11, y: 9, width: 2, height: 1 });
+    out.push([...data, loaded().join()]);
+  }
+  return out;
+}
+
 async function smoke() {
   if (typeof geoPackageLayers !== "function") throw Error("Missing bridge entry point");
   const uri = "opfs://package-smoke";
@@ -248,7 +262,7 @@ async function smoke() {
   const fields = audit.details.coverage?.fields;
   if (fields?.width.known !== 4 || fields.osm_surface.known !== 6) throw Error("Road coverage failed");
   await regional.close();
-  const zarr = await zarrPlane();
+  const zarr = await zarrPlane(), codecs = await zarrCodecs();
   const discovered = await other.refreshOntology({ exact: true });
   await other.close();
   return {
@@ -257,7 +271,7 @@ async function smoke() {
     fixture: spatialOntology("fixtures").id, profile: ontology?.id, runs: summary.details.runs,
     fetched: fetched.nodesCreated, ranged: ranged.nodesCreated, isolated: isolated.rows[0].n, layers: layers.length, sites: sites.nodesCreated,
     places: places.nodesCreated, bands: route.out?.features.length, stops: stops.rows[0].n,
-    zarr, hasSite: Object.hasOwn(discovered.nodes as object, "Site"),
+    zarr, codecs, hasSite: Object.hasOwn(discovered.nodes as object, "Site"),
     hasZone: Object.hasOwn(discovered.nodes as object, "Zone"),
   };
 }
