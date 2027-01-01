@@ -1,0 +1,750 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/johnymontana/spatially-relate/parcels/schema/source.schema.json",
+  "title": "Parcel source record",
+  "description": "One upstream source of parcel data. source.md explains every field.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "coverage",
+    "status",
+    "access",
+    "cadence",
+    "license",
+    "owners",
+    "conform"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(us|ca|gb)(-[a-z0-9]+)+$",
+      "description": "Unique in the catalogue. Starts with the country."
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "country",
+        "region"
+      ],
+      "properties": {
+        "country": {
+          "enum": [
+            "us",
+            "ca",
+            "gb"
+          ]
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z]{2,3}$"
+        },
+        "jurisdiction": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Set when one body assigns every parcel number of the source."
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "candidate",
+        "verified",
+        "broken",
+        "retired"
+      ]
+    },
+    "access": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "url",
+        "format"
+      ],
+      "properties": {
+        "protocol": {
+          "enum": [
+            "http",
+            "esri",
+            "file"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An http(s) URL; for protocol file, a path relative to the directory of this record."
+        },
+        "format": {
+          "enum": [
+            "fgdb",
+            "gpkg",
+            "shapefile",
+            "geojson",
+            "flatgeobuf",
+            "geoparquet",
+            "gml",
+            "csv",
+            "esri-json"
+          ]
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "where": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Row filter in the source's own field names."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "const": "esri"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "format": {
+                "const": "esri-json"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "format": {
+                "not": {
+                  "const": "esri-json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "const": "file"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "url": {
+                "not": {
+                  "pattern": "^([a-z]+:|/)"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "url": {
+                "pattern": "^https?://"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "cadence": {
+      "enum": [
+        "daily",
+        "weekly",
+        "monthly",
+        "quarterly",
+        "annual",
+        "irregular",
+        "unknown"
+      ]
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "class",
+        "url",
+        "text",
+        "attribution",
+        "share-alike"
+      ],
+      "properties": {
+        "class": {
+          "enum": [
+            "open",
+            "attribution",
+            "share-alike",
+            "presumed",
+            "restricted"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The terms as published, verbatim."
+        },
+        "attribution": {
+          "type": "boolean"
+        },
+        "attribution_text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "share-alike": {
+          "type": "boolean"
+        },
+        "reviewed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "by",
+            "on"
+          ],
+          "properties": {
+            "by": {
+              "type": "string",
+              "minLength": 1
+            },
+            "on": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "attribution": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "attribution_text"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "attribution": {
+                "const": false
+              },
+              "share-alike": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "attribution"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "attribution": {
+                "const": true
+              },
+              "share-alike": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "share-alike"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "share-alike": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "owners": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "present"
+      ],
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "upstream_redaction": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "if": {
+        "required": [
+          "upstream_redaction"
+        ]
+      },
+      "then": {
+        "properties": {
+          "present": {
+            "const": true
+          }
+        }
+      }
+    },
+    "non_parcel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ],
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "values"
+          ]
+        },
+        {
+          "required": [
+            "pattern"
+          ]
+        }
+      ]
+    },
+    "joins": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(us|ca|gb)(-[a-z0-9]+)+$",
+      "description": "Id of the geometry source that this table source adds columns to."
+    },
+    "join_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "geometry"
+      ],
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/fields"
+        },
+        "geometry": {
+          "$ref": "#/$defs/fields"
+        }
+      }
+    },
+    "conform": {
+      "type": "object",
+      "properties": {
+        "srs": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^EPSG:\\d+$"
+        },
+        "land_value": {
+          "$ref": "#/$defs/value_mapping"
+        },
+        "improvement_value": {
+          "$ref": "#/$defs/value_mapping"
+        },
+        "total_value": {
+          "$ref": "#/$defs/value_mapping"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "srs",
+          "parcel_id",
+          "jurisdiction",
+          "roll_year",
+          "address",
+          "number",
+          "street",
+          "unit",
+          "locality",
+          "postcode",
+          "use_code",
+          "use_desc",
+          "use_class",
+          "land_value",
+          "improvement_value",
+          "total_value",
+          "value_kind",
+          "value_year",
+          "market_value",
+          "tax_amount",
+          "tax_year",
+          "year_built",
+          "building_area_m2",
+          "building_count",
+          "units",
+          "bedrooms",
+          "lot_area_m2",
+          "last_sale_date",
+          "last_sale_price",
+          "owner_kind",
+          "owner_name",
+          "owner_name_2",
+          "owner_mailing"
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/mapping"
+      }
+    },
+    "notes": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "dependentRequired": {
+    "joins": [
+      "join_key"
+    ],
+    "join_key": [
+      "joins"
+    ]
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "verified"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "license": {
+            "required": [
+              "reviewed"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "joins"
+        ]
+      },
+      "then": {
+        "properties": {
+          "conform": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "srs"
+                  ]
+                },
+                {
+                  "required": [
+                    "parcel_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "jurisdiction"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "conform": {
+            "required": [
+              "srs",
+              "parcel_id"
+            ]
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "coverage": {
+                "required": [
+                  "jurisdiction"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "conform": {
+                "required": [
+                  "jurisdiction"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "owners": {
+            "properties": {
+              "present": {
+                "const": false
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "conform": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "owner_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "owner_name_2"
+                  ]
+                },
+                {
+                  "required": [
+                    "owner_mailing"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "fields": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "mapping": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "A source field."
+        },
+        {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Source fields, joined by one space; nulls and blanks are left out."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/fields"
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "format": {
+              "type": "string",
+              "minLength": 1
+            },
+            "lookup": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          },
+          "description": "A constant."
+        }
+      ]
+    },
+    "value_mapping": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "A source field."
+        },
+        {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Source fields, joined by one space; nulls and blanks are left out."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/fields"
+            },
+            "kind": {
+              "enum": [
+                "market",
+                "assessed",
+                "taxable",
+                "acquisition"
+              ]
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "format": {
+              "type": "string",
+              "minLength": 1
+            },
+            "lookup": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          },
+          "description": "A constant."
+        }
+      ]
+    }
+  }
+}
