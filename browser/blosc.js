@@ -152,6 +152,9 @@ export async function decodeBlosc(src, limit, inflate) {
   if (16 + 4 * blocks > stored) fail("corrupt header");
   const undo = flags & 1 && size > 1 ? unshuffle : flags & 4 ? unshuffleBits : null;
   const out = new Uint8Array(total), scratch = undo && new Uint8Array(blockSize);
+  // Offsets may name the same stream twice. Count what is read, or a small frame could
+  // ask for the same work once per block.
+  let unread = stored - 16 - 4 * blocks;
   for (let i = 0; i < blocks; i++) {
     const block = out.subarray(i * blockSize, (i + 1) * blockSize), { length } = block;
     const target = undo ? scratch.subarray(0, length) : block;
@@ -165,6 +168,7 @@ export async function decodeBlosc(src, limit, inflate) {
       const bytes = word(src, from);
       from += 4;
       if (bytes < 0 || bytes > stored - from) fail("truncated block");
+      if ((unread -= 4 + bytes) < 0) fail("blocks share the same bytes");
       const data = src.subarray(from, from + bytes), to = target.subarray(at, at + part);
       if (bytes === part) to.set(data);
       else {
