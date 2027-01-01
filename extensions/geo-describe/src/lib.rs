@@ -117,24 +117,22 @@ pub fn describe(session: &mut impl Session, envelope: Envelope) -> Result<(), St
             let stmt = admin::label_geometry(label).map_err(|e| e.to_string())?;
             let geoms = session.read_rows(&stmt, json!({})).map_err(String::from)?;
             let mut types = Vec::new();
-            let (mut w, mut s, mut e, mut n) = (
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            );
+            let mut extent: Option<[f64; 4]> = None;
             for g in &geoms {
                 types.push(json!({"geomType": g["geomType"], "nodes": g["nodes"]}));
-                if let (Some(gw), Some(gs), Some(ge), Some(gn)) = (
-                    g["west"].as_f64(),
-                    g["south"].as_f64(),
-                    g["east"].as_f64(),
-                    g["north"].as_f64(),
-                ) {
-                    w = w.min(gw);
-                    s = s.min(gs);
-                    e = e.max(ge);
-                    n = n.max(gn);
+                let (Some(south), Some(north)) = (g["south"].as_f64(), g["north"].as_f64()) else {
+                    continue;
+                };
+                let mut add = |b| {
+                    extent = Some(extent.map_or(b, |e| relate_geo::longitude::join_bboxes(e, b)));
+                };
+                if let (Some(w), Some(e)) = (g["west"].as_f64(), g["east"].as_f64()) {
+                    add([w, south, e, north]);
+                }
+                if let (Some(w), Some(e)) = (g["crossWest"].as_f64(), g["crossEast"].as_f64()) {
+                    // Crossing boxes that meet on the far side leave no gap.
+                    let (w, e) = if w > e { (w, e) } else { (-180., 180.) };
+                    add([w, south, e, north]);
                 }
             }
             let kinds: Vec<String> = geoms
@@ -156,7 +154,7 @@ pub fn describe(session: &mut impl Session, envelope: Envelope) -> Result<(), St
                 entry.insert("frame".into(), json!(frame));
                 line.push_str(&format!(", in the local frame '{frame}'"));
             }
-            if w.is_finite() {
+            if let Some([w, s, e, n]) = extent {
                 let extent = json!([
                     round5(&json!(w)),
                     round5(&json!(s)),
