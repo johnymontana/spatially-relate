@@ -57,7 +57,7 @@ def _inspect(path: Path, layer: str, record: Record, directory: Path) -> dict:
     (info,) = json.loads(gdal._run([*command, str(path)]).stdout)["layers"]
     if info["name"] != layer or layer.startswith("-"):
         raise PipelineError("layer mismatch")
-    crs = info["geometryFields"][0].get("coordinateSystem", {}).get("wkt")
+    crs = (info["geometryFields"][0].get("coordinateSystem") or {}).get("wkt")
     if not crs or not any(
         p.suffix.lower() == ".prj" and p.stem == path.stem for p in path.parent.iterdir()
     ):
@@ -149,7 +149,9 @@ def verify(county: str, archive: Path, layer: str, scratch: Path) -> dict:
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         directory = Path(tmp)
         work = Work(directory / "work", threads=1)
-        path = gdal._dataset(archive, original.access, directory / "unpacked")
+        path = gdal._dataset(
+            archive, original.access | {"layer": layer}, directory / "unpacked"
+        )
         access = original.access | {"protocol": "file", "url": str(path.resolve())}
         del access["parts"]
         record = Record(

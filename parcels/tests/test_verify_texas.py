@@ -78,6 +78,13 @@ def test_private_county_summary(tmp_path, capsys):
     assert main([*args, "wrong"]) == 1
     out = capsys.readouterr()
     assert not out.out and "invented" not in out.err and str(sample) not in out.err
+    with zipfile.ZipFile(sample, "w") as archive:
+        for p in tmp_path.glob("invented.*"):
+            if p.suffix != ".prj":
+                archive.write(p, p.name)
+    assert main([*args, "invented"]) == 1
+    out = capsys.readouterr()
+    assert not out.out and "PipelineError" in out.err
     assert not list(scratch.iterdir())
 
 
