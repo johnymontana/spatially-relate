@@ -78,11 +78,25 @@ ask for.
 ## What comes first
 
 1. **The first release** holds US sources with an explicit licence. It names no owner at all.
-   Florida and Texas are planned for it, under the same rules.
+   Texas is planned for it, under the same rules. Florida is not in it for now. Its state
+   publishes two texts that disagree, and the stricter one forbids copying. Until a person has
+   settled which applies, Florida is a recipe only.
 2. **After a legal review** we may add the names of organisations and public bodies, sources of
    the class presumed, and UK sale prices without addresses.
 
 Names of people and restricted sources are in no later step.
+
+The program that builds a release keeps to the first step unless it is told otherwise. It leaves
+out every owner name and refuses sources of the class presumed and sources outside the US. It
+always refuses a restricted source, and one whose terms nobody has signed off.
+
+It does not check everything. Two gaps are open, and we will settle both before the first release:
+
+- **A hidden address can come back.** When an agency leaves the address of a property blank,
+  another source that we combine with it can fill it in.
+- **A name can stand where it does not belong.** An agency may have written an owner's name in the
+  address or in the description of the land use. We copy those fields and do not search them for
+  names. If you find one, [ask for the parcel to be removed](parcel-removal.md).
 
 We also plan ready-made databases, each for one county or city. The same rules hold for them,
 and they leave out share-alike parcels. Each says how much memory it needs.

@@ -713,7 +713,7 @@ first recommended, the recommendation is noted.
 | D8 | Graph shape | One `Parcel` label, with a point where the source has no polygon | |
 | D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address |
 | D10 | Legal review | Staged. Explicit-grant US sources with no owner names are published without one. Organisation names, `presumed` sources and UK sale prices wait for a review | The plan recommended a review before any release |
-| D11 | Florida and Texas | In the first release, as county stores built on free runners | First deferred as user-run recipes, on an estimate that they would not fit. Reversed after Milestone 0 showed that they do |
+| D11 | Florida and Texas | In the first release, as county stores built on free runners | First deferred as user-run recipes, on an estimate that they would not fit. Reversed after Milestone 0 showed that they do. Note of 2027-01-01: every Florida source record has the class `restricted`, because the Conditions of Use of the Department of Revenue forbid redistribution. So Florida is a user-run recipe until a person settles the terms. Texas is unchanged |
 
 **Actions only the maintainer can take.**
 

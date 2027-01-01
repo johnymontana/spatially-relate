@@ -79,7 +79,8 @@ say what was inferred and not read.
 
 - **Florida** is `restricted`. The Department of Revenue's page on this data says that there
   are no restrictions on the use of tax rolls, and its Conditions of Use page forbids copying
-  any state web site. A person must decide which applies. Until then Florida has no public file.
+  any state web site. A person must decide which applies. Until then Florida has no public file
+  and its records are a recipe: a user runs the pipeline on their own machine.
 - **Kauai County and the City and County of Honolulu** are `presumed` because of their tables.
   Without those tables their files would have the class of the statewide geometry.
 - **Washington** has three known rows with a person's name in the address field. The record
