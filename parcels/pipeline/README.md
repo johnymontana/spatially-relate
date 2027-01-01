@@ -83,7 +83,9 @@ ID and footprint pairs. `inspireConflictingIds` counts IDs with multiple
 footprints. Inspect the `conflict` flags in
 [`parcels:inspire`](../schema/parcel.md#keys) before computing totals.
 Run all authorities of one region together so the pipeline can record every
-removal alias. Neither conflict flags nor aliases change the release gate.
+removal alias. A release takes at most one work directory per regional
+INSPIRE source. Rebuild older local INSPIRE files before use. The release
+gate stays in force.
 
 A fetch shares unchanged bytes for identical download URLs within a work
 directory. Cookies live only for one client session. A metadata request

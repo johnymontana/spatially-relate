@@ -261,6 +261,8 @@ other code as a removal alias. Within that authority, steps 4 and 5 apply as
 usual. If an ID has distinct footprints, keep each footprint, flag each as
 a conflict and withhold its sale facts. Only rows with an alias or a conflict
 have entries in `parcels:inspire`. A rewrite keeps entries for survivors only.
+The checker verifies repeated IDs across files. If the English and Welsh
+harvests share an ID, a combined release must wait for reconciliation.
 
 **Suppression** removes whole rows after these steps, by key or by owner. To suppress a key
 is to suppress its number. Every row goes whose `<country>/<jurisdiction>/<parcel_id>` is the

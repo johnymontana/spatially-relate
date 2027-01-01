@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 import json
-import re
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .record import Record, matches
+from ..schema.inspire import KEY, PREFIX, SALES, Entry, decode, resolve
+from . import geometry as geo
+from .record import Record
 from .work import PipelineError, Report, sql_text
-
-KEY = b"parcels:inspire"
-PREFIX = {"gb-eng-inspire": "E", "gb-wls-inspire": "W"}
-SALES = ("last_sale_date", "last_sale_price", "last_sale_year", "last_sale_month")
 
 
 def validate(record: Record, tables: list[Record]) -> None:
@@ -89,19 +85,6 @@ def survivors(source: str, tables: int) -> str:
         WHERE o.jurisdiction IS NULL OR o.jurisdiction = o.authorities[1]"""
 
 
-@dataclass(frozen=True)
-class Entry:
-    """Only the authority codes and conflict bit go in the footer."""
-
-    number: str
-    aliases: tuple[str, ...]
-    conflict: bool
-
-    def numbers(self, key: str) -> set[str]:
-        canonical = key.split("/", 2)[1]
-        return {f"gb/{code}/{self.number}" for code in (canonical, *self.aliases)}
-
-
 def outputs(con) -> dict[str, Entry]:
     rows = con.execute("""SELECT k.key, k.parcel_id, o.authorities, o.conflict FROM keyed k
         JOIN inspire_overlaps o USING (parcel_id, identity) WHERE o.conflict OR len(o.authorities) > 1""")
@@ -119,70 +102,33 @@ def metadata(entries: dict[str, Entry]) -> dict[bytes, bytes]:
     return {KEY: json.dumps(data, sort_keys=True, separators=(",", ":")).encode()}
 
 
-def _unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError
-    return result
-
-
 def read(con, paths: list[Path]) -> dict[str, Entry]:
-    """Resolve each digest against its own file before a removal or rewrite. A bad alias
-    could leave a parcel published. Never repeat the value in an error.
+    """Resolve each digest against its own file before a removal or rewrite.
+    Inspect geometry sources even without credits or a partition path.
     """
+    sources = ", ".join(map(sql_text, PREFIX))
     found = {}
     for path in paths:
         raw = (pq.read_metadata(path).metadata or {}).get(KEY)
-        if raw is None:
-            # A current INSPIRE file with no overlaps carries an explicit {}.
-            # Inspect actual geometry sources, even without credits or a partition path.
-            sources = ", ".join(map(sql_text, PREFIX))
-            if con.execute(f"""SELECT 1 FROM read_parquet({sql_text(path)}, hive_partitioning = false)
-                WHERE source_id IN ({sources}) LIMIT 1""").fetchall():
-                raise PipelineError("missing INSPIRE metadata: rebuild the regional harvest")
-            continue
+        file = f"read_parquet({sql_text(path)}, hive_partitioning = false)"
+        present = con.execute(f"SELECT 1 FROM {file} WHERE source_id IN ({sources}) LIMIT 1")
         try:
-            data = json.loads(raw, object_pairs_hook=_unique)
-            if not isinstance(data, dict) or not all(
-                re.fullmatch("[0-9a-f]{64}", value) for value in data
-            ):
-                raise ValueError
+            data = decode(raw, bool(present.fetchall()))
             if not data:
                 continue
             con.register("inspire_keys", pa.table({"digest": list(data)}))
             try:
                 sale = " OR ".join(f"{c} IS NOT NULL" for c in SALES)
                 rows = con.execute(f"""SELECT digest, key, parcel_id, source_id, jurisdiction,
-                    {sale} FROM read_parquet({sql_text(path)}, hive_partitioning = false)
-                    JOIN inspire_keys ON sha256(key) = digest""").fetchall()
+                    {sale} FROM {file} JOIN inspire_keys ON sha256(key) = digest""").fetchall()
             finally:
                 con.unregister("inspire_keys")
-            for digest, key, number, source, code, sold in rows:
-                item = data.pop(digest)
-                aliases = item["aliases"]
-                conflict = item["conflict"]
-                if (
-                    set(item) != {"aliases", "conflict"}
-                    or type(conflict) is not bool
-                    or (conflict and sold)
-                    or not (aliases or conflict)
-                    or not isinstance(aliases, list)
-                    or not all(
-                        isinstance(c, str)
-                        and c.isascii()
-                        and c.startswith(PREFIX[source])
-                        and matches("jurisdiction", "gb", c)
-                        for c in [code, *aliases]
-                    )
-                    or [code, *aliases] != sorted({code, *aliases})
-                    or key in found
-                ):
-                    raise ValueError
-                found[key] = Entry(number, tuple(aliases), conflict)
-            if data:
-                raise ValueError
-        except (ValueError, KeyError, TypeError, RecursionError):
-            raise PipelineError("invalid INSPIRE metadata") from None
+            here = resolve(data, rows)
+            if found.keys() & here.keys():
+                raise ValueError("duplicate INSPIRE metadata")
+            found.update(here)
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from None
     return found
 
 
@@ -201,3 +147,61 @@ def compare(con, public: list[Path], full: list[Path]) -> None:
             raise PipelineError("INSPIRE metadata differs from the full profile")
     finally:
         con.unregister("changed_ins")
+
+
+class Review:
+    """Check overlaps across all INSPIRE files of a profile, even when someone
+    combined independently conformed authorities in one directory.
+    """
+
+    def __init__(self):
+        self.paths: list[Path] = []
+        self.conflicts: set[str] = set()
+
+    def add(self, con, path: Path) -> None:
+        entries = read(con, [path])
+        self.paths.append(path)
+        self.conflicts.update(k for k, e in entries.items() if e.conflict)
+
+    def verify(self, con) -> None:
+        if not self.paths:
+            return
+        paths = ", ".join(map(sql_text, self.paths))
+        sources = ", ".join(map(sql_text, PREFIX))
+        inputs = f"""(SELECT key, source_id, parcel_id, geometry
+            FROM read_parquet([{paths}], hive_partitioning = false)
+            WHERE source_id IN ({sources}))"""
+        con.execute(f"""CREATE OR REPLACE TEMP TABLE repeated_inspire AS
+            SELECT parcel_id, min(source_id) <> max(source_id) AS shared
+            FROM {inputs} GROUP BY parcel_id HAVING count(*) > 1""")
+        repeated, shared = con.execute(
+            "SELECT count(*), bool_or(shared) FROM repeated_inspire"
+        ).fetchall()[0]
+        if not repeated:
+            return
+        if shared:
+            raise PipelineError(
+                "England and Wales share an INSPIRE ID: keep the harvests separate "
+                "until the cross-border overlap is reconciled"
+            )
+        # A flag may outlive its counterpart after a removal. Every repeat
+        # that remains must be flagged, and each footprint must be unique.
+        seen = set()
+        reader = con.sql(f"""SELECT key, parcel_id, geometry FROM {inputs}
+            SEMI JOIN repeated_inspire USING (parcel_id)""").to_arrow_reader(65_536)
+        with reader:
+            for batch in reader:
+                if any(key not in self.conflicts for key in batch["key"].to_pylist()):
+                    raise PipelineError(
+                        "unflagged repeated INSPIRE ID: conform all regional authorities together"
+                    )
+                shapes = geo.read_wkb(batch["geometry"].to_pylist())
+                if any(g is None for g in shapes):
+                    raise PipelineError("invalid INSPIRE footprint")
+                footprints = geo.identity(["gb"] * len(shapes), shapes)
+                for pair in zip(batch["parcel_id"].to_pylist(), footprints, strict=True):
+                    if pair in seen:
+                        raise PipelineError(
+                            "duplicate INSPIRE footprint: conform all regional authorities together"
+                        )
+                    seen.add(pair)

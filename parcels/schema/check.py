@@ -26,6 +26,7 @@ from . import (
     arrow_schema,
     canonical_geometry,
     columns,
+    inspire,
     make_key,
     may_publish_owner,
     public_faults,
@@ -55,7 +56,8 @@ def check_file(path: str | Path) -> list[str]:
     file = pq.ParquetFile(path)
     # Read the file alone: read_table would add columns inferred from the directories.
     table = file.read()
-    metadata = {k.decode(): v.decode() for k, v in (file.metadata.metadata or {}).items()}
+    raw = file.metadata.metadata or {}
+    metadata = {k.decode(): v.decode() for k, v in raw.items() if k != inspire.KEY}
     problems = check_layout(file)
     profile = metadata.get("parcels:profile")
     if profile not in PROFILES:
@@ -67,6 +69,7 @@ def check_file(path: str | Path) -> list[str]:
         return problems + shape
     rows = table.to_pylist()
     problems += check_rows(rows, profile)
+    problems += inspire.check(raw.get(inspire.KEY), rows)
     problems += check_sources(metadata.get("parcels:sources"), rows, profile)
     problems += check_geo(metadata.get("geo"), rows)
     where = PARTITION.search(path.as_posix())

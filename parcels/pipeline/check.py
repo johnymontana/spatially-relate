@@ -63,8 +63,13 @@ def check(
                 places.setdefault(path.parent, []).append(path)
             # A work tree holds one profile. A full file among the public ones is a leak.
             expected = None if trees else {v: k for k, v in TREES.items()}[root.name]
+            review = inspire.Review()
             for place, parts in places.items():
-                check_place(con, scratch, root, place, parts, expected, problems, report, named)
+                check_place(con, scratch, root, place, parts, expected, problems, report, named, review)
+            try:
+                review.verify(con)
+            except PipelineError as exc:
+                problems.append({"path": "country=gb", "rule": str(exc), "rows": 0, "keys": []})
     if report.detail.get("publicJurisdictions"):
         missing = report.detail["notChecked"] = list(UNCHECKED)
         if report.detail.get("withoutFullProfile"):
@@ -80,7 +85,7 @@ def check(
     return report.save(work)
 
 
-def check_place(con, scratch, root, place, parts, expected, problems, report, named) -> None:
+def check_place(con, scratch, root, place, parts, expected, problems, report, named, review) -> None:
     """The files of one jurisdiction."""
     where = place.relative_to(root).as_posix()
 
@@ -128,7 +133,7 @@ def check_place(con, scratch, root, place, parts, expected, problems, report, na
                 r["source_id"] in inspire.PREFIX for r in rows
             ):
                 try:
-                    inspire.read(con, [path])
+                    review.add(con, path)
                 except PipelineError as exc:
                     faults.append(str(exc))
         for fault in faults:

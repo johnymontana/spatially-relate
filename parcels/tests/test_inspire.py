@@ -19,6 +19,7 @@ from parcels.pipeline.suppress import suppress
 from parcels.pipeline.withdraw import _holds, withdraw
 from parcels.pipeline.work import PipelineError, Work
 from parcels.pipeline.write import write
+from parcels.schema.check import check_file
 from parcels.tests.pipeline import ROOT, conformed, lot, record, source, tree
 from parcels.tests.releases import ENVIRONMENT, FakeS3, rows, work_of
 
@@ -218,6 +219,13 @@ def test_guard_and_takedown_cover_original_authorities(tmp_path, work):
     conform(path, work)
     write(path, work)
     public = file(work, "normalised")
+    original = public.read_bytes()
+    other = tmp_path / "gb-eng-other.json"
+    other.write_text(json.dumps(json.loads(path.read_text()) | {"id": "gb-eng-other"}))
+    with pytest.raises(PipelineError, match="differs from the INSPIRE harvest"):
+        write(other, work)
+    assert public.read_bytes() == original
+    assert not check_file(public)
     root = work_of(tmp_path / "fixture", [public])
     private = tmp_path / "private.csv"
     private.write_text(f"key\ngb/{LOW}/999\n")
@@ -278,6 +286,7 @@ def test_missing_and_invalid_aliases_fail_check(tmp_path, work):
     md.pop(b"ARROW:schema")
     original = json.loads(md.pop(inspire.KEY))
     pq.write_table(table.replace_schema_metadata(md), public, compression="zstd")
+    assert "missing INSPIRE metadata" in str(check_file(public))
     assert "missing INSPIRE metadata" in str(check(work).detail["problems"])
     with (
         work.scratch("verify") as scratch,
@@ -285,6 +294,10 @@ def test_missing_and_invalid_aliases_fail_check(tmp_path, work):
         pytest.raises(PipelineError, match="missing INSPIRE metadata"),
     ):
         describe(con, work.path("normalised"))
+    md[inspire.KEY] = b"\xff"
+    pq.write_table(table.replace_schema_metadata(md), public, compression="zstd")
+    assert "invalid INSPIRE metadata" in str(check_file(public))
+    assert "invalid INSPIRE metadata" in str(check(work).detail["problems"])
     md[inspire.KEY] = b"{}"
     pq.write_table(table.replace_schema_metadata(md), public, compression="zstd")
     assert "INSPIRE metadata differs" in str(check(work).detail["problems"])
@@ -307,7 +320,51 @@ def test_missing_and_invalid_aliases_fail_check(tmp_path, work):
     ):
         md[inspire.KEY] = json.dumps(malformed).encode()
         pq.write_table(table.replace_schema_metadata(md), public, compression="zstd")
+        assert "invalid INSPIRE metadata" in str(check_file(public))
         assert "invalid INSPIRE metadata" in str(check(work).detail["problems"])
     with pytest.raises(PipelineError, match="invalid INSPIRE metadata"):
         suppress(work, private)
     assert not work.path("normalised").exists()
+
+
+def test_release_rejects_split_harvest(tmp_path, work):
+    roots = []
+    for code in (LOW, HIGH):
+        directory = tmp_path / code
+        path = harvest(directory, {code: [("1", lot(0))]})
+        conform(path, work)
+        write(path, work)
+        public = file(work, "normalised", code)
+        assert not check_file(public)
+        assert pq.read_metadata(public).metadata[inspire.KEY] == b"{}"
+        roots.append(work_of(directory / "fixture", [public]))
+    with pytest.raises(PipelineError, match="one regional harvest"):
+        release(work, roots, tmp_path / "base")
+
+    # Moving the files under one root cannot make them a single harvest.
+    files = [next(r.rglob("part-*.parquet")) for r in roots]
+    combined = work_of(tmp_path / "combined", files)
+    assert "unflagged repeated INSPIRE" in str(check(Work(combined)).detail["problems"])
+    with pytest.raises(PipelineError, match="unflagged repeated INSPIRE"):
+        release(work, [combined], tmp_path / "base", gate=Gate(frozenset({"gb"})))
+
+    # Even a conflict flag on each copy must not legitimise double counting.
+    for public in (combined / "normalised").rglob("*.parquet"):
+        table = pq.ParquetFile(public).read()
+        md = dict(pq.read_metadata(public).metadata)
+        md.pop(b"ARROW:schema")
+        md[inspire.KEY] = json.dumps(
+            {digest(table["key"][0].as_py()): {"aliases": [], "conflict": True}}
+        ).encode()
+        pq.write_table(table.replace_schema_metadata(md), public, compression="zstd")
+    assert "duplicate INSPIRE footprint" in str(check(Work(combined)).detail["problems"])
+    with pytest.raises(PipelineError, match="duplicate INSPIRE footprint"):
+        release(work, [combined], tmp_path / "base", gate=Gate(frozenset({"gb"})))
+
+    welsh = "W06999001"
+    path = harvest(tmp_path / "wls", {welsh: [("1", lot(0))]}, region="wls")
+    conform(path, work)
+    write(path, work)
+    second = work_of(tmp_path / "welsh", [file(work, "normalised", welsh)])
+    with pytest.raises(PipelineError, match="England and Wales share an INSPIRE ID"):
+        release(work, [roots[0], second], tmp_path / "base", gate=Gate(frozenset({"gb"})))

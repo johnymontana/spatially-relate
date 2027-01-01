@@ -36,6 +36,12 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
     if not files:
         raise PipelineError(f"{source} is empty: run conform")
     credits = read_json(source / "sources.json")
+    for path in files:
+        primary = credits[path.stem][0]["id"]
+        if (primary in inspire.PREFIX or record.id in inspire.PREFIX) and (
+            primary != record.id or primary != f"{record.country}-{record.region}-inspire"
+        ):
+            raise PipelineError("the supplied record differs from the INSPIRE harvest")
     work.clear(*TREES.values(), "privacy")
     # What an earlier suppression reported is not true of the new files.
     work.path("reports/suppress.json").unlink(missing_ok=True)
@@ -45,7 +51,8 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
         for path in files:
             code = path.stem
             boundaries = boundary.read([path], record.country)
-            overlaps = inspire.read(con, [path]) if record.id in inspire.PREFIX else {}
+            primary = credits[code][0]["id"]
+            overlaps = inspire.read(con, [path]) if primary in inspire.PREFIX else {}
             reason = not_public(credits[code])
             if reason and "public" in profiles:
                 refused[code] = reason
