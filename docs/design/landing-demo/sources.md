@@ -4,7 +4,7 @@ The demo reads [Overture Maps vector tiles](https://docs.overturemaps.org/exampl
 
 ## What goes into Relate
 
-The [loader](../../../web/src/landing/ingest.ts) takes the latest release from the [Overture catalog](https://stac.overturemaps.org/catalog.json) and keeps it for the session. If the catalog is unavailable, it tries the verified release `2026-12-16.0`. The browser requests byte ranges from `https://tiles.overturemaps.org/{release}/{theme}.pmtiles`. It reuses features already fetched for the current drawing when you change the processing settings. Stops and green spaces share one archive.
+The [loader](../../../web/src/landing/ingest.ts) takes the latest release from the [Overture catalog](https://stac.overturemaps.org/catalog.json) and keeps it for the session. If the catalog is unavailable, it tries the verified release `2026-12-16.0`. The browser and live examples request byte ranges from Overture’s public S3 archive at `https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/{release}/{theme}.pmtiles`. The browser reuses features already fetched for the current drawing when you change the processing settings. Stops and green spaces share one archive.
 
 | Graph layer | Archive and tile zoom | Source features |
 | --- | --- | --- |

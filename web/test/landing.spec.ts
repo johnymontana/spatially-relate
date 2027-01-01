@@ -180,6 +180,8 @@ test("the clipboard code replays the selection in a second WASM graph", async ({
     if (r.url().includes("transportation.pmtiles")) reads.push(r.url());
   });
   const js = await copy();
+  const directory = "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/";
+  expect(js).toContain(directory);
   const sizes = await page.evaluate(async (source) => {
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
     const rows: number[] = [];
@@ -189,8 +191,10 @@ test("the clipboard code replays the selection in a second WASM graph", async ({
   }, js);
   expect(sizes).toEqual([14, expected]);
   expect(reads.length).toBeGreaterThan(0);
+  expect(new Set(reads)).toEqual(new Set([directory + "transportation.pmtiles"]));
   await page.locator("#cli").click();
   const shell = await copy();
+  expect(shell).toContain(directory);
   expect(shell).toContain("relate run geo-import Junction.geojson");
   expect(shell).toContain("MERGE (a)-[r:SEGMENT");
   expect(shell).toContain("--mode pairs");

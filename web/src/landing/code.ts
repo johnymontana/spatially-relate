@@ -3,6 +3,7 @@
 import storeUrl from "@relate/relate-wasm/relate_bg.wasm?url";
 import spatialUrl from "../gen/relate_geo_web_bg.wasm?url";
 import { portable } from "./live.ts?portable";
+import { archiveDirectory } from "./ingest";
 import type { recipe } from "./recipe";
 import providers from "./credits/providers.txt?raw";
 import apache from "./credits/Apache-2.0.txt?raw";
@@ -20,7 +21,7 @@ export function credits(steps: Step[], release: string): string {
   if (!layers.length) return "";
   const lines = [
     "Overture Maps " + release + " · " + layers.join(", ") + ".",
-    "https://tiles.overturemaps.org/" + release + "/",
+    archiveDirectory(release),
     providers.trimEnd(),
   ];
   if (layers.includes("Place")) lines.push(cdla.trimEnd(), notice.trimEnd(), apache.trimEnd());
@@ -204,7 +205,7 @@ function selection(plan: Plan) {
     step.tool === "geo-route" && step.pairs ? [step.pairs] : [],
   );
   return `// Fetch fresh Overture tiles for this release. Vertices are [lon, lat].
-// https://tiles.overturemaps.org/${plan.release}/
+// ${archiveDirectory(plan.release)}
 // https://docs.overturemaps.org/attribution/
 const selection = {
   release: ${quote(plan.release)},
