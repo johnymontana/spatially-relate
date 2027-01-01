@@ -17,6 +17,23 @@ pub struct Zone {
     pub exclude: Vec<String>,
 }
 
+/// What an included centre weighs in coverage and statistics.
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum Weights {
+    /// One per centre.
+    #[default]
+    Equal,
+    /// The area of its cell, as summed in `valid_area_m2`.
+    Area,
+}
+
+impl Weights {
+    fn is_equal(&self) -> bool {
+        *self == Self::Equal
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Zones {
@@ -26,13 +43,19 @@ pub struct Zones {
     pub min_coverage: f64,
     #[serde(default)]
     pub percentiles: Vec<f64>,
+    #[serde(default)]
+    pub weights: Weights,
 }
 
+/// The optional fields are present with area weights only.
 #[derive(Debug, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", untagged)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", untagged)]
 pub enum Values {
     Class {
         histogram: BTreeMap<i64, u32>,
+        /// Valid cell area per code.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        area_m2: Option<BTreeMap<i64, f64>>,
     },
     Continuous {
         min: f64,
@@ -40,6 +63,12 @@ pub enum Values {
         mean: f64,
         median: f64,
         percentiles: Vec<(f64, f64)>,
+        /// Weighted population standard deviation.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        std: Option<f64>,
+        /// Sum of value × cell area. The mean is this over `valid_area_m2`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        integral_m2: Option<f64>,
     },
 }
 
@@ -52,8 +81,14 @@ pub struct Summary {
     pub outside: u32,
     pub coverage: f64,
     pub valid_area_m2: f64,
+    /// The area of every included cell, the denominator of `coverage`
+    /// with area weights.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub included_area_m2: Option<f64>,
     pub values: Option<Values>,
     pub method: &'static str,
+    #[serde(skip_serializing_if = "Weights::is_equal")]
+    pub weights: Weights,
     pub buffer_bytes: usize,
 }
 
@@ -110,6 +145,39 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     a + (b - a) * i.fract()
 }
 
+/// Sort weighted samples by value, then weight.
+fn order(samples: &mut [(f64, f64)]) {
+    samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+}
+
+/// Replace each ordered sample's weight by its position for
+/// `weighted_percentile`. The first is at zero. Each next one lies
+/// further by the mean of its weight and the previous one's, so equal
+/// weights space the samples evenly.
+fn place(samples: &mut [(f64, f64)]) {
+    let (mut at, mut previous) = (0., None);
+    for (_, weight) in samples {
+        if let Some(w) = previous {
+            at += (w + *weight) / 2.;
+        }
+        previous = Some(*weight);
+        *weight = at;
+    }
+}
+
+/// Interpolate linearly at `p` percent of the last position. With equal
+/// weights this is `percentile`.
+fn weighted_percentile(placed: &[(f64, f64)], p: f64) -> f64 {
+    let (highest, end) = placed[placed.len() - 1];
+    let at = (p / 100.) * end;
+    let i = placed.partition_point(|&(_, position)| position <= at);
+    let Some(&(b, next)) = placed.get(i) else {
+        return highest;
+    };
+    let (a, position) = placed[i - 1];
+    a + (b - a) * ((at - position) / (next - position))
+}
+
 impl<R: Reader> Raster<R> {
     pub async fn zones(&mut self, q: Zones) -> Result<Vec<Summary>> {
         self.band.check(&q.frame)?;
@@ -123,6 +191,7 @@ impl<R: Reader> Raster<R> {
         if self.band.kind == Kind::Class && !q.percentiles.is_empty() {
             return Err(Error::msg("class codes have a histogram, no percentiles"));
         }
+        let by_area = q.weights == Weights::Area;
         let mut ids = HashSet::new();
         let mut out = vec![];
         for zone in q.zones {
@@ -197,11 +266,15 @@ impl<R: Reader> Raster<R> {
                 outside: 0,
                 coverage: 0.,
                 valid_area_m2: 0.,
+                included_area_m2: by_area.then_some(0.),
                 values: None,
                 method: "pixelCenter",
+                weights: q.weights,
                 buffer_bytes: 0,
             };
             let mut samples = Vec::new();
+            // Each valid value with its cell area.
+            let mut weighted = Vec::new();
             for (i, &(x0, y0, x1, y1)) in boxes.iter().enumerate() {
                 if x0 > x1 || y0 > y1 {
                     continue;
@@ -245,6 +318,10 @@ impl<R: Reader> Raster<R> {
                             continue;
                         }
                         summary.included += 1;
+                        let area = by_area.then(|| self.band.area_m2(x as f64, y as f64));
+                        if let (Some(total), Some(area)) = (&mut summary.included_area_m2, area) {
+                            *total += area;
+                        }
                         if x < 0
                             || y < 0
                             || x >= self.band.width as i32
@@ -253,24 +330,66 @@ impl<R: Reader> Raster<R> {
                             summary.outside += 1;
                         } else if let Some(value) = self.cell(x as u32, y as u32).await? {
                             summary.valid += 1;
-                            summary.valid_area_m2 += self.band.area_m2(x as f64, y as f64);
-                            samples.push(value);
+                            match area {
+                                Some(area) => {
+                                    summary.valid_area_m2 += area;
+                                    weighted.push((value, area));
+                                }
+                                None => {
+                                    summary.valid_area_m2 += self.band.area_m2(x as f64, y as f64);
+                                    samples.push(value);
+                                }
+                            }
                         }
                     }
                 }
             }
-            summary.buffer_bytes = samples.capacity() * size_of::<f64>();
-            summary.coverage = summary.valid as f64 / summary.included.max(1) as f64;
+            summary.buffer_bytes = samples.capacity() * size_of::<f64>()
+                + weighted.capacity() * size_of::<(f64, f64)>();
+            summary.coverage = match summary.included_area_m2 {
+                // The same areas in the same order: full coverage is exactly 1.
+                Some(total) if total > 0. => summary.valid_area_m2 / total,
+                Some(_) => 0.,
+                None => summary.valid as f64 / summary.included.max(1) as f64,
+            };
             if summary.valid > 0 && summary.coverage >= q.min_coverage {
                 summary.values = Some(if self.band.kind == Kind::Class {
                     let mut histogram = BTreeMap::new();
-                    for v in samples {
+                    let mut area_m2 = by_area.then(BTreeMap::new);
+                    let codes = samples.into_iter().map(|v| (v, 0.)).chain(weighted);
+                    for (v, area) in codes {
                         if v.abs() > 9_007_199_254_740_991. {
                             return Err(Error::msg("class code exceeds safe integer range"));
                         }
                         *histogram.entry(v as i64).or_default() += 1;
+                        if let Some(areas) = &mut area_m2 {
+                            *areas.entry(v as i64).or_default() += area;
+                        }
                     }
-                    Values::Class { histogram }
+                    Values::Class { histogram, area_m2 }
+                } else if by_area {
+                    order(&mut weighted);
+                    let total = summary.valid_area_m2;
+                    let integral: f64 = weighted.iter().map(|&(v, area)| v * area).sum();
+                    let mean = integral / total;
+                    let spread: f64 = weighted
+                        .iter()
+                        .map(|&(v, area)| area * (v - mean).powi(2))
+                        .sum();
+                    place(&mut weighted);
+                    Values::Continuous {
+                        min: weighted[0].0,
+                        max: weighted[weighted.len() - 1].0,
+                        mean,
+                        median: weighted_percentile(&weighted, 50.),
+                        percentiles: q
+                            .percentiles
+                            .iter()
+                            .map(|&p| (p, weighted_percentile(&weighted, p)))
+                            .collect(),
+                        std: Some((spread / total).sqrt()),
+                        integral_m2: Some(integral),
+                    }
                 } else {
                     samples.sort_unstable_by(f64::total_cmp);
                     Values::Continuous {
@@ -283,11 +402,47 @@ impl<R: Reader> Raster<R> {
                             .iter()
                             .map(|&p| (p, percentile(&samples, p)))
                             .collect(),
+                        std: None,
+                        integral_m2: None,
                     }
                 });
             }
             out.push(summary);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weighted_percentiles_interpolate_between_placed_samples() {
+        // Values 10, 20 and 30 with weights 1, 1 and 2 lie at 0, 1 and 2.5.
+        let mut samples = vec![(30., 2.), (10., 1.), (20., 1.)];
+        order(&mut samples);
+        place(&mut samples);
+        assert_eq!(samples, [(10., 0.), (20., 1.), (30., 2.5)]);
+        let at = |p| weighted_percentile(&samples, p);
+        assert_eq!([at(0.), at(40.), at(100.)], [10., 20., 30.]);
+        assert_eq!(at(25.), 16.25);
+        // Half of 2.5 is a quarter of a 1.5 gap past 20.
+        assert!((at(50.) - (20. + 10. / 6.)).abs() < 1e-12);
+        assert!((at(90.) - (20. + 10. * 1.25 / 1.5)).abs() < 1e-12);
+        // Among equal values the lighter comes first, whatever the input order.
+        let mut ties = vec![(1., 3.), (2., 1.), (1., 1.)];
+        order(&mut ties);
+        place(&mut ties);
+        assert_eq!(ties, [(1., 0.), (1., 2.), (2., 4.)]);
+        assert_eq!(weighted_percentile(&ties, 75.), 1.5);
+        // Equal weights give the unweighted rule, and one sample is itself.
+        let values = [1., 2., 2., 4., 4., 5., 6.];
+        let mut even: Vec<_> = values.iter().map(|&v| (v, 1.)).collect();
+        place(&mut even);
+        for p in [0., 12.5, 50., 90., 99., 100.] {
+            assert_eq!(weighted_percentile(&even, p), percentile(&values, p));
+        }
+        assert_eq!(weighted_percentile(&[(7., 0.)], 50.), 7.);
     }
 }
