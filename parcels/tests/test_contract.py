@@ -241,6 +241,24 @@ def test_the_checker_finds_each_kind_of_fault():
     assert any("key is not unique" in p for p in check_rows(good + good[:1], "public"))
 
 
+@pytest.mark.parametrize(
+    ("listed", "left"),
+    [
+        ("us/55025/X", 2),
+        # X#3 is gone from the file: its number still goes.
+        ("us/55025/X#3", 2),
+        # A number that ends like a suffix, and the number it may be a repeat of.
+        ("us/55025/X#2", 1),
+        ("us/55025/X#1", 4),
+        ("us/55025/Y#2", 3),
+    ],
+)
+def test_a_listed_key_suppresses_its_number(listed, left):
+    numbers = ["us/55025/X", "us/55025/X", "us/55025/X#2", "us/55025/Y"]
+    gone = schema.suppressed_numbers(listed)
+    assert len([n for n in numbers if n not in gone]) == left
+
+
 def test_a_suppressed_repeat_leaves_a_gap():
     good = rows(FIXTURES / "normalised" / US)
     left = [r for r in good if r["key"] != "us/99001/030-100"]
@@ -285,6 +303,11 @@ def record(name: str) -> dict:
         ("parcels.json", lambda r: r.update(comment="unknown field")),
         ("tax-roll.json", lambda r: r.pop("join_key")),
         ("tax-roll.json", lambda r: r.pop("joins")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="latin-1")),
+        ("parcels.json", lambda r: r["access"].update(encoding="utf-8")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="utf-8", format="gpkg")),
+        ("parcels.json", lambda r: r["license"].update(url="terms.html")),
+        ("parcels.json", lambda r: r["access"].update(protocol="http", url="https://example.org/p?token=x")),
         ("tax-roll.json", lambda r: r["conform"].update(parcel_id="PARCEL_NO")),
         ("tax-roll.json", lambda r: r["access"].update(geometry={"wkt": "SHAPE"})),
         ("tax-roll.json", lambda r: r.update(latest="bedrooms")),
@@ -322,6 +345,11 @@ def by_part(r):
         ("parcels.json", lambda r: r["conform"].update(year_built={"field": "Y", "nulls": ["9999"]})),
         ("parcels.json", lambda r: r["conform"].update(owner_kind={"field": "T", "lookup": {"P": "unknown"}})),
         ("tax-roll.json", lambda r: r.pop("latest")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="windows-1252")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="cp850", format="shapefile", url="roll.dbf")),
+        ("parcels.json", lambda r: r["access"].update(format="shapefile", url="p.zip", encoding="windows-1252")),
+        ("parcels.json", lambda r: r["access"].update(protocol="http", url="https://example.org/p.zip?f=1")),
+        ("parcels.json", lambda r: r["access"].update(format="csv", geometry={"wkt": "G"}, encoding="iso-8859-1")),
     ],
 )  # fmt: skip
 def test_a_variant_source_record_is_valid(name, change):
@@ -410,6 +438,10 @@ def content(path: Path):
         meta, _, wkb, values = pyogrio.raw.read(path)
         cells = [["" if v != v or v is None else v for v in column] for column in values]
         return meta["crs"], list(meta["fields"]), [bytes(g) for g in wkb], cells
+    if path.name in ("latest.json", "manifest.json"):
+        # Sizes and digests of Parquet files change with the library that wrote them.
+        text = re.sub(r'"(\w*(?:bytes|sha256))": [^,\n]+', r'"\1": 0', path.read_text("utf-8"))
+        return json.loads(text)
     return path.read_bytes()
 
 

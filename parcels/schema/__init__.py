@@ -113,6 +113,12 @@ def make_key(country: str, jurisdiction: str, parcel_id: str, repeat: int = 1) -
     return base if repeat == 1 else f"{base}#{repeat}"
 
 
+def suppressed_numbers(key: str) -> set[str]:
+    """The `<country>/<jurisdiction>/<parcel_id>` whose rows an entry of the suppression list
+    removes: the key as listed, and without the suffix of a repeat."""
+    return {key, re.sub(r"#([2-9]|[1-9][0-9]+)$", "", key)}
+
+
 def source_text(value: str | float | None) -> str | None:
     """A source value as the text that ids, join keys, lookups and markers compare.
 

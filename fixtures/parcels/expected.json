@@ -123,5 +123,94 @@
         "owner_name": null
       }
     }
+  },
+  "release": {
+    "release": "2027.01",
+    "withdrawn": [
+      "2026.12"
+    ],
+    "objects": [
+      "country=ca/region=zz/jurisdiction=9901001/part-0.parquet",
+      "country=gb/region=eng/jurisdiction=E09999001/part-0.parquet",
+      "country=us/region=zz/jurisdiction=99001/part-0.parquet",
+      "country=us/region=zz/jurisdiction=99003/part-0.parquet",
+      "share-alike/us-zz-commons/country=us/region=zz/jurisdiction=99007/part-0.parquet",
+      "share-alike/us-zz-commons/country=us/region=zz/jurisdiction=99007/part-1.parquet"
+    ],
+    "rows": 61,
+    "areaRows": 58,
+    "area": {
+      "us/county/99001": {
+        "objects": [
+          "country=us/region=zz/jurisdiction=99001/part-0.parquet",
+          "share-alike/us-zz-commons/country=us/region=zz/jurisdiction=99007/part-0.parquet"
+        ],
+        "parcels": 32,
+        "keys": [
+          "us/99001/000-100",
+          "us/99001/001-100",
+          "us/99001/002-100",
+          "us/99001/012-100",
+          "us/99001/011-100",
+          "us/99001/010-100",
+          "us/99001/020-100",
+          "us/99001/021-100",
+          "us/99001/030-100#2",
+          "us/99001/030-100",
+          "us/99001/040-100",
+          "us/99001/041-100",
+          "us/99001/042-100",
+          "us/99001/032-100",
+          "us/99001/022-101",
+          "us/99001/022-102",
+          "us/99001/022-103",
+          "us/99001/023-100",
+          "us/99001/033-100",
+          "us/99001/043-100",
+          "us/99001/044-100",
+          "us/99001/035-100",
+          "us/99001/034-100",
+          "us/99001/024-100",
+          "us/99001/025-100",
+          "us/99001/015-100",
+          "us/99001/014-100",
+          "us/99001/013-100",
+          "us/99001/003-100",
+          "us/99001/004-100",
+          "us/99001/005-100",
+          "us/99007/C-1"
+        ],
+        "sources": [
+          "us-zz-commons",
+          "us-zz-commons-roll",
+          "us-zz-example"
+        ]
+      }
+    },
+    "bbox": {
+      "bbox": [
+        -87.4955,
+        43.2005,
+        -87.4935,
+        43.2015
+      ],
+      "objects": [
+        "country=us/region=zz/jurisdiction=99001/part-0.parquet",
+        "country=us/region=zz/jurisdiction=99003/part-0.parquet"
+      ],
+      "parcels": 6,
+      "keys": [
+        "us/99001/015-100",
+        "us/99001/014-100",
+        "us/99001/004-100",
+        "us/99001/005-100",
+        "us/99003/1/001",
+        "us/99003/2/001"
+      ],
+      "sources": [
+        "us-zz-example",
+        "us-zz-sample"
+      ]
+    }
   }
 }

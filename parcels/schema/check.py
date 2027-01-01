@@ -263,6 +263,11 @@ def check_sources(text: str | None, rows: list[dict], profile: str) -> list[str]
     classes = {s.get("license_class") for s in sources}
     if profile == "public" and "share-alike" in classes and len(classes) > 1:
         problems.append("a public file mixes share-alike sources with others")
+    if profile == "public" and classes == {"share-alike"}:
+        if len({s.get("license_url") for s in sources}) > 1:
+            problems.append("a public file mixes share-alike sources with different licences")
+        if len({r["source_id"] for r in rows if r["source_id"]}) > 1:
+            problems.append("a public share-alike file has more than one geometry source")
     for missing in sorted({r["source_id"] for r in rows if r["source_id"]} - set(ids)):
         problems.append(f"source {missing} is not in parcels:sources")
     return problems

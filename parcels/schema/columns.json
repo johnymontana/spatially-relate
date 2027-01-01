@@ -839,5 +839,18 @@
       "option": "--raw-props",
       "example": "{\"ZONING\":\"R-1\"}"
     }
+  ],
+  "manifest_properties": [
+    {
+      "property": "releaseId",
+      "type": "string",
+      "group": "identity",
+      "profile": "public",
+      "from": "release",
+      "option": "--provenance",
+      "pattern": "^[0-9]{4}\\.(0[1-9]|1[0-2])(\\.([1-8]|9[1-9]?))?$",
+      "description": "Id of the published release the parcel was read from: the member release of manifest.json. No column of the file holds it. Null when the input is not a release.",
+      "example": "2027.01"
+    }
   ]
 }

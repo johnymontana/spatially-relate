@@ -19,6 +19,8 @@ depends on nothing but the script and the library versions.
 | `raw/tax-roll.csv` | 11 | A table keyed on the parcel number. One number has two rows, one row matches no parcel, one number has no row, and one owner is redacted here but not in the GeoPackage |
 | `raw/blocks.gpkg` | 3 | Census-style blocks (`GEOID20`) in EPSG:4269. One parcel is in none |
 | `sources/us/zz/` | 2 | Source records for the geometry and the table |
+| `release/latest.json` | | Names the release `2027.01` |
+| `release/2027.01/` | 61 | A whole [release](../../parcels/schema/release.md): the four files of `normalised/`, byte for byte, and `share-alike/us-zz-commons/…/jurisdiction=99007`, six parcels in two parts from a geometry and a table source. The parcel `us/99007/C-1` lies in the county 99001. The store in `stores.json` leaves it out, and its archive does not exist. `latest.json` names a deleted release, `2026.12`, which is invented |
 | `expected.json` | | What an import of each normalised file should count, what conform should report for the raw source, and the keys and public owner names it should write |
 
 Row groups are 10 rows, so that a `--bbox` has something to prune.
@@ -27,3 +29,7 @@ In `expected.json`, `owners` counts distinct `Owner` nodes and `ownedBy` relatio
 `--owners`, `assessments` and `sales` the nodes of `--history` and `--sales`.
 `touchingLeadPairs` counts unordered pairs of polygons with `stack_lead` true that touch, at
 an edge or a corner. `normalised/us` is both US files imported together.
+
+`release` says what a reader of `release/` must find. Its `objects` are in release order, and
+`areaRows` is the number of rows of `areas.parquet`. Each selection has the `objects` left
+after pruning, the `keys` it selects in release order, and the `sources` to credit.

@@ -112,6 +112,20 @@
           },
           "description": "One file per jurisdiction: from jurisdiction code to the text that replaces {part} in url."
         },
+        "encoding": {
+          "enum": [
+            "utf-8",
+            "utf-16",
+            "iso-8859-1",
+            "iso-8859-15",
+            "windows-1250",
+            "windows-1252",
+            "mac-roman",
+            "cp437",
+            "cp850"
+          ],
+          "description": "The encoding of the text of a csv or a shapefile. source.md says what holds without it."
+        },
         "geometry": {
           "description": "Where a csv geometry source keeps its geometry.",
           "oneOf": [
@@ -195,7 +209,7 @@
           "else": {
             "properties": {
               "url": {
-                "pattern": "^https?://"
+                "$ref": "#/$defs/url"
               }
             }
           }
@@ -257,8 +271,7 @@
           ]
         },
         "url": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/url"
         },
         "text": {
           "type": "string",
@@ -769,9 +782,42 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "access": {
+            "required": [
+              "encoding"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "access": {
+            "properties": {
+              "format": {
+                "enum": [
+                  "csv",
+                  "shapefile"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
+    "url": {
+      "type": "string",
+      "pattern": "^https?://[^/?#@\\s<>]+([/?#][^\\s<>]*)?$",
+      "not": {
+        "pattern": "[?&;#]([^=&;#]*([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll])[^=&;#]*|[^=&;#]*[Kk][Ee][Yy]|[Ss][Ii][Gg]|[Aa][Uu][Tt][Hh]|[Pp][Ww][Dd])="
+      },
+      "description": "An http or https URL without user information and without a query parameter that is named like a credential."
+    },
     "fields": {
       "oneOf": [
         {
