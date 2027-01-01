@@ -271,10 +271,10 @@ and an `AbortSignal` to cancel reads and yield during long cached loops.
 Zones are taken one at a time, each tile by tile. A zone therefore reads
 each of its tiles once at most, however wide it is and whatever
 `cacheTiles` holds. A later zone starts with its tiles in the cache and
-reads those again that the cache has dropped. On a 0.25° grid of 1440 × 721 centres a zone from the equator to 80°N
-spans 36 tiles of 128 and makes 36 reads. A zone over the whole grid only
-needs a `maxCells` of 1,038,961, since both ends of its ring, at −180° and
-180°, are candidates.
+reads those again that the cache has dropped. On a 0.25° grid of
+1440 × 721 centres a zone from the equator to 80°N spans 36 tiles of 128
+and makes 36 reads. A zone over the whole grid only needs a `maxCells` of
+1,038,961, since both ends of its ring, at −180° and 180°, are candidates.
 
 The cells of one zone are held in memory until it is summarised, reported
 as `bufferBytes`. They take 28 bytes per included cell on the grid, or 44

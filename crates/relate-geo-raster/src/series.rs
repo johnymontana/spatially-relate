@@ -459,7 +459,9 @@ impl<R: Reader> Raster<R> {
                 return Err(Error::msg("zone IDs must be unique and non-empty"));
             }
             let footprint = Footprint::new(&self.band, &q.frame, &zone)?;
-            let included = self.include(&footprint, q.weights, &mut cells).await?;
+            let included = self
+                .include(&footprint, q.weights, true, &mut cells)
+                .await?;
             ends.push(cells.len());
             heads.push(ZoneHead {
                 id: zone.id,

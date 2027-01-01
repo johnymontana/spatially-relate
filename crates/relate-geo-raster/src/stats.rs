@@ -346,10 +346,11 @@ impl Footprint {
     }
 }
 
-/// One included cell of the grid with its area.
+/// One included cell of the grid.
 pub(crate) struct Cell {
     pub col: u32,
     pub row: u32,
+    /// Its area, or NaN until something needs it.
     pub area: f64,
 }
 
@@ -364,11 +365,14 @@ pub(crate) struct Included {
 impl<R: Reader> Raster<R> {
     /// Append the cells of the grid that a zone includes to `cells`, in
     /// scan order: box by box, then row by row. Costs one cell of the
-    /// budget per candidate centre and reads nothing.
+    /// budget per candidate centre and reads nothing. Area weights need the
+    /// area of every cell. Otherwise `areas` says whether to work it out
+    /// here, which takes a geodesic polygon per cell on a rotated grid.
     pub(crate) async fn include(
         &mut self,
         footprint: &Footprint,
         weights: Weights,
+        areas: bool,
         cells: &mut Vec<Cell>,
     ) -> Result<Included> {
         let (width, height) = (self.band.width as i32, self.band.height as i32);
@@ -391,7 +395,11 @@ impl<R: Reader> Raster<R> {
                     if !on_grid && area_m2.is_none() {
                         continue;
                     }
-                    let area = self.band.area_m2(x as f64, y as f64);
+                    let area = if areas || area_m2.is_some() {
+                        self.band.area_m2(x as f64, y as f64)
+                    } else {
+                        f64::NAN
+                    };
                     if let Some(total) = &mut area_m2 {
                         *total += area;
                     }
@@ -437,7 +445,9 @@ impl<R: Reader> Raster<R> {
             }
             let footprint = Footprint::new(&self.band, &q.frame, &zone)?;
             let mut cells = vec![];
-            let included = self.include(&footprint, q.weights, &mut cells).await?;
+            let included = self
+                .include(&footprint, q.weights, false, &mut cells)
+                .await?;
             let visits = self.by_tile(cells.iter().map(|c| (c.col, c.row)));
             // A valid cell is never NaN.
             let mut samples = vec![f64::NAN; cells.len()];
@@ -446,9 +456,14 @@ impl<R: Reader> Raster<R> {
                 if (n + 1).is_multiple_of(2048) {
                     self.reader.checkpoint().await?;
                 }
-                let cell = &cells[i as usize];
+                let cell = &mut cells[i as usize];
                 if let Some(value) = self.cell(cell.col, cell.row).await? {
                     samples[i as usize] = value;
+                    if !by_area {
+                        // Only valid cells need one, and a missing value is
+                        // cheap. Here the caller can still cancel.
+                        cell.area = self.band.area_m2(cell.col as f64, cell.row as f64);
+                    }
                 }
             }
             // Add up in scan order whatever order the tiles came in, because
@@ -555,6 +570,56 @@ impl<R: Reader> Raster<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Limits, Window, AREAS};
+    use serde_json::json;
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+
+    /// A field with a value in every tenth column only.
+    struct Sparse;
+    impl Reader for Sparse {
+        async fn read(&mut self, w: Window) -> Result<Vec<f64>> {
+            let cells = (0..w.height).flat_map(|_| w.x..w.x + w.width);
+            Ok(cells
+                .map(|x| if x % 10 == 0 { 1. } else { f64::NAN })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn equal_weights_work_out_the_area_of_valid_cells_only() {
+        // On a rotated grid each area is a geodesic polygon.
+        let band: Band = serde_json::from_value(json!({
+            "source": "model", "layer": "field", "kind": "continuous", "frame": "WGS84",
+            "datum": "unknown", "units": "K", "affine": [0.02, 0.005, -10., -0.005, 0.02, 0.],
+            "pixel": "center", "width": 100, "height": 50,
+        }))
+        .unwrap();
+        let zone = "POLYGON((-11 -2,-7 -2,-7 2,-11 2,-11 -2))";
+        for (weights, areas) in [("equal", 500), ("area", 5_000)] {
+            let mut grid = Raster::new(band.clone(), Sparse, Limits::default()).unwrap();
+            let q = json!({"frame": "WGS84", "weights": weights,
+                "zones": [{"id": "all", "geometries": [zone]}]});
+            AREAS.set(0);
+            let run = grid.zones(serde_json::from_value(q).unwrap());
+            let Poll::Ready(out) =
+                std::pin::pin!(run).poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                panic!("unexpected asynchronous I/O");
+            };
+            let out = out.unwrap();
+            // Centres beyond the grid count with area weights only.
+            let beyond = if weights == "area" { out[0].outside } else { 0 };
+            assert_eq!(
+                (out[0].included - out[0].outside, out[0].valid),
+                (5_000, 500)
+            );
+            assert_eq!(AREAS.get(), areas + beyond);
+            assert!(out[0].valid_area_m2 > 0.);
+        }
+    }
 
     #[test]
     fn weighted_percentiles_interpolate_between_placed_samples() {
