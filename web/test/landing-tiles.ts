@@ -176,7 +176,10 @@ export async function mockTiles(page: Page) {
         headers,
         json: [{ display_name: "Paris, France", lon: "2.3522", lat: "48.8566" }],
       });
-    if (host === "tiles.overturemaps.org" || host === "data.source.coop") {
+    const overture =
+      host === "overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com" &&
+      pathname.startsWith("/tiles/2026-12-16.0/");
+    if (overture || host === "data.source.coop") {
       const theme = pathname.split("/").at(-1)!.replace(".pmtiles", "");
       if (!archives.has(theme))
         archives.set(theme, theme === "v4" ? pack(new Map(), 14) : fixture(theme));

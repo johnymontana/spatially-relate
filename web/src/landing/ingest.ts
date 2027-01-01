@@ -252,6 +252,11 @@ function decode(
   return roads;
 }
 
+/** Public PMTiles directory shared by the loader and the exported examples. */
+export function archiveDirectory(release: string): string {
+  return `https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/${release}/`;
+}
+
 async function readTheme(
   theme: Theme,
   data: Dataset,
@@ -260,7 +265,7 @@ async function readTheme(
   live: AbortSignal,
   progress: (text: string) => void,
 ) {
-  const source = new FetchSource(`https://tiles.overturemaps.org/${data.release}/${theme}.pmtiles`);
+  const source = new FetchSource(`${archiveDirectory(data.release)}${theme}.pmtiles`);
   // PMTiles' initial header read does not receive getZxy's signal.
   const archive = new PMTiles({
     getKey: () => source.getKey(),
