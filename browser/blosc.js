@@ -136,6 +136,8 @@ export async function decodeBlosc(src, limit, inflate) {
   if (src.length < 16) fail("truncated header");
   const [version, variant, flags, size] = src;
   const [total, blockSize, stored] = [4, 8, 12].map(i => word(src, i) >>> 0);
+  // The format versions that blosc2.h lists for Blosc 2.
+  if (version >= 3 && version <= 6) fail(`unsupported Blosc 2 chunk (format version ${version})`);
   if (version !== 2) fail(`unsupported Blosc format version ${version}`);
   if (flags & 8) fail("reserved header flag");
   if (total > limit) throw new RangeError(`more than the expected ${limit} bytes`);

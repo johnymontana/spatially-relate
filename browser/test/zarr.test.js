@@ -240,6 +240,49 @@ test("unsupported codecs are named before any chunk is requested", async () => {
   assert.deepEqual(configured, [{ mask: 0x5a }]);
 });
 
+test("Blosc snappy is refused at open, unless the caller decodes blosc", async () => {
+  const options = { clevel: 5, blocksize: 0 };
+  // The store of small() in either Zarr version, with one array's compressor named in its metadata.
+  const described = (version, name, cname) => {
+    const files = small();
+    if (version === 3) {
+      files[`${name}/zarr.json`].codecs.push({ name: "blosc", configuration: { ...options, cname, shuffle: "shuffle", typesize: 4 } });
+      return files;
+    }
+    return Object.fromEntries(["lon", "lat", "f"].flatMap(path => {
+      const { shape, data_type, dimension_names, attributes } = files[`${path}/zarr.json`], origin = shape.map(() => 0);
+      return [[`${path}/.zarray`, { zarr_format: 2, shape, chunks: shape, dtype: data_type === "float32" ? "<f4" : "<f8",
+        order: "C", fill_value: null, filters: null,
+        compressor: path === name ? { id: "blosc", ...options, cname, shuffle: 1 } : null }],
+      [`${path}/.zattrs`, { ...attributes, _ARRAY_DIMENSIONS: dimension_names }],
+      [`${path}/${origin.join(".")}`, files[`${path}/c/${origin.join("/")}`]]];
+    }));
+  };
+  const isChunk = key => !/\/(zarr\.json|\.zarray|\.zattrs)$/.test(key);
+  const affine = [10,0,5,0,-10,10];
+  for (const version of [2, 3]) {
+    // With an affine no coordinate is read, so nothing but the array itself can be refused.
+    for (const extra of [{ affine }, {}]) {
+      const store = memory(described(version, "f", "snappy"));
+      await assert.rejects(openZarr(STORE, { array: "f", fetch: store.fetch, ...extra }),
+        /^Error: f: unsupported Blosc compressor "snappy"/);
+      assert.deepEqual(store.hits.filter(isChunk), []);
+    }
+    const axis = memory(described(version, "lon", "snappy"));
+    await assert.rejects(openZarr(STORE, { array: "f", fetch: axis.fetch }),
+      /^Error: lon: unsupported Blosc compressor "snappy"/);
+    assert.deepEqual(axis.hits.filter(key => key.startsWith("lon/") && isChunk(key)), []);
+    // Other compressors still open, and a caller's decoder may know this one.
+    assert.equal((await open(described(version, "f", "lz4"), { affine })).version, version);
+    const calls = [];
+    assert.deepEqual(await read(described(version, "f", "snappy"), { codecs: { blosc: (data, { cname }) => {
+      calls.push([data.length, cname]);
+      return data;
+    } } }), [1,2,3,4,5,6]);
+    assert.deepEqual(calls, [[24, "snappy"]]);
+  }
+});
+
 test("metadata this reader would misread is refused", async () => {
   const cases = [
     [{ node_type: "group" }, /f: is a Zarr group/], [{ data_type: "float16" }, /data type "float16"/],
