@@ -5,7 +5,7 @@ query it with the [raster module](terrain.md#sample-a-grid). Only the chunks tha
 a query touches are requested. Nothing is written to a graph.
 
 [Typed API](../browser/zarr.d.ts) · [Synthetic stores](../fixtures/zarr) ·
-[Tests](../browser/test/zarr.test.js) · [ADR 0081](adr/ADR/0081.md)
+[Tests](../browser/test/zarr.test.js) · [ADR 0081](adr/ADR/0081.md) · [ADR 0089](adr/ADR/0089.md)
 
 ## Open an array and sample it
 
@@ -72,32 +72,58 @@ with a page and status 200 makes an absent chunk fail to decode.
 | --- | --- | --- |
 | Format | Version 3, and version 2 in C order | Memory order F, storage transformers, unknown metadata that must be understood |
 | Chunks | Regular grid, one object per chunk | Sharding, rectilinear grids |
-| Codecs | `bytes` in either byte order, `gzip`, `zlib` | `blosc`, `zstd`, `lz4`, `crc32c`, `transpose`, `scale_offset`, `cast_value`, version 2 filters |
+| Codecs | `bytes` in either byte order, `gzip`, `zlib`, `zstd`, `blosc` | `lz4`, `bz2`, `lzma`, `crc32c`, `transpose`, `scale_offset`, `cast_value`, version 2 filters |
+| Inside Zstandard | Several frames, skippable frames, checksums, no declared size | Dictionaries |
+| Inside Blosc | `lz4`, `lz4hc`, `blosclz`, `zstd`, `zlib`, with byte, bit or no shuffle | `snappy`, the Blosc 2 format |
 | Types | 8 to 64 bit integers, `float32`, `float64` | `float16`, booleans, complex numbers, dates, strings |
 
-Python writers compress with Zstandard or Blosc unless told otherwise. Write
-gzip for a store that browsers will read. The coordinate arrays need it as well
-as the data, so set it on every variable. With xarray:
+Python writers compress with Zstandard or Blosc unless told otherwise, and both
+open without options. Their decoders are two small JavaScript files of the
+package, which a store in `gzip`, `zlib` or no compression never requests. Because
+they load on demand, Vite refuses to build a worker that imports this module, for
+any store, unless its configuration has `worker: { format: "es" }`. For offline use,
+cache them with the rest of the application.
+
+For any other compressor, supply the decoder. It receives the stored bytes and
+returns a `Uint8Array`. The coordinate arrays go through it as well. One named
+`zstd` or `blosc` replaces the package's own.
+
+```js
+const store = await openZarr(url, { array: "tas", codecs: {
+  lz4: (bytes, configuration) => myLz4.decompress(bytes),
+} });
+```
+
+Or rewrite the store. With xarray, set the compressor on every variable:
 
 ```python
 import zarr
 
-gzip = {"compressors": [zarr.codecs.GzipCodec()]}
-ds.to_zarr("tas.zarr", zarr_format=3, encoding={name: gzip for name in ds.variables})
-```
-
-For `zarr_format=2`, use `numcodecs.GZip()` in the same place.
-
-For a store you cannot rewrite, supply the decoder. It receives the stored bytes
-and returns a `Uint8Array`:
-
-```js
-const store = await openZarr(url, { array: "tas", codecs: {
-  zstd: (bytes, configuration) => myZstd.decompress(bytes),
-} });
+zstd = {"compressors": [zarr.codecs.ZstdCodec()]}
+ds.to_zarr("tas.zarr", zarr_format=3, encoding={name: zstd for name in ds.variables})
 ```
 
 64-bit integers become doubles, which are exact up to 2^53.
+
+## Open a public climate store
+
+The [CMIP6 archive on Google Cloud](https://pangeo-data.github.io/pangeo-cmip6-cloud/)
+holds version 2 stores compressed with Blosc and allows cross-origin requests.
+This one is the surface altitude of a model on a 1.25° × 1° grid, in one chunk of
+100 kB:
+
+```js
+const store = await openZarr("https://storage.googleapis.com/cmip6/CMIP6/CMIP/NOAA-GFDL/GFDL-ESM4/" +
+  "historical/r1i1p1f1/fx/orog/gr1/v20190726", { array: "orog", version: 2 });
+const { band, pixels } = store.slab();
+```
+
+Chunks there can be large. The same model's monthly temperature holds 600 months
+per chunk, which is 75 MB to fetch and 124 MB decoded. Opening it fails until
+`cacheBytes` allows for that. Read such a store in a worker, or write a copy with
+smaller chunks. Gaussian and curvilinear model grids are refused. Check the
+licence of each store. This one states its own in the `license` attribute of its
+root group.
 
 ## Verify the objects
 
@@ -142,8 +168,8 @@ The server must allow cross-origin requests. They carry no cookies. Supply
 | `maxTransferBytes` | none | Stored bytes received since the store was opened |
 
 Up to six chunks are read at a time for one window, beyond those in the cache.
-An object may not decode to more than its declared chunk size. Failed requests
-are not retried. The [raster limits](terrain.md#work-with-tiles) and `signal`
+An object may not decode to more than its declared chunk size, and a damaged one
+is refused under its key. Failed requests are not retried. The [raster limits](terrain.md#work-with-tiles) and `signal`
 apply to each query as usual. Cancelling one query leaves a chunk that another
 is waiting for.
 

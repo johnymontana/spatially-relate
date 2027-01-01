@@ -70,6 +70,18 @@ for (const width of [360, 390, 768, 1440]) {
   });
 }
 
+test("a rotation fits before the visual viewport reports its new height", async ({page}) => {
+  // The page hears of the new height one frame after the layout changes. Hold
+  // that event back, so the check does not depend on landing inside the frame.
+  await page.addInitScript(() => visualViewport!.addEventListener("resize", e => e.stopImmediatePropagation()));
+  await page.setViewportSize({width: 360, height: 812});
+  await page.goto("/?tour=fixtures-intro&step=1");
+  await expect(page.locator("#status")).toContainText("step 1 of 4", {timeout: 45000});
+  await page.setViewportSize({width: 844, height: 390});
+  expect(await page.evaluate(() => document.body.style.getPropertyValue("--visible-height"))).toBe("812px");
+  await noOverflow(page);
+});
+
 for (const [tour, label] of [["warehouse", "Room"], ["pdx-walkshed", "Building"]]) {
   test("compact query on " + tour, {tag: tour === "warehouse" ? [] : ["@generated"]}, async ({page}, info) => {
     test.skip(tour !== "warehouse" && !existsSync(new URL("../public/stores/pdx/manifest.json", import.meta.url)));

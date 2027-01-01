@@ -233,6 +233,13 @@ jobs:
             https://download.geofabrik.de/europe/monaco-latest.osm.pbf -o "$OSM_PBF"
           test -s "$OSM_PBF"
           cargo test --locked -p relate-geo-io -p e2e --no-fail-fast -- --ignored --nocapture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read a public CMIP6 Zarr store
+        env:
+          SPATIALLY_RELATE_NETWORK_TESTS: "1"
+        run: node --test browser/test/zarr-network.test.js
 
   examples:
     if: github.event_name != 'schedule'

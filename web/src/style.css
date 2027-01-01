@@ -1268,7 +1268,9 @@ body.embed #panel {
 #inspector { overflow-wrap: anywhere; }
 @media (max-width: 980px), (max-height: 520px) {
   body:not(.embed) {
-    height: var(--visible-height, 100dvh);
+    /* The script's height arrives a frame after a rotation, so never exceed
+       the layout viewport. */
+    height: min(var(--visible-height, 100dvh), 100dvh);
     padding: env(safe-area-inset-top) env(safe-area-inset-right)
              env(safe-area-inset-bottom) env(safe-area-inset-left);
     font-size: 15px;

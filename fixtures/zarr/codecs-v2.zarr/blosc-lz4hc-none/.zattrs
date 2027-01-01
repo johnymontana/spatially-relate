@@ -1,0 +1,10 @@
+{
+  "units": "degC",
+  "scale_factor": 0.01,
+  "add_offset": 0.0,
+  "_FillValue": -32768,
+  "_ARRAY_DIMENSIONS": [
+    "lat",
+    "lon"
+  ]
+}
