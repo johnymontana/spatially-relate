@@ -77,6 +77,9 @@ pub struct Envelope {
     /// WKT or GeoJSON text, or a file that holds either.
     #[serde(default)]
     pub polygon: String,
+    /// Leave out the files whose sources are share-alike.
+    #[serde(default)]
+    pub no_share_alike: bool,
     /// List the area codes of the selected parcels, and write nothing.
     #[serde(default)]
     pub list_areas: bool,
@@ -156,6 +159,8 @@ impl Input {
 pub struct Opts {
     pub input: Input,
     pub selection: Selection,
+    /// `--no-share-alike`.
+    pub no_share_alike: bool,
     /// What `--area-name` looks for.
     pub area_name: Option<String>,
     pub offset: u64,
@@ -209,6 +214,7 @@ impl Envelope {
         }
         if self.list_areas {
             let unread = [
+                ("no-share-alike", self.no_share_alike),
                 ("plan", self.upload.plan),
                 ("max-rows", self.max_rows != 0),
                 ("offset", self.offset != 0),
@@ -290,6 +296,7 @@ impl Envelope {
         Ok(Opts {
             input,
             selection,
+            no_share_alike: self.no_share_alike,
             area_name,
             offset: self.offset as u64,
             limit: (self.max_rows > 0).then_some(self.max_rows as u64),
@@ -326,6 +333,9 @@ impl Envelope {
             // The text may be long, and the run's `args` hold it.
             label.push_str(" polygon");
         }
+        if self.no_share_alike {
+            label.push_str(" no-share-alike");
+        }
         label
     }
 }
@@ -338,10 +348,11 @@ pub fn import(session: &mut impl Session, envelope: Envelope) -> Result<(), Stri
     session.run().window = envelope.window_label();
     session.run().source = opts.input.text();
     let mut source = match &opts.input {
-        Input::Path(path) => source::open(path)?,
+        Input::Path(path) => source::open(path, opts.no_share_alike)?,
         Input::Release(address) => release::open(
             address,
             &opts.selection,
+            opts.no_share_alike,
             match (envelope.list_areas, envelope.upload.plan) {
                 (true, _) => release::Purpose::List,
                 (_, true) => release::Purpose::Plan,
@@ -370,6 +381,11 @@ pub fn import(session: &mut impl Session, envelope: Envelope) -> Result<(), Stri
     session.run().detail("schemaVersions", json!(versions));
     session.run().detail("profiles", json!(profiles));
     session.run().detail("files", source.parts.len());
+    if opts.no_share_alike {
+        session
+            .run()
+            .detail("shareAlikeFilesLeftOut", source.share_alike_left_out);
+    }
     if envelope.list_areas {
         list_areas(session, &opts, source)
     } else if envelope.upload.plan && source.release.is_some() {
@@ -629,7 +645,7 @@ fn credits(source: &Source, used: &BTreeSet<(usize, String)>) -> (Vec<Credit>, V
 /// What to say when some of the written parcels are share-alike and some
 /// are not: derived data that mixes them has two sets of terms to meet.
 fn share_alike_beside_others(source: &Source, used: &BTreeSet<(usize, String)>) -> Option<String> {
-    let bound = |c: &&Credit| c.license_class == "share-alike";
+    let bound = |c: &&Credit| c.license_class == source::SHARE_ALIKE;
     let parts: BTreeSet<usize> = used.iter().map(|(part, _)| *part).collect();
     let (theirs, others): (Vec<_>, Vec<_>) = parts
         .iter()

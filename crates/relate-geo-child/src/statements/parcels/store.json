@@ -1,0 +1,8 @@
+{
+  "lead": "n.stackLead AND n.geomType <> 'Point'",
+  "open": "MATCH (p:Parcel) RETURN count(p) AS n",
+  "links": "MATCH ()-[r]->() RETURN count(r) AS n",
+  "fixture_parcels": "MATCH (p:Parcel) RETURN p.key AS k, p.stackLead AS lead, p.stackSize AS size, p.stackId AS stack",
+  "fixture_links": "MATCH (a:Parcel)-[r:TOUCHES]->(b:Parcel) RETURN a.key AS a, b.key AS b, r.sharedBoundaryM AS m",
+  "fixture_stack": "MATCH (u:Parcel {key: $key}) MATCH (l:Parcel {stackId: u.stackId, stackLead: true})-[:TOUCHES]-(n:Parcel) RETURN l.key AS lead, count(n) AS n"
+}
