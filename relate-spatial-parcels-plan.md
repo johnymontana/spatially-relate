@@ -41,7 +41,7 @@ None of it is legal advice. §9 lists what a person must confirm before anything
    and government names are published once a legal review has passed (D10); the first
    release carries no owner names. Full ownership stays available through the user-run
    path.
-7. **Budget an hour or more to prepare a state.** Wisconsin took 59 minutes through
+7. **Budget an hour or more to prepare a state.** Wisconsin took about 61 minutes through
    writing both profiles, excluding fetch, area preparation and checks (§11).
    Build one source per job. Cloudflare R2 is the planned release host.
 8. **Memory decides the size of a prebuilt store, not disk.** A store is about 300 bytes a
@@ -816,7 +816,7 @@ can understate concurrent memory use.
 | Prepare areas from cached Census inputs | 113.49 | 1,326,652 | 203,059 blocks, 72 counties, 804 places, 1,542 tracts, 783 ZCTAs |
 | Conform, including linearisation through GeoPackage | 3,264.38 | 1,911,120 | 3,514,190 parcels in 72 jurisdictions |
 | Stamp by representative point | 108.73 | 873,088 | 19 outside every block, 1,761,594 without place, 1,468 without ZCTA |
-| Write both profiles | 181.70 | 1,231,872 | 144 files, 1,690,788,352 bytes |
+| Write both profiles | 288.41 | 1,322,216 | 144 files, 1,690,786,680 bytes |
 
 The draft took 139 s to linearise and 33 s to map and sort. The production
 run includes geometry repair, privacy decisions, duplicate handling and
@@ -842,7 +842,7 @@ Changing a jurisdiction would require migrating existing removal keys.
 | Measure | Full, local only | Public before release |
 | --- | ---: | ---: |
 | Parcels | 3,514,190 | 3,384,941 |
-| GeoParquet bytes | 974,015,126 | 716,773,226 |
+| GeoParquet bytes | 974,015,126 | 716,771,554 |
 | Stacks | 10,830 | 9,347 |
 | Parcels in stacks | 131,509 | 115,008 |
 | Tallest stack | 642 | 642 |
@@ -851,7 +851,7 @@ Changing a jurisdiction would require migrating existing removal keys.
 | Individual | 2,941,193 | 2,825,834 |
 | Unknown | 94,717 | 94,659 |
 | Site address | 70.92% | 68.60% |
-| Street number / street / unit | 69.49% / 70.93% / 2.28% | 67.21% / 68.61% / 1.64% |
+| Street number / street / unit | 69.49% / 70.93% / 2.28% | 67.18% / 68.60% / 1.64% |
 | Locality / postcode | 99.94% / 66.71% | 69.14% / 63.22% |
 | Use code / use class | 99.22% / 100% | 99.23% / 100% |
 | Land / improvement / total value | 89.28% / 92.09% / 89.45% | 89.08% / 91.96% / 89.25% |
@@ -879,12 +879,20 @@ and digits. This concentrates the loss in a few counties. In county 55133
 alone 104,738 of 162,818 rows were omitted. Review the identifier formats
 before publishing. Do not treat every omitted identifier as a confirmed leak.
 
+The first write took 181.70 s. The first check stopped after 1,298.61 s
+with 76 findings involving 797 numbers, 59 units and ten address lines.
+When owner tokens spanned columns the initial check could remove just the
+street and leave another component visible. Reapplying the whole-line rule
+to the same stamped data removed 42 lines, 993 numbers, 204 streets and
+82 units on 1,052 rows. The table above uses the corrected write. There
+were no changes to parcel keys, geometry, stacks or county assignments.
+
 An independent pattern screen found 562,692 ordinary addresses agreeing
 with their source components. Of these, 9,929 lost the entire parcel.
 Of the remaining 552,763, the guard withheld 4,998 addresses (0.904%,
 an upper bound on false withholding for this subset). Including the lost
-rows gives 2.65% unavailable. A broader screen found 18,162 withheld lines
-among 2,238,853 surviving addresses. Subtracting 7,013 deliberate owner
+rows gives 2.65% unavailable. A broader screen found 18,200 withheld lines
+among 2,238,853 surviving addresses. Subtracting 7,051 deliberate owner
 matches from the withheld count leaves at most 11,149 apparent false
 positives among those 2,238,853 (0.498%), including
 460 of 40,763 unit addresses (1.13%). Pattern screens cannot prove anonymity.
@@ -898,7 +906,7 @@ review found no confirmed personal name. Some corporate strings were
 ambiguous. The first release must still strip every owner name.
 
 A local exercise of the release copy routine with the default gate removed
-all 463,854 names from 3,384,941 rows in 53.46 s, including rereading the
+all 463,854 names from 3,384,941 rows in 128.44 s, including rereading the
 counts. This measured only that routine. In a separate synthetic rehearsal
 five listed keys suppressed six rows, including a repeat. In-memory withdrawal
 replaced a 49-row release with 43 rows and verified its pointer. No real
@@ -912,7 +920,8 @@ elsewhere fall inside. Of the selected rows, 31,461 belong to 1,739 stacks.
 Using only leads excludes 29,722 units from adjacency and leaves 189,139
 eligible parcels, with all units still available through their stack IDs.
 
-The local public files were read directly. The plan reported 218,861
+The first local measurement used the initial public files directly, before
+the address correction. The correction affected 192 Dane rows. The plan reported 218,861
 nodes in 108.45 s with a peak of 44,720,128 bytes. The extensions used a development build with level 2
 optimisation for the geospatial crates and two cores for the host run.
 Import wrote exactly 218,861 nodes with zero warnings in 810.24 s, peaking
@@ -925,6 +934,18 @@ Opening and counting parcels took 13.23 s and peaked at 883,712,000 bytes
 before adjacency. This was 39% above the linear estimate of 634,696,900
 bytes. Allow extra headroom for small
 stores and check actual memory before distributing each cut.
+
+The store builder's adjacency step used the same keys, geometries, stack
+IDs and lead flags in both versions of the input, confirmed byte for byte.
+On the first import it produced 372,298 touches between leads in 1,103.99 s
+(18 min 24 s), peaking at 1,056,661,504 bytes. This is 78.15% fewer links
+than 1,703,952 in 31 min in §10, with a mean degree of 3.94 per lead.
+The comparison also includes selection, build and machine-load differences.
+The store grew by 7,627,215 bytes to 72,968,673. Reopening and counting
+parcels took 71.07 s and peaked at 1,030,176,768 bytes, about 4.71 GB per
+million parcels. A separate count confirmed all 372,298 links. Neither
+count reported warnings. Keep the conservative 5.7 GB per million estimate
+for adjacency until there are measurements from more counties.
 
 ### Synthetic transfer control
 
