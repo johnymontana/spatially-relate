@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from .. import schema
+from .areas import areas as make_areas
 from .check import check
 from .conform import conform
 from .fetch import Client, fetch, probe
@@ -31,6 +32,13 @@ def table(text: str) -> tuple[str, Table]:
         return Table.parse(text)
     except PipelineError as e:
         raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def local(text: str) -> tuple[str, Path]:
+    id, _, path = text.partition("=")
+    if not path:
+        raise argparse.ArgumentTypeError(f"{text!r} is not source=file")
+    return id, Path(path)
 
 
 def countries(text: str) -> frozenset[str]:
@@ -106,7 +114,22 @@ def parser() -> argparse.ArgumentParser:
     suppression(stage("suppress", "take listed parcels out of the output", record=False))
     p = stage("check", "test the output against the contract", record=False)
     p.add_argument(
-        "trees", type=Path, nargs="*", help="other trees than those of the work directory"
+        "trees",
+        type=Path,
+        nargs="*",
+        help="other trees than those of the work directory",
+    )
+    p = stage("areas", "make the block layer, tables and names of a region", record=False)
+    p.add_argument("country", choices=("us", "ca", "gb"))
+    p.add_argument("region", help="as in parcel.md: wi, nb, eng")
+    polite(p)
+    p.add_argument(
+        "--file",
+        type=local,
+        action="append",
+        default=[],
+        metavar="SOURCE=FILE",
+        help="a copy of a source that is on this machine, by its id in sources.json",
     )
     p = stage("run", "every stage in order")
     for add in (polite, joined, profile, suppression):
@@ -116,7 +139,10 @@ def parser() -> argparse.ArgumentParser:
     def based(name: str, help: str) -> argparse.ArgumentParser:
         p = stage(name, help, record=False)
         p.add_argument(
-            "--base", type=Path, required=True, help="the directory of latest.json and the releases"
+            "--base",
+            type=Path,
+            required=True,
+            help="the directory of latest.json and the releases",
         )
         return p
 
@@ -189,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         "fetch": lambda: fetch(a.record, work, client),
         "conform": lambda: conform(a.record, work, tables=a.table, retrieved=a.retrieved),
         "stamp": lambda: stamp(a.record, work, a.blocks, **layers),
+        "areas": lambda: make_areas(a.country, a.region, work, client, dict(a.file)),
         "write": lambda: write(a.record, work, profiles),
         "suppress": lambda: suppress(work, a.list),
         "check": lambda: check(work, a.trees),
