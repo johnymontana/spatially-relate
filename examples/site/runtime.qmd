@@ -121,7 +121,7 @@ tools do not expose all these analyses.
 | `buffer`, `union`, `clip`, `difference`, `simplify` | `deriveGeometry` (matching main build, newer than 0.4.0) | [Features and masks](https://github.com/johnymontana/spatially-relate/blob/main/docs/derivatives.md) → derived parts with source IDs, limits and warnings. Requires matching native and MCP versions. |
 | `feature-page` | `featurePage`, `transferList` | Label and optional join → bounded columns, geometry, keys and cursor. Python `to_geoarrow` reads a separate Arrow result |
 | `points`, `profile`, `zones` | Raster methods with the same names | Supplied grid and mask → samples, longitudinal profile or zonal summaries |
-| `point-series`, `zone-series` | Raster methods `pointSeries` and `zoneSeries` | Stacked grid with time or level axes → values per slice, means, extremes, sums and trends |
+| `point-series`, `zone-series` | Raster methods `pointSeries` and `zoneSeries` | Stacked grid with time or level axes → values per slice, means, extremes, sums, trends and counts of slices past a threshold |
 | `surface-from-height`, `visibility` | Raster module `surfaceFromHeight` and raster `visibility` | Ground and height samples or sightlines → surface or visibility evidence |
 
 See [Roads, routes and visibility](javascript-fieldwork.qmd) for data
