@@ -784,6 +784,23 @@ def test_the_catalogue_is_that_of_the_fixture(made, work, tmp_path):
     assert not [k for k in s3.objects if "stores" in k]
 
 
+def test_the_catalogue_keeps_other_areas_and_rechecks_their_terms(made, work, tmp_path):
+    stores(work, made, archive(tmp_path / "county", made), other_layers=True)
+    catalogue = made / "2027.01/stores.json"
+    (county,) = read_json(catalogue)["stores"]
+    city = archive(tmp_path / "city", made, area="us/place/9900100", layers=[], parcels=34)
+    with pytest.raises(PipelineError, match="--allow-other-layers"):
+        stores(work, made, city)
+    assert read_json(catalogue)["stores"] == [county]
+    stores(work, made, city, other_layers=True)
+    first, last = read_json(catalogue)["stores"]
+    assert first == county and last["id"] == "us-place-9900100"
+    # A new build for the same county takes its place. The city stays unchanged.
+    stores(work, made, archive(tmp_path / "again", made, layers=[]))
+    first, kept = read_json(catalogue)["stores"]
+    assert len(first["layers"]) == 1 and first["id"] == county["id"] and kept == last
+
+
 def test_a_store_without_adjacency_needs_less_memory(made, work, tmp_path):
     some = THEIRS["parcels"] - 1
     given = archive(tmp_path / "s", made, layers=[], relationships={}, parcels=some)

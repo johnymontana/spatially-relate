@@ -202,14 +202,14 @@ manifest's `created`. It is the reference, to the byte. The file holds, in this 
   `sources.json`. It prints the credits and stores the source ids, their classes and credits
   with the run. [The same rule](parcel.md#file-metadata) holds for local files.
 - A selection can cross classes. The importer then says that some of the parcels are
-  share-alike and names their sources. It does not leave them out.
+  share-alike and names their sources. By default the importer keeps them. With `--no-share-alike` it excludes the entire object before counting the window.
 
 ## How the importer reads a release
 
 | Step | Request | The run stops, before anything is written, when |
 | --- | --- | --- |
 | 1 | `latest.json`, unless the release is pinned. At most 64 KiB | It is missing, is not JSON, has an unknown major version, or its `manifest` is not `<release>/manifest.json` |
-| 2 | `manifest.json`. At most 64 MiB | It is missing (see [Takedown](#takedown)). Its size or digest differs from `latest.json`. Its `release` is not the one asked for. Its major version is unknown. A path does not match its pattern or occurs twice |
+| 2 | `manifest.json`. At most 64 MiB | It is missing (see [Takedown](#takedown)). Its size or digest differs from `latest.json`. Its `release` is not the one asked for. Its major version is unknown. A path does not match its pattern, occurs twice, disagrees with the share-alike class or names an unlisted source |
 | 3 | For `--area` and `--list-areas`, `areas.parquet` | It fails the checks below, or a row that was read names a path that is not in the manifest |
 | 4 | The footer of each object that is left after [pruning](#selection) | An object fails the checks below, or its `parcels:schema` or columns do not pass the checks for a local file |
 | 5 | The column chunks that the selection needs | During the import: a failed read ends the run with an error, as in any remote import |
@@ -245,6 +245,8 @@ row, by the same tests as in a local file, so the result does not depend on the 
 
 - With several selectors an object or row group must pass each. With `--area` and a box, an
   object is left out when none of its index rows meets the box.
+- `--no-share-alike` leaves out the objects under `share-alike/`, with every selector. The plan
+  does not count their parcels.
 - An area with no row in the index has no parcel in the release. The run warns and names it.
   When nothing is left to read, the run succeeds with 0 parcels.
 - For one area, the sum of `parcels` is the exact number that `--area` selects. For several
