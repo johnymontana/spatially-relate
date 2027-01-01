@@ -20,7 +20,7 @@ JS = {
 CONCEPTS = (
     "concepts", "why-relationships", "how-it-works", "conventions", "source-matrix", "linear-routing", "regional-workflows", "rejections",
     "native-releases", "npm-releases", "browser-imports", "derivatives", "native-geometry",
-    "native-routing", "native-imports", "native-planning", "native-terrain", "terrain",
+    "native-routing", "native-imports", "native-planning", "native-terrain", "terrain", "zarr-grids",
     "native-cache", "benchmarks", "column-benchmark",
 )
 # Pages written for coding agents, published so a crawler finds them on the site.
