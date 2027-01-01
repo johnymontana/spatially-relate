@@ -1,0 +1,377 @@
+//! Which longitudes a WGS 84 geometry covers, read from its edges.
+//!
+//! Longitude is a circle, and a stored `bbox` is the part of it that
+//! remains after leaving out one gap. A gap between two vertices is not
+//! enough: the edge joining them may run straight through it. So an edge
+//! counts as the longitudes it passes over, and an edge with a difference
+//! of more than 180° runs the short way, across the antimeridian.
+//!
+//! Two kinds of edge have no short way worth taking. One from −180° to
+//! 180° starts and ends on the same meridian, and one along a pole stays
+//! on a single point. Both are usually the closing side of a region that
+//! covers every longitude. They are read as written when the ring only
+//! makes sense that way ([`reads_long`]).
+
+use crate::rejections::Fault;
+use crate::space::Space;
+use geo::coordinate_position::CoordPos;
+use geo::dimensions::Dimensions;
+use geo::line_intersection::{line_intersection, LineIntersection};
+use geo::{
+    BoundingRect, Coord, CoordsIter, Geometry, Intersects, Line, LineString, LinesIter, MapCoords,
+    Polygon, Rect, Relate, Validation,
+};
+
+/// Less than the stored precision, which is 1e-7 degrees.
+const EPS: f64 = 5e-8;
+
+/// How a geometry lies on the longitude circle.
+pub(crate) enum Cover {
+    /// West to east in −180..180, as the coordinates are written.
+    Written,
+    /// Across the antimeridian. The copy is continuous: everything west
+    /// of the cut is moved 360° east.
+    Shifted(Geometry, Rect),
+    /// Every longitude, in a shape whose edges cannot be laid out between
+    /// −180 and 180. The latitudes include a pole that it encloses.
+    Every(Rect),
+}
+
+/// Read the cover of `g`, whose coordinates have the bounding box `rect`.
+pub(crate) fn cover(g: &Geometry, rect: Rect) -> Cover {
+    // No edge can take the short way across ±180 in half a circle.
+    if rect.width() <= 180. {
+        return Cover::Written;
+    }
+    let mut seen = Seen::default();
+    seen.geometry(g);
+    if seen.goes_round {
+        // A hole round the pole can lie beyond its exterior ring, which
+        // is all that the bounding box looks at.
+        let lats = g.coords_iter().map(|c| c.y).chain(seen.poles);
+        let (s, n) = lats.fold((rect.min().y, rect.max().y), |(s, n), y| {
+            (s.min(y), n.max(y))
+        });
+        return Cover::Every(Rect::new((-180., s), (180., n)));
+    }
+    if !seen.crosses_zero {
+        // Nothing passes longitude 0, so the circle can be cut there.
+        let (shifted, r) = cut_at(g, 0.);
+        return if seen.crosses_seam || r.width() < rect.width() {
+            Cover::Shifted(shifted, r)
+        } else {
+            Cover::Written
+        };
+    }
+    if !seen.crosses_seam {
+        return Cover::Written;
+    }
+    // Longitude 0 and ±180 are both covered. Cut at the widest gap left.
+    match widest_gap(seen.arcs) {
+        Some(east_side) => {
+            let (shifted, r) = cut_at(g, east_side);
+            Cover::Shifted(shifted, r)
+        }
+        None => Cover::Every(Rect::new((-180., rect.min().y), (180., rect.max().y))),
+    }
+}
+
+fn cut_at(g: &Geometry, west: f64) -> (Geometry, Rect) {
+    let shifted = g.map_coords(|mut c| {
+        if c.x < west {
+            c.x += 360.;
+        }
+        c
+    });
+    let r = shifted.bounding_rect().expect("the caller has a box");
+    (shifted, r)
+}
+
+/// The east side of the widest range of longitude that no arc touches.
+/// Some arc crosses ±180, so a gap always has an arc on both sides.
+fn widest_gap(mut arcs: Vec<(f64, f64)>) -> Option<f64> {
+    arcs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut widest = None;
+    let mut width = EPS;
+    let mut reach = arcs.first()?.1;
+    for (west, east) in arcs {
+        if west - reach > width {
+            (widest, width) = (Some(west), west - reach);
+        }
+        reach = reach.max(east);
+    }
+    widest
+}
+
+#[derive(Default)]
+struct Seen {
+    /// Covered ranges within −180..180.
+    arcs: Vec<(f64, f64)>,
+    crosses_zero: bool,
+    crosses_seam: bool,
+    goes_round: bool,
+    poles: Vec<f64>,
+}
+
+impl Seen {
+    fn geometry(&mut self, g: &Geometry) {
+        match g {
+            Geometry::Point(p) => self.path(&[p.0], false),
+            Geometry::MultiPoint(mp) => mp.iter().for_each(|p| self.path(&[p.0], false)),
+            Geometry::Line(l) => self.line(&[l.start, l.end]),
+            Geometry::LineString(l) => self.line(&l.0),
+            Geometry::MultiLineString(ml) => ml.iter().for_each(|l| self.line(&l.0)),
+            Geometry::Polygon(p) => self.polygon(p),
+            Geometry::MultiPolygon(mp) => mp.iter().for_each(|p| self.polygon(p)),
+            Geometry::Rect(r) => self.polygon(&r.to_polygon()),
+            Geometry::Triangle(t) => self.polygon(&t.to_polygon()),
+            Geometry::GeometryCollection(gc) => gc.iter().for_each(|g| self.geometry(g)),
+        }
+    }
+
+    fn line(&mut self, line: &[Coord]) {
+        // The equator as two points has nowhere else to go.
+        let on_seam = line.iter().all(|c| c.x.abs() >= 180. - EPS);
+        self.path(line, on_seam);
+    }
+
+    fn polygon(&mut self, p: &Polygon) {
+        for ring in std::iter::once(p.exterior()).chain(p.interiors()) {
+            self.path(&ring.0, reads_long(ring));
+        }
+        if let Some(side) = goes_round(p.exterior()) {
+            self.goes_round = true;
+            if !p.interiors().iter().any(|r| goes_round(r).is_some()) {
+                self.poles.push(side);
+            }
+        } else if p.interiors().iter().any(|r| goes_round(r).is_some()) {
+            self.goes_round = true;
+        }
+    }
+
+    fn path(&mut self, path: &[Coord], long: bool) {
+        if let [c] = path {
+            self.arcs.push((c.x, c.x));
+        }
+        for w in path.windows(2) {
+            let (lo, hi) = (w[0].x.min(w[1].x), w[0].x.max(w[1].x));
+            if step(w[0], w[1], long).1 == 0. {
+                self.arcs.push((lo, hi));
+                self.crosses_zero |= lo < 0. && hi >= 0.;
+            } else {
+                self.arcs.extend([(-180., lo), (hi, 180.)]);
+                self.crosses_seam = true;
+            }
+        }
+    }
+}
+
+/// An edge from one side of the map to the other on a single meridian,
+/// or along a pole.
+fn two_readings(a: Coord, b: Coord) -> bool {
+    let dx = (a.x - b.x).abs();
+    dx >= 360. - EPS || (dx > 180. && a.y * b.y > 0. && at_pole(a) && at_pole(b))
+}
+
+fn at_pole(c: Coord) -> bool {
+    c.y.abs() >= 90. - EPS
+}
+
+/// The change of longitude along an edge, and the turns of 360° that the
+/// short way adds to it.
+fn step(a: Coord, b: Coord, long: bool) -> (f64, f64) {
+    let dx = b.x - a.x;
+    if dx.abs() <= 180. || (long && two_readings(a, b)) {
+        (dx, 0.)
+    } else {
+        (dx - 360. * dx.signum(), -dx.signum())
+    }
+}
+
+/// Whether the edges of `ring` with [`two_readings`] run the long way.
+/// They do when the ring closes only like that and either reaches a pole
+/// or is simple as written, and when the short way leaves nothing that is
+/// a ring (a band written as four corners).
+fn reads_long(ring: &LineString) -> bool {
+    if !ring.0.windows(2).any(|w| two_readings(w[0], w[1])) {
+        return false;
+    }
+    let simple = |r: LineString| Polygon::new(r, vec![]).is_valid();
+    if winding(ring, false) == 0. {
+        simple(ring.clone()) && !simple(unwrap(ring, false))
+    } else {
+        ring.0.iter().any(|c| at_pole(*c)) || simple(ring.clone())
+    }
+}
+
+fn winding(ring: &LineString, long: bool) -> f64 {
+    let turn: f64 = ring.0.windows(2).map(|w| step(w[0], w[1], long).0).sum();
+    (turn / 360.).round()
+}
+
+/// The pole a ring encloses when its edges lead all the way round the
+/// globe: the one on the smaller side, as the geodesic area has it.
+fn goes_round(ring: &LineString) -> Option<f64> {
+    let long = reads_long(ring);
+    if winding(ring, long) == 0. {
+        return None;
+    }
+    // Twice the area between the ring and the equator, with a sign for
+    // the direction of travel.
+    let (mut north, mut turn) = (0., 0.);
+    for w in ring.0.windows(2) {
+        let dx = step(w[0], w[1], long).0;
+        north += dx * ((w[0].y + w[1].y) * 0.5).to_radians().sin();
+        turn += dx;
+    }
+    Some(if north * turn < 0. { -90. } else { 90. })
+}
+
+/// The ring with every short step taken literally, so that it may run
+/// past ±180. Each vertex moves by whole turns, added once, and equal
+/// vertices stay equal.
+fn unwrap(ring: &LineString, long: bool) -> LineString {
+    let mut turns = vec![0.; ring.0.len()];
+    for (i, w) in ring.0.windows(2).enumerate() {
+        turns[i + 1] = turns[i] + step(w[0], w[1], long).1;
+    }
+    let west = ring
+        .0
+        .iter()
+        .zip(&turns)
+        .map(|(c, t)| c.x + 360. * t)
+        .fold(f64::INFINITY, f64::min);
+    // Start every ring in −180..180.
+    let base = ((west + 180.) / 360.).floor();
+    ring.0
+        .iter()
+        .zip(&turns)
+        .map(|(c, t)| Coord {
+            x: c.x + 360. * (t - base),
+            y: c.y,
+        })
+        .collect()
+}
+
+fn east(p: &Polygon) -> Polygon {
+    p.map_coords(|c| Coord {
+        x: c.x + 360.,
+        y: c.y,
+    })
+}
+
+/// Whether any edge of these polygons crosses the antimeridian, so that
+/// their coordinates cannot be checked as they are written.
+pub(crate) fn crosses(parts: &[Polygon]) -> bool {
+    parts
+        .iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .any(|ring| {
+            let long = reads_long(ring);
+            let mut edges = ring.0.windows(2);
+            edges.any(|w| step(w[0], w[1], long).1 != 0.)
+        })
+}
+
+/// Check polygons as continuous shapes across the antimeridian: each on
+/// its own, then every pair that comes near in any turn of longitude.
+pub(crate) fn check_crossing(parts: &[Polygon]) -> Result<(), Fault> {
+    let mut laid_out: Vec<(Polygon, Rect)> = Vec::with_capacity(parts.len());
+    for p in parts {
+        let lay = |r: &LineString| {
+            if goes_round(r).is_some() {
+                Err(Fault::GoesRound)
+            } else {
+                Ok(unwrap(r, reads_long(r)))
+            }
+        };
+        let shell = lay(p.exterior())?;
+        let Some(rect) = shell.bounding_rect() else {
+            continue;
+        };
+        if rect.width() > 360. + EPS {
+            return Err(Fault::MoreThanATurn);
+        }
+        let mut holes = Vec::with_capacity(p.interiors().len());
+        for hole in p.interiors() {
+            let hole = lay(hole)?;
+            let fits = hole
+                .bounding_rect()
+                .is_none_or(|h| h.max().x <= rect.max().x && h.min().x >= rect.min().x);
+            holes.push(if fits {
+                hole
+            } else {
+                hole.map_coords(|c| Coord {
+                    x: c.x + 360.,
+                    y: c.y,
+                })
+            });
+        }
+        let p = Polygon::new(shell, holes);
+        p.check_validation().map_err(Fault::from)?;
+        laid_out.push((p, rect));
+    }
+    for (i, (a, ra)) in laid_out.iter().enumerate() {
+        for (b, rb) in &laid_out[i + 1..] {
+            let moved =
+                |r: &Rect| Rect::new((r.min().x + 360., r.min().y), (r.max().x + 360., r.max().y));
+            if ra.intersects(rb) {
+                apart(a, b)?;
+            }
+            if ra.intersects(&moved(rb)) {
+                apart(a, &east(b))?;
+            }
+            if moved(ra).intersects(rb) {
+                apart(&east(a), b)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Two parts may meet at points, and along the antimeridian where one
+/// region was cut in two.
+fn apart(a: &Polygon, b: &Polygon) -> Result<(), Fault> {
+    let m = a.relate(b);
+    if m.get(CoordPos::Inside, CoordPos::Inside) == Dimensions::TwoDimensional {
+        return Err(Fault::PartsOverlap);
+    }
+    if m.get(CoordPos::OnBoundary, CoordPos::OnBoundary) != Dimensions::OneDimensional {
+        return Ok(());
+    }
+    let on_seam = |l: &Line| l.start.x == l.end.x && l.start.x.rem_euclid(360.) == 180.;
+    let shared = a.lines_iter().filter(|l| !on_seam(l)).any(|la| {
+        b.lines_iter().any(|lb| {
+            matches!(line_intersection(la, lb),
+                Some(LineIntersection::Collinear { intersection: i }) if i.start != i.end)
+        })
+    });
+    if shared {
+        Err(Fault::PartsShareAnEdge)
+    } else {
+        Ok(())
+    }
+}
+
+/// One `[west, south, east, north]` box around two. West greater than
+/// east crosses the antimeridian, in the arguments and in the result.
+/// Two boxes that do not cross give the plain minimum and maximum.
+pub fn join_bboxes(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    let (s, n) = (a[1].min(b[1]), a[3].max(b[3]));
+    let crosses = |x: &[f64; 4]| x[0] > x[2];
+    if !crosses(&a) && !crosses(&b) {
+        return [a[0].min(b[0]), s, a[2].max(b[2]), n];
+    }
+    let (a, b) = if crosses(&a) { (a, b) } else { (b, a) };
+    let b_east = if crosses(&b) { b[2] + 360. } else { b[2] };
+    let (w, e) = [0., 360.]
+        .map(|d| (a[0].min(b[0] + d), (a[2] + 360.).max(b_east + d)))
+        .into_iter()
+        .min_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
+        .expect("two choices");
+    if e - w >= 360. {
+        [-180., s, 180., n]
+    } else {
+        [w, s, Space::Geographic.round(e - 360.), n]
+    }
+}

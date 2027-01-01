@@ -1,7 +1,10 @@
 //! Paged diagnostics shared by import and inspection. Entries contain only
 //! fixed messages, a safe layer identifier and a one-based reader ordinal.
-use crate::{seam, Space};
-use geo::{BoundingRect, Geometry, Validation};
+use crate::{longitude, Space};
+use geo::algorithm::validation::{
+    InvalidGeometry, InvalidGeometryCollection, InvalidMultiPolygon, InvalidPolygon,
+};
+use geo::{BoundingRect, CoordsIter, Geometry, Validation};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -36,18 +39,114 @@ impl Reason {
     }
 }
 
-/// Test a copy in the same narrow interval used for geographic storage.
-/// Geometry normalization during encoding is separate from this check.
-pub fn invalid(g: &Geometry, space: Space) -> bool {
-    let Some(rect) = g.bounding_rect() else {
-        return true;
-    };
-    if space == Space::Geographic {
-        if let Some((shape, _)) = seam::narrower(g, rect) {
-            return !shape.is_valid();
+/// The rule an invalid geometry breaks. The words are fixed: nothing from
+/// the source can reach a report through them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Fault {
+    Empty,
+    NotFinite,
+    TooFewPoints,
+    RingCrossesItself,
+    HoleOutside,
+    RingsShareAnEdge,
+    HolesOverlap,
+    PartsOverlap,
+    PartsShareAnEdge,
+    GoesRound,
+    MoreThanATurn,
+}
+
+impl Fault {
+    pub fn rule(self) -> &'static str {
+        match self {
+            Self::Empty => "the geometry is empty",
+            Self::NotFinite => "a coordinate is not a finite number",
+            Self::TooFewPoints => "a line needs two distinct points and a ring three",
+            Self::RingCrossesItself => "a ring crosses or touches itself",
+            Self::HoleOutside => "a hole is not inside its exterior ring",
+            Self::RingsShareAnEdge => "two rings of a polygon share an edge",
+            Self::HolesOverlap => "two holes of a polygon overlap",
+            Self::PartsOverlap => "two parts of a multipolygon overlap",
+            Self::PartsShareAnEdge => "two parts of a multipolygon share an edge",
+            Self::GoesRound => {
+                "a ring goes once round the globe, which leaves its inside ambiguous. \
+                 Close a polar region along ±180° and the pole, or add vertices to an edge \
+                 longer than 180° of longitude"
+            }
+            Self::MoreThanATurn => "a ring covers more than 360° of longitude",
         }
     }
-    !g.is_valid()
+
+    fn hint(self) -> String {
+        format!("Broken rule: {}. Review a copy before repair.", self.rule())
+    }
+}
+
+impl From<InvalidPolygon> for Fault {
+    fn from(e: InvalidPolygon) -> Self {
+        match e {
+            InvalidPolygon::TooFewPointsInRing(_) => Self::TooFewPoints,
+            InvalidPolygon::SelfIntersection(_) => Self::RingCrossesItself,
+            InvalidPolygon::NonFiniteCoord(..) => Self::NotFinite,
+            InvalidPolygon::InteriorRingNotContainedInExteriorRing(_) => Self::HoleOutside,
+            InvalidPolygon::IntersectingRingsOnALine(..) => Self::RingsShareAnEdge,
+            InvalidPolygon::IntersectingRingsOnAnArea(..) => Self::HolesOverlap,
+        }
+    }
+}
+
+impl From<InvalidGeometry> for Fault {
+    fn from(e: InvalidGeometry) -> Self {
+        match e {
+            InvalidGeometry::InvalidPolygon(e) => e.into(),
+            InvalidGeometry::InvalidMultiPolygon(e) => match e {
+                InvalidMultiPolygon::InvalidPolygon(_, e) => e.into(),
+                InvalidMultiPolygon::ElementsOverlaps(..) => Self::PartsOverlap,
+                InvalidMultiPolygon::ElementsTouchOnALine(..) => Self::PartsShareAnEdge,
+            },
+            InvalidGeometry::InvalidGeometryCollection(
+                InvalidGeometryCollection::InvalidGeometry(_, e),
+            ) => (*e).into(),
+            // `fault` looks for coordinates that are not finite first, so
+            // what is left is a collapsed line.
+            _ => Self::TooFewPoints,
+        }
+    }
+}
+
+/// Check the topology of a geometry, and name the rule it breaks.
+///
+/// Coordinates are checked as they are written. In WGS 84 that accepts a
+/// region with sides along ±180° or a pole and a region cut in two at the
+/// antimeridian. Only polygons with an edge across the antimeridian are
+/// first laid out as one continuous shape, as they are for storage.
+/// Geometry normalization during encoding is separate from this check.
+pub fn fault(g: &Geometry, space: Space) -> Option<Fault> {
+    let Some(rect) = g.bounding_rect() else {
+        return Some(Fault::Empty);
+    };
+    if g.coords_iter()
+        .any(|c| !c.x.is_finite() || !c.y.is_finite())
+    {
+        return Some(Fault::NotFinite);
+    }
+    if let Geometry::GeometryCollection(gc) = g {
+        return gc
+            .iter()
+            .filter(|part| part.bounding_rect().is_some())
+            .find_map(|part| fault(part, space));
+    }
+    if space == Space::Geographic && rect.width() > 180. {
+        let parts = match g {
+            Geometry::Polygon(p) => std::slice::from_ref(p),
+            Geometry::MultiPolygon(mp) => &mp.0,
+            _ => &[],
+        };
+        if longitude::crosses(parts) {
+            return longitude::check_crossing(parts).err();
+        }
+    }
+    g.check_validation().err().map(Fault::from)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -106,8 +205,18 @@ impl Rejections {
     }
 
     pub fn record(&mut self, row: u64, reason: Reason) {
+        self.push(row, reason, None);
+    }
+
+    /// Record a [`Reason::Topology`] rejection with the rule it broke.
+    pub fn record_fault(&mut self, row: u64, fault: Fault) {
+        self.push(row, Reason::Topology, Some(fault));
+    }
+
+    fn push(&mut self, row: u64, reason: Reason, fault: Option<Fault>) {
         if self.total >= self.page.offset && self.total - self.page.offset < self.page.limit {
             let (field, hint) = reason.advice();
+            let hint = fault.map_or_else(|| hint.to_owned(), Fault::hint);
             self.entries
                 .push(json!({"row":row, "layer":self.layer, "code":reason.code(),
                 "field":field, "severity":"error", "hint":hint}));
@@ -169,5 +278,17 @@ mod tests {
         assert_eq!(page["entries"].as_array().unwrap().len(), 2);
         assert!(page["nextOffset"].is_null());
         assert_eq!(page["counts"]["record_decode"], 99_992);
+    }
+
+    #[test]
+    fn a_fault_names_its_rule_under_the_same_code() {
+        let mut log = Rejections::new(Page::new(0, 4).unwrap(), None);
+        log.record_fault(3, Fault::HoleOutside);
+        log.record_fault(5, Fault::GoesRound);
+        let page = log.report(true);
+        assert_eq!(page["counts"], json!({"invalid_geometry": 2}));
+        assert_eq!(page["entries"][0]["code"], "invalid_geometry");
+        let hint = page["entries"][0]["hint"].as_str().unwrap();
+        assert!(hint.contains("a hole is not inside"), "{hint}");
     }
 }

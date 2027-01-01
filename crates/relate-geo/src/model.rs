@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
+use crate::longitude::{cover, Cover};
 use crate::space::Space;
 use crate::wkt_io;
 
@@ -375,17 +376,18 @@ impl StoredGeometry {
         let rect = geom
             .bounding_rect()
             .ok_or_else(|| Error::EmptyGeometry(wkt_io::geom_type_name(geom).into()))?;
-        let shifted = if space == Space::Geographic {
-            crate::seam::narrower(geom, rect)
-        } else {
-            None
+        let cover = match space {
+            Space::Geographic => cover(geom, rect),
+            Space::Planar => Cover::Written,
         };
-        let (rep, rect, east_wrap) = if let Some((shifted, r)) = shifted {
-            let p = representative_point(&shifted)?;
-            let lon = if p.x() > 180.0 { p.x() - 360.0 } else { p.x() };
-            (Point::new(lon, p.y()), r, 360.)
-        } else {
-            (representative_point(geom)?, rect, 0.)
+        let (rep, rect, east_wrap) = match cover {
+            Cover::Shifted(shifted, r) => {
+                let p = representative_point(&shifted)?;
+                let lon = if p.x() > 180.0 { p.x() - 360.0 } else { p.x() };
+                (Point::new(lon, p.y()), r, 360.)
+            }
+            Cover::Every(r) => (representative_point(geom)?, r, 0.),
+            Cover::Written => (representative_point(geom)?, rect, 0.),
         };
         let m = space.measures(geom);
         Ok(Self {

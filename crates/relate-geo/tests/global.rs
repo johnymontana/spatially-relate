@@ -1,0 +1,359 @@
+//! Features that reach the antimeridian, a pole, or every longitude: the
+//! stored box has to contain them, and the topology check has to accept
+//! the ways such regions are written without accepting broken ones.
+
+use geo::{
+    BoundingRect, Contains, Coord, CoordsIter, Geometry, LineString, MultiPolygon, Point, Polygon,
+};
+use proptest::prelude::*;
+use relate_geo::longitude::join_bboxes;
+use relate_geo::rejections::{fault, Fault};
+use relate_geo::wkt_io::parse;
+use relate_geo::{Space, StoredGeometry};
+use serde_json::Value;
+
+const WGS: Space = Space::Geographic;
+
+fn bbox(wkt: &str) -> [f64; 4] {
+    StoredGeometry::encode(&parse(wkt).unwrap()).unwrap().bbox
+}
+
+fn check(wkt: &str) -> Option<Fault> {
+    fault(&parse(wkt).unwrap(), WGS)
+}
+
+/// The documented test of a position against a stored box. Both signs of
+/// 180 are one meridian.
+fn in_box(b: [f64; 4], x: f64, y: f64) -> bool {
+    let lon = |x: f64| {
+        if b[0] <= b[2] {
+            b[0] <= x && x <= b[2]
+        } else {
+            x >= b[0] || x <= b[2]
+        }
+    };
+    b[1] <= y && y <= b[3] && (lon(x) || (x.abs() == 180. && lon(-x)))
+}
+
+fn regions() -> Vec<(String, Geometry<f64>)> {
+    let raw: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/geometry/global-regions.geojson"
+    ))
+    .unwrap();
+    let ring = |v: &Value| -> LineString<f64> {
+        let at = |c: &Value, i: usize| c[i].as_f64().unwrap();
+        let points = v.as_array().unwrap().iter();
+        points.map(|c| (at(c, 0), at(c, 1))).collect()
+    };
+    let polygon = |v: &Value| Polygon::new(ring(&v[0]), vec![]);
+    let features = raw["features"].as_array().unwrap().iter();
+    features
+        .map(|f| {
+            let coords = &f["geometry"]["coordinates"];
+            let g = match f["geometry"]["type"].as_str().unwrap() {
+                "Polygon" => Geometry::Polygon(polygon(coords)),
+                _ => {
+                    Geometry::MultiPolygon(coords.as_array().unwrap().iter().map(polygon).collect())
+                }
+            };
+            (f["properties"]["name"].as_str().unwrap().into(), g)
+        })
+        .collect()
+}
+
+#[test]
+fn global_regions_are_valid_and_their_boxes_hold_every_longitude_they_cover() {
+    let expected = [
+        ("south-cap", [-180., -90., 180., -66.]),
+        ("south-cap-sparse", [-180., -90., 180., -66.]),
+        ("north-cap", [-180., 72., 180., 90.]),
+        ("ocean-ring", [-180., -60., 180., -40.]),
+        ("world", [-180., -90., 180., 90.]),
+        ("arctic-coast", [40., 65., -168., 75.]),
+        ("north-pacific", [132., 10., -92., 60.]),
+        ("west-of-line", [130., 40., 180., 65.]),
+        ("east-of-line", [-180., -80., -56., -65.]),
+        ("across-line", [179., -18., -179., -16.]),
+    ];
+    let regions = regions();
+    assert_eq!(regions.len(), expected.len());
+    for ((name, g), (wanted, b)) in regions.iter().zip(expected) {
+        assert_eq!(name, wanted);
+        assert_eq!(fault(g, WGS), None, "{name}");
+        let stored = StoredGeometry::encode(g).unwrap();
+        assert_eq!(stored.bbox, b, "{name}");
+        assert!(g.coords_iter().all(|c| in_box(b, c.x, c.y)), "{name}");
+        assert!(in_box(b, stored.lon, stored.lat), "{name}");
+        // Sample the inside. Only the last region is not drawn as written.
+        if name != "across-line" {
+            let mut inside = 0;
+            for x in (-179..180).step_by(2) {
+                for y in (-89..90).step_by(2) {
+                    let p = Point::new(f64::from(x) + 0.13, f64::from(y) + 0.17);
+                    if g.contains(&p) {
+                        inside += 1;
+                        assert!(in_box(b, p.x(), p.y()), "{name} {p:?}");
+                    }
+                }
+            }
+            assert!(inside > 50, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_box_never_leaves_out_part_of_an_edge() {
+    // The widest space between vertices is at 0, where an edge crosses it.
+    assert_eq!(
+        bbox("LINESTRING(-179 0,-60 0,60 0,179 0)"),
+        [-179., 0., 179., 0.]
+    );
+    // Over the antimeridian and over 0: the gap left is between -100 and -20.
+    let line = "LINESTRING(-20 0,60 1,150 2,-150 3,-100 4)";
+    assert_eq!(bbox(line), [-20., 0., -100., 4.]);
+    // The same with a vertex on 0, and shorter.
+    assert_eq!(
+        bbox("LINESTRING(0 0,90 0,170 0,-170 0)"),
+        [0., 0., -170., 0.]
+    );
+    assert_eq!(
+        bbox("LINESTRING(-170 0,170 0,90 0,0 0,-10 0)"),
+        [-10., 0., -170., 0.]
+    );
+    // All the way round and on, and the equator as two points.
+    let spiral = "LINESTRING(0 0,90 1,180 2,-90 3,0 4,90 5)";
+    assert_eq!(bbox(spiral), [-180., 0., 180., 5.]);
+    assert_eq!(bbox("LINESTRING(-180 0,180 0)"), [-180., 0., 180., 0.]);
+    // Points have no edges, so the narrower of two readings still holds.
+    assert_eq!(bbox("MULTIPOINT((170 0),(-170 1))"), [170., 0., -170., 1.]);
+    assert_eq!(
+        bbox("MULTIPOINT((-100 0),(0 1),(100 0))"),
+        [-100., 0., 100., 1.]
+    );
+}
+
+#[test]
+fn a_ring_round_a_pole_covers_the_pole() {
+    for (ring, b) in [
+        (
+            "0 -60,90 -62,180 -60,-90 -62,0 -60",
+            [-180., -90., 180., -60.],
+        ),
+        ("0 60,-90 62,180 60,90 62,0 60", [-180., 60., 180., 90.]),
+        // The antimeridian written twice.
+        (
+            "0 60,90 62,180 60,-180 60,-90 62,0 60",
+            [-180., 60., 180., 90.],
+        ),
+    ] {
+        let wkt = format!("POLYGON(({ring}))");
+        assert_eq!(bbox(&wkt), b, "{wkt}");
+        assert_eq!(check(&wkt), Some(Fault::GoesRound), "{wkt}");
+    }
+    // A hole round the same pole leaves it out.
+    let belt = "POLYGON((0 60,90 62,180 60,-90 62,0 60),(0 80,90 82,180 80,-90 82,0 80))";
+    assert_eq!(bbox(belt), [-180., 60., 180., 82.]);
+}
+
+#[test]
+fn valid_ways_to_cross_the_antimeridian_pass() {
+    for wkt in [
+        // Both signs of 180 as vertices of one crossing ring.
+        "POLYGON((170 0,180 0,-180 0,-170 0,-170 5,-180 5,180 5,170 5,170 0))",
+        // A small sector at the pole.
+        "POLYGON((170 85,-170 85,-170 90,170 90,170 85))",
+        // The crossing ring has a hole beyond the line.
+        "POLYGON((170 0,-160 0,-160 9,170 9,170 0),(-175 2,-175 5,-170 5,-170 2,-175 2))",
+        // One part crosses, and another region is cut at the line.
+        "MULTIPOLYGON(((170 0,-170 0,-170 5,170 5,170 0)),((170 10,180 10,180 15,170 15,170 10)),((-180 10,-170 10,-170 15,-180 15,-180 10)))",
+        // Parts that meet at one point east of the line.
+        "MULTIPOLYGON(((170 0,-170 0,-170 5,170 5,170 0)),((-170 5,-160 5,-160 9,-170 9,-170 5)))",
+        // A belt that starts and ends at 10 and not at the line.
+        "POLYGON((10 0,100 0,-170 0,-80 0,10 0,10 9,-80 9,-170 9,100 9,10 9,10 0))",
+        "LINESTRING(179 0,-179 1)",
+        "GEOMETRYCOLLECTION(POLYGON((179 0,-179 0,-179 1,179 1,179 0)),POINT(0 0))",
+    ] {
+        assert_eq!(check(wkt), None, "{wkt}");
+    }
+    // The pair of seam vertices does not widen the box.
+    assert_eq!(
+        bbox("POLYGON((170 0,180 0,-180 0,-170 0,-170 5,-180 5,180 5,170 5,170 0))"),
+        [170., 0., -170., 5.]
+    );
+}
+
+#[test]
+fn broken_geometry_is_refused_by_rule_near_the_line_as_elsewhere() {
+    // Each shape is drawn round longitude 0, then moved onto the line.
+    let cases = [
+        (
+            "POLYGON((-5 0,5 5,5 0,-5 5,-5 0))",
+            Fault::RingCrossesItself,
+        ),
+        (
+            "POLYGON((-5 0,5 0,5 9,-5 9,-5 0),(6 2,6 4,8 4,8 2,6 2))",
+            Fault::HoleOutside,
+        ),
+        (
+            "POLYGON((-5 0,5 0,5 9,-5 9,-5 0),(-4 2,-4 5,1 5,1 2,-4 2),(0 3,0 6,4 6,4 3,0 3))",
+            Fault::HolesOverlap,
+        ),
+        (
+            "MULTIPOLYGON(((-5 0,5 0,5 9,-5 9,-5 0)),((2 2,8 2,8 4,2 4,2 2)))",
+            Fault::PartsOverlap,
+        ),
+        (
+            "MULTIPOLYGON(((-5 0,5 0,5 9,-5 9,-5 0)),((5 2,8 2,8 4,5 4,5 2)))",
+            Fault::PartsShareAnEdge,
+        ),
+    ];
+    for (wkt, rule) in cases {
+        let here = parse(wkt).unwrap();
+        assert_eq!(fault(&here, WGS), Some(rule), "{wkt}");
+        let there = on_the_line(&here);
+        assert_eq!(fault(&there, WGS), Some(rule), "{wkt} at 180");
+    }
+    // Regions as wide as the globe get no exemption.
+    for (wkt, rule) in [
+        (
+            "POLYGON((-180 -90,0 -90,180 -90,180 -60,20 -40,60 -40,60 -60,-90 -60,-180 -60,-180 -90))",
+            Fault::RingCrossesItself,
+        ),
+        (
+            "MULTIPOLYGON(((-180 -90,0 -90,180 -90,180 -60,0 -60,-180 -60,-180 -90)),((-180 -70,180 -70,180 -40,0 -40,-180 -40,-180 -70)))",
+            Fault::PartsOverlap,
+        ),
+        // The equator and back encloses nothing.
+        ("POLYGON((-180 0,0 0,180 0,0 0,-180 0))", Fault::RingCrossesItself),
+    ] {
+        assert_eq!(check(wkt), Some(rule), "{wkt}");
+    }
+    assert_eq!(check("POLYGON EMPTY"), Some(Fault::Empty));
+    assert_eq!(check("LINESTRING(1 1,1 1)"), Some(Fault::TooFewPoints));
+}
+
+#[test]
+fn a_local_frame_has_no_antimeridian() {
+    let wide = parse("POLYGON((-200 0,200 0,200 5,-200 5,-200 0))").unwrap();
+    let stored = StoredGeometry::encode_in(&wide, Space::Planar).unwrap();
+    assert_eq!(stored.bbox, [-200., 0., 200., 5.]);
+    assert_eq!(fault(&wide, Space::Planar), None);
+}
+
+#[test]
+fn joined_boxes_hold_both() {
+    let plain = join_bboxes([1., 2., 3., 4.], [-5., 0., 2., 3.]);
+    assert_eq!(plain, [-5., 0., 3., 4.]);
+    let fiji = [177., -20., -178., -12.];
+    for (other, joined) in [
+        ([178., -19., 179.5, -18.], [177., -20., -178., -12.]),
+        ([170., -19., 175., -18.], [170., -20., -178., -12.]),
+        ([-175., -19., -170., -18.], [177., -20., -170., -12.]),
+        ([179., -30., -160., -18.], [177., -30., -160., -12.]),
+        ([-180., -1., 180., 1.], [-180., -20., 180., 1.]),
+        ([1., 0., -1., 1.], [1., -20., -1., 1.]),
+        ([-179., 0., 177.5, 1.], [-180., -20., 180., 1.]),
+    ] {
+        assert_eq!(join_bboxes(fiji, other), joined);
+        assert_eq!(join_bboxes(other, fiji), joined);
+    }
+}
+
+fn on_the_line(g: &Geometry<f64>) -> Geometry<f64> {
+    use geo::MapCoords;
+    g.map_coords(|c| Coord {
+        x: if c.x < 0. { c.x + 180. } else { c.x - 180. },
+        y: c.y,
+    })
+}
+
+fn wrap(x: f64) -> f64 {
+    let w = (x + 180.).rem_euclid(360.) - 180.;
+    (w * 1e6).round() / 1e6
+}
+
+/// The rule the encoder had before: the narrower of two ways to cut the
+/// circle, from the vertices alone.
+fn from_vertices(g: &Geometry<f64>) -> [f64; 4] {
+    let r = g.bounding_rect().unwrap();
+    let (mut w, mut e) = (r.min().x, r.max().x);
+    if r.width() > 180. {
+        let moved = |c: Coord<f64>| if c.x < 0. { c.x + 360. } else { c.x };
+        let xs: Vec<f64> = g.coords_iter().map(moved).collect();
+        let lo = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if hi - lo < r.width() {
+            (w, e) = (lo, hi - 360.);
+        }
+    }
+    [w, r.min().y, e, r.max().y].map(|v| WGS.round(v))
+}
+
+/// A band between two lines, as x positions that only grow (and may pass
+/// 180) with a bottom and a top at each.
+fn band() -> impl Strategy<Value = Vec<(f64, f64, f64)>> {
+    let steps = prop::collection::vec((0.5f64..120., -60.0f64..-1., 1.0f64..60.), 2..14);
+    (-180.0f64..180., steps).prop_map(|(west, steps)| {
+        let mut x = west;
+        let mut out = Vec::new();
+        for (dx, low, high) in steps {
+            out.push((x, low, high));
+            x += dx;
+            if x - west >= 359. {
+                break;
+            }
+        }
+        out
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(600))]
+
+    /// Crossing anything or nothing, a box holds the vertices and the
+    /// inside, and it is the exact range while that leaves a gap.
+    #[test]
+    fn a_stored_box_holds_the_feature(band in band(), at in prop::collection::vec((0.0f64..1., 0.0f64..1.), 30)) {
+        prop_assume!(band.len() > 1);
+        let (west, east) = (band[0].0, band[band.len() - 1].0);
+        let bottom = band.iter().map(|b| (wrap(b.0), b.1));
+        let top = band.iter().rev().map(|b| (wrap(b.0), b.2));
+        let g = Geometry::Polygon(Polygon::new(bottom.chain(top).collect(), vec![]));
+        prop_assert_eq!(fault(&g, WGS), None);
+        let b = StoredGeometry::encode(&g).unwrap().bbox;
+        for c in g.coords_iter() {
+            prop_assert!(in_box(b, WGS.round(c.x), WGS.round(c.y)), "{:?} {:?}", b, c);
+        }
+        for (along, up) in at {
+            let x = west + along * (east - west);
+            let i = band.iter().rposition(|p| p.0 <= x).unwrap().min(band.len() - 2);
+            let (p, q) = (band[i], band[i + 1]);
+            let t = (x - p.0) / (q.0 - p.0);
+            let (low, high) = (p.1 + t * (q.1 - p.1), p.2 + t * (q.2 - p.2));
+            let y = low + (0.001 + 0.998 * up) * (high - low);
+            // Six decimals in the source: stay that far from the sides.
+            let x = x.clamp(west + 2e-6, east - 2e-6);
+            prop_assert!(in_box(b, wrap(x), y), "{:?} {} {}", b, x, y);
+        }
+        let width = if b[0] <= b[2] { b[2] - b[0] } else { b[2] + 360. - b[0] };
+        if !(west..=east).contains(&180.) || !(west..=east).contains(&360.) {
+            prop_assert!((width - (east - west)).abs() < 1e-5, "{:?} {} {}", b, west, east);
+        }
+        // Nothing changes for a regional feature.
+        if east - west < 180. {
+            prop_assert_eq!(b, from_vertices(&g));
+        }
+    }
+
+    /// Cut in two at the line, a region keeps its box and stays valid.
+    #[test]
+    fn a_split_region_has_the_box_of_the_whole(w in 1.0f64..90., e in 1.0f64..89., s in -80.0f64..0., h in 1.0f64..80.) {
+        let (w, e, s, n) = (WGS.round(180. - w), WGS.round(e - 180.), WGS.round(s), WGS.round(s + h));
+        let rect = |a: f64, b: f64| Polygon::new(
+            LineString::from(vec![(a, s), (b, s), (b, n), (a, n), (a, s)]), vec![]);
+        let split = Geometry::MultiPolygon(MultiPolygon(vec![rect(w, 180.), rect(-180., e)]));
+        prop_assert_eq!(fault(&split, WGS), None);
+        prop_assert_eq!(StoredGeometry::encode(&split).unwrap().bbox, [w, s, e, n]);
+        prop_assert_eq!(from_vertices(&split), [w, s, e, n]);
+    }
+}
