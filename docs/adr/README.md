@@ -108,6 +108,7 @@ release tag before relying on a feature in an installed package.
 | [0089](ADR/0089.md) | Browser | Decode Zstandard and Blosc in JavaScript files loaded on demand | proposed · maintainer review pending | implemented | [Source](../../browser/zstd.js) · [Evidence](ADR/0089.md#evidence) |
 | [0090](ADR/0090.md) | Import | Withhold sensitive text before writing public parcel files | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/conform.py) · [Evidence](ADR/0090.md#evidence) |
 | [0091](ADR/0091.md) | Import | Probe the next parcel vintage and share source downloads within a harvest | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/fetch.py) · [Evidence](ADR/0091.md#evidence) |
+| [0092](ADR/0092.md) | Import | Prepare census boundaries and names one region at a time | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/areas.py) · [Evidence](ADR/0092.md#evidence) |
 | [0095](ADR/0095.md) | Import | Expose parcel release permissions and define removal when no rows remain | proposed · maintainer review pending | planned | [Source](../../parcels/schema/release.md) · [Evidence](ADR/0095.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
