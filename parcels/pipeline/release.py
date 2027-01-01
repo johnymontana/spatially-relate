@@ -297,12 +297,25 @@ def _terms(record: Record, credit: dict[str, Any]) -> Terms:
     if record.id == "ca-nb-parcels":
         raise PipelineError("registry parcel numbers collide with assessment accounts in New Brunswick")
     if record.country == "ca" and (record.region == "nb" or record.jurisdiction == "13"):
+        # Allow only the reviewed source fields, including the fixed use lookup.
+        # A record's credits alone do not bind its mapping.
+        expected = {
+            "parcel_id": "Pan", "roll_year": "Assess_Yr", "locality": "TA_Desc",
+            "use_class": "Descript", "total_value": "Assess_Val", "value_year": "Assess_Yr",
+            "tax_amount": "Tax_Levy", "tax_year": "Assess_Yr",
+        }
+        fields = {
+            key: value.get("field") if isinstance(value, dict) else value
+            for key, value in record.conform.items() if key != "srs"
+        }
         locality = record.conform.get("locality")
+        use = record.conform.get("use_class")
         if (
             record.id != "ca-nb-assessment"
-            or record.conform.get("parcel_id") != "Pan"
+            or fields != expected
+            or not isinstance(use, dict) or "lookup" not in use
             or not isinstance(locality, dict)
-            or locality.get("field") != "TA_Desc"
+            or set(locality) - {"field", "nulls"}
         ):
             raise PipelineError("New Brunswick requires the assessment account and taxing authority")
     if record.access["protocol"] == "file":
@@ -578,6 +591,7 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
             if con.execute(
                 f"SELECT 1 FROM {read([file])} WHERE address IS NOT NULL OR number IS NOT NULL "
                 "OR street IS NOT NULL OR unit IS NOT NULL OR postcode IS NOT NULL "
+                "OR use_code IS NOT NULL OR use_desc IS NOT NULL OR owner_name IS NOT NULL "
                 "OR last_sale_date IS NOT NULL OR last_sale_year IS NOT NULL "
                 "OR last_sale_month IS NOT NULL OR last_sale_price IS NOT NULL LIMIT 1"
             ).fetchone():

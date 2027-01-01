@@ -67,6 +67,13 @@ def test_registry_map_alone_cannot_replace_assessment_keys():
     assert not any(c.startswith("last_sale_") for c in assessment.conform)
     assert assessment.conform["locality"]["field"] == "TA_Desc"
     assert not any("location" in str(value).lower() for value in assessment.conform.values())
+    credit = assessment.source_entry("2027-01-01", None)
+    with pytest.raises(PipelineError, match="nobody has reviewed"):
+        _terms(assessment, credit)
+    assessment.conform["use_desc"] = "Location"
+    with pytest.raises(PipelineError, match="requires the assessment"):
+        _terms(assessment, credit)
+
 
 def test_new_brunswick_checks_the_actual_files_and_every_credit(tmp_path):
     from parcels.pipeline.release import describe
@@ -79,6 +86,7 @@ def test_new_brunswick_checks_the_actual_files_and_every_credit(tmp_path):
     assessment = "ca-nb-assessment"
     blocked = {
         "address": "1 Test Way", "number": "1", "street": "Test Way", "unit": "1",
+        "use_code": "Z", "use_desc": "Test location", "owner_name": "Fixture LLC",
         "postcode": "X0X 0X0", "last_sale_year": 2026, "last_sale_month": 1,
         "last_sale_date": datetime.date(2026, 1, 1), "last_sale_price": 0.0,
     }
