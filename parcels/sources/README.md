@@ -41,7 +41,38 @@ Features are rows of the source, from counts read live unless marked. Fewer beco
 because roads, water and rows without a number are dropped. "Owners" says whether the source
 carries owner names, and not whether a release publishes them.
 
-| State | Record | Class | Owners | Features | Verified live on 2027-01-01 |
+### Canada
+
+| Province | Record | Class | Owners | Sample and coverage |
+| --- | --- | --- | --- | --- |
+| British Columbia | `ca-bc-parcels` | `attribution` | no | 2,505,872 polygons. The dashed PID takes precedence over a Crown PIN |
+| British Columbia | `ca-bc-vancouver-tax-report` (table) | `restricted` | no | 2026 values, tax and year built. Supply explicitly with `--table` for a local join |
+| New Brunswick | `ca-nb-assessment` | `attribution` | no | 484,526 assessment accounts with values and tax. Recommended for jurisdiction 13 |
+| New Brunswick | `ca-nb-parcels` | `attribution` | no | 605,580 registry features. Alternative geometry only |
+| Nova Scotia | `ca-ns-accounts` | `attribution` | no | 654,642 accounts. The coordinate columns each have 50,995 blanks |
+| Nova Scotia | `ca-ns-assessment`, `ca-ns-residential` (tables) | `attribution` | no | 654,642 accounts in the 2026 roll and 386,186 dwelling rows |
+| Québec | `ca-qc-roll-points` | `attribution` | no | 3,747,008 assessment points in the April 2026 geodatabase |
+| Québec | `ca-qc-roll-units`, `ca-qc-roll-addresses` (tables) | `attribution` | no | Values, use, building facts and first civic address. Use GDAL 3.12.4 or a version that reads the units table |
+
+Canadian sources await legal review. The samples above describe source rows before
+normalisation. The Nova Scotia and Québec points identify assessment accounts.
+Neither source supplies an open cadastral polygon here.
+
+- British Columbia's tax table stays restricted until a person confirms the City
+  may sublicense values from BC Assessment. The provincial fabric remains separate.
+- Use one New Brunswick map at a time. Assessment accounts and registry parcels
+  share 7,821 numbers that can identify different land. The free-text location
+  field and sales remain unmapped pending privacy review.
+- Nova Scotia's service limits the response size. Check each record's query
+  against the current count before a harvest. The local sample yielded 46 points
+  from 51 accounts and five empty geometries. It passed the pipeline checks.
+- Québec forbids re-identifying owners. Keep the three records on the same vintage.
+  Review unmapped municipality codes before comparing totals. The records explain
+  which codes the pipeline counts as missing a jurisdiction.
+
+### United States
+
+| Region | Record | Class | Owners | Features | Verified live on 2027-01-01 |
 | --- | --- | --- | --- | --- | --- |
 | Connecticut | `us-ct-parcels-cama` | `open` | yes | 1,320,686 | Layer, fields, counts, licence field of the item. Samples fetched and run through the pipeline |
 | Florida | `us-fl-parcels-*` (8 records) | `restricted` | no | 10,951,117 | Terms, file listing, projection and row count of all 67 county files. Nine counties run |
