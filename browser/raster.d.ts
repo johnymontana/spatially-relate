@@ -118,13 +118,24 @@ export type Along = { axis: string } & (
   { indices?: readonly [first: number, last: number]; range?: never });
 /** "trend" is the least squares slope per unit of the axis coordinate. */
 export type Statistic = "mean" | "min" | "max" | "sum" | "trend";
-/** `minCount` is how many slices need a value, all of them by default. A
- * trend needs two in any case. */
-export interface Reduce { statistics: readonly Statistic[]; minCount?: number }
+type Comparison = "greaterThan" | "atLeast" | "lessThan" | "atMost";
+/** One comparison with a finite number in the units of the band, such as
+ * `{ greaterThan: 35 }`. Decoded values are compared exactly as 64-bit
+ * floats. */
+export type Threshold = { [K in Comparison]: { readonly [P in K]: number } &
+  { readonly [P in Exclude<Comparison, K>]?: never } }[Comparison];
+/** Statistics, up to 16 thresholds, or both. `minCount` is how many slices
+ * need a value, all of them by default. A trend needs two in any case. */
+export type Reduce = { minCount?: number } & (
+  { statistics: readonly Statistic[]; thresholds?: readonly Threshold[] } |
+  { statistics?: readonly Statistic[]; thresholds: readonly Threshold[] });
 /** One entry per point or zone, NaN with fewer than `minCount` valid slices.
- * `count` is the number of valid slices. Only requested statistics appear. */
+ * `count` is the number of valid slices. Only requested statistics appear.
+ * `thresholds` follows the order of the request and is absent without any.
+ * `passed` is how many of the `count` valid slices pass the threshold. */
 export type Reduced = { minCount: number; count: Uint32Array } &
-  { [K in Statistic]?: Float64Array };
+  { [K in Statistic]?: Float64Array } &
+  { thresholds?: (Threshold & { passed: Float64Array })[] };
 export interface PointSeries {
   frame: string; points: readonly XY[]; method?: Method; select?: Select;
   along: Along; reduce?: Reduce;
@@ -155,7 +166,7 @@ export interface PointColumns extends Metadata, SeriesAxis {
 }
 /** Zone z and slice s are at `z * coordinates.length + s` of every column.
  * `mean`, `min` and `max` are NaN without data or below `minCoverage`.
- * Reductions run over `mean`. */
+ * Reductions, thresholds included, run over `mean`. */
 export interface ZoneColumns extends Metadata, SeriesAxis {
   /** `includedAreaM2` is present only with area weights. */
   zones: { id: string; included: number; outside: number; includedAreaM2?: number }[];

@@ -22,8 +22,8 @@ contents directly when using MCP.
 | [points](../examples/terrain/native/points.json) | `points` | Bilinear sampling with scale and offset returns `[3,8,27]`. |
 | [profile](../examples/terrain/native/profile.json) | `profile` | Positive offsets are left of travel. Each station retains caller offset order. |
 | [zones](../examples/terrain/native/zones.json) | `zones` | Seven of eight roof centres have data. The median is 4. |
-| [point-series](../examples/terrain/native/point-series.json) | `pointSeries` | The first point warms by 0.5 K a year. The second has a gap, so its trend is `null`. |
-| [zone-series](../examples/terrain/native/zone-series.json) | `zoneSeries` | Slice means `[10.5,11.5,12]`. Coverage falls to 0.5 in the last year. |
+| [point-series](../examples/terrain/native/point-series.json) | `pointSeries` | The first point warms by 0.5 K a year. The second has a gap, so its trend is `null`. The first is above 10.5 K in one of three years and at least 10.5 K in two. |
+| [zone-series](../examples/terrain/native/zone-series.json) | `zoneSeries` | Slice means `[10.5,11.5,12]`. Coverage falls to 0.5 in the last year. Two of the three means are above 11 K. |
 | [visibility](../examples/terrain/native/visibility.json) | `visibility` | A shed blocks the first two views. The model has incomplete obstacle coverage. |
 | [surface-from-height](../examples/terrain/native/surface-from-height.json) | `surfaceFromHeight` | The height mask removes the middle sample, giving `[3,null,39]`. |
 

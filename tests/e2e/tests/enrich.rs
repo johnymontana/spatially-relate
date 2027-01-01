@@ -959,3 +959,103 @@ fn seam_distance_measures_the_short_way_in_either_direction() {
         assert!((rows[0]["m"].as_f64().unwrap() - 22.263898).abs() < 0.001);
     }
 }
+
+/// ADR 0080: regions around a pole join like any other, and neither ±180°
+/// nor the pole is a boundary. The browser suite expects the same answers.
+#[test]
+fn circumpolar_regions_join_their_neighbours() {
+    let Some((env, store)) = setup("circumpolar") else {
+        return;
+    };
+    env.install("geo-import");
+    env.run_checked(
+        "geo-import",
+        &store,
+        &[
+            &e2e::fixture("circumpolar.csv"),
+            "--label",
+            "Area",
+            "--key",
+            "id",
+            "--strict",
+        ],
+    );
+    let regions = "n.kind = 'region'";
+    let sides = ["--from", "Area", "--from-where", regions, "--to-where"];
+    let mut touches = sides.to_vec();
+    touches.extend([regions, "--predicate", "touches"]);
+    touches.extend(["--props", "sharedBoundaryM", "--props", "overlapAreaM2"]);
+    env.run_checked("geo-enrich", &store, &touches);
+    let rows = env.query(
+        &store,
+        "MATCH (a:Area)-[r:TOUCHES]->(b:Area) RETURN a.key AS a, b.key AS b, \
+         r.sharedBoundaryM AS m, r.overlapAreaM2 AS o ORDER BY a.key, b.key",
+    );
+    // Parallels and meridians of the WGS 84 ellipsoid, where the shared
+    // line has no slanted part.
+    let expected = [
+        ("arctic", "siberia", None),
+        ("cape", "pacific", None),
+        ("cape", "southern", Some(1_435_034.0)),
+        ("east-ice", "southern", None),
+        // 124° along 83° south, 8° of 56° west and 13° of the antimeridian.
+        ("east-ice", "west-ice", Some(4_032_188.0)),
+        // 101° along 56° south and 6° of the antimeridian.
+        ("pacific", "southern", Some(6_969_384.0)),
+        ("southern", "west-ice", None),
+    ];
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), expected.len(), "{rows:?}");
+    for (row, (a, b, length)) in rows.iter().zip(expected) {
+        assert_eq!((&row["a"], &row["b"]), (&a.into(), &b.into()));
+        let m = row["m"].as_f64().unwrap();
+        assert!(
+            length.is_none_or(|l: f64| (m / l - 1.0).abs() < 1e-4),
+            "{row}"
+        );
+        assert!(m > 0.0 && row["o"].as_f64().unwrap() < 1e6, "{row}");
+    }
+
+    let mut within = sides.to_vec();
+    within[3] = "n.kind <> 'region'";
+    within.extend([regions, "--predicate", "within"]);
+    env.run_checked("geo-enrich", &store, &within);
+    let found = pairs(
+        &env,
+        &store,
+        "MATCH (a:Area)-[:WITHIN]->(b:Area) RETURN a.key AS a, b.key AS b ORDER BY a.key",
+    );
+    let expected = [
+        ("cap", "arctic"),
+        ("pin-arctic-seam", "arctic"),
+        ("pin-east-ice", "east-ice"),
+        ("pin-north-pole", "arctic"),
+        ("pin-south-pole", "east-ice"),
+        ("pin-southern", "southern"),
+        ("pin-southern-seam", "southern"),
+        ("pin-west-ice", "west-ice"),
+    ];
+    assert_eq!(found, expected.map(|(a, b)| (a.to_string(), b.to_string())));
+
+    // Distances still need one local projection.
+    let out = env.run_raw(
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Area",
+            "--predicate",
+            "dwithin",
+            "--geometry",
+            "--distance-m",
+            "5",
+        ],
+        &[],
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("east-ice") && stderr.contains("180°"),
+        "{stderr}"
+    );
+}
