@@ -711,9 +711,9 @@ first recommended, the recommendation is noted.
 | D6 | UK sale prices and certificates | Sale prices are published without address text. Certificates stay a recipe | The plan recommended polygons only at first |
 | D7 | What a prebuilt store holds | Parcels, adjacency, and Overture buildings and addresses | The plan recommended adjacency only at first |
 | D8 | Graph shape | One `Parcel` label, with a point where the source has no polygon | |
-| D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address |
+| D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address. Confirmed on 2027-01-01: this form is the only route for now, and a valid request is acted on within 72 hours |
 | D10 | Legal review | Staged. Explicit-grant US sources with no owner names are published without one. Organisation names, `presumed` sources and UK sale prices wait for a review | The plan recommended a review before any release |
-| D11 | Florida and Texas | In the first release, as county stores built on free runners | First deferred as user-run recipes, on an estimate that they would not fit. Reversed after Milestone 0 showed that they do. Note of 2027-01-01: every Florida source record has the class `restricted`, because the Conditions of Use of the Department of Revenue forbid redistribution. So Florida is a user-run recipe until a person settles the terms. Texas is unchanged |
+| D11 | Florida and Texas | In the first release, as county stores built on free runners | First deferred as user-run recipes, on an estimate that they would not fit. Reversed after Milestone 0 showed that they do. Note of 2027-01-01: every Florida source record has the class `restricted`, because the Conditions of Use of the Department of Revenue forbid redistribution. So Florida is a user-run recipe until a person settles the terms. Texas is unchanged Also decided on 2027-01-01: Florida stays a recipe until a person settles the two texts, and Hawaii is classed presumed and waits for the legal review |
 
 **Actions only the maintainer can take.**
 

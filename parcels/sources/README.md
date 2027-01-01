@@ -46,9 +46,9 @@ carries owner names, and not whether a release publishes them.
 | Connecticut | `us-ct-parcels-cama` | `open` | yes | 1,320,686 | Layer, fields, counts, licence field of the item. Samples fetched and run through the pipeline |
 | Florida | `us-fl-parcels-*` (8 records) | `restricted` | no | 10,951,117 | Terms, file listing, projection and row count of all 67 county files. Nine counties run |
 | Florida | `us-fl-nal-*` (8 tables) | `restricted` | yes | one row per tax account | Terms, guide, header of all 67 rolls. Fourteen rolls read in full |
-| Hawaii | `us-hi-parcels` | `open` | no | 384,035 | File read in full, and its terms |
-| Hawaii | `us-hi-hawaii-county` (table) | `open` | yes, large landowners only | 135,718 | File read in full, and its terms |
-| Hawaii | `us-hi-maui-county` (table) | `open` | no | 51,245 | File read in full, and its terms |
+| Hawaii | `us-hi-parcels` | `presumed` | no | 384,035 | File read in full, and its terms |
+| Hawaii | `us-hi-hawaii-county` (table) | `presumed` | yes, large landowners only | 135,718 | File read in full, and its terms |
+| Hawaii | `us-hi-maui-county` (table) | `presumed` | no | 51,245 | File read in full, and its terms |
 | Hawaii | `us-hi-kauai-county` (table) | `presumed` | yes | 25,119 | File read in full, with the County's terms inside it |
 | Hawaii | `us-hi-honolulu-values` (table) | `presumed` | no | 325,569 | Fields, counts, terms. A sample run |
 | Hawaii | `us-hi-honolulu-classes` (table) | `presumed` | no | 327,182 | Fields, counts, terms. A sample run |

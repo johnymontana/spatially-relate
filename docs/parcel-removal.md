@@ -84,9 +84,8 @@ The closed report stays on GitHub, where you and the maintainers can still read 
 
 <!-- The one place that states the response time. Other pages link here. -->
 
-**Not set yet.** The maintainer has to confirm a time before the first release. The plan proposes
-72 hours from the report to the removal. Until the time is confirmed, this is a proposal and not
-a promise.
+We act within 72 hours of a valid report: we acknowledge it and remove the parcel or name from the
+current release. No release exists yet, so there is nothing to remove today.
 
 Some laws set a time of their own for some people. If one applies to you, say in the report that
 you ask under it, and name the law. You need not explain more.
