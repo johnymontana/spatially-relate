@@ -94,8 +94,10 @@ def attribution(document: dict[str, Any], created: str) -> str:
     lines = [
         "# Attribution",
         "",
-        f"Parcel release {document['release']}, created {created}. Whoever republishes the data "
-        "keeps the credits of the sources used.",
+        (
+            f"Parcel release {document['release']}, created {created}. Whoever republishes the "
+            "data keeps the credits of the sources used."
+        ),
         "",
         USE,
     ]
@@ -116,8 +118,10 @@ def attribution(document: dict[str, Any], created: str) -> str:
                 f"- Source: <{s['url']}>",
                 f"- Retrieved: {s['retrieved']}",
                 f"- Roll year: {year}",
-                f"- Coverage: {at['country']}/{at['region']}, {len(at['jurisdictions'])} "
-                f"jurisdiction(s), {s['parcels']} parcel(s)",
+                (
+                    f"- Coverage: {at['country']}/{at['region']}, {len(at['jurisdictions'])} "
+                    f"jurisdiction(s), {s['parcels']} parcel(s)"
+                ),
                 "",
                 "Terms, word for word:",
                 "",

@@ -15,9 +15,13 @@ from .. import schema
 from .check import check
 from .conform import conform
 from .fetch import Client, fetch, probe
+from .publish import publish
+from .release import Gate, release
 from .run import run
 from .stamp import Table, stamp
+from .stores import stores
 from .suppress import VARIABLE, suppress
+from .withdraw import withdraw
 from .work import PipelineError, Work
 from .write import write
 
@@ -27,6 +31,13 @@ def table(text: str) -> tuple[str, Table]:
         return Table.parse(text)
     except PipelineError as e:
         raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def countries(text: str) -> frozenset[str]:
+    found = frozenset(text.split(","))
+    if not found <= {"ca", "gb"}:
+        raise argparse.ArgumentTypeError("give ca, gb or ca,gb")
+    return found
 
 
 def parser() -> argparse.ArgumentParser:
@@ -101,6 +112,63 @@ def parser() -> argparse.ArgumentParser:
     for add in (polite, joined, profile, suppression):
         add(p)
     areas(p, False)
+
+    def based(name: str, help: str) -> argparse.ArgumentParser:
+        p = stage(name, help, record=False)
+        p.add_argument(
+            "--base", type=Path, required=True, help="the directory of latest.json and the releases"
+        )
+        return p
+
+    def dated(p):
+        p.add_argument("--created", help="the date of the release, YYYY-MM-DD (today, in UTC)")
+
+    p = based("release", "assemble a release from work directories")
+    p.add_argument("inputs", type=Path, nargs="+", help="work directories with normalised output")
+    suppression(p)
+    dated(p)
+    p.add_argument(
+        "--replaces",
+        metavar="PATH_OR_URL",
+        help="the published latest.json that the new one replaces (default: that of --base)",
+    )
+    p.add_argument("--area-names", type=Path, help="a csv with the columns area and name")
+    gate = p.add_argument_group("what waits for the legal review")
+    gate.add_argument(
+        "--allow-countries",
+        type=countries,
+        default=frozenset(),
+        metavar="ca,gb",
+        help="release sources of these countries too",
+    )
+    gate.add_argument("--allow-presumed", action="store_true", help="release presumed sources")
+    gate.add_argument(
+        "--publish-organisation-names",
+        action="store_true",
+        help="keep the owner names of governments and companies",
+    )
+    gate.add_argument(
+        "--allow-uk-sale-prices", action="store_true", help="release sale prices of gb"
+    )
+    based("publish", "copy the release that latest.json names to a bucket")
+    p = based("withdraw", "replace the published release by one without the listed parcels")
+    suppression(p)
+    dated(p)
+    p.add_argument(
+        "--full",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="WORK",
+        help="a work directory with the full profile of the release, for owner hashes",
+    )
+    p = based("stores", "write the catalogue of prebuilt stores")
+    p.add_argument("archives", type=Path, help="the directory with <id>.tar.gz and <id>.json")
+    p.add_argument(
+        "--allow-other-layers",
+        action="store_true",
+        help="list stores with a layer that is not from the release",
+    )
     return top
 
 
@@ -124,6 +192,26 @@ def main(argv: list[str] | None = None) -> int:
         "write": lambda: write(a.record, work, profiles),
         "suppress": lambda: suppress(work, a.list),
         "check": lambda: check(work, a.trees),
+        "release": lambda: release(
+            work,
+            a.inputs,
+            a.base,
+            gate=Gate(
+                a.allow_countries,
+                a.allow_presumed,
+                a.publish_organisation_names,
+                a.allow_uk_sale_prices,
+            ),
+            created=a.created,
+            replaces=a.replaces,
+            area_names=a.area_names,
+            suppression=a.list,
+        ),
+        "publish": lambda: publish(work, a.base),
+        "withdraw": lambda: withdraw(
+            work, a.base, suppression=a.list, full=a.full, created=a.created
+        ),
+        "stores": lambda: stores(work, a.base, a.archives, other_layers=a.allow_other_layers),
         "run": lambda: run(
             a.record,
             work,

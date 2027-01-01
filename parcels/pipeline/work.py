@@ -34,6 +34,7 @@ class Work:
     """Where the stages of one source read and write.
 
     raw/<source id>/         what fetch downloaded
+    records/<source id>.json the source records as conform read them
     conformed/, stamped/     one Parquet file per jurisdiction, for the next stage only
     normalised/, full/       the public and the full profile, in the layout of parcel.md
     reports/<stage>.json     the counts of each stage

@@ -160,6 +160,11 @@ web/                      the one browser app (Vite + MapLibre, static, no backe
                           the map, a graph view and the result table, routing and
                           what-if in the tab, a timetable view, a Cypher console,
                           export (dev/test in web/README.md)
+parcels/                  public parcel data: the contract of a normalised parcel file and
+                          of a release (parcels/schema), and the Python pipeline that
+                          writes both, to a bucket if asked (parcels/pipeline). No
+                          package, bridge or Cargo crate depends on it
+                          (test: python3 -m pytest parcels/tests -q)
 extensions/<package>      one executable + package/extension.json each
 tests/e2e                 drives the real relate binary
 fixtures/                 small, original or synthetic test data
