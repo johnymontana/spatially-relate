@@ -92,7 +92,10 @@ def summary(root):
     ids = identifiers(selected, 200) if selected else list(records)
     client = Client()
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-        print("| Source | Reachable | Changed | Next vintage |\n|---|---|---|---|", file=out)
+        print(
+            "| Source | Reachable | Changed | Next vintage |\n|---|---|---|---|",
+            file=out,
+        )
         for name in ids:
             require(name in records, "Unknown source")
             r = records[name]
@@ -106,12 +109,47 @@ def summary(root):
                 d = probe(r, Work(root), client).detail
                 vintage = d.get("nextVintage", {})
                 next_year = int(vintage["year"]) if vintage.get("reachable") else "—"
+                changed = (
+                    "no baseline"
+                    if not d.get("fetched")
+                    else ("unknown" if d.get("changed") is None else bool(d["changed"]))
+                )
                 print(
-                    f"| {name} | {bool(d['reachable'])} | {bool(d.get('changed'))} | {next_year} |",
+                    f"| {name} | {bool(d['reachable'])} | {changed} | {next_year} |",
                     file=out,
                 )
             except PipelineError:
                 print(f"| {name} | failed | — | — |", file=out)
+
+
+def store_summary(path):
+    """Publish only measurements and the validated selector for approval."""
+    report = json.loads(path.read_text())
+    area = os.environ["AREA"]
+    require(
+        AREA.fullmatch(area) and report["store"]["area"] == area, "Unexpected store"
+    )
+    numbers = {
+        name: report["counts"][name]
+        for name in (
+            "parcels",
+            "parcelsLeftOut",
+            "relationships",
+            "storeBytes",
+            "archiveBytes",
+            "memoryEstimateBytes",
+            "openMemoryBytes",
+            "milliseconds",
+        )
+    }
+    require(
+        all(type(v) is int and v >= 0 for v in numbers.values()), "Invalid measurements"
+    )
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        print(f"### {area}\n", file=out)
+        for name, value in numbers.items():
+            print(f"- {name} {value:,}", file=out)
+        print("- Warnings", len(report["warnings"]), file=out)
 
 
 def public_file(path):
@@ -129,14 +167,19 @@ def payload(folder):
     count = 0
     for p in sorted(folder.rglob("*")):
         rel = p.relative_to(folder)
-        require("full" not in rel.parts and not p.is_symlink(), "Private or linked artifact path")
+        require(
+            "full" not in rel.parts and not p.is_symlink(),
+            "Private or linked artifact path",
+        )
         if p.is_dir():
             continue
         if rel.as_posix() not in {"area-names.csv", "selection.json"}:
             require(PUBLIC.fullmatch(rel.as_posix()), "Unexpected artifact member")
             f = public_file(p)
             for batch in f.iter_batches(columns=["owner_name"]):
-                require(batch.column(0).null_count == batch.num_rows, "Owner in artifact")
+                require(
+                    batch.column(0).null_count == batch.num_rows, "Owner in artifact"
+                )
             count += 1
         yield rel
     require(count and (folder / "area-names.csv").is_file(), "Incomplete harvest")
@@ -150,16 +193,22 @@ def seal(work, names, certificate, target, selection):
         for src in work.path("normalised").rglob("*.parquet"):
             rel = src.relative_to(work.root)
             require(
-                PUBLIC.fullmatch(rel.as_posix()) and not src.is_symlink(), "Unexpected public path"
+                PUBLIC.fullmatch(rel.as_posix()) and not src.is_symlink(),
+                "Unexpected public path",
             )
             public_file(src)
             dst = folder / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             _copy(con, src, dst, False)
         names = Path(names)
-        require(names.is_file() and not names.is_symlink(), "Expected a regular names file")
+        require(
+            names.is_file() and not names.is_symlink(), "Expected a regular names file"
+        )
         with names.open(encoding="utf-8-sig") as file:
-            require(next(csv.reader(file)) == ["area", "name"], "Unexpected area names header")
+            require(
+                next(csv.reader(file)) == ["area", "name"],
+                "Unexpected area names header",
+            )
         checked = read_names(names)
         with (folder / "area-names.csv").open("w", newline="") as out:
             writer = csv.writer(out)
@@ -186,7 +235,10 @@ def seal(work, names, certificate, target, selection):
             str(cert),
         ]
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as child:
-            with child.stdin as stream, tarfile.open(fileobj=stream, mode="w|") as archive:
+            with (
+                child.stdin as stream,
+                tarfile.open(fileobj=stream, mode="w|") as archive,
+            ):
                 for rel in members:
                     archive.add(folder / rel, arcname=rel.as_posix(), recursive=False)
             require(child.wait() == 0, "Sealing failed")
@@ -220,7 +272,8 @@ def unseal(work, source, key):
                 require(
                     m.isfile()
                     and (
-                        m.name in {"area-names.csv", "selection.json"} or PUBLIC.fullmatch(m.name)
+                        m.name in {"area-names.csv", "selection.json"}
+                        or PUBLIC.fullmatch(m.name)
                     ),
                     "Unexpected artifact member",
                 )
@@ -297,7 +350,11 @@ def provenance(run, sha):
 def authorize():
     number = os.environ["HARVEST_RUN"]
     require(re.fullmatch("[1-9][0-9]{0,19}", number), "Expected one run number")
-    result = subprocess.check_output(["gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}"])
+    head = subprocess.check_output(["gh", "api", f"repos/{REPOSITORY}/git/ref/heads/main"])
+    require(json.loads(head)["object"]["sha"] == os.environ["GITHUB_SHA"], "Main changed")
+    result = subprocess.check_output(
+        ["gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}"]
+    )
     provenance(json.loads(result), os.environ["GITHUB_SHA"])
 
 
@@ -405,6 +462,8 @@ def main(command):
         return matrix(command == "areas")
     if command == "probe":
         return summary(root)
+    if command == "store-summary":
+        return store_summary(root.parent / "build/reports/store.json")
     if command == "harvest":
         return harvest(root)
     if command == "authorize":

@@ -48,7 +48,8 @@ pending job with a later one even when running jobs cannot be cancelled.
 
 1. Run **parcels-check** for the offline tests. **parcels-probe** reads
    metadata and writes a summary. Leave its input blank for the catalogue
-   or name the records to check. Review vintage changes before harvesting.
+   or name the records to check. A fresh runner has no previous fetch to
+   compare. Review next-vintage availability and terms before harvesting.
 2. Dispatch **parcels-harvest** with up to 20 comma-separated US geometry
    record IDs. Each job prepares boundaries, fetches the record and its
    tables, conforms, stamps and writes both profiles. It checks public
@@ -69,6 +70,8 @@ pending job with a later one even when running jobs cannot be cancelled.
    parcels and stack-lead adjacency only, with Relate 1.7.0. Approve the
    catalogue after checking the selection. Review the archive credits,
    memory measurements and the current release ID before announcing it.
+   The job summary lists measured open memory and the planning estimate in
+   bytes. Investigate warnings privately before approving publication.
 
 ## Handle a removal
 
@@ -79,3 +82,11 @@ including partial deletes. Resolve historical matches privately. Purge
 host caches, confirm deletion with mirrors, and rebuild stores from the
 replacement release. Verify that a fresh download omits every affected
 parcel before closing the private report. Never publish an advisory.
+
+If removal covers every remaining parcel, the stage refuses before writing.
+Stop other releases, restrict public access at the origin immediately and
+follow the [private procedure](parcel-removal.md) to remove affected objects,
+stores and stale pointers manually. Preserve the list of used release IDs
+privately. Do not reuse one or repoint to a withdrawn release. Resolve the
+empty catalogue with the maintainer before reopening access. A request that
+matches an older release alone can delete it without replacing the current one.

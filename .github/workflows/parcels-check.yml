@@ -14,7 +14,7 @@
     "test": {
       "if": "github.repository == 'johnymontana/spatially-relate' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",
       "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 60,
+      "timeout-minutes": 120,
       "steps": [
         {
           "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
@@ -33,8 +33,21 @@
           "run": "sudo apt-get update && sudo apt-get install -y gdal-bin && python3 -m pip install -r parcels/requirements.txt"
         },
         {
+          "uses": "./.github/actions/install-relate",
+          "with": {
+            "version": "v1.7.0"
+          }
+        },
+        {
+          "name": "Build the extensions for host tests",
+          "run": "rustup toolchain install 1.99.0 --profile minimal && cargo +1.99.0 build --locked -p parcel-to-graph -p geo-enrich"
+        },
+        {
           "name": "Run all parcel tests",
-          "run": "python3 -m pytest parcels/tests -q"
+          "run": "python3 -m pytest parcels/tests -q",
+          "env": {
+            "SPATIALLY_RELATE_REQUIRE_HOST": "1"
+          }
         }
       ]
     }

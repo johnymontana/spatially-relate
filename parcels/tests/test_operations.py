@@ -34,7 +34,9 @@ def test_dispatch_and_authority():
         workflow = json.loads(text)
         assert list(workflow["on"]) == ["workflow_dispatch"]
         assert workflow["permissions"] == (
-            {"contents": "read", "actions": "read"} if name == "release" else {"contents": "read"}
+            {"contents": "read", "actions": "read"}
+            if name == "release"
+            else {"contents": "read"}
         )
         assert workflow["concurrency"] == {
             "group": "parcels-" + ("bucket" if name in BUCKET else name),
@@ -81,7 +83,9 @@ def test_untrusted_artifact_rejected():
     provenance(valid, "abc")
     for key in valid:
         with pytest.raises(PipelineError):
-            provenance(valid | {key: {} if key.endswith("repository") else "untrusted"}, "abc")
+            provenance(
+                valid | {key: {} if key.endswith("repository") else "untrusted"}, "abc"
+            )
     for text in ("a,a", ",", "a,b,c"):
         with pytest.raises(PipelineError):
             identifiers(text, 2)
@@ -124,7 +128,13 @@ def test_sealed_artifact_never_contains_private_files(work, tmp_path):
     write(RECORD, work)
     names = tmp_path / "areas.csv"
     names.write_text("area,name\n")
-    seal(work, names, cert.read_text(), out, {"id": "us-zz-test", "sources": ["us-zz-test"]})
+    seal(
+        work,
+        names,
+        cert.read_text(),
+        out,
+        {"id": "us-zz-test", "sources": ["us-zz-test"]},
+    )
     other = Work(tmp_path / "reader")
     unseal(other, out, key.read_text())
     members = list(payload(other.root))
@@ -144,9 +154,59 @@ def test_missing_artifact_stops_the_release(tmp_path):
     selection = {"id": "us-aa-test", "sources": ["us-aa-test", "us-bb-test"]}
     with pytest.raises(PipelineError, match="incomplete"):
         check_selection("us-aa-test", selection, {"harvest-us-aa-test"})
-    check_selection("us-aa-test", selection, {"harvest-us-aa-test", "harvest-us-bb-test"})
+    check_selection(
+        "us-aa-test", selection, {"harvest-us-aa-test", "harvest-us-bb-test"}
+    )
     for ext in (".tar.gz", ".json"):
         (tmp_path / ("us-county-99001" + ext)).touch()
     check_archives(tmp_path, "us/county/99001")
     with pytest.raises(PipelineError, match="incomplete"):
         check_archives(tmp_path, "us/county/99001,us/county/99003")
+
+
+def test_store_summary_only_displays_validated_counts(tmp_path, monkeypatch):
+    from parcels.operations import store_summary
+
+    path = tmp_path / "report"
+    summary = tmp_path / "summary"
+    area = "us/county/99001"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("AREA", area)
+    counts = dict.fromkeys(
+        [
+            "parcels",
+            "parcelsLeftOut",
+            "relationships",
+            "storeBytes",
+            "archiveBytes",
+            "memoryEstimateBytes",
+            "openMemoryBytes",
+            "milliseconds",
+        ],
+        12,
+    )
+    report = {"store": {"area": area}, "counts": counts, "warnings": ["PRIVATE"]}
+    counts["extra"] = "PRIVATE"
+    path.write_text(json.dumps(report))
+    store_summary(path)
+    text = summary.read_text()
+    assert area in text and "PRIVATE" not in text and "openMemoryBytes 12" in text
+    for field in ("parcels", "storeBytes", "openMemoryBytes"):
+        path.write_text(json.dumps(report | {"counts": counts | {field: "PRIVATE"}}))
+        with pytest.raises(PipelineError):
+            store_summary(path)
+    assert summary.read_text() == text
+
+
+def test_main_moved_during_approval(monkeypatch):
+    from parcels.operations import authorize
+
+    def changed(argv):
+        assert argv == ["gh", "api", "repos/johnymontana/spatially-relate/git/ref/heads/main"]
+        return b'{"object":{"sha":"new"}}'
+
+    monkeypatch.setenv("HARVEST_RUN", "123")
+    monkeypatch.setenv("GITHUB_SHA", "old")
+    monkeypatch.setattr(subprocess, "check_output", changed)
+    with pytest.raises(PipelineError, match="Main changed"):
+        authorize()
