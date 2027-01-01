@@ -1,5 +1,5 @@
 {
- "bytes": 299323,
+ "bytes": 299480,
  "credits": {
   "layers": {
    "Country": [
@@ -26,8 +26,9 @@
  "nodes": 179,
  "parts": [
   {
-   "bytes": 276979,
+   "bytes": 276969,
    "count": 177,
+   "decodedBytes": 276969,
    "file": "n-Country.jsonl",
    "id": "n:Country",
    "kind": "node",
@@ -55,11 +56,13 @@
     "srid",
     "subregion"
    ],
+   "sha256": "510d024e8bd4221d17231bacbf0915012b812d14e639e002fd62b0828b4e9e5e",
    "temporals": {}
   },
   {
-   "bytes": 2155,
+   "bytes": 2326,
    "count": 2,
+   "decodedBytes": 2326,
    "file": "n-GeoImportRun.jsonl",
    "id": "n:GeoImportRun",
    "kind": "node",
@@ -89,13 +92,15 @@
     "window",
     "written"
    ],
+   "sha256": "b2e6aac10f7eaa5e9edf4e6a631e651c4dbb765d89a7c3274bdf85844f8c56d0",
    "temporals": {
     "finishedAt": "datetime"
    }
   },
   {
-   "bytes": 20189,
+   "bytes": 20185,
    "count": 314,
+   "decodedBytes": 20185,
    "drawable": true,
    "file": "r-Country-TOUCHES-Country.jsonl",
    "from": "Country",
@@ -108,6 +113,7 @@
    "properties": [
     "sharedBoundaryM"
    ],
+   "sha256": "2cf6196f97a948bff7cb7d47b27e2e178d82782064a26cbdf86bc7583548fbed",
    "temporals": {},
    "to": "Country",
    "type": "TOUCHES",
@@ -115,5 +121,6 @@
   }
  ],
  "relationships": 314,
+ "revision": "d692165f8e03c86cdc5fee2eca880b242b822560ddf3383e366b26a5861434a4",
  "store": "borders"
 }

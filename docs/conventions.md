@@ -102,10 +102,12 @@ on a flat map. It is stored with the longitudes `[-180, 180]` and
 latitudes up to the pole of the hemisphere where it mostly lies, and
 `geo-enrich` joins it as that region. `--validate` rejects it.
 
-Versions up to 0.4.0 judged the range left out by the vertices alone. A
-region that circles the globe could then have a box that misses a sliver
-near longitude 0, or the pole that it encloses. Import such a layer again to correct its
-`bbox` and `loc`. Other features keep their values.
+Builds without #291, which include the browser package up to 0.6.0, judged
+the range left out by the vertices alone. A region that circles the globe
+could then have a box that misses a sliver near longitude 0, or the pole
+that it encloses. Import such a layer again to correct its `bbox` and `loc`.
+Other features keep their values. The compatibility guide has
+[a query that lists the features to import again](../examples/site/compatibility.qmd#features-to-import-again).
 
 ## Relationship vocabulary
 

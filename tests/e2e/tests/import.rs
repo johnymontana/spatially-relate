@@ -1378,3 +1378,227 @@ fn global_regions_validate_and_their_boxes_hold_them() {
         "{err}"
     );
 }
+
+/// The Cypher of the compatibility guide on importing features again, in
+/// page order: the query that lists them, the query for their imports, and
+/// the deletions before a pair join and before a join over a whole set. It
+/// is read from the page so that the page is what is tested.
+fn reimport_guide() -> [String; 4] {
+    let page = e2e::workspace_root().join("examples/site/compatibility.qmd");
+    let text = std::fs::read_to_string(page).unwrap();
+    let section = text
+        .split("\n## Features to import again\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("the section of the upgrade query");
+    let blocks: Vec<String> = section
+        .split("```cypher\n")
+        .skip(1)
+        .map(|block| block.split("```").next().unwrap().to_string())
+        .collect();
+    blocks.try_into().expect("four blocks of Cypher")
+}
+
+/// Issue #319: a store written before #284 was fixed still holds boxes
+/// that miss part of a feature. The documented query finds them, and
+/// importing the layer again corrects them in place.
+#[test]
+fn the_upgrade_query_finds_features_to_import_again() {
+    let Some((_serial, env)) = env() else { return };
+    let store = env.store("borders-upgrade");
+
+    // Three countries of the committed pack: one round the pole, one
+    // across the antimeridian, one that is neither.
+    let pack = e2e::workspace_root().join("web/public/stores/borders/n-Country.jsonl");
+    let countries: Vec<Value> = std::fs::read_to_string(pack)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|c| ["ATA", "FJI", "PRT"].contains(&c["key"].as_str().unwrap()))
+        .collect();
+    assert_eq!(countries.len(), 3);
+    let mut csv = String::from("id,geom\n");
+    for c in &countries {
+        let (key, geom) = (c["key"].as_str().unwrap(), c["geom"].as_str().unwrap());
+        csv += &format!("{key},\"{geom}\"\n");
+    }
+    let file = env.path("countries.csv");
+    std::fs::write(&file, csv).unwrap();
+    let import = [
+        file.to_str().unwrap(),
+        "--label",
+        "Country",
+        "--key",
+        "id",
+        "--wkt-column",
+        "geom",
+    ];
+    env.run_checked(PKG, &store, &import);
+
+    // Version 0.3.0 stored Antarctica like this in the borders pack. Its
+    // other spatial properties were the same as now.
+    env.query(
+        &store,
+        "MATCH (n:Country {key: 'ATA'}) \
+         SET n.bbox = [0.868195, -90.0, -0.228637, -63.27066], \
+             n.loc = point({longitude: -172.1664245, latitude: -76.63533}) \
+         RETURN n.key AS key",
+    );
+    let [query, ..] = reimport_guide();
+    let found = rows(&env, &store, &query);
+    // Fiji is correct. The page says that the query lists such features.
+    assert_eq!(strings(&found, "key"), ["ATA", "FJI"]);
+    assert_eq!(found[0]["labels"], json!(["Country"]));
+
+    let again = env.run_checked(PKG, &store, &import);
+    assert_eq!(again["nodesCreated"], 0);
+    let ata = "MATCH (n:Country {key: 'ATA'}) \
+               RETURN n.bbox AS bbox, [n.loc.x, n.loc.y] AS loc";
+    let ata = rows(&env, &store, ata);
+    assert_eq!(ata[0]["bbox"], json!([-180.0, -90.0, 180.0, -63.27066]));
+    let pack_ata = countries.iter().find(|c| c["key"] == "ATA").unwrap();
+    assert_eq!(ata[0]["bbox"], pack_ata["bbox"]);
+    assert_eq!(ata[0]["loc"], pack_ata["loc"]);
+
+    // A box of four corners had no width before #284 was fixed. A query
+    // for wide boxes alone would miss it.
+    env.query(
+        &store,
+        "CREATE (n:Zone {key: 'box', srid: 4326, bbox: [180.0, -10.0, -180.0, 10.0]}) \
+         RETURN n.key AS key",
+    );
+    let found = rows(&env, &store, &query);
+    assert_eq!(strings(&found, "key"), ["ATA", "FJI", "box"]);
+
+    // A belt with vertices within the stored precision of longitude 0, here
+    // from adding up a step, had a box without width there. A point on that
+    // meridian has such a box rightly.
+    let steps = |from: f64, step: f64| {
+        std::iter::successors(Some(from), move |x| Some(x + step)).take(3600)
+    };
+    let south = steps(-180.0, 0.1).map(|x| format!("{x} -10"));
+    let north = steps(180.0, -0.1).map(|x| format!("{x} 10"));
+    let ring: Vec<String> = south
+        .chain(["180 -10".into()])
+        .chain(north)
+        .chain(["-180 10".into(), "-180 -10".into()])
+        .collect();
+    let belt = env.path("belt.csv");
+    let csv = format!(
+        "id,geom\nbelt,\"POLYGON(({}))\"\npin,POINT(0 5)\n",
+        ring.join(",")
+    );
+    std::fs::write(&belt, csv).unwrap();
+    let mut import = import;
+    (import[0], import[2]) = (belt.to_str().unwrap(), "Belt");
+    env.run_checked(PKG, &store, &import);
+    env.query(
+        &store,
+        "MATCH (n:Belt {key: 'belt'}) \
+         SET n.bbox = [0.0, -10.0, -0.0, 10.0], \
+             n.loc = point({longitude: 180.0, latitude: 0.0}) \
+         RETURN n.key AS key",
+    );
+    let found = rows(&env, &store, &query);
+    assert_eq!(strings(&found, "key"), ["belt", "ATA", "FJI", "box"]);
+    env.run_checked(PKG, &store, &import);
+    let belt = rows(
+        &env,
+        &store,
+        "MATCH (n:Belt {key: 'belt'}) RETURN n.bbox AS bbox, [n.loc.x, n.loc.y] AS loc",
+    );
+    assert_eq!(belt[0]["bbox"], json!([-180.0, -10.0, 180.0, 10.0]));
+    assert_eq!(belt[0]["loc"], json!([0.0, 0.0]));
+}
+
+/// Issue #319: after the new import, the deletions of the compatibility
+/// guide and the same joins give what a new store would hold. Deleting the
+/// links of the listed feature alone would leave p1 with two nearest
+/// neighbours, because its old one is not listed.
+#[test]
+fn joins_run_again_after_a_new_import_match_a_new_store() {
+    let Some((_serial, env)) = env() else { return };
+    env.install("geo-enrich");
+    let ata = "POLYGON((-180 -90,180 -90,180 -65,60 -65,-60 -65,-180 -65,-180 -90))";
+    let places = env.path("places.csv");
+    let csv = format!("id,geom\nATA,\"{ata}\"\np1,POINT(10 -78)\np2,POINT(40 -78)\n");
+    std::fs::write(&places, csv).unwrap();
+    let zones = env.path("zones.csv");
+    let world = "POLYGON((-180 -90,180 -90,180 90,-180 90,-180 -90))";
+    std::fs::write(&zones, format!("id,geom\nworld,\"{world}\"\n")).unwrap();
+
+    let import = |store: &Path| {
+        for (file, label) in [(&places, "Place"), (&zones, "Zone")] {
+            let file = file.to_str().unwrap();
+            let args = [
+                file,
+                "--label",
+                label,
+                "--key",
+                "id",
+                "--wkt-column",
+                "geom",
+            ];
+            env.run_checked(PKG, store, &args);
+        }
+    };
+    let knn = ["--from", "Place", "--predicate", "knn", "--k", "1"];
+    let within = ["--from", "Place", "--to", "Zone", "--predicate", "within"];
+    let links = |store: &Path, kind: &str| {
+        let cypher = format!(
+            "MATCH (a:Place)-[r:{kind}]->(b) \
+             RETURN a.key + ' ' + b.key AS link ORDER BY link"
+        );
+        strings(&rows(&env, store, &cypher), "link")
+    };
+
+    let fresh = env.store("joins-fresh");
+    import(&fresh);
+    env.run_checked("geo-enrich", &fresh, &knn);
+    env.run_checked("geo-enrich", &fresh, &within);
+    assert_eq!(links(&fresh, "NEAR"), ["ATA p1", "p1 ATA", "p2 p1"]);
+    assert_eq!(
+        links(&fresh, "WITHIN"),
+        ["ATA world", "p1 world", "p2 world"]
+    );
+
+    // The store as it was: a representative point on the far side of the
+    // pole, a zone read as a shape without width, and so no WITHIN at all.
+    let store = env.store("joins-upgrade");
+    import(&store);
+    env.query(
+        &store,
+        "MATCH (n:Place {key: 'ATA'}) \
+         SET n.bbox = [60.0, -90.0, -60.0, -65.0], \
+             n.loc = point({longitude: -172.0, latitude: -66.0}) \
+         RETURN n.key AS key",
+    );
+    env.query(
+        &store,
+        "MATCH (n:Zone {key: 'world'}) SET n.bbox = [180.0, -90.0, -180.0, 90.0] \
+         RETURN n.key AS key",
+    );
+    env.run_checked("geo-enrich", &store, &knn);
+    assert_eq!(links(&store, "NEAR"), ["ATA p2", "p1 p2", "p2 p1"]);
+
+    let [query, imports, delete_pairs, delete_set] = reimport_guide();
+    let found = rows(&env, &store, &query);
+    assert_eq!(strings(&found, "key"), ["ATA", "world"]);
+    assert_eq!(rows(&env, &store, &imports).len(), 2);
+    import(&store);
+
+    // A wrong link that the old build could have left at a listed feature.
+    env.query(
+        &store,
+        "MATCH (a:Place {key: 'p1'}), (z:Zone {key: 'world'}) \
+         CREATE (z)-[r:WITHIN]->(a) RETURN type(r) AS type",
+    );
+    env.query(&store, &delete_pairs);
+    env.query(&store, &delete_set);
+    assert_eq!(env.totals(&store).relationships, 0);
+    env.run_checked("geo-enrich", &store, &knn);
+    env.run_checked("geo-enrich", &store, &within);
+    for kind in ["NEAR", "WITHIN"] {
+        assert_eq!(links(&store, kind), links(&fresh, kind), "{kind}");
+    }
+}

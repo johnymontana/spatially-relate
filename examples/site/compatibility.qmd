@@ -30,6 +30,92 @@ it on the new edition before switching readers.
 To move a reader from additive `NEAR` links to a managed derivation, follow
 [migrate a proximity join](migrate-proximity-join.qmd).
 
+## Features to import again
+
+Earlier imports could store a `bbox` and `loc` that miss part of a
+feature that circles the globe or encloses a pole. Current builds store
+[the longitudes a box covers](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md#the-longitudes-a-box-covers).
+
+- **Affected:** the browser package up to and including 0.6.0, and
+  extensions built from source without
+  [#291](https://github.com/johnymontana/spatially-relate/pull/291).
+- **Corrected:** builds that include #291. Do not go by `toolVersion` in
+  `GeoImportRun`: builds with and without the correction both wrote `0.4.0`.
+
+This query lists every WGS 84 feature that can be affected: its stored
+box crosses the antimeridian, is at least 180° wide, or has no width at
+longitude 0.
+
+```cypher
+MATCH (n)
+WHERE n.frame IS NULL
+  AND (n.bbox[0] > n.bbox[2] OR n.bbox[2] - n.bbox[0] >= 180
+    OR (n.bbox[0] = 0 AND n.bbox[2] = 0 AND n.geomType <> 'Point'))
+RETURN labels(n) AS labels, n.key AS key, n.bbox AS bbox
+ORDER BY labels, key
+```
+
+It also lists correct features, such as Fiji, and still lists them after
+the new import. Importing those again is harmless because writes merge on
+`key`. An empty result means that no feature needs a new import. Keep the
+list of keys: the joins below need it.
+
+1. Find the import of each listed label. `args` holds its flags. A
+   `source` that starts with `private-` masks a local path, so you need
+   your own note of the file.
+
+   ```cypher
+   MATCH (r:GeoImportRun) WHERE r.tool <> 'geo-enrich'
+   RETURN r.tool, r.source, r.args, r.finishedAt ORDER BY r.finishedAt
+   ```
+
+2. Run that command again with a corrected build, on the same source, with
+   the same label, `--key` and other flags. A different key would create
+   second copies.
+3. Check one feature that covers every longitude. Its `bbox` is now
+   `[-180, south, 180, north]`. If it is not, the build lacks the
+   correction.
+
+### Joins to run again
+
+An import does not rerun joins or routes. Run `geo-enrich` again for every
+join that read a label with a listed feature, including joins on `geom`.
+The stored `geom` is unchanged, but earlier builds read a box of four
+corners from −180° to 180° as a shape without width. They missed its
+relationships without an error.
+
+A join adds and updates relationships and removes none, so delete the
+stale ones first:
+
+| Earlier join | Delete before the new run |
+|---|---|
+| `dwithin`, `h3`, and predicates such as `touches` or `within` | Relationships of the listed features. Each pair is tested alone |
+| `knn`, `delaunay`, `voronoi` | All relationships that the join wrote. One moved `loc` also changes links between features that are not listed |
+
+Use your own labels, type and keys. For the first row:
+
+```cypher
+MATCH (n:Zone)-[r:WITHIN]-() WHERE n.key IN ['world'] DELETE r
+```
+
+For the second row:
+
+```cypher
+MATCH (:Place)-[r:NEAR]->(:Place) DELETE r
+```
+
+`dwithin` and `knn` both write `NEAR` by default. If two joins wrote the
+same type between the same labels, run both again. For `h3`, also
+`DETACH DELETE` each `H3Cell` without an `IN_CELL` relationship.
+
+Then repeat each join with its original flags, with two exceptions:
+
+- Drop a filter that only kept wide features out. Predicates now accept
+  [wide and polar features](https://github.com/johnymontana/spatially-relate/blob/main/extensions/geo-enrich/README.md#wide-and-polar-features).
+- If a join stops because one edge joins 180° to −180°, add vertices along
+  that edge in the source and import it again. A box of four corners needs
+  this unless those edges follow the poles.
+
 ## Proposals and deprecation
 
 [The decision index](https://github.com/johnymontana/spatially-relate/tree/main/docs/adr)
