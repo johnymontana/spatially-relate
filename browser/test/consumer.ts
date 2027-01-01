@@ -101,9 +101,10 @@ async function zarrCodecs() {
   const loaded = () => performance.getEntriesByType("resource").map(entry => new URL(entry.name).pathname)
     .flatMap(path => /\/(zstd|blosc)-[^/]*\.js$/.exec(path)?.[1] ?? []).sort();
   const out: unknown[] = [loaded()];
-  for (const [name, array] of [["codecs-v3.zarr", "zstd-checksum"], ["codecs-v2.zarr", "blosc-lz4-byte"],
-    ["codecs-v2.zarr", "blosc-zlib-bit"], ["codecs-v2.zarr", "blosc-zstd-byte"]] as const) {
-    const store = await openZarr(new URL("/fixtures/zarr/" + name, self.location.origin), { array });
+  for (const [version, array] of [[3, "zstd-checksum"], [2, "blosc-lz4-byte"], [2, "blosc-zlib-bit"],
+    [2, "blosc-zstd-byte"]] as const) {
+    // The preview server answers an unknown address with a page, so name the version.
+    const store = await openZarr(new URL(`/fixtures/zarr/codecs-v${version}.zarr`, self.location.origin), { array, version });
     const { data } = await store.slab().pixels.readWindow({ x: 11, y: 9, width: 2, height: 1 });
     out.push([...data, loaded().join()]);
   }
