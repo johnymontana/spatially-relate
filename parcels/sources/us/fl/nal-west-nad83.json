@@ -22,9 +22,9 @@
   },
   "cadence": "irregular",
   "license": {
-    "class": "presumed",
-    "url": "https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx",
-    "text": "There are no restrictions on the use of tax rolls or public records unless specified here: Ch. 119, F.S. - Public Records",
+    "class": "restricted",
+    "url": "https://floridarevenue.com/Pages/conditions.aspx",
+    "text": "No material from MyFlorida.com or any Web site owned, operated, licensed or controlled by THE STATE OF FLORIDA or DMS may be copied, reproduced, republished, uploaded, posted, transmitted, or distributed in any way. Materials may be downloaded on any single personal computer, for non-commercial use only providing all copyright and other proprietary notices are kept intact.",
     "attribution": false,
     "share-alike": false
   },
@@ -93,9 +93,6 @@
       "field": "LND_SQFOOT",
       "scale": 0.09290304
     },
-    "last_sale_year": "SALE_YR1",
-    "last_sale_month": "SALE_MO1",
-    "last_sale_price": "SALE_PRC1",
     "owner_name": {
       "field": "OWN_NAME",
       "nulls": [
@@ -111,5 +108,5 @@
       "OWN_ZIPCD"
     ]
   },
-  "notes": "The tax roll of the counties of us-fl-parcels-west-nad83.\n\nThe rest is in the notes of us-fl-nal-east-harn."
+  "notes": "The tax roll of the counties of us-fl-parcels-west-nad83.\n\nThe rest is in the notes of us-fl-nal-east-harn. The class is restricted until a person decides between two conflicting texts of the Department: see Terms in the notes of us-fl-parcels-east-harn."
 }

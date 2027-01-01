@@ -23,9 +23,9 @@
   },
   "cadence": "annual",
   "license": {
-    "class": "presumed",
-    "url": "https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx",
-    "text": "There are no restrictions on the use of tax rolls or public records unless specified here: Ch. 119, F.S. - Public Records",
+    "class": "restricted",
+    "url": "https://floridarevenue.com/Pages/conditions.aspx",
+    "text": "No material from MyFlorida.com or any Web site owned, operated, licensed or controlled by THE STATE OF FLORIDA or DMS may be copied, reproduced, republished, uploaded, posted, transmitted, or distributed in any way. Materials may be downloaded on any single personal computer, for non-commercial use only providing all copyright and other proprietary notices are kept intact.",
     "attribution": false,
     "share-alike": false
   },
@@ -63,5 +63,5 @@
       ]
     }
   },
-  "notes": "Counties whose 2026 shapefile is in NAD_1983_HARN_StatePlane_Florida_North_FIPS_0903: Bradford, Columbia, Escambia, Gadsden, Gulf, Jackson, Jefferson, Leon, Santa Rosa. 546,692 features.\n\nThe rest is in the notes of us-fl-parcels-east-harn."
+  "notes": "Counties whose 2026 shapefile is in NAD_1983_HARN_StatePlane_Florida_North_FIPS_0903: Bradford, Columbia, Escambia, Gadsden, Gulf, Jackson, Jefferson, Leon, Santa Rosa. 546,692 features.\n\nThe rest is in the notes of us-fl-parcels-east-harn. The class is restricted until a person decides between two conflicting texts of the Department: see Terms in the notes of us-fl-parcels-east-harn."
 }
