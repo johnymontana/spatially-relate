@@ -235,6 +235,8 @@ row, by the same tests as in a local file, so the result does not depend on the 
 
 - With several selectors an object or row group must pass each. With `--area` and a box, an
   object is left out when none of its index rows meets the box.
+- `--no-share-alike` leaves out the objects under `share-alike/`, with every selector. The plan
+  does not count their parcels.
 - An area with no row in the index has no parcel in the release. The run warns and names it.
   When nothing is left to read, the run succeeds with 0 parcels.
 - For one area, the sum of `parcels` is the exact number that `--area` selects. For several

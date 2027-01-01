@@ -195,6 +195,32 @@ fn the_run_credits_table_sources_and_says_what_is_share_alike() {
     assert!(!run["warnings"].to_string().contains("share-alike"));
 }
 
+/// What is derived from the rest keeps free of the terms of a share-alike
+/// source, from a release and from its files.
+#[test]
+fn no_share_alike_leaves_those_files_out() {
+    let Some(env) = env() else { return };
+    let (_server, base) = serve();
+    let dir = fixture("parcels/release/2027.01");
+    for (name, from) in [("release", with(&base, &[])), ("files", vec![&*dir])] {
+        let store = env.store(name);
+        let args = [&from[..], COUNTY, &["--no-share-alike"]].concat();
+        let run = env.run_checked(PKG, &store, &args);
+        assert_eq!(run["rowsSent"], 31, "{name}");
+        assert_eq!(keys(&env, &store).len(), 31, "{name}");
+        assert!(!keys(&env, &store).iter().any(|k| k.contains("99007")));
+        assert!(!run["message"].as_str().unwrap().contains("share-alike"));
+        let left = &run["details"]["shareAlikeFilesLeftOut"];
+        assert_eq!(left, if name == "release" { 1 } else { 2 });
+    }
+    let listed = [
+        &with(&base, COUNTY)[..],
+        &["--list-areas", "--no-share-alike"],
+    ]
+    .concat();
+    refused(&env, &listed, "--no-share-alike does not apply");
+}
+
 /// A credit may hold an address with a query, which the run masks anywhere
 /// else because it could be a secret.
 #[test]

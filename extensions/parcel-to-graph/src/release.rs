@@ -8,7 +8,7 @@
 use crate::areas::{Index, Place};
 use crate::contract::{self, is_release_id};
 use crate::select::Selection;
-use crate::source::{self, Credit, ParcelFile, Part, Rest, Source};
+use crate::source::{self, Credit, ParcelFile, Part, Rest, Source, SHARE_ALIKE};
 use geo::Rect;
 use relate_geo_io::geoparquet::GeoparquetSource;
 use relate_geo_io::remote::{budget::Budget, object::ObjectSource, RangeReader, Reach};
@@ -462,7 +462,7 @@ fn is_object_path(path: &str) -> bool {
 /// The licence class of an object from its `parcels:sources`, or why its
 /// sources may not be in one public file.
 pub fn object_class(sources: &[Credit]) -> Result<&'static str, String> {
-    const ORDER: [&str; 4] = ["open", "attribution", "presumed", "share-alike"];
+    const ORDER: [&str; 4] = ["open", "attribution", "presumed", SHARE_ALIKE];
     let mut most = None;
     for s in sources {
         let Some(at) = ORDER.iter().position(|c| *c == s.license_class) else {
@@ -478,7 +478,7 @@ pub fn object_class(sources: &[Credit]) -> Result<&'static str, String> {
         .iter()
         .map(|s| (&s.license_class, &s.license_url))
         .collect();
-    if class == "share-alike" && terms.len() > 1 {
+    if class == SHARE_ALIKE && terms.len() > 1 {
         return Err("it has a share-alike source beside one with other terms".into());
     }
     Ok(class)
@@ -712,9 +712,12 @@ fn union(a: Rect<f64>, b: Rect<f64>) -> Rect<f64> {
 }
 
 /// Read a release as far as its footers, and check all of it.
+/// `no_share_alike` leaves out the objects of that licence class, which
+/// are then not opened either.
 pub fn open(
     address: &Address,
     selection: &Selection,
+    no_share_alike: bool,
     purpose: Purpose,
     max_transfer: u64,
 ) -> Result<Source, String> {
@@ -745,6 +748,7 @@ pub fn open(
         places = Some(found);
     }
 
+    let mut share_alike_left_out = 0;
     let mut wanted: Vec<(&Object, Option<Rect<f64>>)> = Vec::new();
     if !(list && selection.is_empty()) {
         for (i, object) in manifest.objects.iter().enumerate() {
@@ -758,9 +762,14 @@ pub fn open(
                     }
                 }
             };
-            if object.bounds().is_some_and(|b| meets(&b)) {
-                wanted.push((object, area));
+            if !object.bounds().is_some_and(|b| meets(&b)) {
+                continue;
             }
+            if no_share_alike && object.license_class == SHARE_ALIKE {
+                share_alike_left_out += 1;
+                continue;
+            }
+            wanted.push((object, area));
         }
     }
     let asks = wanted
@@ -800,11 +809,15 @@ pub fn open(
         parts.push(part);
     }
     source::note_unknown(&unknown, &parts, &mut warnings);
+    if let (Some(places), true) = (&mut places, no_share_alike) {
+        places.retain(|p| manifest.objects[p.object].license_class != SHARE_ALIKE);
+    }
     let address = address.at(&id);
     Ok(Source {
         label: format!("release {id} ({address})"),
         parts,
         warnings,
+        share_alike_left_out,
         release: Some(Release {
             address,
             manifest_sha256,
@@ -1011,7 +1024,14 @@ mod tests {
         let expected = &expected["release"];
         let address = Address::parse(BASE).unwrap();
         for (area, want) in expected["area"].as_object().unwrap() {
-            let s = open(&address, &selection(&[area], None), Purpose::Import, 0).unwrap();
+            let s = open(
+                &address,
+                &selection(&[area], None),
+                false,
+                Purpose::Import,
+                0,
+            )
+            .unwrap();
             assert_eq!(serde_json::json!(names(&s)), want["objects"]);
             let release = s.release.unwrap();
             assert_eq!(release.indexed, want["parcels"].as_u64());
@@ -1019,17 +1039,25 @@ mod tests {
         }
         let want = &expected["bbox"];
         let bbox: [f64; 4] = serde_json::from_value(want["bbox"].clone()).unwrap();
-        let s = open(&address, &selection(&[], Some(bbox)), Purpose::Import, 0).unwrap();
+        let s = open(
+            &address,
+            &selection(&[], Some(bbox)),
+            false,
+            Purpose::Import,
+            0,
+        )
+        .unwrap();
         assert_eq!(serde_json::json!(names(&s)), want["objects"]);
         // With both, an index row outside the box leaves its object out.
         let both = selection(&["us/county/99001"], Some([-87.5, 43.2, -87.494, 43.204]));
-        let s = open(&address, &both, Purpose::Import, 0).unwrap();
+        let s = open(&address, &both, false, Purpose::Import, 0).unwrap();
         assert_eq!(s.parts.len(), 1);
         assert_eq!(s.release.unwrap().indexed, Some(31));
         // An area that is not there is named, and nothing is opened.
         let s = open(
             &address,
             &selection(&["us/county/12345"], None),
+            false,
             Purpose::Import,
             0,
         )
@@ -1040,8 +1068,20 @@ mod tests {
             "{:?}",
             s.warnings
         );
+        // Share-alike objects are left out, and so are their parcels.
+        let s = open(
+            &address,
+            &selection(&["us/county/99001"], None),
+            true,
+            Purpose::Plan,
+            0,
+        )
+        .unwrap();
+        assert_eq!((s.parts.len(), s.share_alike_left_out), (1, 1));
+        assert!(!s.parts[0].name.starts_with("share-alike/"));
+        assert_eq!(s.release.unwrap().indexed, Some(31));
         // A bare listing opens the index and no object.
-        let s = open(&address, &Selection::default(), Purpose::List, 0).unwrap();
+        let s = open(&address, &Selection::default(), false, Purpose::List, 0).unwrap();
         assert!(s.parts.is_empty() && s.release.unwrap().index.is_some());
     }
 
@@ -1081,6 +1121,7 @@ mod tests {
         open(
             &Address::parse(&value).unwrap(),
             &selection(&["us/county/99001"], None),
+            false,
             Purpose::Import,
             0,
         )
@@ -1172,6 +1213,7 @@ mod tests {
             super::open(
                 &Address::parse(value).unwrap(),
                 &selection(&["us/county/99001"], None),
+                false,
                 Purpose::Import,
                 0,
             )
@@ -1198,15 +1240,15 @@ mod tests {
     fn a_local_release_counts_the_files_it_opens() {
         let address = Address::parse(BASE).unwrap();
         let area = selection(&["us/county/99003"], None);
-        let s = open(&address, &area, Purpose::Import, 0).unwrap();
+        let s = open(&address, &area, false, Purpose::Import, 0).unwrap();
         let size = |f: &str| std::fs::metadata(format!("{BASE}/{f}")).unwrap().len();
         let all = size("latest.json")
             + size("2027.01/manifest.json")
             + size("2027.01/areas.parquet")
             + size("2027.01/country=us/region=zz/jurisdiction=99003/part-0.parquet");
         assert_eq!(s.release.unwrap().files.received(), all);
-        assert!(open(&address, &area, Purpose::Import, all).is_ok());
-        let e = open(&address, &area, Purpose::Import, all - 1)
+        assert!(open(&address, &area, false, Purpose::Import, all).is_ok());
+        let e = open(&address, &area, false, Purpose::Import, all - 1)
             .err()
             .unwrap();
         assert!(e.contains("--max-transfer-bytes"), "{e}");
@@ -1226,7 +1268,7 @@ mod tests {
         server.ignore_ranges(true);
         let address = Address::parse(&server.url("/p/2027.01")).unwrap();
         let area = selection(&["us/county/99003"], None);
-        let mut source = open(&address, &area, Purpose::Plan, 0).unwrap();
+        let mut source = open(&address, &area, false, Purpose::Plan, 0).unwrap();
         source.narrow(&["key"], &area).unwrap();
         assert_eq!(source.cost(0, 0).unwrap().transfer, 0);
         assert_eq!(source.release.unwrap().files.received(), all);
@@ -1281,7 +1323,7 @@ mod tests {
         let address = Address::parse(&server.url("/p/2027.01")).unwrap();
         // A box that only this object meets.
         let area = selection(&[], Some([-87.4999, 43.2001, -87.4998, 43.2002]));
-        let mut source = open(&address, &area, Purpose::Import, 0).unwrap();
+        let mut source = open(&address, &area, false, Purpose::Import, 0).unwrap();
         assert_eq!(names(&source), [PATH]);
         let metadata = server.body_bytes();
         assert!(metadata < WHOLE, "the footer alone: {metadata}");
@@ -1307,7 +1349,7 @@ mod tests {
         // A plan fetches the footer and nothing before it. What it gets and
         // what it states make up what the import received.
         server.reset();
-        let mut planned = open(&address, &area, Purpose::Plan, 0).unwrap();
+        let mut planned = open(&address, &area, false, Purpose::Plan, 0).unwrap();
         planned.narrow(&["key"], &area).unwrap();
         let cost = planned.cost(0, 0).unwrap();
         let got = server.body_bytes();
@@ -1319,7 +1361,9 @@ mod tests {
         // By ranges only the length tells that the file is another one.
         manifest["objects"][2]["bytes"] = (large.len() + 1).into();
         put(&manifest);
-        let e = open(&address, &area, Purpose::Import, 0).err().unwrap();
+        let e = open(&address, &area, false, Purpose::Import, 0)
+            .err()
+            .unwrap();
         assert!(e.contains("the manifest says"), "{e}");
     }
 }
