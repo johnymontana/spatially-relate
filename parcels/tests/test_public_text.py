@@ -259,3 +259,10 @@ def test_rewrite_partial_address_decision_and_reject_restored_line(work, tmp_pat
 
     tamper(next(work.path("normalised").rglob("*.parquet")), restore)
     assert any("restores" in p["rule"] for p in check(work).detail["problems"])
+
+    # Check a file produced before the rewrite fix as well. Its private
+    # decision lists only fields that directly carried tokens.
+    audit = next(work.path("privacy").glob("*.parquet"))
+    data = pq.read_table(audit)
+    pq.write_table(data.set_column(data.schema.get_field_index(PUBLIC_WITHHELD), field, old), audit)
+    assert any("restores" in p["rule"] for p in check(work).detail["problems"])
