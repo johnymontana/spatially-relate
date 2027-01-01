@@ -124,9 +124,12 @@ basin, Antarctica or a country with distant territories. Draw a region
 around a pole closed along ±180° and the pole, as GeoJSON files do, or as a
 plain ring around the pole. Prefer the closed form: `geo-import --validate`
 rejects a plain ring as ambiguous. A region that covers every longitude may
-also close on another meridian, such as 0° in a 0 to 360 grid. Neither the
-cut nor the pole counts as a boundary, so a point at 180° or at the pole can
-be `within`. The stored feature does not change ([ADR 0080](../../docs/adr/ADR/0080.md)).
+also close on another meridian, such as 0° in a 0 to 360 grid. The DE-9IM
+pairs, `sharedBoundaryM` and `overlapAreaM2` stay the same, but the
+representative point moves with the closing meridian, and so do distances
+measured from it. Neither the cut nor the pole counts as a boundary, so a
+point at 180° or at the pole can be `within`. The stored feature does not
+change ([ADR 0080](../../docs/adr/ADR/0080.md)).
 Two parts of a wide multipolygon that share an edge along any meridian join as
 one region, without that edge. Away from ±180° such a multipolygon is invalid:
 `geo-import --validate` skips it, or stops with `--strict`.
@@ -149,7 +152,8 @@ The command names the key and stops when:
   where the shape is cut. Rings that cross elsewhere are not detected
 - a geometry collection is at least 180° wide
 - `--geometry` distances or `--predicate match` meet a wide feature. Split
-  it, or use representative points for distances.
+  it, or use representative points for distances. The point of a region that
+  covers every longitude depends on where its ring closes.
 
 Preview with `--dry-run` first because earlier batches can already be
 committed on a failed write run.

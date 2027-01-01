@@ -1070,7 +1070,7 @@ fn circumpolar_regions_join_their_neighbours() {
 }
 
 /// One belt closed on four meridians goes through a strict, validated
-/// import and gives the same pairs, lengths and areas.
+/// import and gives the same DE-9IM pairs, shared lengths and overlap areas.
 #[test]
 fn a_belt_joins_the_same_wherever_it_closes() {
     let Some((env, store)) = setup("belts") else {
@@ -1183,6 +1183,42 @@ fn a_belt_joins_the_same_wherever_it_closes() {
     join("n.kind = 'belt'", "equals");
     let equal = "MATCH (:Area {kind: 'belt'})-[r:EQUALS]->(:Area {kind: 'belt'}) RETURN count(r)";
     assert_eq!(env.count(&store, equal), 6);
+
+    // The guide's exception: the representative point lies opposite the
+    // closing meridian, so distances between those points differ.
+    let points = env.query(
+        &store,
+        "MATCH (n:Area {kind: 'belt'}) RETURN n.key AS key, n.loc.longitude AS x",
+    );
+    for (key, at) in forms {
+        let row = points.as_array().unwrap().iter().find(|r| r["key"] == key);
+        let x = row.unwrap()["x"].as_f64().unwrap();
+        assert!(((x - at).abs() - 180.0).abs() < 1e-6, "{key} {x}");
+    }
+    env.run_checked(
+        "geo-enrich",
+        &store,
+        &[
+            "--from",
+            "Area",
+            "--from-where",
+            "n.kind = 'belt'",
+            "--to-where",
+            others,
+            "--predicate",
+            "dwithin",
+            "--distance-m",
+            "1000",
+        ],
+    );
+    let near = env.query(
+        &store,
+        "MATCH (a:Area {kind: 'belt'})-[:NEAR]-(b:Area) RETURN a.key AS a, b.key AS b ORDER BY a",
+    );
+    assert_eq!(
+        near,
+        serde_json::json!([{ "a": "at-0", "b": "pin-180" }, { "a": "at-180", "b": "pin-0" }])
+    );
 }
 
 /// Two parts of a region at least 180° wide that share a side on 30° are
