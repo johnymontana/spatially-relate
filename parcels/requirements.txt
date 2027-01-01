@@ -1,0 +1,9 @@
+# The parcel pipeline and its tests. GDAL's command line tools (3.8 or newer) come from the
+# system: `apt install gdal-bin` or `brew install gdal`.
+duckdb>=2.0.1
+jsonschema>=4.23
+numpy>=2.1
+pyarrow>=21
+pyogrio>=0.11
+pytest>=8.3
+shapely>=2.1
