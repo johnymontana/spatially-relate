@@ -1,0 +1,69 @@
+{
+  "id": "us-zz-raw-parcels",
+  "coverage": {
+    "country": "us",
+    "region": "zz"
+  },
+  "status": "verified",
+  "access": {
+    "protocol": "file",
+    "url": "../../../raw/parcels.gpkg",
+    "format": "gpkg",
+    "layer": "PARCELS"
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "open",
+    "url": "https://example.org/licence",
+    "text": "Synthetic data. There are no use restrictions.",
+    "attribution": false,
+    "share-alike": false,
+    "reviewed": {
+      "by": "fixture",
+      "on": "2027-01-15"
+    }
+  },
+  "owners": {
+    "present": true,
+    "upstream_redaction": "NOT AVAILABLE"
+  },
+  "non_parcel": {
+    "field": "PARCELID",
+    "values": [
+      "ROW"
+    ]
+  },
+  "conform": {
+    "srs": "EPSG:3071",
+    "parcel_id": "PARCELID",
+    "jurisdiction": {
+      "field": "CONAME",
+      "lookup": {
+        "EXAMPLE": "99005"
+      }
+    },
+    "address": "SITEADRESS",
+    "number": "HOUSENO",
+    "street": "STREETNAME",
+    "unit": "UNITID",
+    "locality": "PLACENAME",
+    "postcode": "ZIPCODE",
+    "use_code": "PROPCLASS",
+    "use_class": {
+      "field": "PROPCLASS",
+      "lookup": {
+        "1": "residential",
+        "2": "commercial",
+        "X": "public"
+      }
+    },
+    "lot_area_m2": {
+      "field": "DEEDACRES",
+      "scale": 4046.8564224
+    },
+    "owner_name": "OWNERNME1",
+    "owner_name_2": "OWNERNME2",
+    "owner_mailing": "PSTLADRESS"
+  },
+  "notes": "Synthetic. Property class 9 is missing from the lookup on purpose."
+}

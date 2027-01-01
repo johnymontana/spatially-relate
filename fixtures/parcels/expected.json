@@ -1,0 +1,74 @@
+{
+  "import": {
+    "normalised/us/99001": {
+      "parcels": 31,
+      "stackLeads": 29,
+      "owners": 3,
+      "ownedBy": 15,
+      "assessments": 30,
+      "sales": 11,
+      "touchingLeadPairs": 87
+    },
+    "full/us/99001": {
+      "parcels": 31,
+      "stackLeads": 29,
+      "owners": 8,
+      "ownedBy": 32,
+      "assessments": 30,
+      "sales": 11,
+      "touchingLeadPairs": 87
+    },
+    "normalised/us/99003": {
+      "parcels": 12,
+      "stackLeads": 12,
+      "owners": 3,
+      "ownedBy": 6,
+      "assessments": 12,
+      "sales": 4,
+      "touchingLeadPairs": 29
+    },
+    "normalised/ca/9901001": {
+      "parcels": 6,
+      "stackLeads": 6,
+      "owners": 0,
+      "ownedBy": 0,
+      "assessments": 6,
+      "sales": 0,
+      "touchingLeadPairs": 4
+    },
+    "normalised/gb/E09999001": {
+      "parcels": 6,
+      "stackLeads": 6,
+      "owners": 0,
+      "ownedBy": 0,
+      "assessments": 0,
+      "sales": 0,
+      "touchingLeadPairs": 11
+    },
+    "normalised/us": {
+      "parcels": 43,
+      "stackLeads": 41,
+      "owners": 6,
+      "ownedBy": 21,
+      "assessments": 42,
+      "sales": 15,
+      "touchingLeadPairs": 124
+    }
+  },
+  "conform": {
+    "raw": {
+      "features": 14,
+      "nonParcels": 2,
+      "missingId": 0,
+      "emptyGeometry": 1,
+      "exactDuplicates": 1,
+      "suffixedKeys": 1,
+      "parcels": 10,
+      "stacks": 1,
+      "tableRows": 9,
+      "tableRowsUnmatched": 1,
+      "parcelsWithoutTableRow": 1,
+      "outsideEveryBlock": 1
+    }
+  }
+}
