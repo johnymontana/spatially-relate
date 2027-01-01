@@ -1,0 +1,35 @@
+{
+  "id": "ca-qc-roll-points",
+  "coverage": {
+    "country": "ca",
+    "region": "qc"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://donneesouvertes.affmunqc.net/role/ROLE2026_FGDB.zip",
+    "format": "fgdb",
+    "layer": "rol_unite_p"
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "attribution",
+    "url": "https://www.donneesquebec.ca/licence/#cc-by",
+    "text": "Attribution (CC BY) : Cette licence permet à d’autres personnes de distribuer, remixer, arranger et adapter votre œuvre, même à des fins commerciales, tant qu’on vous attribue le crédit de la création originale en citant votre nom. [...] Lors de la réutilisation ou du partage des données, que ce soit dans une application mobile, un article ou tout simplement un site Internet, il est essentiel de respecter la condition d’attribution. [The page of the dataset names the licence Attribution (CC-BY 4.0) and adds:] Il est interdit de réidentifier les renseignements personnels caviardés (noms et adresses des propriétaires).",
+    "attribution": true,
+    "attribution_text": "MINISTÈRE DES AFFAIRES MUNICIPALES ET DE L’HABITATION. « Rôle d’évaluation foncière du Québec », [Jeu de données], dans Données Québec, 2022, mis à jour le 1er avril 2026. [https://www.donneesquebec.ca/recherche/dataset/roles-d-evaluation-fonciere-du-quebec], (consulté le 1er janvier 2027). Licence Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/deed.fr). Données modifiées.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "conform": {
+    "srs": "EPSG:4269",
+    "parcel_id": "mat18",
+    "jurisdiction": {
+      "field": "code_mun",
+      "lookup": "qc-jurisdictions"
+    }
+  },
+  "notes": "The assessment roll of every municipality of Québec (Rôle d'évaluation foncière du Québec géoréférencé 2026), published by the Ministère des Affaires municipales et de l'Habitation (MAMH). Landing page: https://www.donneesquebec.ca/recherche/dataset/roles-d-evaluation-fonciere-du-quebec. This record is the point of each assessment unit. Its two tables are ca-qc-roll-units (values, use, building) and ca-qc-roll-addresses. All three read one archive of 575 MB, and the pipeline fetches it once for each record.\n\nChecked live on 2027-01-01: the catalogue entry, the licence page, the file's size and date (1 April 2026), the layer and its fields, and 3,747,008 rows in EPSG:4269, one point each and no id_provinc twice. The tables of points, units and addresses were read whole by range requests. The archive was not downloaded as one file. Every point has its row in both tables, and 168 units have no point, so they are in no output.\n\nGeometry: a point, never a boundary. MAMH rebuilds it from the coordinates in the unit's number, and moved some points by hand. Its field rejet says why a point is uncertain: 2,821 rows have a value other than 0, such as in another municipality, on water or moved to a road centre. They are kept. The cadastre of Québec, which has the boundaries, is under no open licence according to this repository's plan. That was not read again here. Two units of one building may share a point, and then form a stack.\n\nNumber: mat18 is the 18-digit matricule. The assessor of a municipality assigns it from the coordinates of the unit, so it is unique only within a municipality, and it can change from one year to the next when the unit's visual centre moves. A key is therefore less stable than in other sources. id_provinc is code_mun followed by mat18.\n\nJurisdiction: code_mun is the 5-digit geographic code of the municipality, and 24 before it gives the 2021 census subdivision. 1,090 of the 1,098 numeric codes were found so in the 2021 Standard Geographical Classification of Statistics Canada. The other eight are municipalities merged or moved to another county after 2021: 13062, 14082, 29027, 32043, 80087, 88012, 88057 and 93022. The lookup gives each the 2021 code of one predecessor, chosen by the same or the first name, which is inferred from the names in the ministry's yearly index files and not read in an order.\n\nUnorganised territory: 34 codes that begin with NR, 32,293 units in all, stand for the unorganised territory of a regional county. Where the county had one such census subdivision in 2021 (11 codes) the lookup names it. This is inferred from the codes. The other 23 codes, 22,772 units or 0.6 %, cover several census subdivisions, and the contract has no code for the county that numbers them. They have no entry in the lookup, so they are dropped and counted as missingJurisdiction.\n\nNot a parcel: nothing is dropped. 95,415 units are public roads (use codes 45xx) and 2,933 are water (93xx). The use code is in the units table, so non_parcel cannot test it here. They keep use_class public and other.\n\nCondition for every user: the dataset forbids re-identifying the owners whose names and postal addresses were removed, and section 'Autres dispositions légales' of https://www.donneesquebec.ca/licence/meilleures-pratiques-pour-donner-le-credit-dun-jeu/ says that identifying a person from anonymised open data is an offence under Québec's access to information law. Do not join this data to a source that names owners. It is a ban on one use and not on redistribution or commercial use, so the class stays attribution. A person must confirm that in the legal review. No wording for the credit is prescribed. The credit line follows the model on the same page, which asks for the date of the file and the date it was consulted: change both with each vintage.\n\nOther files: the same data is a GeoPackage of 573 MB (ROLE2026_GEOPACKAGE.zip, 9 June 2026). Its point layer rol_unite_p_2026 is of the type MULTIPOINT and has further fields such as historique and date_fin. Its other tables were not read. Quarterly updates exist as one XML file for each municipality, without coordinates, and are not used. The yearly URL holds the year: a new roll needs a new URL. MAMH published the 2026 file in April."
+}

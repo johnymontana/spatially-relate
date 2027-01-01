@@ -1,0 +1,64 @@
+{
+  "id": "ca-qc-roll-addresses",
+  "coverage": {
+    "country": "ca",
+    "region": "qc"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://donneesouvertes.affmunqc.net/role/ROLE2026_FGDB.zip",
+    "format": "fgdb",
+    "layer": "B05EX1_B05V_ADR_UNITE_EVALN",
+    "where": "no_seq_adr = '1'"
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "attribution",
+    "url": "https://www.donneesquebec.ca/licence/#cc-by",
+    "text": "Attribution (CC BY) : Cette licence permet à d’autres personnes de distribuer, remixer, arranger et adapter votre œuvre, même à des fins commerciales, tant qu’on vous attribue le crédit de la création originale en citant votre nom. [...] Lors de la réutilisation ou du partage des données, que ce soit dans une application mobile, un article ou tout simplement un site Internet, il est essentiel de respecter la condition d’attribution. [The page of the dataset names the licence Attribution (CC-BY 4.0) and adds:] Il est interdit de réidentifier les renseignements personnels caviardés (noms et adresses des propriétaires).",
+    "attribution": true,
+    "attribution_text": "MINISTÈRE DES AFFAIRES MUNICIPALES ET DE L’HABITATION. « Rôle d’évaluation foncière du Québec », [Jeu de données], dans Données Québec, 2022, mis à jour le 1er avril 2026. [https://www.donneesquebec.ca/recherche/dataset/roles-d-evaluation-fonciere-du-quebec], (consulté le 1er janvier 2027). Licence Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/deed.fr). Données modifiées.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "ca-qc-roll-points",
+  "join_key": {
+    "table": "id_provinc",
+    "geometry": "id_provinc"
+  },
+  "conform": {
+    "number": [
+      "rl0101a",
+      "rl0101b"
+    ],
+    "street": {
+      "field": [
+        "rl0101e",
+        "rl0101g",
+        "rl0101h"
+      ],
+      "nulls": [
+        "PAS DE NOM",
+        "VOIE PUBLIQUE A DETERMINER",
+        "INCONNU",
+        "INCONNUE",
+        "ADRESSE INCONNU",
+        "ADRESSE INCONNUE",
+        "ADRESSE INCONNUE AU TRANSFERT",
+        "INCONNUE AU TRANSFERT"
+      ]
+    },
+    "unit": [
+      "rl0101i",
+      "rl0101j"
+    ],
+    "locality": {
+      "field": "code_mun",
+      "lookup": "qc-localities"
+    }
+  },
+  "notes": "The address of each assessment unit: see roll-points.json for the source, the licence and the condition on re-identification. It is the address of the property. The postal address of the owner is not published. Checked live on 2027-01-01: 3,819,572 rows, of which 3,746,892 have the sequence number 1 and no unit has two of those. The whole table was read.\n\nA unit may have several addresses, and rows that differ would leave it with none, so access.where keeps the first. 284 units of the table have no address with the number 1 and get none.\n\nStreet: the source splits it into a code for the type (RU for rue, AV for avenue, CH for chemin), a code for the link word (L for de la, M for des), the name in capitals and a code for the direction. A mapping cannot translate the parts of a list one by one, so street holds the type code, the name and the direction code as published, such as RU PRINCIPALE O. The link code is left out because its single letter would be read as part of the name. The tables of codes are in the archive. Names such as PAS DE NOM are taken as blank.\n\nNumber: 9 % of the units have a range of numbers, and the upper end (rl0101c) is not mapped. 18 % of all rows have no number.\n\nLocality: the name of the municipality that the ministry's index gives for the code, in the lookup qc-localities. Units in unorganised territory have none. The source has no postal code."
+}
