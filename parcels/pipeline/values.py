@@ -31,11 +31,15 @@ NOT_COUNTED = ("value_kind", "value_year", "tax_year")
 NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
 ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d", re.ASCII)
 FAILED = object()
+#: A value with no text: bytes that are not UTF-8, or a list or object of a JSON source.
+UNREADABLE = object()
 
 
 def text_of(value: Any) -> str | None:
     """`schema.source_text`, and the ISO form of a native date. A time of day is kept only
     when there is one."""
+    if value is UNREADABLE:
+        return None
     if isinstance(value, datetime.datetime):
         whole = value.time() == datetime.time()
         return value.date().isoformat() if whole else value.isoformat()
@@ -52,8 +56,14 @@ class Encoded:
 
     @classmethod
     def of(cls, array: pa.Array) -> Encoded:
-        coded = array.dictionary_encode()
-        values = [*coded.dictionary.to_pylist(), None]
+        nested = isinstance(array, pa.ExtensionArray)  # JSON, in a column of a GeoPackage
+        coded = (array.storage if nested else array).dictionary_encode()
+        values = [*values_of(coded.dictionary), None]
+        if nested:
+            values = [
+                UNREADABLE if isinstance(v, str) and v.lstrip()[:1] in ("[", "{") else v
+                for v in values
+            ]
         index = coded.indices.fill_null(len(values) - 1).to_numpy(zero_copy_only=False)
         return cls(values, index)
 
@@ -69,6 +79,23 @@ class Encoded:
 
     def array(self, type: pa.DataType) -> pa.Array:
         return pa.array(self.values, type).take(pa.array(self.index))
+
+
+def values_of(array: pa.Array) -> list:
+    """`to_pylist`, with UNREADABLE for text that is not UTF-8."""
+    if isinstance(array, pa.ExtensionArray):
+        array = array.storage
+    try:
+        return array.to_pylist()
+    except UnicodeDecodeError:
+        return [_decoded(v) for v in array.cast(pa.large_binary()).to_pylist()]
+
+
+def _decoded(value: bytes | None) -> Any:
+    try:
+        return None if value is None else value.decode()
+    except UnicodeDecodeError:
+        return UNREADABLE
 
 
 class Mapper:
@@ -99,7 +126,15 @@ class Mapper:
 
     def key(self, batch: pa.RecordBatch, fields: list[str]) -> list[str | None]:
         """The join key of each row as text, or None when a part of it has no value."""
-        parts = [Encoded.of(batch[f]).map(self._blank).rows() for f in fields]
+        columns = [Encoded.of(batch[f]) for f in fields]
+        for field, column in zip(fields, columns, strict=True):
+            if UNREADABLE in column.values:
+                # The row might withhold an owner, and nothing says whose.
+                raise PipelineError(
+                    f"{self.record.id}: the join field {field} holds a value that is not "
+                    "UTF-8 text or a number"
+                )
+        parts = [c.map(self._blank).rows() for c in columns]
         if len(parts) == 1:
             return parts[0]
         return [None if None in row else json.dumps(row) for row in zip(*parts, strict=True)]
@@ -129,12 +164,16 @@ class Mapper:
             fixed = scope or self.record.jurisdiction
             if fixed is not None:
                 out["jurisdiction"] = pa.repeat(pa.scalar(fixed), n)
-        hit = np.zeros(n, dtype=bool)
+        hit, unreadable = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
         for name in NAMES:
             for field in self.conform.get(name, {}).get("field", ()):
-                hit |= Encoded.of(batch[field]).where(lambda v: text_of(v) in self.markers)
+                column = Encoded.of(batch[field])
+                hit |= column.where(lambda v: text_of(v) in self.markers)
+                # It may be a marker.
+                unreadable |= column.where(lambda v: v is UNREADABLE)
         if "owner_name" in self.conform:
             self.report.add("redactedOwners", hit.sum())
+            hit |= unreadable
             hit |= out["owner_name"].is_null().to_numpy(zero_copy_only=False)
             kinds = Encoded.of(out["owner_name"])
             out["name_kind"] = kinds.map(
@@ -152,7 +191,11 @@ class Mapper:
     def raw(self, batch: pa.RecordBatch) -> pa.Array:
         """A JSON object of the unmapped columns of each row; null when all are empty."""
         names = [f for f in self.unmapped if not _is_binary(batch.schema.field(f).type)]
-        columns = [[_json_value(v) for v in batch[f].to_pylist()] for f in names]
+        columns = []
+        for name in names:
+            values = values_of(batch[name])
+            self._unreadable("raw", sum(v is UNREADABLE for v in values))
+            columns.append([_json_value(v) for v in values])
         rows = []
         for values in zip(*columns, strict=True) if columns else ():
             row = {k: v for k, v in zip(names, values, strict=True) if v is not None}
@@ -195,6 +238,8 @@ class Mapper:
             return None if text in markers or text in nulls else text
 
         def step(value):
+            if value is UNREADABLE:
+                return None, "unreadableValues"
             if native and isinstance(value, datetime.date):  # a datetime is one as well
                 return value.date() if isinstance(value, datetime.datetime) else value
             text = clean(value)
@@ -218,7 +263,10 @@ class Mapper:
         if len(fields) == 1:
             source = Encoded.of(batch[fields[0]])
         else:
-            parts = [Encoded.of(batch[f]).map(clean).rows() for f in fields]
+            columns = [Encoded.of(batch[f]) for f in fields]
+            for c in columns:
+                self._unreadable(name, c.where(lambda v: v is UNREADABLE).sum())
+            parts = [c.map(clean).rows() for c in columns]
             joined = pa.array(
                 [" ".join(p for p in row if p is not None) for row in zip(*parts, strict=True)],
                 pa.string(),
@@ -236,11 +284,18 @@ class Mapper:
             occurrences = np.bincount(source.index, minlength=len(source.values))
             for i, reason in faults.items():
                 if occurrences[i]:
-                    self.report.add(reason, occurrences[i])
-                    by_column = self.report.detail.setdefault(reason, {})
-                    label = f"{self.record.id}:{name}"
-                    by_column[label] = by_column.get(label, 0) + int(occurrences[i])
+                    self._fault(reason, name, occurrences[i])
         return Encoded(values, source.index).array(kind)
+
+    def _fault(self, reason: str, name: str, n: int) -> None:
+        self.report.add(reason, n)
+        by_column = self.report.detail.setdefault(reason, {})
+        label = f"{self.record.id}:{name}"
+        by_column[label] = by_column.get(label, 0) + int(n)
+
+    def _unreadable(self, name: str, n: int) -> None:
+        if n:
+            self._fault("unreadableValues", name, n)
 
     def _convert(self, name: str, column: dict, text: str | None, scale: float | None = None):
         """`text` as the type of a column, or FAILED."""
@@ -325,4 +380,4 @@ def _json_value(value: Any) -> Any:
         return None
     if isinstance(value, datetime.date):
         return text_of(value)
-    return None if value == "" else value
+    return None if value is UNREADABLE or value == "" else value

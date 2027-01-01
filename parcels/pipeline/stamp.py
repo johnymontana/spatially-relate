@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import duckdb
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -21,7 +22,7 @@ from .. import schema
 from . import geometry as geo
 from .gdal import GEOMETRY, LAYER, convert_layer
 from .record import Record, load
-from .work import PipelineError, Report, Work, sql_name, sql_text
+from .work import PipelineError, Report, Work, sql_name, sql_text, unreadable_as_error
 
 #: Per country: the field of the block layer that holds the code, and how many characters
 #: of it each kind takes.
@@ -93,7 +94,11 @@ def stamp(
     if missing:
         report.warn(f"no source given for {', '.join(missing)}: null for every parcel")
 
-    with work.scratch("stamp") as scratch, work.duckdb(scratch) as con:
+    with (
+        unreadable_as_error(f"{record.id}: an area layer or conformed/"),
+        work.scratch("stamp") as scratch,
+        work.duckdb(scratch) as con,
+    ):
         finder = Finder(Path(blocks), block_layer, field, scratch / "blocks.gpkg")
         others = {
             kind: Finder(t.path, None, t.code, scratch / f"{kind}.gpkg")
@@ -159,14 +164,19 @@ def load_assignment(con, kind: str, table: Table) -> None:
         raise PipelineError(f"{kind}: name the block column and the code column")
     if not table.path.is_file():
         raise PipelineError(f"{table.path} does not exist")
-    con.execute(
-        f"""CREATE TEMP TABLE {sql_name("assign_" + kind)} AS
+    sql = f"""CREATE TEMP TABLE {sql_name("assign_" + kind)} AS
         SELECT block, min(code) AS code, count(DISTINCT code) AS codes FROM (
             SELECT trim({sql_name(table.block)}) AS block,
                 nullif(trim({sql_name(table.code)}), '') AS code
             FROM read_csv({sql_text(table.path)}, all_varchar = true, header = true)
         ) WHERE block <> '' GROUP BY block"""
-    )
+    try:
+        con.execute(sql)
+    except duckdb.Error as e:
+        raise PipelineError(
+            f"{kind}: {table.path.name} is not a UTF-8 table with the columns "
+            f"{table.block} and {table.code}: {type(e).__name__}"
+        ) from None
     several = con.execute(
         f"SELECT count(*) FROM {sql_name('assign_' + kind)} WHERE codes > 1"
     ).fetchall()[0][0]

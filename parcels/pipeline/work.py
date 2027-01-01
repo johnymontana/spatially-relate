@@ -12,10 +12,21 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import pyarrow as pa
 
 
 class PipelineError(Exception):
     """A stage cannot go on. The message says what to change."""
+
+
+@contextmanager
+def unreadable_as_error(what: str):
+    """Data that a library refuses stops the stage by name. The library's own message may
+    quote the data, so only its kind is told."""
+    try:
+        yield
+    except (UnicodeDecodeError, pa.ArrowException, duckdb.Error) as e:
+        raise PipelineError(f"{what}: data that cannot be read: {type(e).__name__}") from e
 
 
 @dataclass

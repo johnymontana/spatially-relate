@@ -24,7 +24,15 @@ from .gdal import FID, GEOMETRY, Batches, to_geopackage
 from .record import Record, load, tables_of
 from .state import Input, inputs_of
 from .values import MERGED, Mapper
-from .work import PipelineError, Report, Work, sql_name, sql_text, write_json
+from .work import (
+    PipelineError,
+    Report,
+    Work,
+    sql_name,
+    sql_text,
+    unreadable_as_error,
+    write_json,
+)
 
 PUBLIC_NAME = "public_owner_name"
 CURRENCY = {"us": "USD", "ca": "CAD", "gb": "GBP"}
@@ -79,14 +87,17 @@ def conform(
         if table.data["status"] == "broken":
             report.warn(f"{table.id} is marked broken")
     with work.scratch("conform") as scratch, work.duckdb(scratch) as con:
-        mappers = [read_features(record, joined, inputs[record.id], scratch, report)]
+        with unreadable_as_error(record.id):
+            mappers = [read_features(record, joined, inputs[record.id], scratch, report)]
         for n, table in enumerate(joined):
-            mappers.append(read_table(n, table, inputs[table.id], scratch, con, report))
+            with unreadable_as_error(table.id):
+                mappers.append(read_table(n, table, inputs[table.id], scratch, con, report))
         sources = [
             r.source_entry(inputs[r.id].retrieved, m.roll_year)
             for r, m in zip((record, *joined), mappers, strict=True)
         ]
-        merge(record, mappers, inputs[record.id].retrieved, sources, work, scratch, con, report)
+        with unreadable_as_error(record.id):
+            merge(record, mappers, inputs[record.id].retrieved, sources, work, scratch, con, report)
     counts = report.counts
     if not counts["parcels"]:
         report.save(work)
@@ -104,7 +115,13 @@ def conform(
     )
     if counts["features"] - dropped != counts["parcels"]:
         raise PipelineError(f"{record.id}: the counts do not add up: {counts}")
-    for name in ("unreliableNumbers", "valuesWithoutKind", "lookupMisses", "unconverted"):
+    for name in (
+        "unreadableValues",
+        "unreliableNumbers",
+        "valuesWithoutKind",
+        "lookupMisses",
+        "unconverted",
+    ):
         if counts.get(name):
             report.warn(f"{counts[name]} values could not be used: {name}")
     return report.save(work)
