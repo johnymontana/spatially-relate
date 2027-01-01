@@ -25,11 +25,55 @@
   },
   "non_parcel": {
     "field": "ORIG_PARCEL_ID",
-    "pattern": "(?i)[^0-9]+|0+|[0-9]+HYDR|[0-9]*(road|river|lake|water|saltwater)[0-9]+|I-90 ROW|[0-9]+(WstRich|WWCNTY|CITYWW)?ROW|[0-9]+(NONOP_|OP_|AB|BNFS_AB_|PCOL)?RR|[0-9]+ALLEY|[0-9.]+\\.(ERROR|PVRD)"
+    "pattern": "(?i)(?!(?-i:ONF|WNF|TRIBAL|ALLOTTED|INTRUST|IN TRUST|BLM|US|USFWS|USNPS|NAVY|STATE|DNR|CA|STATEPARK|COUNTY|THURSTON CO|CITY|City of Oak Harbor|Town of Coupeville|PUD|D\\-PUD|SCHOOL|School House|PARK|CEMETERY|ISLAND|TIDELANDS|OYSTERLANDS|MINE|EXEMPT|UNKNOWN|<New parcel>|Will Research|Research|Omitted Prop|NO PARCNO|ERROR|Terminated|\\?)$)[^0-9]+|0+|[0-9]+HYDR|[0-9]*(road|river|lake|water|saltwater)[0-9]+|I-90 ROW|[0-9]+(WstRich|WWCNTY|CITYWW)?ROW|[0-9]+(NONOP_|OP_|AB|BNFS_AB_|PCOL)?RR|[0-9]+ALLEY|[0-9.]+\\.(ERROR|PVRD)"
   },
   "conform": {
     "srs": "EPSG:2927",
-    "parcel_id": "ORIG_PARCEL_ID",
+    "parcel_id": {
+      "field": "ORIG_PARCEL_ID",
+      "nulls": [
+        "ONF",
+        "WNF",
+        "TRIBAL",
+        "ALLOTTED",
+        "INTRUST",
+        "IN TRUST",
+        "BLM",
+        "US",
+        "USFWS",
+        "USNPS",
+        "NAVY",
+        "STATE",
+        "DNR",
+        "CA",
+        "STATEPARK",
+        "COUNTY",
+        "THURSTON CO",
+        "CITY",
+        "City of Oak Harbor",
+        "Town of Coupeville",
+        "PUD",
+        "D-PUD",
+        "SCHOOL",
+        "School House",
+        "PARK",
+        "CEMETERY",
+        "ISLAND",
+        "TIDELANDS",
+        "OYSTERLANDS",
+        "MINE",
+        "EXEMPT",
+        "UNKNOWN",
+        "<New parcel>",
+        "Will Research",
+        "Research",
+        "Omitted Prop",
+        "NO PARCNO",
+        "ERROR",
+        "Terminated",
+        "?"
+      ]
+    },
     "jurisdiction": {
       "field": "COUNTY_NM",
       "lookup": {
@@ -329,5 +373,5 @@
       "kind": "market"
     }
   },
-  "notes": "Publisher: Washington Technology Solutions (WaTech), Washington State Geospatial Portal (geo.wa.gov), item Current Parcels, owner WAGeoservices. Checked live on 2027-01-01: layer 0, Parcels_2026, 3,321,859 polygons in EPSG:2927 (feet), 2,000 features a page, data last edited 2026-04-08. The table File_Date (layer 1) gives the date of each county's file: 2026-01-09 to 2026-03-20. Cadence: no page states one. The layer names Parcels_2025 (item Previous Parcels) and Parcels_2026 suggest one release a year. A new release may rename the layer but keep its number 0. Licence: the text was read in the licenseInfo of the Current Parcels item. The item Current Parcels (GDB), id 0f4c2ca4b589499c8df7779a01bef002 (one file geodatabase of 527 MB), is the same publisher's download but carries an older disclaimer without the grant. So this record pages the service and not the file. Owners: the layer has no owner or taxpayer field. The layer's own description still speaks of ownership attributes, which belong to another edition. RCW 42.56.070(8), on lists of individuals for commercial purposes, was not read for this record. access.where: three rows hold the name of a natural person in SITUS_ADDRESS, in place of an address: a name then '-(OWNER/PTNR)', a name then '-PRES', and a name then 'REV LIV TRUST'. A record cannot blank a field by pattern, so the filter leaves out these rows: 3,321,856 remain. The filter knows only these three shapes. Look for others at each release. jurisdiction comes from COUNTY_NM, which is never null. It holds the county code without padding, and a name for four counties. FIPS_NR is null for Asotin County. parcel_id is ORIG_PARCEL_ID. PARCEL_ID_NR is the same number behind the county code. ORIG_PARCEL_ID is null in 29,670 rows, which are dropped. non_parcel: about 10,180 rows. ORIG_PARCEL_ID holds a label with no digit (R/W, RIVER, GAP, TRIBAL, ONF for the national forest in Okanogan County), only zeros, or a number with a word for water, a road or a railway (HYDR in King County, road in Clallam County). A label numbers no parcel, so a few labels of parks, common areas and mining claims go as well. Tracts (TRCT, TR-A) and King County's UNKN rows stay. Some numbers repeat on many features, up to 2,396 in Lincoln County, and every feature carries the whole account's address and values: do not add values over parcels that differ only in the key's suffix. use_code is LANDUSE_CD, the Department of Revenue's two-digit code. use_desc is the wording of the layer's own domain for it. Codes marked 'Not presently assigned' and codes outside the domain have use_class unknown. Forest land and timberland are agricultural, water areas and open space are other. The county's own code stays in raw. Values: the layer's aliases are Market Land Value and Market Building Value, hence market. For land classified under a current use law the county may publish the current use value instead, and the layer does not tell. 0 is common and stays. No total is published, and no roll year or value year. Situs addresses of Chelan County hold a line break followed by city, state and ZIP code. About 49,000 addresses of the state hold 'WA' and a ZIP code. They are kept as published. SUB_ADDRESS mixes condominium and plat names and is not mapped."
+  "notes": "Publisher: Washington Technology Solutions (WaTech), Washington State Geospatial Portal (geo.wa.gov), item Current Parcels, owner WAGeoservices. Checked live on 2027-01-01: layer 0, Parcels_2026, 3,321,859 polygons in EPSG:2927 (feet), 2,000 features a page, data last edited 2026-04-08. The table File_Date (layer 1) gives the date of each county's file: 2026-01-09 to 2026-03-20. Cadence: no page states one. The layer names Parcels_2025 (item Previous Parcels) and Parcels_2026 suggest one release a year. A new release may rename the layer but keep its number 0. Licence: the text was read in the licenseInfo of the Current Parcels item. The item Current Parcels (GDB), id 0f4c2ca4b589499c8df7779a01bef002 (one file geodatabase of 527 MB), is the same publisher's download but carries an older disclaimer without the grant. So this record pages the service and not the file. Owners: the layer has no owner or taxpayer field. The layer's own description still speaks of ownership attributes, which belong to another edition. RCW 42.56.070(8), on lists of individuals for commercial purposes, was not read for this record. access.where: three rows hold the name of a natural person in SITUS_ADDRESS, in place of an address: a name then '-(OWNER/PTNR)', a name then '-PRES', and a name then 'REV LIV TRUST'. A record cannot blank a field by pattern, so the filter leaves out these rows: 3,321,856 remain. The filter knows only these three shapes. Look for others at each release. jurisdiction comes from COUNTY_NM, which is never null. It holds the county code without padding, and a name for four counties. FIPS_NR is null for Asotin County. parcel_id is ORIG_PARCEL_ID. PARCEL_ID_NR is the same number behind the county code. ORIG_PARCEL_ID is null in 29,670 rows, which are dropped. Labels: 131 texts without a digit stand in ORIG_PARCEL_ID on 7,407 rows. 5,226 of those rows name land whose parcel number is missing. The largest are ONF and WNF (national forest, 2,624), TRIBAL, ALLOTTED and INTRUST (1,655) and BLM (385), mostly in Okanogan County. They are nulls of parcel_id, so those rows are dropped and counted as missing a number, as in us-wi-statewide. They are not kept as parcels, because a label numbers nothing and every one would be a repeat of the same key. So federal, tribal and state land is missing there, and a parcel beside it has no neighbour on that side. A maintainer may prefer to keep it. non_parcel takes every other text without a digit (R/W, RIVER, GAP, LAKE), only zeros, and a number with a word for water, a road or a railway (HYDR in King County, road in Clallam County). About 50 names of mining claims, parks and common areas go with them. A new label without a digit is dropped too, because it could be a person's name and parcel_id is public. Tracts (TRCT, TR-A) and King County's UNKN rows stay. Some numbers repeat on many features, up to 2,396 in Lincoln County, and every feature carries the whole account's address and values: do not add values over parcels that differ only in the key's suffix. use_code is LANDUSE_CD, the Department of Revenue's two-digit code. use_desc is the wording of the layer's own domain for it. Codes marked 'Not presently assigned' and codes outside the domain have use_class unknown. Forest land and timberland are agricultural, water areas and open space are other. The county's own code stays in raw. Values: the layer's aliases are Market Land Value and Market Building Value, hence market. For land classified under a current use law the county may publish the current use value instead, and the layer does not tell. 0 is common and stays. No total is published, and no roll year or value year. Situs addresses of Chelan County hold a line break followed by city, state and ZIP code. About 49,000 addresses of the state hold 'WA' and a ZIP code. They are kept as published. SUB_ADDRESS mixes condominium and plat names and is not mapped. Privacy, for the person who reviews this record: nothing in the pipeline looks for a person's name in address, and the search for such rows was by pattern. Addresses with a digit were searched with a few patterns only. Repeat the search at each release. access.where removes its three parcels without a count in the report."
 }

@@ -72,5 +72,5 @@
       "scale": 4046.8564224
     }
   },
-  "notes": "Land information records (LIR): the boundaries of a county with its tax roll, published by UGRC. Landing page: https://gis.utah.gov/products/sgid/cadastre/parcels/. Checked live on 2027-01-01. The layer holds 5,217 rows and the landing page dates it 2024. Daggett has a record of its own because its PARCEL_ID holds the number that the geometry source has in ACCOUNT_NUM. In the other counties PARCEL_ID matches PARCEL_ID. In the sample 62 of 67 accounts matched. See us-ut-lir for the meaning of the fields."
+  "notes": "Land information records (LIR): the boundaries of a county with its tax roll, published by UGRC. Landing page: https://gis.utah.gov/products/sgid/cadastre/parcels/. Checked live on 2027-01-01. The layer holds 5,217 rows and the landing page dates it 2024. Daggett has a record of its own because its PARCEL_ID holds the number that the geometry source has in ACCOUNT_NUM. In the other counties PARCEL_ID matches PARCEL_ID. In the sample 62 of 67 accounts matched. See us-ut-lir for the meaning of the fields. A parcel in several polygons is several features with one number, and each gets the whole account's values and acres. So do not add total_value, land_value or lot_area_m2 over parcels whose keys differ only in the suffix: count each number once."
 }
