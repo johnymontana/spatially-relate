@@ -36,7 +36,7 @@ export const bordersTour: Tour = {
     {
       title: "A border is a relationship",
       prose:
-        "geo-enrich compared 176 outlines, excluding Antarctica on both sides because it wraps the pole. It " +
+        "geo-enrich compared all 177 outlines, Antarctica around its pole included. It " +
         "wrote a TOUCHES relationship for each pair that shares a boundary, " +
         "with sharedBoundaryM: the length of the line they share, measured " +
         "on these generalised outlines. Drawn centre to centre, each link " +
@@ -85,13 +85,13 @@ export const bordersTour: Tour = {
     {
       title: "Countries with no recorded border",
       prose:
-        "A country tested without a match has no recorded " +
+        "A country without a match has no recorded " +
         "land boundary at this scale. Some are islands. Generalisation can " +
-        "also leave gaps. Antarctica was outside the join and is excluded here.",
+        "also leave gaps. Antarctica is here too: its only edges are coast.",
       query:
-        "MATCH (c:Country) WHERE c.key <> 'ATA' AND NOT (c)-[:TOUCHES]-() " +
+        "MATCH (c:Country) WHERE NOT (c)-[:TOUCHES]-() " +
         "RETURN c.name AS country, c.continent AS continent ORDER BY continent, country",
-      highlight: "MATCH (c:Country) WHERE c.key <> 'ATA' AND NOT (c)-[:TOUCHES]-() RETURN c",
+      highlight: "MATCH (c:Country) WHERE NOT (c)-[:TOUCHES]-() RETURN c",
       view: { center: [120, 0], zoom: 1.5 },
       globe: true,
     },
