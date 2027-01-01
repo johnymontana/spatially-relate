@@ -532,6 +532,11 @@ then follow area, and the result adds `includedAreaM2`, `std` and
 `integralM2`, or `areaM2` per code of a class grid. See
 [weight cells by area](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#weight-cells-by-area).
 
+`points` and `profile` return typed arrays that own their buffers, so a
+worker can transfer them. A missing number is NaN. `quality` tells a
+position outside the grid (1) from a cell without data (2). See
+[sample a grid](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#sample-a-grid).
+
 The [terrain worker](https://github.com/johnymontana/spatially-relate/blob/main/examples/terrain/worker.ts) samples across two synthetic
 Terrarium tiles. Supply unmodified row-major RGB or RGBA bytes, never filtered,
 gamma-corrected or premultiplied. Red × 256 + green + blue / 256 − 32768 gives

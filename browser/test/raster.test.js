@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openRaster, surfaceFromHeight } from "../raster.js";
+import { rasterQuery } from "../generated/relate_geo_raster.js";
 import { rampReader } from "../../examples/terrain/ramp-reader.mjs";
 
 const assets = { rasterWasm: readFileSync(new URL("../generated/relate_geo_raster_bg.wasm", import.meta.url)) };
@@ -43,6 +44,62 @@ test("sampling, masks, arithmetic, frame, datum and class compatibility", async 
   const cover = await grid({ kind: "class" });
   await assert.rejects(cover.points(sample), /nearest/);
   assert.deepEqual([...(await cover.points({ ...sample, method: "nearest" })).values], [0,4,12]);
+});
+
+test("samples are transferable typed columns that tell outside from no data", async () => {
+  // Cell (column, row) holds column + 1000 × row. One cell is masked and one is NaN.
+  const [width, height, count] = [300, 200, 50000];
+  const field = Float64Array.from({ length: width * height }, (_, i) => i % width + 1000 * Math.floor(i / width));
+  const mask = new Uint8Array(field.length).fill(1);
+  mask[1] = 0;
+  field[2] = NaN;
+  const dem = await openRaster({ ...band, width, height }, { data: field, valid: mask }, assets);
+  let seed = 1;
+  const next = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const points = [[0,0],[1,0],[2,0],[-1,0],[299.5,0],
+    ...Array.from({ length: count - 5 }, () => [next() * 340 - 20, next() * 240 - 20])];
+  const result = await dem.points({ frame: "yard", points });
+  for (const key of ["stationM","offsetM","x","y","values"]) assert.ok(result[key] instanceof Float64Array);
+  for (const key of ["valid","quality"]) assert.ok(result[key] instanceof Uint8Array);
+  assert.deepEqual([result.stationM.length, result.offsetM.length], [0, 0]);
+  // A real zero, a masked cell, a NaN cell and two positions off the grid.
+  assert.deepEqual([...result.values.slice(0, 5)], [0, NaN, NaN, NaN, NaN]);
+  assert.deepEqual([...result.valid.slice(0, 5)], [1, 0, 0, 0, 0]);
+  assert.deepEqual([...result.quality.slice(0, 5)], [0, 2, 2, 1, 1]);
+  let valid = 0;
+  points.forEach(([x, y], i) => {
+    const [col, row] = [Math.floor(x + 0.5), Math.floor(y + 0.5)];
+    const inside = col >= 0 && col < width && row >= 0 && row < height;
+    const quality = !inside ? 1 : row === 0 && (col === 1 || col === 2) ? 2 : 0;
+    assert.equal(result.quality[i], quality);
+    assert.equal(result.valid[i], quality === 0 ? 1 : 0);
+    assert.ok(Object.is(result.values[i], quality === 0 ? col + 1000 * row : NaN));
+    assert.ok(result.x[i] === x && result.y[i] === y);
+    valid += result.valid[i];
+  });
+  assert.ok(valid > 30000 && valid < count - 5000);
+  assert.equal(result.coverage, valid / count);
+
+  // Each column owns its buffer, so a worker can transfer it.
+  for (const key of ["x","y","values","valid","quality"]) {
+    assert.equal(result[key].buffer.byteLength, result[key].byteLength);
+  }
+  const moved = structuredClone(result.values, { transfer: [result.values.buffer] });
+  assert.deepEqual([moved.length, result.values.length], [count, 0]);
+  assert.equal((await dem.points({ frame: "yard", points: [[3,1]] })).values[0], 1003);
+
+  // An unresolved offset has no position either.
+  const turn = await (await grid()).profile({ ...profile, line: [...profile.line, profile.line[0]] });
+  assert.ok(turn.stationM instanceof Float64Array && turn.stationM.length === turn.values.length);
+  assert.deepEqual([turn.quality[12], turn.x[12], turn.y[12], turn.values[12]], [3, NaN, NaN, NaN]);
+
+  // No sample is written as text on the way out of the module.
+  const reply = await rasterQuery(JSON.stringify(dem.band), "{}", "points",
+    JSON.stringify({ frame: "yard", points: [[0,0],[-1,0]] }),
+    (x, y, w, h) => x === undefined ? undefined : new Float64Array(w * h).fill(7));
+  assert.deepEqual([...reply.values], [7, NaN]);
+  const { result: rest } = JSON.parse(reply.text);
+  assert.deepEqual([rest.values, rest.x, rest.quality, rest.coverage], [[], [], [], 0.5]);
 });
 
 test("a 0–360° global grid takes -180..180 positions and joins its seam", async () => {

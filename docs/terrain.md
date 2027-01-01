@@ -173,6 +173,21 @@ includes the lower half-pixel edge and excludes the upper edge in index
 space. Bilinear interpolation clamps at edge centres within the footprint.
 Any missing neighbour with nonzero weight makes the result missing.
 
+`points` returns one entry per position, in request order, in typed
+arrays. `x`, `y` and `values` are Float64 arrays, and `valid` and
+`quality` are byte arrays. A sample without a value is NaN in `values`
+with 0 in `valid`. `quality` gives the reason: 1 for a position outside
+the grid and 2 for a cell without data. A valid sample is never NaN and
+has quality 0, so an elevation of zero stays a value. Each array owns
+its buffer and can be transferred from a worker.
+
+These columns leave the WASM module as typed arrays. No sample is
+written as text and parsed again, which keeps large batches cheap. With
+Node 22.24.0 and a release build, 100,000 nearest samples of a cached
+1440 × 721 grid took 65 ms. Passing the same result as text took 135 ms.
+The rest is mostly the request, whose positions are still JSON. `zones`
+and `visibility` return short summaries as before.
+
 Use `surfaceFromHeight` only with co-registered ground and height samples.
 It checks dimensions, affine transform, pixel convention, frame, units,
 known datum, positions and interpolation method. Align layers upstream
