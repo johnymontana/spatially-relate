@@ -95,17 +95,20 @@ pub fn rel_frame(rel_type: &str) -> Result<String, relate_geo::Error> {
 }
 
 /// The relationship `--bbox` predicate: the relationship's own `bbox`
-/// property overlaps the box. With `endpoint_locs` a relationship that
+/// property overlaps the box. One that crosses the antimeridian has its
+/// west greater than its east, and overlaps on either side of ±180. With `endpoint_locs` a relationship that
 /// carries no `bbox` (one drawn as a line between its endpoints) passes
 /// when either endpoint's `loc` lies in the box.
 pub fn rel_in_bbox(bbox: [f64; 4], endpoint_locs: bool, cartesian: bool) -> String {
     let [min_lon, min_lat, max_lon, max_lat] = bbox;
     let overlaps = format!(
-        "r.bbox[0] <= {} AND r.bbox[2] >= {} AND r.bbox[1] <= {} AND r.bbox[3] >= {}",
-        num(max_lon),
-        num(min_lon),
-        num(max_lat),
-        num(min_lat)
+        "((r.bbox[0] <= {east} AND r.bbox[2] >= {west}) OR \
+         (r.bbox[0] > r.bbox[2] AND (r.bbox[0] <= {east} OR r.bbox[2] >= {west}))) \
+         AND r.bbox[1] <= {north} AND r.bbox[3] >= {south}",
+        east = num(max_lon),
+        west = num(min_lon),
+        north = num(max_lat),
+        south = num(min_lat)
     );
     if endpoint_locs {
         format!(
@@ -178,7 +181,8 @@ mod tests {
         let s = rel_in_bbox([-1.0, -2.0, 3.0, 0.0000001], false, false);
         assert_eq!(
             s,
-            "r.bbox[0] <= 3.0 AND r.bbox[2] >= -1.0 AND r.bbox[1] <= 0.0000001 AND r.bbox[3] >= -2.0"
+            "((r.bbox[0] <= 3.0 AND r.bbox[2] >= -1.0) OR (r.bbox[0] > r.bbox[2] AND \
+             (r.bbox[0] <= 3.0 OR r.bbox[2] >= -1.0))) AND r.bbox[1] <= 0.0000001 AND r.bbox[3] >= -2.0"
         );
         let s = rel_in_bbox([0.0, 0.0, 1.0, 1.0], true, false);
         assert!(

@@ -64,6 +64,9 @@ test("numeric terrain seam equals a monolithic band, including flat ground and g
     points:[[0,0],[1,0],[1.5,0],[2,0],[3,0],[1.5,1],[3,1]],method:"bilinear"});
   const actual=await samples(reader());
   assert.deepEqual([...actual.values],[-1,0,0.75,1.5,2,0,NaN]);
+  // Terrarium tiles name no slice, so a stack of them would repeat one.
+  assert.throws(()=>terrariumReader({...band,axes:[{name:"time",values:[0,1],units:"1"}]},
+    {encoding:"terrarium",stride:4,tileSize:2,read:raw}),/metadata/);
   assert.deepEqual(actual,await samples({data:new Float64Array([-1,0,1.5,2,0,0,0,NaN])}));
   assert.equal((await samples(reader(w=>w.x?null:raw(w)))).valid[2],0);
   const win={x:0,y:0,width:4,height:2};

@@ -46,7 +46,7 @@ SECTIONS = {
             "recipe-walkshed", "recipe-fifteen-minute-city", "recipe-multimodal", "recipe-single-egress",
             "recipe-entrances", "recipe-gps-trace", "recipe-scenarios", "linear-routing", "native-routing",
         ]),
-        ("Lines and terrain", ["terrain", "native-terrain", "native-geometry"]),
+        ("Lines and terrain", ["terrain", "zarr-grids", "native-terrain", "native-geometry"]),
         ("In the browser", [
             "javascript-data.qmd", "javascript-routing.qmd", "javascript-fieldwork.qmd",
             "recipe-browser-import", "browser-imports",

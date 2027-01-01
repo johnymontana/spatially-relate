@@ -13,6 +13,7 @@ Small test data. Everything here is original or synthetic: no licensed data is c
 | `osm/` | A synthetic OpenStreetMap PBF covering the network contract (one-way, reversed one-way, footway, private road, roundabout, turn restrictions). See its README |
 | `warehouse/` | A synthetic warehouse in a local frame of metres (rooms, waypoints, shelves, and the lanes between waypoints), written by `examples/tools/make_warehouse.py`: the test bed for local frames (`tests/e2e/tests/frames.rs`) |
 | `parcels/` | Synthetic parcels in the normalised schema for the US, Canada and Great Britain, and a small raw source with its source records for the parcel pipeline, and a synthetic published release, written by `parcels/make.py`. See its README |
+| `zarr/` | Synthetic gridded temperatures as Zarr version 3 and version 2 stores. See its README |
 | `overture/` | Synthetic Overture-shaped GeoParquet: places, buildings, a division hierarchy, a small street network. See its README |
 
 Real data used for the recorded recipes and benchmarks (Overture Maps extracts and the

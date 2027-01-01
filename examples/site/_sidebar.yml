@@ -63,6 +63,7 @@ website:
         - section: "Lines and terrain"
           contents:
             - how-to/terrain.qmd
+            - how-to/zarr-grids.qmd
             - how-to/native-terrain.qmd
             - how-to/native-geometry.qmd
         - section: "In the browser"

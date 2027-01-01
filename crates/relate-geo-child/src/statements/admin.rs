@@ -15,16 +15,22 @@ pub fn label_summary() -> &'static str {
 /// One label's geometry types and extent (from each node's `bbox`, or
 /// its `loc` when it has no `bbox`), with the local frame its features
 /// are in (null for WGS 84). The extent is in the features' own
-/// coordinates: degrees, or a frame's metres.
+/// coordinates: degrees, or a frame's metres. Boxes that cross the
+/// antimeridian (west greater than east) are summed up apart from the
+/// others, in `crossWest` and `crossEast`.
 pub fn label_geometry(label: &str) -> Result<String, relate_geo::Error> {
     let l = ident(label)?;
     Ok(format!(
         "MATCH (n:{l}) WHERE n.loc IS NOT NULL \
          RETURN coalesce(n.geomType, 'Point (loc only)') AS geomType, count(*) AS nodes, \
                 n.frame AS frame, \
-                min(coalesce(n.bbox[0], n.loc.x)) AS west, \
+                min(CASE WHEN n.bbox[0] > n.bbox[2] THEN null \
+                    ELSE coalesce(n.bbox[0], n.loc.x) END) AS west, \
                 min(coalesce(n.bbox[1], n.loc.y)) AS south, \
-                max(coalesce(n.bbox[2], n.loc.x)) AS east, \
+                max(CASE WHEN n.bbox[0] > n.bbox[2] THEN null \
+                    ELSE coalesce(n.bbox[2], n.loc.x) END) AS east, \
+                min(CASE WHEN n.bbox[0] > n.bbox[2] THEN n.bbox[0] END) AS crossWest, \
+                max(CASE WHEN n.bbox[0] > n.bbox[2] THEN n.bbox[2] END) AS crossEast, \
                 max(coalesce(n.bbox[3], n.loc.y)) AS north \
          ORDER BY nodes DESC"
     ))

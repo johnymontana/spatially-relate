@@ -1021,9 +1021,12 @@ pub fn analyse_source(
                 feature.key = original;
                 failed
             });
+            let fault = (opts.validate && !key_error)
+                .then(|| rejections::fault(&geometry, scan.space))
+                .flatten();
             let rejection = if key_error {
                 Some(Reason::Key)
-            } else if opts.validate && rejections::invalid(&geometry, scan.space) {
+            } else if fault.is_some() {
                 Some(Reason::Topology)
             } else if !measure
                 && opts.validate
@@ -1035,7 +1038,9 @@ pub fn analyse_source(
             };
             let previous = scan.unencodable;
             scan.observe(feature, &geometry, measure, source_srid);
-            if let Some(reason) = rejection {
+            if let Some(fault) = fault {
+                rejections.record_fault(row, fault);
+            } else if let Some(reason) = rejection {
                 rejections.record(row, reason);
             } else if scan.unencodable > previous {
                 rejections.record(row, Reason::Encode);

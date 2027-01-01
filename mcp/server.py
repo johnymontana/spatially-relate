@@ -33,6 +33,8 @@ OPERATIONS = {
     "points": "band, data, valid?, input, limits?",
     "profile": "band, data, valid?, input, limits?",
     "zones": "band, data, valid?, input, limits?",
+    "point-series": "band, data, valid?, input (points, along, select?, reduce?, series?), limits?",
+    "zone-series": "band, data, valid?, input (zones, along, select?, reduce?, weights?), limits?",
     "visibility": "band, data, valid?, input, limits?",
     "surface-from-height": "ground, height, input, limits?",
 }

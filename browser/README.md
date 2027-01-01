@@ -222,6 +222,7 @@ before resuming. File and range byte counts cannot predict peak memory.
 - [Review matches and refresh derived facts with graph.reconcile](https://github.com/johnymontana/spatially-relate/blob/main/docs/recipes/derived-evidence.md).
 - [Trace crossings, sample elevations and assess visibility](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md).
   Import the optional `/raster` entry point and `/raster.wasm` only for raster operations.
+- [Sample a gridded array from a Zarr store](https://github.com/johnymontana/spatially-relate/blob/main/docs/zarr-grids.md).
 
 ## Independent databases and persistence
 
@@ -531,6 +532,15 @@ then follow area, and the result adds `includedAreaM2`, `std` and
 `integralM2`, or `areaM2` per code of a class grid. See
 [weight cells by area](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#weight-cells-by-area).
 
+A band can stack grids along `axes` such as time and pressure level.
+Pass `select` to read one slice by index or coordinate. `pointSeries`
+and `zoneSeries` read a run of slices in one call and return typed
+columns with a value, or a zone's mean, minimum, maximum and coverage,
+per slice. With `reduce` they add the mean, minimum, maximum, sum or
+least squares trend over the run and the number of valid slices. A tile
+reader receives the slice as `index`. See
+[stack slices](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#stack-slices-along-time-and-level).
+
 `points` and `profile` return typed arrays that own their buffers, so a
 worker can transfer them. A missing number is NaN. `quality` tells a
 position outside the grid (1) from a cell without data (2). See
@@ -550,6 +560,24 @@ check source rights and carry required attribution separately.
 Visibility rows include the absolute zero-based observerIndex even after resuming
 at nextStation. Pair it with target for identity. Strictly increasing finite
 stationM values also round-trip exactly across the JSON boundary.
+
+### Sampling a Zarr array
+
+The `/zarr` entry point opens one array of a Zarr store over HTTP and returns
+the band and tile reader for `openRaster`. It loads no WASM and adds no dependency.
+
+```js
+import { openZarr } from "@johnymontana/spatially-relate/zarr"
+const store = await openZarr("https://data.example/monthly.zarr", { array: "tas" })
+const { band, pixels } = store.slab({ select: { time: 6 } })
+const raster = await openRaster(band, pixels)
+```
+
+The array needs evenly spaced longitude and latitude coordinates. It and its
+coordinate arrays need `gzip`, `zlib` or no compression. Any other codec is
+refused by name unless you supply a decoder in `codecs`. Use `verify` to check each object before it is decoded
+and `resolve` to map store keys to addresses. The
+[guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/zarr-grids.md) lists the supported formats, missing-value rules and limits.
 
 ### Reviewing directed routes offline
 
