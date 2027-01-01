@@ -65,7 +65,12 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--delay", type=float, default=1.0, help="seconds between requests (1)")
 
     def joined(p):
-        p.add_argument(
+        group = p.add_mutually_exclusive_group()
+        group.add_argument(
+            "--no-tables", action="store_const", const=[], dest="table",
+            help="run only the geometry record",
+        )
+        group.add_argument(
             "--table",
             type=Path,
             action="append",

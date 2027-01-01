@@ -10,15 +10,18 @@ from __future__ import annotations
 import email.utils
 import hashlib
 import http.client
+import http.cookiejar
 import json
 import os
 import shutil
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -49,23 +52,64 @@ class Response:
 Transport = Callable[[str, str, dict[str, str]], Response]
 
 
-def urllib_transport(method: str, url: str, headers: dict[str, str]) -> Response:
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    """Keep a metadata probe a HEAD even after a redirect. urllib otherwise changes it to GET."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        if (
+            target.scheme not in ("http", "https")
+            or target.username is not None
+            or (req.type == "https" and target.scheme != "https")
+        ):
+            return None
+        request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        request.method = req.get_method()
+        return request
+
+
+def _opener() -> urllib.request.OpenerDirector:
+    # Host-only cookies stay on that host. urllib keeps Cookie out of the headers
+    # it forwards on redirects and asks the jar again for the destination URL.
+    policy = http.cookiejar.DefaultCookiePolicy(
+        strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain
+    )
+    cookies = http.cookiejar.CookieJar(policy)
+    return urllib.request.build_opener(_Redirect(), urllib.request.HTTPCookieProcessor(cookies))
+
+
+def urllib_transport(method: str, url: str, headers: dict[str, str], *, opener=None) -> Response:
     request = urllib.request.Request(url, method=method, headers=headers)
     try:
-        got = urllib.request.urlopen(request, timeout=120)
+        got = (opener or _opener()).open(request, timeout=120)
     except urllib.error.HTTPError as e:
         got = e
     return Response(got.status, {k.lower(): v for k, v in got.headers.items()}, got)
 
 
 @dataclass
+class _Download:
+    """An HTTP file fetched in this session, and the records that have used it."""
+
+    path: Path
+    entry: dict[str, Any]
+    retrieved: str
+    readers: set[Path]
+
+
+@dataclass
 class Client:
     """A transport with manners: a pause after each request and a wait after an error."""
 
-    transport: Transport = urllib_transport
+    transport: Transport = field(
+        default_factory=lambda: partial(urllib_transport, opener=_opener())
+    )
     delay: float = 1.0
     retries: int = 4
     sleep: Callable[[float], None] = time.sleep
+    _downloads: dict[tuple[Path, str], _Download] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def send(self, method: str, url: str, headers: dict[str, str] | None = None) -> Response:
         headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"} | (headers or {})
@@ -80,7 +124,7 @@ class Client:
                 wait, failure = _retry_after(response.headers), None
                 response.close()
             if attempt == self.retries:
-                raise PipelineError(f"{_host(url)} cannot be reached: {failure}")
+                raise PipelineError(f"{_host(url)} cannot be reached: {type(failure).__name__}")
             self.backoff(attempt, wait)
         raise AssertionError
 
@@ -127,17 +171,47 @@ def probe(record: str | Path | Record, work: Work, client: Client | None = None)
     known = {(f["part"], f["url"]): f for f in (state or {}).get("files", ())}
     report = Report("probe", record.id)
     files, changes = [], []
-    for code, url in record.parts:
-        before = known.get((code, url))
+    refused = set()
+
+    def visit(code, url):
+        host = _host(url)
         try:
-            found = _probe_one(record, url, client)
+            if host in refused:
+                raise PipelineError(f"{host}: no further requests after a refusal")
+            return {"part": code, "reachable": True, **_probe_one(record, code, url, client)}
         except PipelineError as e:
-            files.append({"part": code, "reachable": False, "error": str(e)})
-            report.warn(str(e))
+            if isinstance(e, _Refused):
+                refused.add(host)
+            return {"part": code, "reachable": False, "error": str(e)}
+
+    current = dict(record.parts)
+    for code, url in current.items():
+        found = visit(code, url)
+        files.append(found)
+        if not found["reachable"]:
+            report.warn(found["error"])
             continue
-        changed = True if before is None else _changed(before, found)
-        changes.append(changed)
-        files.append({"part": code, "reachable": True, "changed": changed, **found})
+        before = known.get((code, url))
+        found["changed"] = True if before is None else _changed(before, found)
+        changes.append(found["changed"])
+
+    # Ask for the next vintage only where it changes the HTTP URL. A new
+    # vintage may have different terms or fields. Never fetch it on discovery.
+    year = record.access.get("year")
+    if record.access["protocol"] == "http" and year and year < 2999:
+        next_files = []
+        for code, url in record.parts_of(year + 1):
+            if url == current[code]:
+                continue
+            if urllib.parse.urlsplit(url).netloc != urllib.parse.urlsplit(current[code]).netloc:
+                raise PipelineError(f"{record.id}: a year must not change the host")
+            next_files.append(visit(code, url))
+        if next_files:
+            report.detail["nextVintage"] = {
+                "year": year + 1,
+                "reachable": all(f["reachable"] for f in next_files),
+                "files": next_files,
+            }
     report.add("files", len(files))
     report.add("unreachable", sum(not f["reachable"] for f in files))
     changed = True if True in changes else None if None in changes or not changes else False
@@ -150,7 +224,11 @@ def probe(record: str | Path | Record, work: Work, client: Client | None = None)
     return report.save(work)
 
 
-def _probe_one(record: Record, url: str, client: Client) -> dict[str, Any]:
+class _Refused(PipelineError):
+    """A host has refused access. Do not try another method or another part there."""
+
+
+def _probe_one(record: Record, code: str | None, url: str, client: Client) -> dict[str, Any]:
     protocol = record.access["protocol"]
     if protocol == "file":
         path = local_path(record, url)
@@ -158,14 +236,16 @@ def _probe_one(record: Record, url: str, client: Client) -> dict[str, Any]:
             raise PipelineError(f"{path} does not exist")
         return {"sha256": _digest(path)}
     if protocol == "esri":
-        layer = Layer.read(record, url, client)
-        return {"last_edit": layer.last_edit, "count": layer.count}
+        return Layer.read(record, url, client).properties(record.srs(code))
     response = client.send("HEAD", url)
     response.close()
-    if response.status in (403, 405, 501):  # a server that does not answer HEAD
+    if response.status in (404, 405, 501):  # a server that does not answer HEAD
+        client.pause()
         response = client.send("GET", url, {"Range": "bytes=0-0"})
         response.close()
     client.pause()
+    if response.status in (401, 403):
+        raise _Refused(f"{_host(url)} answered {response.status}")
     if response.status not in (200, 206):
         raise PipelineError(f"{_host(url)} answered {response.status}")
     return _validators(response)
@@ -173,8 +253,9 @@ def _probe_one(record: Record, url: str, client: Client) -> dict[str, Any]:
 
 def _changed(before: dict[str, Any], now: dict[str, Any]) -> bool | None:
     """The strongest evidence both sides have, or None when they share none."""
-    if "count" in now and before.get("count") != now["count"]:
-        return True
+    for name in ("count", "where", "srs"):
+        if name in now and before.get(name) != now[name]:
+            return True
     for name in ("sha256", "etag", "last_modified", "last_edit"):
         if before.get(name) is not None and now.get(name) is not None:
             return before[name] != now[name]
@@ -206,27 +287,68 @@ def fetch(record: str | Path | Record, work: Work, client: Client | None = None)
     report = Report("fetch", record.id)
     report.counts = {"files": 0, "downloaded": 0, "unchanged": 0, "resumed": 0}
     protocol = record.access["protocol"]
-    files = []
+    files, changed = [], []
     for code, url in record.parts:
         before = known.get((code, url))
         name = "data" if code is None else code
+        retrieved, shared = today(), False
         if protocol == "file":
-            entry = {"path": None} | _probe_one(record, url, client)
+            entry = {"path": None} | _probe_one(record, code, url, client)
             new = before is None or before.get("sha256") != entry["sha256"]
         elif protocol == "esri":
-            entry, new = _fetch_layer(record, url, name, before, work, client, report)
+            entry, new = _fetch_layer(record, url, code, before, work, client, report)
         else:
-            entry, new = _fetch_file(record, url, name, before, work, client, report)
+            target = work.dir("raw", record.id) / f"{name}{_suffix(url, record.access['format'])}"
+            key = (work.root, url)
+            previous = client._downloads.get(key)
+            if previous and target not in previous.readers and _reuse(previous, target):
+                entry = previous.entry | {"path": target.name}
+                previous.readers.add(target)
+                for suffix in (".partial", ".partial.json"):
+                    (target.parent / f"{name}{suffix}").unlink(missing_ok=True)
+                retrieved, shared = previous.retrieved, True
+                new = before is None or before.get("sha256") != entry["sha256"]
+            else:
+                # Repeating a fetch for the same record still revalidates it.
+                entry, new = _fetch_file(record, url, name, before, work, client, report)
+                source = target.parent / entry["path"]
+                client._downloads[key] = _Download(
+                    source, entry, retrieved if new else state["retrieved"], {source}
+                )
         files.append({"part": code, "url": url, **entry})
         report.add("files")
-        report.add("downloaded" if new else "unchanged")
-    retrieved = today() if report.counts["downloaded"] else state["retrieved"]
+        report.add("shared" if shared else "downloaded" if new else "unchanged")
+        if new:
+            changed.append(retrieved)
+    retrieved = max(changed) if changed else state["retrieved"]
     # Written last: a fetch that stops half-way leaves the earlier state in place.
     write_state(
         record, work, {"id": record.id, "retrieved": retrieved, "checked": today(), "files": files}
     )
-    report.detail |= {"retrieved": retrieved, "changed": report.counts["downloaded"] > 0}
+    report.detail |= {"retrieved": retrieved, "changed": bool(changed)}
     return report.save(work)
+
+
+def _reuse(download: _Download, target: Path) -> bool:
+    """Materialise a completed file under another record's own name.
+
+    The old source path may have been reused for another URL. Compare the
+    digest before publishing the link or copy. Future fetches replace paths
+    atomically so a new vintage leaves other records' bytes alone.
+    """
+    source = download.path
+    if source.is_symlink() or not source.is_file():
+        return False
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        staged = Path(directory) / target.name
+        try:
+            os.link(source, staged)
+        except OSError:
+            shutil.copyfile(source, staged)
+        if _digest(staged) != download.entry["sha256"]:
+            return False
+        os.replace(staged, target)
+    return True
 
 
 def _fetch_file(record, url, name, before, work, client, report) -> tuple[dict[str, Any], bool]:
@@ -345,6 +467,14 @@ class Layer:
     last_edit: int | None
     count: int
 
+    def properties(self, srs: str | None) -> dict[str, Any]:
+        return {
+            "last_edit": self.last_edit,
+            "count": self.count,
+            "where": self.where,
+            "srs": srs,
+        }
+
     @classmethod
     def read(cls, record: Record, url: str, client: Client) -> Layer:
         url = url.rstrip("/")
@@ -367,18 +497,19 @@ class Layer:
         return cls(url, where, oid, int(about.get("maxRecordCount") or 1000), last_edit, count)
 
 
-def _fetch_layer(record, url, name, before, work, client, report) -> tuple[dict[str, Any], bool]:
+def _fetch_layer(record, url, code, before, work, client, report) -> tuple[dict[str, Any], bool]:
     """Page a layer by object id. Every page is a file, so a stopped fetch goes on after
     the last one it wrote."""
     directory = work.dir("raw", record.id)
     layer = Layer.read(record, url, client)
-    found = {"last_edit": layer.last_edit, "count": layer.count}
+    name = "data" if code is None else code
+    found = layer.properties(record.srs(code))
     if before and (directory / before["path"]).is_dir() and _changed(before, found) is False:
         return {k: v for k, v in before.items() if k not in ("part", "url")}, False
 
     pages = directory / f"{name}.pages.partial"
     begun = read_json(pages / "begun.json")
-    asked = found | {"url": layer.url, "where": layer.where, "oid": layer.oid}
+    asked = found | {"url": layer.url, "oid": layer.oid}
     # Without an edit date the pages of two runs may be of two versions.
     if begun is None or begun["asked"] != asked or layer.last_edit is None:
         shutil.rmtree(pages, ignore_errors=True)
@@ -390,7 +521,7 @@ def _fetch_layer(record, url, name, before, work, client, report) -> tuple[dict[
     params["resultRecordCount"] = layer.page
     if record.joins is None:
         params |= {"returnGeometry": "true", "returnZ": "false", "returnM": "false"}
-        params["outSR"] = record.conform["srs"].removeprefix("EPSG:")
+        params["outSR"] = found["srs"].removeprefix("EPSG:")
     else:
         params["returnGeometry"] = "false"
     while True:
