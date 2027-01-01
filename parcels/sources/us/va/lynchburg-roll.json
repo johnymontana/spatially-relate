@@ -1,0 +1,196 @@
+{
+  "id": "us-va-lynchburg-roll",
+  "coverage": {
+    "country": "us",
+    "region": "va",
+    "jurisdiction": "51680"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://www.arcgis.com/sharing/rest/content/items/523d89ebf23d4d84957f9fe5b9158bd9/data",
+    "format": "fgdb",
+    "layer": "TBL_Lynchburg_City"
+  },
+  "cadence": "quarterly",
+  "license": {
+    "class": "open",
+    "url": "https://www.arcgis.com/home/item.html?id=523d89ebf23d4d84957f9fe5b9158bd9",
+    "text": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true
+  },
+  "joins": "us-va-statewide",
+  "join_key": {
+    "table": "VGIN_QPID",
+    "geometry": "VGIN_QPID"
+  },
+  "conform": {
+    "address": "LocAddr",
+    "number": {
+      "field": [
+        "LocNum",
+        "LocNumSufx"
+      ],
+      "nulls": [
+        "0"
+      ]
+    },
+    "street": [
+      "LocStrtNam",
+      "LocStrtTyp"
+    ],
+    "unit": "LocUnitNum",
+    "locality": "LocCity",
+    "postcode": "LocZip",
+    "use_code": {
+      "field": "PropClas",
+      "nulls": [
+        "791",
+        "792",
+        "793",
+        "795"
+      ]
+    },
+    "use_desc": {
+      "field": "PCDesc",
+      "nulls": [
+        "EXEMPT - OTHER (DAV 100%)",
+        "EXEMPT - OTHER (DAV 33%)",
+        "EXEMPT - OTHER (DAV 50%)",
+        "EXEMPT- OTHER (DAV 66%)"
+      ]
+    },
+    "use_class": {
+      "field": "PropClas",
+      "lookup": {
+        "100": "vacant",
+        "101": "residential",
+        "102": "residential",
+        "103": "residential",
+        "104": "residential",
+        "105": "residential",
+        "106": "residential",
+        "107": "residential",
+        "108": "residential",
+        "300": "vacant",
+        "301": "residential",
+        "302": "residential",
+        "303": "residential",
+        "400": "vacant",
+        "401": "commercial",
+        "402": "commercial",
+        "403": "commercial",
+        "404": "commercial",
+        "405": "commercial",
+        "406": "commercial",
+        "407": "commercial",
+        "408": "commercial",
+        "409": "commercial",
+        "410": "commercial",
+        "411": "commercial",
+        "412": "commercial",
+        "413": "commercial",
+        "414": "commercial",
+        "415": "commercial",
+        "416": "commercial",
+        "417": "commercial",
+        "418": "commercial",
+        "419": "commercial",
+        "420": "commercial",
+        "421": "commercial",
+        "422": "commercial",
+        "423": "commercial",
+        "424": "commercial",
+        "425": "commercial",
+        "426": "commercial",
+        "428": "commercial",
+        "429": "commercial",
+        "430": "commercial",
+        "499": "commercial",
+        "500": "vacant",
+        "501": "industrial",
+        "502": "industrial",
+        "503": "industrial",
+        "504": "industrial",
+        "710": "public",
+        "720": "public",
+        "730": "public",
+        "741": "public",
+        "742": "public",
+        "743": "public",
+        "744": "public",
+        "745": "public",
+        "760": "other",
+        "770": "other",
+        "780": "other",
+        "790": "other",
+        "791": "residential",
+        "792": "residential",
+        "793": "residential",
+        "795": "residential",
+        "801": "other"
+      }
+    },
+    "land_value": {
+      "field": "YR26_Land",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "YR26_Imp",
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "YR26_Total",
+      "kind": "assessed"
+    },
+    "value_year": {
+      "value": 2026
+    },
+    "year_built": "YrBuilt",
+    "building_area_m2": {
+      "field": "TotalFin",
+      "nulls": [
+        "0"
+      ],
+      "scale": 0.09290304
+    },
+    "lot_area_m2": {
+      "field": "LegalAc",
+      "nulls": [
+        "0"
+      ],
+      "scale": 4046.8564224
+    },
+    "last_sale_date": {
+      "field": "Sale1dt",
+      "format": "%Y-%m-%dT%H:%M:%SZ",
+      "nulls": [
+        "1900-01-01T00:00:00Z"
+      ]
+    },
+    "last_sale_price": "Sale1Amt",
+    "owner_name": {
+      "field": "Owner1",
+      "nulls": [
+        "N/A",
+        "UNKNOWN",
+        "UNKNOWN OWNER",
+        "UNKNOWN NAME",
+        "OWNER UNKNOWN",
+        "Unknown Owner"
+      ]
+    },
+    "owner_name_2": "Owner2",
+    "owner_mailing": [
+      "MailAddr",
+      "MailCity",
+      "MailStat",
+      "MailZip"
+    ]
+  },
+  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. All 32,609 rows were read on 2027-01-01. The value columns carry their year in the name, so a new year fails loudly: change the three names and value_year together. The classes 791, 792, 793 and 795 are tax relief for disabled veterans. They are null in use_code and use_desc and plain residential in use_class, because a public file would otherwise say that the resident is disabled. The unmapped column stays in raw, which is in the full profile only."
+}

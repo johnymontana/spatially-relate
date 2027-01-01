@@ -1,0 +1,135 @@
+{
+  "id": "us-va-chesterfield-roll",
+  "coverage": {
+    "country": "us",
+    "region": "va",
+    "jurisdiction": "51041"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://www.arcgis.com/sharing/rest/content/items/523d89ebf23d4d84957f9fe5b9158bd9/data",
+    "format": "fgdb",
+    "layer": "TBL_Chesterfield_County"
+  },
+  "cadence": "quarterly",
+  "license": {
+    "class": "open",
+    "url": "https://www.arcgis.com/home/item.html?id=523d89ebf23d4d84957f9fe5b9158bd9",
+    "text": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true
+  },
+  "joins": "us-va-statewide",
+  "join_key": {
+    "table": "VGIN_QPID",
+    "geometry": "VGIN_QPID"
+  },
+  "conform": {
+    "roll_year": {
+      "field": "Assessment",
+      "nulls": [
+        "0"
+      ]
+    },
+    "address": "Address",
+    "number": {
+      "field": "HouseNum",
+      "nulls": [
+        "0"
+      ]
+    },
+    "street": [
+      "StreetDir",
+      "StreetName",
+      "StreetType"
+    ],
+    "postcode": "Zip",
+    "use_code": {
+      "field": "StateCode",
+      "nulls": [
+        "11",
+        "12"
+      ]
+    },
+    "use_class": {
+      "field": "StateCode",
+      "lookup": {
+        "01": "residential",
+        "02": "residential",
+        "03": "residential",
+        "04": "commercial",
+        "05": "agricultural",
+        "06": "agricultural"
+      }
+    },
+    "land_value": {
+      "field": "FairMarket",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "Improvemen",
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "TotalAsses",
+      "kind": "assessed"
+    },
+    "value_year": {
+      "field": "Assessment",
+      "nulls": [
+        "0"
+      ]
+    },
+    "year_built": "YearBuilt",
+    "building_area_m2": {
+      "field": "FinishedAr",
+      "nulls": [
+        "0"
+      ],
+      "scale": 0.09290304
+    },
+    "bedrooms": {
+      "field": "Bedrooms",
+      "nulls": [
+        "0"
+      ]
+    },
+    "lot_area_m2": {
+      "field": "DeededAcre",
+      "nulls": [
+        "0"
+      ],
+      "scale": 4046.8564224
+    },
+    "last_sale_date": {
+      "field": "SaleDate",
+      "format": "%Y-%m-%d %H:%M:%S",
+      "nulls": [
+        "1900-01-01 00:00:00"
+      ]
+    },
+    "last_sale_price": "SalePrice",
+    "owner_name": {
+      "field": "OwnerName",
+      "nulls": [
+        "N/A",
+        "UNKNOWN",
+        "UNKNOWN OWNER",
+        "UNKNOWN NAME",
+        "OWNER UNKNOWN",
+        "Unknown Owner"
+      ]
+    },
+    "owner_mailing": [
+      "OwnerAddre",
+      "OwnerCity",
+      "OwnerState",
+      "OwnerZip"
+    ]
+  },
+  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. One of 136 local tables in the geodatabase, 379,919,327 bytes, 2026 Q4. All 150,107 rows were read on 2027-01-01. FairMarket is the land and Improvemen the buildings: the two add up to TotalAsses. State codes 01 to 06 are the classes of the Virginia land book; no key was found for 07 and above, so use_class is unknown. Codes 11 and 12 are withheld from use_code: most of their parcels are homes of individuals with some relief or exemption, which could say something about the person. 151 rows have Assessment 0 and print 0 for every value."
+}
