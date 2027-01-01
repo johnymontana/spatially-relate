@@ -39,8 +39,12 @@ fn identity() -> f64 {
 /// Corner longitudes of a WGS 84 grid lie within one and a half turns.
 const MAX_LONGITUDE: f64 = 540.;
 /// Fraction of a cell allowed when a grid closes the circle or meets a
-/// pole, which absorbs single-precision source metadata.
+/// pole. It absorbs a single-precision step in the source metadata up to
+/// 160,000 columns, whose error is at most one part in 2^24 of the span.
 const EDGE_TOLERANCE: f64 = 0.01;
+/// WGS 84 semi-major axis in metres, and flattening.
+const SEMI_MAJOR_M: f64 = 6_378_137.;
+const FLATTENING: f64 = 1. / 298.257223563;
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -110,19 +114,22 @@ impl Band {
         let Some(period) = self.period() else {
             return x;
         };
-        if (-0.5..w - 0.5).contains(&x) {
-            return x;
-        }
         let cyclic = self.full_circle();
+        // Steps such as 360/2040 have no exact binary form, which can put
+        // a position on the seam just short of the last column's outer edge.
+        let seam = |x: f64| cyclic && w - 0.5 - x <= 4. * f64::EPSILON * w;
+        if (-0.5..w - 0.5).contains(&x) {
+            return if seam(x) { -0.5 } else { x };
+        }
         let period = if cyclic { w } else { period };
         let turned = (x + 0.5).rem_euclid(period);
         // A position a rounding error west of the first column's edge
         // leaves a remainder that rounds up to the period itself. On a
         // full circle that edge is the seam. Otherwise it stays outside.
-        if turned < period {
-            turned - 0.5
-        } else if cyclic {
+        if seam(turned - 0.5) {
             -0.5
+        } else if turned < period {
+            turned - 0.5
         } else {
             x
         }
@@ -182,7 +189,8 @@ impl Band {
             };
             if self.width as f64 > period + EDGE_TOLERANCE {
                 return Err(Error::msg(
-                    "WGS84 grid spans more than 360° of longitude, drop the repeated columns",
+                    "WGS84 grid spans more than 360° of longitude, drop the repeated columns \
+                     or write the step as 360° / width in double precision",
                 ));
             }
             // A row of samples on a pole has cells that nominally pass it.
@@ -245,13 +253,34 @@ impl Band {
             y: d * i + e * j + f,
         }
     }
+    /// The area of one cell. In WGS 84 a cell whose sides follow parallels
+    /// and meridians is its share of the ellipsoidal band between its two
+    /// parallels: Δλ b²/2 (q(φ₂) - q(φ₁)), with
+    /// q(φ) = sin φ / (1 - e² sin² φ) + atanh(e sin φ) / e. This is exact at
+    /// any width, whichever of the two the grid's columns follow. A cell at
+    /// another angle is the geodesic polygon through its four corners,
+    /// which suits cells up to a few degrees only.
     fn area_m2(&self, col: f64, row: f64) -> f64 {
         if self.space() == Space::Planar {
             return self.det().abs();
         }
+        let [a, b, _, d, e, _] = self.affine;
+        if b == 0. && d == 0. || a == 0. && e == 0. {
+            // A cell that nominally passes a pole ends there.
+            let [p, q] =
+                [-0.5, 0.5].map(|h| self.world(col + h, row + h).y.clamp(-90., 90.).to_radians());
+            let (s, t) = (p.sin(), q.sin());
+            // Differences in closed form keep small cells precise.
+            let rise = 2. * ((p + q) / 2.).cos() * ((q - p) / 2.).sin().abs();
+            let e2 = FLATTENING * (2. - FLATTENING);
+            let (ecc, polar) = (e2.sqrt(), SEMI_MAJOR_M * (1. - FLATTENING));
+            let band = rise * (1. + e2 * s * t) / ((1. - e2 * s * s) * (1. - e2 * t * t))
+                + (ecc * rise / (1. - e2 * s * t)).atanh() / ecc;
+            return (a.abs() + b.abs()).to_radians() * polar * polar / 2. * band;
+        }
         let coords = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(x, y)| {
             let mut c = self.world(col + x, row + y);
-            // A cell that nominally passes a pole ends there.
+            // A cell beyond the grid may pass a pole. It ends there.
             c.y = c.y.clamp(-90., 90.);
             c
         });

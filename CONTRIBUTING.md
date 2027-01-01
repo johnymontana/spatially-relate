@@ -22,7 +22,7 @@ checks the newest stable CLI tag. See [AGENTS.md](AGENTS.md) for dependency pins
 
 | Suite | What it checks |
 | --- | --- |
-| Native | Formatting, Clippy, unit and integration tests on Linux and macOS, all ten extension handshakes, CLI workflows and MCP round trips |
+| Native | Formatting, Clippy, unit and integration tests on Linux and macOS, all eleven extension handshakes, CLI workflows and MCP round trips |
 | Live data | Public S3 range reads, Overture imports, routing on a real OpenStreetMap extract, and one chunk of a public CMIP6 Zarr store |
 | WebAssembly | [Bridge tests](crates/relate-geo-web/tests/web.rs) compiled for wasm32 and run with the embedded database in Node |
 | JavaScript | [Unit and integration tests](browser/test/), a fresh tarball install, TypeScript checks and a dedicated Chrome worker using OPFS |

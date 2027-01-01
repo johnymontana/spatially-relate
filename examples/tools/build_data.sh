@@ -28,7 +28,7 @@ NE_COUNTRIES_URL="${NE_COUNTRIES_URL:-https://raw.githubusercontent.com/nvkelso/
 PDX_BBOX="${PDX_BBOX:--122.7000000,45.5000000,-122.6400000,45.5400000}"
 
 # Store builds, source checks and offline notebooks share this installation.
-PKGS="geo-import geo-enrich geo-describe geo-analyze geo-route overture-to-graph gtfs-to-graph geo-export geo-inspect osm-to-graph"
+PKGS="geo-import geo-enrich geo-describe geo-analyze geo-route overture-to-graph gtfs-to-graph geo-export geo-inspect osm-to-graph parcel-to-graph"
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 DATA="$ROOT/examples/data"

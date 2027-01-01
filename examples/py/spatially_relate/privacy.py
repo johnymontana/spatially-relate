@@ -15,6 +15,7 @@ TOOLS = {
     "osm-to-graph",
     "overture-to-graph",
     "gtfs-to-graph",
+    "parcel-to-graph",
 }
 STATUSES = {"complete", "dry-run", "window", "capacity", "failed", "cancelled"}
 COUNTERS = {

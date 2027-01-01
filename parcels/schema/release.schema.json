@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/johnymontana/spatially-relate/parcels/schema/release.schema.json",
+  "title": "Published parcel release",
+  "description": "The JSON files of a parcel release, version 0.1: latest.json, manifest.json, sources.json and stores.json. release.md explains every member. Check one file against its own entry of $defs. The schema is for writers: an unknown member is an error here, and a reader ignores it.",
+  "anyOf": [
+    { "$ref": "#/$defs/latest" },
+    { "$ref": "#/$defs/manifest" },
+    { "$ref": "#/$defs/sources" },
+    { "$ref": "#/$defs/stores" }
+  ],
+  "$defs": {
+    "version": {
+      "const": "0.1",
+      "description": "Version of the release layout, <major>.<minor>. Not the version of the parcel files."
+    },
+    "release": {
+      "type": "string",
+      "pattern": "^[0-9]{4}\\.(0[1-9]|1[0-2])(\\.([1-8]|9[1-9]?))?$",
+      "description": "Release id: the year and month of publication, then a suffix for each later release of that month."
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "A UTC date, YYYY-MM-DD."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the whole file, 64 hexadecimal digits, lower case."
+    },
+    "count": { "type": "integer", "minimum": 0 },
+    "positive": { "type": "integer", "minimum": 1 },
+    "year": { "type": ["integer", "null"], "minimum": 1000, "maximum": 9999 },
+    "url": {
+      "type": "string",
+      "pattern": "^https?://[^/?#@\\s<>]+([/?#][^\\s<>]*)?$",
+      "not": { "pattern": "[?&;#]([^=&;#]*([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll])[^=&;#]*|[^=&;#]*[Kk][Ee][Yy]|[Ss][Ii][Gg]|[Aa][Uu][Tt][Hh]|[Pp][Ww][Dd])=" },
+      "description": "An http or https URL without user information and without a query parameter that is named like a credential."
+    },
+    "text": { "type": "string", "minLength": 1 },
+    "country": { "enum": ["us", "ca", "gb"] },
+    "region": { "type": "string", "pattern": "^[a-z]{2,3}$" },
+    "jurisdiction": { "type": "string", "pattern": "^[A-Z0-9]+$" },
+    "source_id": { "type": "string", "pattern": "^(us|ca|gb)(-[a-z0-9]+)+$" },
+    "license_class": {
+      "enum": ["open", "attribution", "presumed", "share-alike"],
+      "description": "A class of source.md. A restricted source is never in a release."
+    },
+    "bbox": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "prefixItems": [
+        { "type": "number", "minimum": -180, "maximum": 180 },
+        { "type": "number", "minimum": -90, "maximum": 90 },
+        { "type": "number", "minimum": -180, "maximum": 180 },
+        { "type": "number", "minimum": -90, "maximum": 90 }
+      ],
+      "description": "[xmin, ymin, xmax, ymax] in degrees, WGS 84."
+    },
+    "latest": {
+      "title": "latest.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "release", "manifest", "manifest_bytes", "manifest_sha256", "withdrawn"],
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "release": { "$ref": "#/$defs/release" },
+        "manifest": {
+          "type": "string",
+          "pattern": "^[0-9.]+/manifest\\.json$",
+          "description": "Path of the manifest relative to the base: <release>/manifest.json."
+        },
+        "manifest_bytes": { "$ref": "#/$defs/positive" },
+        "manifest_sha256": { "$ref": "#/$defs/sha256" },
+        "withdrawn": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/release" },
+          "description": "Every release that was published here and then deleted. Never the current one."
+        }
+      }
+    },
+    "manifest": {
+      "title": "manifest.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "release", "created", "profile", "parcel_schema", "totals", "files", "objects"],
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "release": { "$ref": "#/$defs/release" },
+        "created": { "$ref": "#/$defs/date" },
+        "profile": { "const": "public" },
+        "parcel_schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+          "description": "The parcels:schema of every data object."
+        },
+        "totals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["objects", "bytes", "rows", "jurisdictions", "sources"],
+          "properties": {
+            "objects": { "$ref": "#/$defs/positive" },
+            "bytes": { "$ref": "#/$defs/positive" },
+            "rows": { "$ref": "#/$defs/positive" },
+            "jurisdictions": { "$ref": "#/$defs/positive" },
+            "sources": { "$ref": "#/$defs/positive" }
+          }
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["areas", "sources", "attribution"],
+          "properties": {
+            "areas": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "bytes", "sha256", "rows"],
+              "properties": {
+                "path": { "const": "areas.parquet" },
+                "bytes": { "$ref": "#/$defs/positive" },
+                "sha256": { "$ref": "#/$defs/sha256" },
+                "rows": { "$ref": "#/$defs/count" }
+              }
+            },
+            "sources": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "bytes", "sha256"],
+              "properties": {
+                "path": { "const": "sources.json" },
+                "bytes": { "$ref": "#/$defs/positive" },
+                "sha256": { "$ref": "#/$defs/sha256" }
+              }
+            },
+            "attribution": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "bytes", "sha256"],
+              "properties": {
+                "path": { "const": "ATTRIBUTION.md" },
+                "bytes": { "$ref": "#/$defs/positive" },
+                "sha256": { "$ref": "#/$defs/sha256" }
+              }
+            }
+          }
+        },
+        "objects": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/object" }
+        }
+      }
+    },
+    "object": {
+      "title": "One data object of manifest.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path", "bytes", "sha256", "rows", "bbox", "country", "region", "jurisdiction",
+        "license_class", "source_ids", "retrieved", "roll_year"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(share-alike/(us|ca|gb)(-[a-z0-9]+)+/)?country=(us|ca|gb)/region=[a-z]{2,3}/jurisdiction=[A-Z0-9]+/part-(0|[1-9][0-9]*)\\.parquet$"
+        },
+        "bytes": { "$ref": "#/$defs/positive" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "rows": { "$ref": "#/$defs/positive" },
+        "bbox": { "$ref": "#/$defs/bbox" },
+        "country": { "$ref": "#/$defs/country" },
+        "region": { "$ref": "#/$defs/region" },
+        "jurisdiction": { "$ref": "#/$defs/jurisdiction" },
+        "license_class": { "$ref": "#/$defs/license_class" },
+        "source_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/source_id" }
+        },
+        "retrieved": { "$ref": "#/$defs/date" },
+        "roll_year": { "$ref": "#/$defs/year" }
+      },
+      "if": { "properties": { "license_class": { "const": "share-alike" } } },
+      "then": { "properties": { "path": { "pattern": "^share-alike/" } } },
+      "else": { "properties": { "path": { "pattern": "^country=" } } }
+    },
+    "sources": {
+      "title": "sources.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "release", "sources"],
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "release": { "$ref": "#/$defs/release" },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/source" }
+        }
+      }
+    },
+    "source": {
+      "title": "One source of sources.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "role", "coverage", "license_class", "license_url", "license_text", "attribution",
+        "retrieved", "roll_year", "url", "parcels"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/source_id" },
+        "role": { "enum": ["geometry", "table"] },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["country", "region", "jurisdictions"],
+          "properties": {
+            "country": { "$ref": "#/$defs/country" },
+            "region": { "$ref": "#/$defs/region" },
+            "jurisdictions": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/jurisdiction" }
+            }
+          }
+        },
+        "license_class": { "$ref": "#/$defs/license_class" },
+        "license_url": { "$ref": "#/$defs/url" },
+        "license_text": { "$ref": "#/$defs/text" },
+        "attribution": { "type": ["string", "null"], "minLength": 1 },
+        "retrieved": { "$ref": "#/$defs/date" },
+        "roll_year": { "$ref": "#/$defs/year" },
+        "url": { "$ref": "#/$defs/url" },
+        "parcels": { "$ref": "#/$defs/positive" }
+      },
+      "if": { "properties": { "license_class": { "const": "attribution" } } },
+      "then": { "properties": { "attribution": { "type": "string" } } }
+    },
+    "stores": {
+      "title": "stores.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "release", "stores"],
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "release": { "$ref": "#/$defs/release" },
+        "stores": { "type": "array", "items": { "$ref": "#/$defs/store" } }
+      }
+    },
+    "store": {
+      "title": "One prebuilt store of stores.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "area", "path", "bytes", "sha256", "relate_version", "parcels",
+        "parcels_left_out", "relationships", "layers", "memory_estimate_bytes"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^(us|ca|gb)-[a-z_]+-[A-Z0-9.]+$" },
+        "area": { "type": "string", "pattern": "^(us|ca|gb)/[a-z_]+/[A-Z0-9.]+$" },
+        "path": {
+          "type": "string",
+          "pattern": "^stores/relate-[0-9]+\\.[0-9]+\\.[0-9]+/(us|ca|gb)-[a-z_]+-[A-Z0-9.]+-[0-9a-f]{12}\\.tar\\.gz$"
+        },
+        "bytes": { "$ref": "#/$defs/positive" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "relate_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "parcels": { "$ref": "#/$defs/positive" },
+        "parcels_left_out": {
+          "$ref": "#/$defs/count",
+          "description": "Parcels of the area that the release has under share-alike/."
+        },
+        "relationships": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]*$" },
+          "additionalProperties": { "$ref": "#/$defs/count" },
+          "description": "Relationship type to count. Empty when the store has none."
+        },
+        "layers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/layer" } },
+        "memory_estimate_bytes": { "$ref": "#/$defs/positive" }
+      }
+    },
+    "layer": {
+      "title": "One layer of a prebuilt store",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "origin", "nodes", "credits"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "origin": { "$ref": "#/$defs/text" },
+        "nodes": { "$ref": "#/$defs/count" },
+        "credits": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id", "license_class", "license_url", "attribution", "retrieved", "roll_year"
+            ],
+            "properties": {
+              "id": { "$ref": "#/$defs/text" },
+              "license_class": { "$ref": "#/$defs/license_class" },
+              "license_url": { "$ref": "#/$defs/url" },
+              "attribution": { "type": ["string", "null"], "minLength": 1 },
+              "retrieved": { "$ref": "#/$defs/date" },
+              "roll_year": { "$ref": "#/$defs/year" }
+            }
+          }
+        }
+      },
+      "if": { "properties": { "name": { "const": "parcels" } } },
+      "then": {
+        "properties": {
+          "credits": {
+            "items": { "properties": { "license_class": { "not": { "const": "share-alike" } } } }
+          }
+        }
+      }
+    }
+  }
+}

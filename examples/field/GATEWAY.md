@@ -36,7 +36,7 @@ Use a fresh private TMPDIR with about 1 GiB available for the rehearsal.
 Only use volumes permitted for execution. A noexec mount, missing
 interpreter, mismatched version or failed expected result is a failed
 preflight. Keep the output with the signed build inventory. Match
-all ten executable digests and the host digest to the authorized
+all executable digests and the host digest to the authorized
 artifacts for the local architecture. Verify snapshot equality between
 targets built from the same source. The runner stages each extension
 in its own temporary registry, checks its manifest and initialization

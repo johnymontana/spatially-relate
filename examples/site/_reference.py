@@ -16,12 +16,15 @@ JS = {
     "overture-to-graph": "javascript-data", "osm-to-graph": "javascript-data",
     "gtfs-to-graph": "javascript-data", "geo-export": "javascript-routing",
     "geo-route": "javascript-routing", "geo-analyze": "runtime",
+    "parcel-to-graph": "runtime",
 }
+# What the browser offers in place of `graph.run`, for the commands it does not run.
+NATIVE_ONLY = {"geo-analyze": "Typed methods only", "parcel-to-graph": "Native only"}
 CONCEPTS = (
     "concepts", "why-relationships", "how-it-works", "conventions", "source-matrix", "linear-routing", "regional-workflows", "rejections",
     "native-releases", "npm-releases", "browser-imports", "derivatives", "native-geometry",
     "native-routing", "native-imports", "native-planning", "native-terrain", "terrain", "zarr-grids",
-    "native-cache", "benchmarks", "column-benchmark",
+    "native-cache", "benchmarks", "column-benchmark", "parcels",
 )
 # Pages written for coding agents, published so a crawler finds them on the site.
 AGENT = {"skills/spatially-relate/SKILL.md": "agent-skill", "skills/spatially-relate/flags.md": "flags",
@@ -129,7 +132,7 @@ def reference():
                  "· [Versions and limits](../compatibility.qmd)", ""]
         if name in commands:
             cmd = commands[name]
-            browser = f'`graph.run("{name}", …)`' if name != "geo-analyze" else "Typed methods only"
+            browser = NATIVE_ONLY.get(name, f'`graph.run("{name}", …)`')
             guide = "../" + JS[name] + ".qmd" + ("#read-only-analysis" if name == "geo-analyze" else "")
             index.append(f"| [{name}]({name}.qmd) | {browser} | [Open guide]({guide}) |")
             text += [f"Native manifest `{cmd['version']}` · [JavaScript]({guide}) · {browser}. "

@@ -1492,6 +1492,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "parcel-to-graph"
+version = "0.4.0"
+dependencies = [
+ "arrow-array",
+ "arrow-schema",
+ "geo",
+ "geojson",
+ "parquet",
+ "relate-geo",
+ "relate-geo-child",
+ "relate-geo-io",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "parquet"
 version = "60.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
