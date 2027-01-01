@@ -1,0 +1,37 @@
+{
+  "id": "gb-wls-price-paid",
+  "coverage": {
+    "country": "gb",
+    "region": "wls"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "file",
+    "url": "../out/price-paid.csv",
+    "format": "csv",
+    "where": "polygons = '1'"
+  },
+  "cadence": "monthly",
+  "license": {
+    "class": "attribution",
+    "url": "https://www.gov.uk/government/statistical-data-sets/price-paid-data-downloads",
+    "text": "If you use or publish our Price Paid Data, you must add the following attribution statement:\nContains HM Land Registry data © Crown copyright and database right 2021. This data is licensed under the Open Government Licence v3.0.\nPrice Paid Data is released under the Open Government Licence (OGL). You need to make sure you understand the terms of the OGL before using the data.\nUnder the OGL, HM Land Registry permits you to use the Price Paid Data for commercial or non-commercial purposes. However, OGL does not cover the use of third party rights, which we are not authorised to license. Price Paid Data contains address data processed against Ordnance Survey’s AddressBase Premium product, which incorporates Royal Mail’s PAF® database (Address Data).\nRoyal Mail and Ordnance Survey permit your use of Address Data in the Price Paid Data:\nfor personal and/or non-commercial use\nto display for the purpose of providing residential property price information services\nIf you want to use the Address Data in any other way, you must contact Royal Mail. Email address.management@royalmail.com.\nPlease note that separate licence conditions apply to your use of the UPRN Look Up Table dataset and the INSPIRE ID Look Up Table dataset.",
+    "attribution": true,
+    "attribution_text": "Contains HM Land Registry data © Crown copyright and database right 2021. This data is licensed under the Open Government Licence v3.0. Contains HM Land Registry data © Crown copyright and database right 2026. This data is licensed under the Open Government Licence v3.0.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "gb-wls-inspire",
+  "join_key": {
+    "table": "inspire_id",
+    "geometry": "INSPIREID"
+  },
+  "latest": "last_sale_date",
+  "conform": {
+    "last_sale_date": "transfer_date",
+    "last_sale_price": "price"
+  },
+  "notes": "HM Land Registry Price Paid Data: price and date of sales since 1995 in England and Wales. Sale prices of Great Britain wait for the legal review, and the release stage refuses them without --allow-uk-sale-prices. It also refuses a source with the protocol file, so this record is a recipe for the user's own machine. The sale files have no title number, UPRN or INSPIRE id. HM Land Registry links them to the polygons in a second file, the INSPIRE ID Look Up Table, first published on 28 August 2026: https://www.gov.uk/government/statistical-data-sets/transaction-unique-identifier-and-inspire-id-look-up-table-dataset. It holds the transaction identifier and the INSPIRE id. It covers new price paid records for freehold titles only and is not back-dated, so nearly every older sale, and every leasehold sale, has no link. A source record cannot join through a second table, and both files lack a header line, which GDAL then takes from the first row. So the user joins them first. access.url is parcels/sources/gb/out/price-paid.csv, which .gitignore leaves out of the repository. Never commit it. Make it with DuckDB from the single file https://price-paid-data.publicdata.landregistry.gov.uk/pp-complete.csv (5.3 GB, with corrections and deletions applied) and every monthly look-up file, for example pp-inspire-id-lookup-nov-2026.csv on the same host: COPY (WITH link AS (SELECT DISTINCT column0 AS id, column1 AS inspire_id FROM read_csv('pp-inspire-id-lookup-*.csv', header=false, all_varchar=true)), sale AS (SELECT column00 AS id, column01 AS price, left(column02, 10) AS transfer_date FROM read_csv('pp-complete.csv', header=false, all_varchar=true)) SELECT inspire_id, price, transfer_date, count(*) OVER (PARTITION BY id) AS polygons FROM link JOIN sale USING (id)) TO 'price-paid.csv' (HEADER). The address columns (postcode, PAON, SAON, street, locality, town, district and county) are not read: their use is limited to personal and non-commercial use and to residential price information services. Add none of them. To run the polygons without prices, write only the header line inspire_id,price,transfer_date,polygons to the file. access.where leaves out a sale of several polygons (up to 71 in the November 2026 look-up), because its one price is not the price of each. latest keeps the last of the other sales of a polygon, so a later sale together with more land does not show. A missing price does not mean that there was no sale. Category B sales, such as repossessions and sales to companies, are included as published. A price stated with VAT on top is without it. Verified live on 2027-01-01: the pages, the licence, the look-up of November 2026 (75,675 links, 70,239 transactions) and the monthly sale file of the same month (93,579 rows). Every transaction of the look-up is in that sale file. Later months can carry changed polygon ids. The single file was not downloaded. The query was run on the two monthly files and joined to Merthyr Tydfil. Look-up files of July and September 2026 answer under the same pattern; those of August and October did not, and their names were not found. attribution_text is the statement for the sale file, word for word with its year 2021, then the one for the look-up with the year of supply."
+}
