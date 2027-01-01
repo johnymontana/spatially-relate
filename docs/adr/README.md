@@ -101,7 +101,7 @@ release tag before relying on a feature in an installed package.
 | [0083](ADR/0083.md) | Import | Import normalised parcels with an eleventh extension | proposed · maintainer review pending | implemented | [Source](../../extensions/parcel-to-graph/src/lib.rs) · [Evidence](ADR/0083.md#evidence) |
 | [0084](ADR/0084.md) | Import | Normalise parcel sources in a Python pipeline outside the extension | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/conform.py) · [Evidence](ADR/0084.md#evidence) |
 | [0085](ADR/0085.md) | Import | Store land parcels as one label with stacks and separate records | proposed · maintainer review pending | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0085.md#evidence) |
-| [0086](ADR/0086.md) | Browser | Decode Zstandard and Blosc in JavaScript files loaded on demand | proposed · maintainer review pending | implemented | [Source](../../browser/zstd.js) · [Evidence](ADR/0086.md#evidence) |
+| [0089](ADR/0089.md) | Browser | Decode Zstandard and Blosc in JavaScript files loaded on demand | proposed · maintainer review pending | implemented | [Source](../../browser/zstd.js) · [Evidence](ADR/0089.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
