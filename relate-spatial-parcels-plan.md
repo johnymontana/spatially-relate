@@ -967,3 +967,92 @@ including two partial responses, transferred 162,940 metadata bytes and
 3,229,123 planned data bytes. No request fetched the whole object. This
 exercises range selection locally. Production HTTPS, caching and real
 release performance still need a separate test.
+
+### County identifier review and second statewide run
+
+The maintainer kept the 2020 county keys and requested a narrower review
+of the 129,249 omitted rows. In Washington and Waukesha counties, 20 of 25
+candidate municipal prefixes matched a Census subdivision and had over
+99% of their bounding box centres inside it. Those 20 groups accounted for
+98,458 identifiers before privacy checks. [ADR 0097](docs/adr/ADR/0097.md)
+records the exact locality and numeric requirements. The five other
+groups and all other counties retain the four-letter rule.
+
+Independent synthetic tests found that digits could mask reversed owner
+initials. They also found owner names beside digits and names split across
+fields. The revised guard rejects disguised municipal prefixes, checks
+permutations of owner initials and withholds distinctive personal tokens
+across sources. Run conform again from raw inputs after this change.
+
+The second run used the same pipeline download, in a separate private work
+directory, from conform onwards. It reused the Census boundaries. The
+first run above remains the baseline for comparison. Input, geometry
+repair, drop counts before public filtering, suffixes, full-profile counts,
+block assignments and the 19 unmatched parcels stayed the same.
+
+| Stage | Seconds | Peak RSS (KiB) | Result |
+| --- | ---: | ---: | --- |
+| Conform with the revised rules | 2,346.17 | 1,895,864 | 3,514,190 parcels |
+| Stamp | 131.75 | 949,464 | 72 jurisdictions |
+| Write both profiles | 207.64 | 1,267,248 | 144 files, 1,708,181,184 bytes |
+| Check both profiles and private decisions | 1,059.79 | 1,277,500 | 6,990,155 rows, zero problems or warnings |
+
+The new public profile regained 91,024 parcels (70.43% of the omissions).
+Washington County contributed 8,214 and Waukesha County 82,810. Of the
+newly included parcels, 89,109 had addresses. All 3,384,941 previously
+retained keys remained. Their geometry, county and stack fields agreed.
+Text changed on 1,331 of them, including 174 in Dane. The remaining
+38,225 omissions comprised 38,205 free text decisions, 17 owner matches
+and three roles. A withheld identifier does not establish a leak.
+
+| Revised public profile before release | Result |
+| --- | ---: |
+| Parcels / GeoParquet bytes | 3,475,965 / 734,166,058 |
+| Stacks / parcels in stacks / tallest | 10,498 / 125,507 / 642 |
+| Company / government | 373,293 / 97,624 |
+| Individual / unknown | 2,910,384 / 94,664 |
+| Site address / number / street / unit | 69.34% / 67.94% / 69.34% / 1.70% |
+| Locality / postcode / place assignment | 69.94% / 64.17% / 49.69% |
+| Use code / use class | 99.23% / 100% |
+| Land / improvement / total value | 89.32% / 92.13% / 89.49% |
+| Market value / tax amount | 68.42% / 94.08% |
+| Roll, valuation and tax years / lot area | 99.26% / 76.38% |
+
+Source redactions stayed the same. Owner matches withheld 34,775 localities,
+9,540 addresses, 597 owner names and eight uses. Shape checks withheld
+46,078 addresses, including 25,663 without a street cue, 16,157 malformed
+parts, 4,201 with trailing text, 55 with roles and two place values.
+The public profile retained 372,788 company and 97,532 government names,
+withholding 505 and 92 respectively. No individual or unknown name remained.
+
+The same strict screen found 562,692 ordinary addresses. Whole-row
+omissions accounted for 8,675. Of the 554,017 surviving parcels, 5,394 lost
+their address, an upper bound of 0.974% for false withholding in that set.
+Including whole-row omissions, 2.50% were unavailable. The broader screen
+found 19,893 withheld lines on 2,325,001 retained rows. After excluding
+8,130 owner matches, at most 11,763 (0.506%) were apparent false positives.
+This included 462 of 42,361 unit addresses (1.09%).
+
+The repeat sample covered 300 named rows (242 legal suffixes and 58
+government forms) and 300 distinct addresses, all with a street or route
+term. Automated checks found no confirmed personal name. Seven company
+labels also matched individual-name patterns in the private file. These
+remain ambiguous. Keep organisation names out of the release.
+
+One suppression key per repeated Milwaukee number again matched all 698
+rows in both profiles. The default release refused the unreviewed licence
+in 2.15 s, with no pointer written. In a separate local run the default
+copy routine removed all 470,320 names from 3,475,965 rows in 32.39 s
+including count verification. The copy test does not measure a complete
+release or an upload.
+
+The same two-core setup read the local public files for Dane again.
+Planning took 111.83 s. Importing 218,861 parcels took 531.02 s and
+peaked at 1,216,688,128 bytes. Opening and counting the 65,342,887-byte
+store took 9.12 s and peaked at 883,470,336 bytes. Linking 189,139 leads
+reproduced all 372,298 touches in 812.60 s (13 min 33 s) with a peak of
+1,052,016,640 bytes. The resulting store held 72,970,129 bytes. Opening
+and counting parcels took 19.08 s and peaked at 1,030,156,288 bytes.
+The separate relationship count agreed in 17.17 s. No warnings were
+reported. Shared load varied between runs. A real release and a county
+archive built from that release still require licence clearance.
