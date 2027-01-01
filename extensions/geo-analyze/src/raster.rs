@@ -2,7 +2,7 @@
 //! kernels as the browser. The command never opens a raster source itself.
 use relate_geo_raster::{
     sample::{surface_from_height, Points, Profile, Samples},
-    series::{PointSeries, ZoneSeries},
+    series::{PointSeries, Reduced, ZoneSeries},
     stats::Zones,
     visibility::SightLines,
     Array, Band, Limits, Raster,
@@ -98,6 +98,12 @@ fn check_expansion(size: usize) -> Result<(), String> {
     Ok(())
 }
 
+// At least two bytes per place and threshold.
+fn passed_bytes(reduced: &Option<Reduced>) -> usize {
+    let columns = reduced.iter().flat_map(|r| &r.thresholds);
+    columns.map(|t| t.passed.len().saturating_mul(2)).sum()
+}
+
 fn check_sight_lines(input: &SightLines, band: &Band) -> Result<(), String> {
     let rays: usize = input.targets.iter().map(|t| t.points.len()).sum();
     let stations = input
@@ -156,14 +162,16 @@ pub fn run(operation: &str, mut request: Value) -> Result<Value, String> {
             let series = ready(grid.point_series(q))?;
             // At least two bytes for each value and quality code, and for
             // each point's position.
-            check_expansion((series.values.len() + series.x.len()).saturating_mul(4))?;
+            let size = (series.values.len() + series.x.len()).saturating_mul(4);
+            check_expansion(size.saturating_add(passed_bytes(&series.reduced)))?;
             serde_json::to_value(series).map_err(|e| e.to_string())?
         }
         "zone-series" => {
             let q: ZoneSeries = serde_json::from_value(input).map_err(|e| e.to_string())?;
             let series = ready(grid.zone_series(q))?;
             // At least two bytes in each of six columns.
-            check_expansion(series.valid.len().saturating_mul(12))?;
+            let size = series.valid.len().saturating_mul(12);
+            check_expansion(size.saturating_add(passed_bytes(&series.reduced)))?;
             serde_json::to_value(series).map_err(|e| e.to_string())?
         }
         "visibility" => {
@@ -325,7 +333,8 @@ mod tests {
             },
             "data": [1, 5, 3, null, 7, 9],
             "input": {"frame": "yard", "points": [[0, 0], [1, 0]], "along": {"axis": "time"},
-                "reduce": {"statistics": ["sum", "trend"]}}
+                "reduce": {"statistics": ["sum", "trend"],
+                    "thresholds": [{"atLeast": 3}, {"greaterThan": 5}]}}
         });
         let result = run("point-series", q.clone()).unwrap();
         assert_eq!(result["values"], json!([1.0, 3.0, 7.0, 5.0, null, 9.0]));
@@ -337,6 +346,14 @@ mod tests {
         assert!((trend[0].as_f64().unwrap() - 2.).abs() < 1e-12);
         assert!(trend[1].is_null());
         assert_eq!(result["reduced"]["count"], json!([3, 2]));
+        // Counted out of `count`, and null below `minCount` like the rest.
+        assert_eq!(
+            result["reduced"]["thresholds"],
+            json!([
+                {"atLeast": 3.0, "passed": [2.0, null]},
+                {"greaterThan": 5.0, "passed": [1.0, null]},
+            ])
+        );
         assert_eq!(result["usage"]["cells"], 6);
         assert!(result.get("selection").is_none());
 
@@ -347,6 +364,19 @@ mod tests {
         assert_eq!(result["mean"], json!([3.0, 8.0]));
         assert_eq!(result["valid"], json!([1, 2]));
         assert!(result["reduced"].is_null());
+        // The slice means are 3 and 8.
+        q["input"]["reduce"] = json!({"thresholds": [{"atLeast": 8}, {"lessThan": 3}]});
+        let reduced = run("zone-series", q.clone()).unwrap()["reduced"].take();
+        assert_eq!(reduced["count"], json!([2]));
+        assert_eq!(
+            reduced["thresholds"],
+            json!([{"atLeast": 8.0, "passed": [1.0]}, {"lessThan": 3.0, "passed": [0.0]}])
+        );
+        q["input"]["reduce"]["thresholds"][0] = json!({"above": 8});
+        assert!(run("zone-series", q.clone())
+            .unwrap_err()
+            .contains("unknown variant"));
+        q["input"].as_object_mut().unwrap().remove("reduce");
         q["limits"] = json!({"maxCells": 7});
         assert!(run("zone-series", q.clone())
             .unwrap_err()
@@ -362,6 +392,26 @@ mod tests {
             result["selection"],
             json!([{"axis": "time", "index": 2, "value": 2003.0}])
         );
+    }
+
+    #[test]
+    fn threshold_columns_count_towards_the_result_size() {
+        // Each of 16 thresholds adds a value per point to a result that is
+        // otherwise small enough.
+        let mut q = json!({
+            "band": {
+                "source": "model", "layer": "pr", "kind": "continuous", "frame": "yard",
+                "datum": "unknown", "units": "mm", "affine": [1, 0, 0, 0, 1, 0],
+                "pixel": "center", "width": 1, "height": 1,
+                "axes": [{"name": "time", "values": [0], "units": "year"}]
+            },
+            "data": [1],
+            "input": {"frame": "yard", "points": vec![[0, 0]; 30_000], "series": false,
+                "along": {"axis": "time"}, "reduce": {"thresholds": [{"atLeast": 1}]}}
+        });
+        assert!(run("point-series", q.clone()).is_ok());
+        q["input"]["reduce"]["thresholds"] = json!(vec![json!({"atLeast": 1}); 16]);
+        assert!(run("point-series", q).unwrap_err().contains("split"));
     }
 
     #[test]

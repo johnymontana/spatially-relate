@@ -21,10 +21,50 @@ pub enum Statistic {
     Trend,
 }
 
+/// Thresholds one reduction can take. Each adds a column per place.
+pub const MAX_THRESHOLDS: usize = 16;
+
+/// A comparison of a slice's decoded value with a number, in the units of
+/// the band. It is the plain comparison of 64-bit floats, without a
+/// tolerance. Written as an object with one key, `{"greaterThan": 35}`.
+#[derive(Debug, Deserialize, Serialize, PartialEq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum Threshold {
+    GreaterThan(f64),
+    AtLeast(f64),
+    LessThan(f64),
+    AtMost(f64),
+}
+
+impl Threshold {
+    fn passes(self, value: f64) -> bool {
+        match self {
+            Self::GreaterThan(t) => value > t,
+            Self::AtLeast(t) => value >= t,
+            Self::LessThan(t) => value < t,
+            Self::AtMost(t) => value <= t,
+        }
+    }
+    /// The key and number of its JSON form.
+    pub(crate) fn parts(self) -> (&'static str, f64) {
+        match self {
+            Self::GreaterThan(t) => ("greaterThan", t),
+            Self::AtLeast(t) => ("atLeast", t),
+            Self::LessThan(t) => ("lessThan", t),
+            Self::AtMost(t) => ("atMost", t),
+        }
+    }
+}
+
+/// Statistics, thresholds or both.
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Reduce {
+    #[serde(default)]
     pub statistics: Vec<Statistic>,
+    /// Count the valid slices that pass each of these.
+    #[serde(default)]
+    pub thresholds: Vec<Threshold>,
     /// Valid slices needed for a result. Every slice by default.
     pub min_count: Option<u32>,
 }
@@ -82,6 +122,19 @@ pub struct Reduced {
     pub sum: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trend: Option<Vec<f64>>,
+    /// One per threshold, in the order of the request.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub thresholds: Vec<Passed>,
+}
+
+/// The threshold and, per point or zone, how many of the `count` valid
+/// slices pass it. NaN marks a missing result, as in the other columns.
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Passed {
+    #[serde(flatten)]
+    pub threshold: Threshold,
+    pub passed: Vec<f64>,
 }
 
 /// Columns hold point `p` and slice `s` at `p * coordinates.len() + s`.
@@ -186,6 +239,8 @@ struct Folds {
     statistics: Vec<Statistic>,
     min_count: u32,
     folds: Vec<Fold>,
+    /// Each threshold with its passing slices per place.
+    thresholds: Vec<(Threshold, Vec<u32>)>,
 }
 
 impl Folds {
@@ -202,16 +257,37 @@ impl Folds {
             return Err(Error::msg("class codes cannot be reduced over an axis"));
         }
         let min_count = reduce.min_count.unwrap_or(slices as u32);
-        if reduce.statistics.is_empty() || !(1..=slices as u32).contains(&min_count) {
+        let idle = reduce.statistics.is_empty() && reduce.thresholds.is_empty();
+        if idle || !(1..=slices as u32).contains(&min_count) {
             return Err(Error::msg(
-                "reduce needs statistics, and minCount from 1 to the number of slices",
+                "reduce needs statistics or thresholds, and minCount from 1 to the number of slices",
             ));
+        }
+        if reduce.thresholds.len() > MAX_THRESHOLDS
+            || reduce.thresholds.iter().any(|t| !t.parts().1.is_finite())
+        {
+            return Err(Error::msg(format!(
+                "reduce takes at most {MAX_THRESHOLDS} thresholds, each a finite number"
+            )));
         }
         Ok(Some(Self {
             statistics: reduce.statistics,
             min_count,
             folds: vec![Fold::default(); places],
+            thresholds: reduce
+                .thresholds
+                .into_iter()
+                .map(|t| (t, vec![0; places]))
+                .collect(),
         }))
+    }
+
+    /// Enter the value of one valid slice.
+    fn add(&mut self, place: usize, x: f64, y: f64) {
+        self.folds[place].add(x, y);
+        for (threshold, passed) in &mut self.thresholds {
+            passed[place] += u32::from(threshold.passes(y));
+        }
     }
 
     fn finish(self) -> Result<Reduced> {
@@ -241,6 +317,19 @@ impl Folds {
                 Statistic::Sum => &mut reduced.sum,
                 Statistic::Trend => &mut reduced.trend,
             } = Some(column);
+        }
+        for (threshold, passed) in self.thresholds {
+            let passed = passed.into_iter().zip(&self.folds).map(|(n, fold)| {
+                if fold.count < self.min_count {
+                    f64::NAN
+                } else {
+                    f64::from(n)
+                }
+            });
+            reduced.thresholds.push(Passed {
+                threshold,
+                passed: passed.collect(),
+            });
         }
         Ok(reduced)
     }
@@ -322,7 +411,7 @@ impl<R: Reader> Raster<R> {
                     values[i * slices + s] = value;
                 }
                 if let Some(folds) = &mut folds {
-                    folds.folds[i].add(elapsed, value);
+                    folds.add(i, elapsed, value);
                 }
             }
             coverage.push(valid as f64 / points.len().max(1) as f64);
@@ -342,7 +431,9 @@ impl<R: Reader> Raster<R> {
     }
 
     /// Summarise zones in every slice of a run. A reduction runs over the
-    /// slice means: space first, then the axis. Costs the candidate centres
+    /// slice means: space first, then the axis. A threshold is compared
+    /// with those means too, which does not give the share of a zone's area
+    /// that passes. Costs the candidate centres
     /// once, then every included cell per slice, and at least one per zone
     /// and slice, checked before the first read.
     pub async fn zone_series(&mut self, q: ZoneSeries) -> Result<ZoneColumns> {
@@ -476,7 +567,7 @@ impl<R: Reader> Raster<R> {
                 let mean = finite(sum / if by_area { area } else { valid as f64 })?;
                 (out.mean[at], out.min[at], out.max[at]) = (mean, min, max);
                 if let Some(folds) = &mut folds {
-                    folds.folds[z].add(elapsed, mean);
+                    folds.add(z, elapsed, mean);
                 }
             }
         }

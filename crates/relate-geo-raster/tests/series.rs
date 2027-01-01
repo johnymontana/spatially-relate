@@ -3,7 +3,9 @@
 //! closed forms.
 use relate_geo_raster::{
     sample::{surface_from_height, Points},
-    series::{PointColumns, PointSeries, ZoneColumns, ZoneSeries},
+    series::{
+        PointColumns, PointSeries, Reduced, Threshold, ZoneColumns, ZoneSeries, MAX_THRESHOLDS,
+    },
     stats::{Summary, Values},
     Band, Kind, Limits, Raster, Reader, Window,
 };
@@ -799,4 +801,281 @@ fn profiles_sight_lines_and_surfaces_read_one_slice() {
     assert!(error(surface_from_height((&band, &old), (&height, &new))).contains("same time"));
     height.axes[0].units = "a".into();
     assert!(error(surface_from_height((&band, &new), (&height, &new))).contains("axes"));
+}
+
+/// The passing slices of one threshold, with missing results as -1.
+fn passed(reduced: &Reduced, threshold: usize) -> Vec<i64> {
+    let column = &reduced.thresholds[threshold].passed;
+    assert_eq!(column.len(), reduced.count.len());
+    let whole = |v: &f64| if v.is_nan() { -1 } else { *v as i64 };
+    column.iter().map(whole).collect()
+}
+
+/// One cell of a local frame with a value per slice.
+fn steps(values: &[f64]) -> (Band, Vec<f64>) {
+    let (mut band, _) = pair([0.; 6]);
+    band.width = 1;
+    band.axes[0].values = (0..values.len()).map(|i| i as f64).collect();
+    (band, values.to_vec())
+}
+fn count_steps(band: &Band, data: &[f64], reduce: Value) -> Reduced {
+    let mut grid = Raster::from_array(band.clone(), data, None, Limits::default()).unwrap();
+    let q = json!({"frame": "yard", "points": [[0, 0]], "along": {"axis": "time"},
+        "reduce": reduce});
+    points(&mut grid, q).unwrap().reduced.unwrap()
+}
+
+#[test]
+fn threshold_counts_have_a_closed_form() {
+    // Over 101 slices a cell takes each of 0..=100 once, in an order of its
+    // own, because 101 is prime.
+    let mut band = stack();
+    band.axes.truncate(1);
+    band.axes[0].values = (0..101).map(f64::from).collect();
+    let data: Vec<f64> = (0..101 * 648)
+        .map(|i| ((i / 648 * (1 + i % 648 % 100) + i % 648) % 101) as f64)
+        .collect();
+    let mut grid = Raster::from_array(band, &data, None, small()).unwrap();
+    for limit in [-1, 0, 37, 100, 101] {
+        let out = points(
+            &mut grid,
+            json!({"frame": "WGS84", "points": [[15, 45], [-175, -85], [123, 7]],
+            "along": {"axis": "time"}, "series": false, "reduce": {"thresholds": [
+                {"greaterThan": limit}, {"atLeast": limit}, {"lessThan": limit}, {"atMost": limit},
+            ]}}),
+        )
+        .unwrap();
+        assert!(out.values.is_empty());
+        let reduced = out.reduced.unwrap();
+        assert_eq!(reduced.count, [101; 3]);
+        assert!(reduced.mean.is_none());
+        // How many of 0..=100 are below the limit, and how many equal it.
+        let below = i64::from(limit.clamp(0, 101));
+        let equal = i64::from((0..=100).contains(&limit));
+        for (i, n) in [101 - below - equal, 101 - below, below, below + equal]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(passed(&reduced, i), [n; 3], "{limit} {i}");
+        }
+    }
+}
+
+#[test]
+fn a_seeded_stack_has_the_counts_of_an_independent_script() {
+    // The expected numbers come from a separate Python program with the same
+    // generator. It picks cells by row and column, and for area weights it
+    // integrates the ellipsoid numerically. About one cell in eleven is
+    // missing.
+    let mut band = stack();
+    (band.width, band.height) = (12, 6);
+    band.affine = [30., 0., -180., 0., -30., 90.];
+    (band.scale, band.offset) = (0.5, -10.);
+    band.axes.truncate(1);
+    band.axes[0].values = (0..25).map(f64::from).collect();
+    let mut seed = 20270101_u64;
+    let data: Vec<f64> = (0..12 * 6 * 25)
+        .map(|_| {
+            seed = (seed * 1103515245 + 12345) % (1 << 31);
+            match (seed >> 16) % 110 {
+                raw @ 0..100 => raw as f64,
+                _ => f64::NAN,
+            }
+        })
+        .collect();
+    let mut grid = Raster::from_array(band, &data, None, small()).unwrap();
+    let out = points(
+        &mut grid,
+        json!({"frame": "WGS84", "points": [[15, 45], [-165, -75], [105, 15]],
+        "along": {"axis": "time"}, "reduce": {"minCount": 23, "thresholds": [
+            {"greaterThan": 15}, {"atLeast": 15}, {"lessThan": 15}, {"atMost": 15},
+            {"greaterThan": 30},
+        ]}}),
+    )
+    .unwrap();
+    let reduced = out.reduced.unwrap();
+    assert_eq!(reduced.count, [24, 25, 23]);
+    // The last point is exactly 15 once.
+    for (i, n) in [
+        [15, 15, 9],
+        [15, 15, 10],
+        [9, 10, 13],
+        [9, 10, 14],
+        [8, 4, 4],
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(passed(&reduced, i), n, "{i}");
+    }
+
+    for (weights, count, expected) in [
+        ("equal", [16, 22], [[-1, 15], [-1, 7], [-1, 8]]),
+        ("area", [19, 20], [[13, 14], [6, 6], [8, 9]]),
+    ] {
+        let out = zones(
+            &mut grid,
+            json!({"frame": "WGS84", "weights": weights, "minCoverage": 0.85,
+                "zones": [
+                    {"id": "north", "geometries": ["POLYGON((1 1,119 1,119 89,1 89,1 1))"]},
+                    {"id": "south", "geometries": ["POLYGON((-179 -89,-1 -89,-1 -1,-179 -1,-179 -89))"]},
+                ],
+                "along": {"axis": "time"}, "reduce": {"minCount": 18, "thresholds": [
+                    {"greaterThan": 14}, {"atMost": 14}, {"atLeast": 16},
+                ]}}),
+        )
+        .unwrap();
+        let reduced = out.reduced.unwrap();
+        assert_eq!(reduced.count, count);
+        for (i, n) in expected.iter().enumerate() {
+            assert_eq!(passed(&reduced, i), n, "{weights} {i}");
+        }
+    }
+}
+
+#[test]
+fn a_threshold_compares_decoded_floats_exactly() {
+    let all = |t: f64| {
+        json!({"minCount": 1, "thresholds": [
+            {"greaterThan": t}, {"atLeast": t}, {"lessThan": t}, {"atMost": t},
+        ]})
+    };
+    let counts = |band: &Band, data: &[f64], t: f64| {
+        let reduced = count_steps(band, data, all(t));
+        let n: Vec<i64> = (0..4).flat_map(|i| passed(&reduced, i)).collect();
+        (reduced.count[0], n)
+    };
+    // NaN and infinities are missing, and pass nothing.
+    let (band, data) = steps(&[34.5, 35., 35.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY]);
+    assert_eq!(counts(&band, &data, 35.), (3, vec![1, 2, 1, 2]));
+    // One unit in the last place is enough.
+    let (band, data) = steps(&[35_f64.next_down(), 35., 35_f64.next_up()]);
+    assert_eq!(counts(&band, &data, 35.), (3, vec![1, 2, 1, 2]));
+    // Zero has no sign.
+    let (band, data) = steps(&[-0., 0.]);
+    assert_eq!(counts(&band, &data, 0.), (2, vec![0, 2, 0, 2]));
+    assert_eq!(counts(&band, &data, -0.), (2, vec![0, 2, 0, 2]));
+
+    // Packed integers are compared after scale and offset, and noData
+    // before. The raw value 350 is 35 exactly.
+    let (mut band, data) = steps(&[349., 350., 351., -999., 750.]);
+    (band.scale, band.offset, band.no_data) = (0.1, 0., Some(-999.));
+    assert_eq!(counts(&band, &data, 35.), (4, vec![2, 3, 1, 2]));
+    band.offset = -40.;
+    assert_eq!(counts(&band, &data, 35.), (4, vec![0, 1, 3, 4]));
+    // Scale is a binary fraction too: 3 * 0.1 is above 0.3.
+    let (mut band, data) = steps(&[2., 3., 4.]);
+    band.scale = 0.1;
+    assert_eq!(counts(&band, &data, 0.3), (3, vec![2, 2, 1, 1]));
+    assert_eq!(counts(&band, &data, 0.35), (3, vec![1, 1, 2, 2]));
+    // A 32-bit grid holds 308.15 a little below the 64-bit number.
+    let (band, data) = steps(&[308.15_f32 as f64]);
+    assert_eq!(counts(&band, &data, 308.15), (1, vec![0, 0, 1, 1]));
+    assert_eq!(
+        counts(&band, &data, 308.15_f32 as f64),
+        (1, vec![0, 1, 0, 1])
+    );
+}
+
+#[test]
+fn a_zone_count_compares_slice_means_and_not_area() {
+    // The first cell is above 35 on every day and the second never is. Half
+    // of the area is above 35 each day, and the mean is on the last day.
+    let (band, data) = pair([36., 30., 36., 32., 38., 34.]);
+    let mut grid = Raster::from_array(band, &data, None, Limits::default()).unwrap();
+    let hot = json!({"thresholds": [{"greaterThan": 35}]});
+    let out = zones(
+        &mut grid,
+        json!({"frame": "yard", "along": {"axis": "time"}, "reduce": hot,
+            "zones": [{"id": "both", "geometries": ["POLYGON((-1 -1,1.5 -1,1.5 1,-1 1,-1 -1))"]}]}),
+    )
+    .unwrap();
+    assert_eq!(out.mean, [33., 34., 36.]);
+    let reduced = out.reduced.unwrap();
+    assert_eq!((&reduced.count, passed(&reduced, 0)), (&vec![3], vec![1]));
+    let cells = json!({"frame": "yard", "points": [[0, 0], [1, 0]],
+        "along": {"axis": "time"}, "reduce": hot});
+    let reduced = points(&mut grid, cells).unwrap().reduced.unwrap();
+    assert_eq!(passed(&reduced, 0), [3, 0]);
+}
+
+#[test]
+fn threshold_counts_are_out_of_the_valid_slices() {
+    let (band, data) = steps(&[36., f64::NAN, 20., 37., f64::NAN]);
+    let hot = json!([{"greaterThan": 35}, {"atMost": 35}]);
+    let ask = |reduce| text(&count_steps(&band, &data, reduce));
+    // Every slice is needed by default, as for the other reductions. The
+    // threshold is repeated with its counts.
+    assert_eq!(
+        ask(json!({"thresholds": hot})),
+        r#"{"minCount":5,"count":[3],"thresholds":[{"greaterThan":35.0,"passed":[null]},{"atMost":35.0,"passed":[null]}]}"#
+    );
+    assert_eq!(
+        ask(json!({"thresholds": hot, "minCount": 3, "statistics": ["max"]})),
+        r#"{"minCount":3,"count":[3],"max":[37.0],"thresholds":[{"greaterThan":35.0,"passed":[2.0]},{"atMost":35.0,"passed":[1.0]}]}"#
+    );
+    // Nothing new appears without thresholds.
+    for plain in [
+        json!({"statistics": ["max"], "minCount": 3}),
+        json!({"statistics": ["max"], "minCount": 3, "thresholds": []}),
+    ] {
+        assert_eq!(ask(plain), r#"{"minCount":3,"count":[3],"max":[37.0]}"#);
+    }
+}
+
+#[test]
+fn thresholds_are_validated_and_cost_no_budget() {
+    let (band, data) = pair([1., 2., 1., 3., 4., 3.]);
+    let q = |reduce: Value| {
+        json!({"frame": "yard", "points": [[1, 0], [0, 0]], "along": {"axis": "time"},
+            "reduce": reduce})
+    };
+    let many = |n: usize| json!({"thresholds": vec![json!({"atLeast": 1}); n]});
+    let mut usage = vec![];
+    for reduce in [json!({"statistics": ["sum"]}), many(MAX_THRESHOLDS)] {
+        let mut grid = Raster::from_array(band.clone(), &data, None, Limits::default()).unwrap();
+        points(&mut grid, q(reduce)).unwrap();
+        usage.push(text(grid.usage()));
+    }
+    assert_eq!(usage[0], usage[1]);
+
+    let mut grid = Raster::from_array(band.clone(), &data, None, Limits::default()).unwrap();
+    for (bad, message) in [
+        (json!({}), "statistics or thresholds"),
+        (json!({"thresholds": []}), "statistics or thresholds"),
+        (many(MAX_THRESHOLDS + 1), "at most 16 thresholds"),
+        (
+            json!({"thresholds": [{"atMost": 1}], "minCount": 4}),
+            "minCount",
+        ),
+    ] {
+        assert!(error(points(&mut grid, q(bad))).contains(message));
+    }
+    for limit in [f64::NAN, f64::INFINITY] {
+        let mut bad: PointSeries = from(q(many(1)));
+        bad.reduce.as_mut().unwrap().thresholds = vec![Threshold::LessThan(limit)];
+        assert!(error(now(grid.point_series(bad))).contains("finite"));
+    }
+    assert_eq!(grid.usage().reads, 0);
+    // JSON has no NaN. JavaScript writes null, which is not a number.
+    for bad in [
+        json!({"atLeast": null}),
+        json!({"atLeast": "1"}),
+        json!({"above": 1}),
+        json!({"atLeast": 1, "atMost": 2}),
+        json!({}),
+        json!(35),
+    ] {
+        let q = q(json!({"thresholds": [bad]}));
+        assert!(
+            serde_json::from_value::<PointSeries>(q.clone()).is_err(),
+            "{q}"
+        );
+    }
+
+    // Class codes have no order.
+    let mut classes = band;
+    classes.kind = Kind::Class;
+    let mut grid = Raster::from_array(classes, &data, None, Limits::default()).unwrap();
+    assert!(error(points(&mut grid, q(many(1)))).contains("class codes"));
 }
