@@ -22,7 +22,7 @@ KINDS = {
 GENERATED = {
     "first-graph": "tutorials", "first-route": "tutorials",
     "concepts": "explanation", "why-relationships": "explanation", "how-it-works": "explanation",
-    "decisions": "explanation",
+    "decisions": "explanation", "parcel-data-policy": "explanation",
     "conventions": "reference", "source-matrix": "reference", "benchmarks": "reference",
     "column-benchmark": "reference", "flags": "reference", "agent-skill": "reference", "mcp": "reference",
 }
@@ -52,6 +52,7 @@ SECTIONS = {
             "recipe-browser-import", "browser-imports",
         ]),
         ("Export and share", ["derivatives"]),
+        ("Published parcel data", ["parcel-removal"]),
         ("With an agent", ["agents.qmd", "recipe-mcp-agent"]),
         ("Deploy and release", ["offline.qmd", "native-releases", "npm-releases"]),
     ],
@@ -66,7 +67,7 @@ SECTIONS = {
     ],
     "explanation": [
         ("Ideas", ["why-relationships", "concepts", "how-it-works"]),
-        ("Choices", ["runtime.qmd", "decisions"]),
+        ("Choices", ["runtime.qmd", "parcel-data-policy", "decisions"]),
     ],
 }
 # Hand-written pages outside the four kinds: the landing page and the showcase.

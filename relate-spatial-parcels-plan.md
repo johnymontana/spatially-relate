@@ -573,7 +573,7 @@ What fits a hosted runner, from the measurements in §10:
 
 Florida and Texas were first deferred on an estimate that they would not fit. The
 measurements showed that their county stores do, and the maintainer put them back in the
-first release (D11). Each is normalised as one job with the sort run per county, and its
+first release (D11). Since 2027-01-01 Florida is a recipe only, because of its terms (section 9, D11). Each is normalised as one job with the sort run per county, and its
 stores are built county by county.
 
 ### 4.9 Hosting
@@ -674,10 +674,12 @@ and are independent of each other and of 4.
 
 **Suggested first sources.** Wisconsin first: public domain, 3.57 million parcels, owner,
 value and tax fields, a documented schema and known upstream redaction. Then Connecticut
-(CC0), Mississippi, Washington (no owners, explicit redistribution grant), and Utah,
-Virginia and Hawaii for geometry. Texas (CC0) and Florida follow in the same release. They
-are the richest and the largest sources, and Florida is the first that joins geometry to a
-separate tax roll.
+(CC0), Mississippi, Washington (no owners, explicit redistribution grant), and Utah and
+Virginia for geometry. Texas (CC0) follows in the same release and is the largest source.
+Two sources first listed here are out of the first release since 2027-01-01: Hawaii is
+classed `presumed` and waits for the legal review, and Florida is a recipe that users run
+themselves until its terms are settled (section 9, D2 and D11). Florida remains the first
+source that joins geometry to a separate tax roll.
 
 ## 8. Risks
 
@@ -704,16 +706,16 @@ first recommended, the recommendation is noted.
 | | Decision | Taken | Note |
 | --- | --- | --- | --- |
 | D1 | Owner names in published artefacts | Owner kind for every parcel, and the names of government bodies and organisations. No person's name | The plan recommended government names only at first |
-| D2 | Sources with a disclaimer and no licence | Published as `presumed`, removed on request | The plan recommended recipe-only until confirmed in writing |
+| D2 | Sources with a disclaimer and no licence | Published as `presumed`, removed on request | The plan recommended recipe-only until confirmed in writing. Decided on 2027-01-01: Hawaii is classed `presumed`, because the State's public-domain notice and the portal's Terms of Use disagree, and waits for the legal review |
 | D3 | Hosting | Cloudflare R2, with an application to Source Cooperative for a mirror | |
 | D4 | Unit of a prebuilt store | County, with city cuts. Milestone 0 showed that state stores do not fit | |
 | D5 | Where the pipeline lives | This repository, under `parcels/` | |
 | D6 | UK sale prices and certificates | Sale prices are published without address text. Certificates stay a recipe | The plan recommended polygons only at first |
 | D7 | What a prebuilt store holds | Parcels, adjacency, and Overture buildings and addresses | The plan recommended adjacency only at first |
 | D8 | Graph shape | One `Parcel` label, with a point where the source has no polygon | |
-| D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address |
+| D9 | Removal requests | The repository's private vulnerability reporting | The plan recommended a dedicated email address. Confirmed on 2027-01-01: this form is the only route for now, and a valid request is acted on within 72 hours |
 | D10 | Legal review | Staged. Explicit-grant US sources with no owner names are published without one. Organisation names, `presumed` sources and UK sale prices wait for a review | The plan recommended a review before any release |
-| D11 | Florida and Texas | In the first release, as county stores built on free runners | First deferred as user-run recipes, on an estimate that they would not fit. Reversed after Milestone 0 showed that they do |
+| D11 | Florida and Texas | In the first release, as county stores built on free runners | First deferred as user-run recipes, on an estimate that they would not fit. Reversed after Milestone 0 showed that they do. Note of 2027-01-01: every Florida source record has the class `restricted`, because the Conditions of Use of the Department of Revenue forbid redistribution. So Florida is a user-run recipe until a person settles the terms. Texas is unchanged. The maintainer confirmed this on 2027-01-01 |
 
 **Actions only the maintainer can take.**
 

@@ -1,0 +1,49 @@
+{
+  "id": "us-hi-honolulu-owners",
+  "coverage": {
+    "country": "us",
+    "region": "hi",
+    "jurisdiction": "15003"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/CadastralTables/FeatureServer/5",
+    "format": "esri-json",
+    "where": "suffix = '0000' AND ownseq = 0"
+  },
+  "cadence": "weekly",
+  "license": {
+    "class": "presumed",
+    "url": "https://www.arcgis.com/home/item.html?id=fb6c49f86f474b2782e954b339655060",
+    "text": "Information contained in these files is derived from public records that are constantly undergoing change. The City and County of Honolulu does not guarantee the positional or thematic accuracy of the data. These files and the features therein are not legal representations and do not replace a site survey. Any implied warranties, including those of merchantability or fitness for a particular purpose, shall be expressly excluded. The City and County of Honolulu encourages GIS data users to verify the suitability of the data before use.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true
+  },
+  "joins": "us-hi-parcels",
+  "join_key": {
+    "table": "tmk",
+    "geometry": "cty_tmk"
+  },
+  "conform": {
+    "owner_name": {
+      "field": "own1",
+      "nulls": [
+        "VARIOUS OWNERS",
+        "UNKNOWN OWNERS",
+        "UNKNOWN OWNER",
+        "UNKNOWN,OWNER",
+        "UNKNOWN,OWNERS"
+      ]
+    },
+    "owner_mailing": [
+      "paddr1",
+      "paddr2",
+      "paddr3"
+    ]
+  },
+  "notes": "City and County of Honolulu, OWNALL view: every owner on the deed of a parcel. Verified live 2027-01-01: 590,618 rows, tax year 2027, last edited 2026-12-18. ownseq 0 is the first owner and has one row for each parcel: 172,180 with suffix 0000, of which 33 have no name. Further owners (ownseq 1 and above) are not read. own2 is not mapped. It is filled on 1,143 of these rows and is mostly the rest of own1 or a remark on it (876 begin with FKA, and others are TR, TRUST or A HAWAII LIMITED LIABILITY COMPANY), not a second owner. No marker for a withheld name was found by search. Only suffix 0000, the parcel itself, is read: other suffixes are condominium units, which have no polygon of their own. Licence, read 2027-01-01: the item has a disclaimer, no licence and nothing that forbids redistribution. The class is therefore presumed, and it makes the public file of the City and County presumed too. Without the four Honolulu tables that file would have the class of the geometry. The City's open data portal has its own terms (https://data.honolulu.gov/terms-of-use, dated 2015-03-01). They ask for an indemnity and for a fixed disclaimer on any site that shows the data. They define their site as data.honolulu.gov, and this record reads an ArcGIS service, so they were not taken to apply. The legal review must decide that."
+}

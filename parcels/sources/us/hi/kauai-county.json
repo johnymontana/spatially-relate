@@ -1,0 +1,64 @@
+{
+  "id": "us-hi-kauai-county",
+  "coverage": {
+    "country": "us",
+    "region": "hi",
+    "jurisdiction": "15007"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://files.hawaii.gov/dbedt/op/gis/data/kauctytmk.shp.zip",
+    "format": "shapefile",
+    "layer": "kauctytmk"
+  },
+  "cadence": "irregular",
+  "license": {
+    "class": "presumed",
+    "url": "https://www.arcgis.com/home/item.html?id=7c33fd8248fc4c87a1b3a179810ec3b6",
+    "text": "The Geographic Information Systems (GIS) maps and data are made available solely for informational purposes. The GIS data is not the official representation of any of the information included, and do not replace a site survey or legal document descriptions. [...] In no event shall the County become liable for any errors or omissions in the GIS, and will not under any circumstances be liable for any direct, indirect, special, incidental, consequential, or other loss, injury or damage caused by its use or otherwise arising in connection with its use, even if specifically advised of the possibility of such loss, injury or damage. The data and or functionality on this site may change periodically and without notice. In using the GIS data, users agree to indemnify, defend, and hold harmless the County for any and all liability of any nature arising out of or resulting from the lack of accuracy or correctness of the data, or the use of the data.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true
+  },
+  "nulls": [
+    "0"
+  ],
+  "joins": "us-hi-parcels",
+  "join_key": {
+    "table": "TMK_txt",
+    "geometry": "TMK_txt"
+  },
+  "conform": {
+    "roll_year": "TAXYR",
+    "use_desc": "TAXCLASS",
+    "use_class": {
+      "field": "TAXCLASS",
+      "lookup": {
+        "OWNER-OCCUPIED": "residential",
+        "NON-OWNER-OCCUPIED RESIDENTIAL": "residential",
+        "AGRICULTURAL": "agricultural",
+        "OWNER-OCCUPIED MIXED-USE": "mixed",
+        "COMMERCIAL": "commercial",
+        "LONG TERM AFFORDABLE RENTAL": "residential",
+        "VACATION RENTAL": "residential",
+        "INDUSTRIAL": "industrial",
+        "CONSERVATION": "other",
+        "HOTEL AND RESORT": "commercial"
+      }
+    },
+    "lot_area_m2": {
+      "field": "TAXACRES",
+      "scale": 4046.8564224
+    },
+    "owner_name": {
+      "field": "OWNER",
+      "nulls": [
+        "VARIOUS OWNERS"
+      ]
+    }
+  },
+  "notes": "County of Kauai's own attributes, published by the Hawaii Statewide GIS Program: https://geodata.hawaii.gov/arcgis/rest/services/ParcelsZoning/MapServer/9. Verified live 2027-01-01: 25,119 rows, county data of 2026-05-11, file modified 2026-06-03. OWNER is the first owner of the tax record and is on nearly every parcel, people included. No marker for a withheld name was seen. The layer has no values. The tax class of a condominium master parcel can mislead, because its units carry their own classes. Licence, read 2027-01-01: the metadata inside the file (resConst in kauctytmk.shp.xml) holds the County's own terms, a disclaimer and a duty of users to indemnify the County. The County's item of its parcel layer, which license.url names, holds the same text. The State's download page (https://planning.hawaii.gov/gis/download-gis-data-expanded/) says that its contents are public domain. The two do not agree, and open means a grant without conditions, so the more restrictive reading is taken. The County's text has no grant and forbids no redistribution: the class is presumed. It makes the public file of Kauai County presumed too. Without this table that file would have the class of the geometry. The State's general Terms of Use (https://portal.ehawaii.gov/page/terms-of-use/), which the State's notice links, forbid commercial use and automated access of State web sites."
+}

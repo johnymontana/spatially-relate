@@ -1,0 +1,80 @@
+{
+  "id": "us-ut-parcels",
+  "coverage": {
+    "country": "us",
+    "region": "ut"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/ArcGIS/rest/services/UtahStatewideParcels/FeatureServer/0",
+    "format": "esri-json"
+  },
+  "cadence": "monthly",
+  "license": {
+    "class": "attribution",
+    "url": "https://gis.utah.gov/documentation/policy/license/",
+    "text": "Unless otherwise stated in a dataset's metadata, UGRC licenses our data and services under a Creative Commons Attribution 4.0 International License. [...] You should include appropriate attribution when using data or services provided by UGRC in your maps, web applications, or other content. This includes providing credit to UGRC and indicating if you made any changes to the data. [...] Any data distributions (databases, web services, etc.) that contain SGID data must include credit to UGRC, a link to the CC BY 4.0 license, and a note of any changes made to the data. They should also include the disclaimer below and relevant metadata as outlined in our metadata policy. [...] The data, including but not limited to geographic data, tabular data, and analytical data, are provided “as is” and “as available”, with no guarantees relating to the availability, completeness, or accuracy of data, and without any express or implied warranties. These data are provided as a public service for informational purposes only. You are solely responsible for obtaining the proper evaluation of a location and associated data by a qualified professional. UGRC reserves the right to change, revise, suspend or discontinue published data and services without notice at any time. Neither UGRC nor the State of Utah are responsible for any misuse or misrepresentation of the data. UGRC and the State of Utah are not obligated to provide you with any maintenance or support. The user assumes the entire risk as to the quality and performance of the data. You agree to hold the State of Utah harmless for any claims, liability, costs, and damages relating to your use of the data. You agree that your sole remedy for any dissatisfaction or claims is to discontinue use of the data. [...] Any republished UGRC data should include this disclaimer in it's unmodified form.",
+    "attribution": true,
+    "attribution_text": "Parcel data derived from the UGRC SGID under the CC BY 4.0 license (https://creativecommons.org/licenses/by/4.0/). The data has been modified.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "non_parcel": {
+    "field": "PARCEL_ID",
+    "pattern": "[^0-9-]+|[^0-9]*\\s[^0-9]*|0[0-]*|99-999-999[789]|[0-9]*9{5}|9{4}"
+  },
+  "conform": {
+    "srs": "EPSG:3857",
+    "parcel_id": "PARCEL_ID",
+    "jurisdiction": {
+      "field": "County",
+      "lookup": {
+        "Beaver": "49001",
+        "BoxElder": "49003",
+        "Cache": "49005",
+        "Carbon": "49007",
+        "Daggett": "49009",
+        "Davis": "49011",
+        "Duchesne": "49013",
+        "Emery": "49015",
+        "Garfield": "49017",
+        "Grand": "49019",
+        "Iron": "49021",
+        "Juab": "49023",
+        "Kane": "49025",
+        "Millard": "49027",
+        "Morgan": "49029",
+        "Piute": "49031",
+        "Rich": "49033",
+        "SaltLake": "49035",
+        "SanJuan": "49037",
+        "Sanpete": "49039",
+        "Sevier": "49041",
+        "Summit": "49043",
+        "Tooele": "49045",
+        "Uintah": "49047",
+        "Utah": "49049",
+        "Wasatch": "49051",
+        "Washington": "49053",
+        "Wayne": "49055",
+        "Weber": "49057"
+      }
+    },
+    "address": "PARCEL_ADD",
+    "locality": "PARCEL_CITY",
+    "postcode": "PARCEL_ZIP",
+    "owner_kind": {
+      "field": "OWN_TYPE",
+      "lookup": {
+        "Federal": "government",
+        "State": "government",
+        "Tribal": "unknown",
+        "Private": "unknown"
+      }
+    }
+  },
+  "notes": "Publisher: Utah Geospatial Resource Center (UGRC), from the county recorders. Landing page: https://gis.utah.gov/products/sgid/cadastre/parcels/. Checked live on 2027-01-01. The layer StateWideParcels holds 1,605,612 features for all 29 counties, the same counts as the 29 county layers Parcels_<County>, and was last edited on 2026-12-24. It pages 2,000 features at a time and serves EPSG:3857. UGRC updates Davis, Salt Lake, Utah, Washington and Weber monthly and the other counties quarterly to annually. ParcelsCur holds the date of each county: Sanpete's is 2015-10-23, the others are between July 2025 and December 2026. No field states a roll year. The county layer Parcels_Utah has an extra field OWNERNAME. This layer does not have it, and neither do the joined tables: do not replace this layer with that one. OWN_TYPE is not the owner of the roll. UGRC fills it from its land ownership layer at the centroid of the parcel. Federal and State map to government. Private and Tribal do not tell a company or a government from a person, so they are unknown. Land of cities and counties is Private. PARCEL_ZIP is filled on 99.999 % of rows, also where there is no address. non_parcel: an id without a digit that has no hyphen or has white space (BLM, ROW, Gap, NO RECORD; a few look like the name of a person) and ids of zeros or nines. On 2027-01-01 that was about 4,100 rows. Most placeholders have no value on the tax roll. At least five dropped ids do (one in Kane, three in Millard, one in Washington), so a few real parcels are lost. That is on purpose: an id of letters alone can be a person's name, and parcel_id is public. Another 24,110 rows have a blank PARCEL_ID, 6,634 of them in Garfield and 10,609 in Washington. The Kane id X-1 is kept: it is on 4,059 features and is one real account. The licence page applies unless the metadata of a dataset says otherwise; the ArcGIS item of this layer names the same CC BY 4.0 licence. The landing page is looser: \"There are no constraints or warranties with regard to the use of this dataset. Users are encouraged to attribute content to: State of Utah, SGID.\" The stricter page is followed. license.text joins passages of that page with [...]. attribution_text follows the page's example line. The page asks a distribution to include the disclaimer unmodified."
+}

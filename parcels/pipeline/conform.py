@@ -66,7 +66,9 @@ def conform(
     record = record if isinstance(record, Record) else load(record)
     joined = tables_of(record, tables)
     inputs = {r.id: inputs_of(r, work, retrieved) for r in (record, *joined)}
-    work.clear("conformed", "stamped", "normalised", "full")
+    work.clear("records", "conformed", "stamped", "normalised", "full")
+    for r in (record, *joined):  # a release states the terms the data came under
+        write_json(work.path("records", f"{r.id}.json"), r.data)
     report = Report("conform", record.id)
     report.counts = dict.fromkeys(
         (

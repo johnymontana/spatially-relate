@@ -47,10 +47,8 @@ def suppress(work: Work, path: str | Path | None = None) -> Report:
 def _apply(work: Work, keys, owners, report: Report) -> Report:
     files = {
         profile: {
-            p.parent.name.partition("=")[2]: p
-            for p in sorted(
-                work.path(tree).glob("country=*/region=*/jurisdiction=*/part-*.parquet")
-            )
+            d.name.partition("=")[2]: sorted(d.glob("part-*.parquet"))
+            for d in sorted(work.path(tree).glob("country=*/region=*/jurisdiction=*"))
         }
         for profile, tree in TREES.items()
     }
@@ -66,7 +64,6 @@ def _apply(work: Work, keys, owners, report: Report) -> Report:
         "suppressed": 0,
         "unmatchedKeys": 0,
         "unmatchedOwners": 0,
-        "repeatsLeft": 0,
     }
     # Later stages must not bring a suppressed row back from the intermediate files.
     work.clear("conformed", "stamped")
@@ -75,26 +72,18 @@ def _apply(work: Work, keys, owners, report: Report) -> Report:
         for code in sorted({c for tree in files.values() for c in tree}):
             here = [(p, files[p][code]) for p in TREES if code in files[p]]
             reference = files["full"].get(code) or files["public"][code]
-            gone, matched = parcels_to_drop(con, code, reference, keys, owners)
+            gone, matched = of_owners(con, code, reference, owners)
             found_owners |= matched
-            if not gone:
-                continue
-            con.register("gone", pa.table({"key": pa.array(sorted(gone), pa.string())}))
-            left = con.execute(
-                f"""WITH f AS (SELECT key, parcel_id FROM {read(reference)})
-                SELECT count(*) FROM f ANTI JOIN gone USING (key)
-                WHERE parcel_id IN (SELECT parcel_id FROM f SEMI JOIN gone USING (key))"""
-            ).fetchall()[0][0]
-            report.add("repeatsLeft", left)
-            report.add("suppressed", len(gone))
-            found_keys |= gone & keys
-            for profile, file in here:
-                rewrite(con, file, profile)
-            con.unregister("gone")
+            for _, file in here:
+                numbered, matched = of_numbers(con, file, keys)
+                gone |= numbered
+                found_keys |= matched
+            if gone:
+                report.add("suppressed", len(gone))
+                for profile, file in here:
+                    rewrite(con, file, profile, gone)
     report.counts["unmatchedKeys"] = len(keys - found_keys)
     report.counts["unmatchedOwners"] = len(owners - found_owners)
-    if report.counts["repeatsLeft"]:
-        report.warn("a suppressed parcel shares its number with parcels that stay: look at them")
     if report.counts["unmatchedKeys"] or report.counts["unmatchedOwners"]:
         report.warn("some entries of the list match no parcel")
     report.detail["applied"] = True
@@ -138,60 +127,112 @@ def read_list(path: Path) -> tuple[set[str], set[tuple[str | None, str]]]:
     return keys, owners
 
 
-def read(path: Path) -> str:
-    return f"read_parquet({sql_text(path)}, hive_partitioning = false)"
+def read(paths: list[Path]) -> str:
+    return f"read_parquet([{', '.join(map(sql_text, paths))}], hive_partitioning = false)"
 
 
-def parcels_to_drop(con, code: str, path: Path, keys, owners) -> tuple[set[str], set]:
-    """The keys to drop from one jurisdiction, and the owner entries that matched."""
-    con.register("listed", pa.table({"key": pa.array(sorted(keys), pa.string())}))
-    rows = con.execute(f"SELECT key FROM {read(path)} SEMI JOIN listed USING (key)").fetchall()
+def of_numbers(con, paths: list[Path], keys: set[str]) -> tuple[set[str], set[str]]:
+    """The keys of every row whose number the list names, in the files of one jurisdiction,
+    and the entries that matched. All rows of a number may be the same person's."""
+    entries = [(number, key) for key in sorted(keys) for number in schema.suppressed_numbers(key)]
+    listed = pa.table(
+        {
+            "number": pa.array([e[0] for e in entries], pa.string()),
+            "entry": pa.array([e[1] for e in entries], pa.string()),
+        }
+    )
+    con.register("listed", listed)
+    rows = con.execute(
+        f"""SELECT f.key, l.entry FROM {read(paths)} f JOIN listed l
+        ON concat(f.country, '/', f.jurisdiction, '/', f.parcel_id) = l.number"""
+    ).fetchall()
     con.unregister("listed")
-    gone = {r[0] for r in rows}
-    matched = set()
-    if owners:
-        names = [n for n in ("owner_name", "owner_name_2") if n in pq.read_schema(path).names]
-        hits = []
-        for column in names:
-            for (name,) in con.execute(
-                f"SELECT DISTINCT {column} FROM {read(path)} WHERE {column} IS NOT NULL"
-            ).fetchall():
-                digest = (schema.owner_key(code, name) or "").rpartition("/")[2]
-                entries = {(None, digest), (code, digest)} & owners
-                if entries:
-                    matched |= entries
-                    hits.append(name)
-        con.register("hits", pa.table({"name": pa.array(hits, pa.string())}))
-        for column in names:
-            rows = con.execute(
-                f"SELECT key FROM {read(path)} SEMI JOIN hits ON {column} = hits.name"
-            ).fetchall()
-            gone |= {r[0] for r in rows}
-        con.unregister("hits")
+    return {r[0] for r in rows}, {r[1] for r in rows}
+
+
+def of_owners(con, code: str, paths: list[Path], owners: set) -> tuple[set[str], set]:
+    """The keys of the rows that name a listed owner, and the entries that matched."""
+    if not owners:
+        return set(), set()
+    names = [n for n in ("owner_name", "owner_name_2") if n in pq.read_schema(paths[0]).names]
+    hits, matched, gone = [], set(), set()
+    for column in names:
+        for (name,) in con.execute(
+            f"SELECT DISTINCT {column} FROM {read(paths)} WHERE {column} IS NOT NULL"
+        ).fetchall():
+            digest = (schema.owner_key(code, name) or "").rpartition("/")[2]
+            if entries := {(None, digest), (code, digest)} & owners:
+                matched |= entries
+                hits.append(name)
+    con.register("hits", pa.table({"name": pa.array(hits, pa.string())}))
+    for column in names:
+        rows = con.execute(
+            f"SELECT key FROM {read(paths)} SEMI JOIN hits ON {column} = hits.name"
+        ).fetchall()
+        gone |= {r[0] for r in rows}
+    con.unregister("hits")
     return gone, matched
 
 
-def rewrite(con, path: Path, profile: str) -> None:
-    """Write one file again without the parcels of `gone`, its stacks computed anew."""
-    metadata = pq.read_metadata(path).metadata
+def owners_by_full(con, files: list[Path], trees: list[Path], owners: set) -> tuple[set[str], set]:
+    """The keys in `files`, the public files of one jurisdiction, of the parcels that name a
+    listed owner, and the entries that matched. The public profile lacks the names of people,
+    so the full profile of the same harvest, in one of the work directories `trees`, answers."""
+    place = Path(*files[0].parent.parts[-3:])
+    code = place.name.partition("=")[2]
+    label = place.as_posix()
+    owners = {o for o in owners if o[0] in (None, code)}
+    if not owners:
+        return set(), set()
+    for tree in trees:
+        named = sorted((tree / TREES["full"] / place).glob("part-*.parquet"))
+        if not named:
+            continue
+        missing = con.execute(
+            f"SELECT count(*) FROM {read(files)} ANTI JOIN {read(named)} USING (key)"
+        ).fetchall()[0][0]
+        if missing or sources_of(named) != sources_of(files):
+            raise PipelineError(f"{label}: the full profile is not that of the public files")
+        gone, matched = of_owners(con, code, named, owners)
+        con.register("found", pa.table({"key": pa.array(sorted(gone), pa.string())}))
+        rows = con.execute(f"SELECT key FROM {read(files)} SEMI JOIN found USING (key)").fetchall()
+        con.unregister("found")
+        return {r[0] for r in rows}, matched
+    raise PipelineError(f"owner hashes need the full profile of {label}")
+
+
+def rewrite(con, paths: list[Path], profile: str, gone: set[str]) -> None:
+    """Write the files of one jurisdiction again as one file, without the parcels of `gone`
+    and with the stacks computed anew."""
+    con.register("gone", pa.table({"key": pa.array(sorted(gone), pa.string())}))
     con.execute(
         f"""CREATE OR REPLACE TEMP VIEW stay AS
-        WITH s AS (SELECT * FROM {read(path)} ANTI JOIN gone USING (key)),
+        WITH s AS (SELECT * FROM {read(paths)} ANTI JOIN gone USING (key)),
         n AS (SELECT stack_id, count(*)::INTEGER AS size, min(key) AS lead FROM s
               WHERE stack_id IS NOT NULL GROUP BY stack_id HAVING count(*) > 1)
         SELECT s.* REPLACE (n.stack_id AS stack_id, coalesce(n.size, 1) AS stack_size,
             coalesce(s.key = n.lead, TRUE) AS stack_lead)
         FROM s LEFT JOIN n ON s.stack_id = n.stack_id"""
     )
-    sources = read_sources(metadata)
-    if not write_partition(con, "stay", path, profile, sources):
-        path.unlink()
-        for directory in path.parents:
-            if directory.name in TREES.values() or any(directory.iterdir()):
-                break
-            directory.rmdir()
+    target = paths[0].with_name("part-0.parquet")
+    rows = write_partition(con, "stay", target, profile, sources_of(paths))
     con.execute("DROP VIEW stay")
+    con.unregister("gone")
+    for path in paths:
+        if path != target or not rows:
+            path.unlink()
+    if rows:
+        return
+    for directory in target.parents:
+        if "=" not in directory.name or any(directory.iterdir()):
+            break
+        directory.rmdir()
 
 
-def read_sources(metadata: dict[bytes, bytes]) -> list[dict]:
-    return json.loads(metadata[b"parcels:sources"])
+def sources_of(paths: list[Path]) -> list[dict]:
+    """The entries of `parcels:sources` of some files, each once."""
+    found = {}
+    for path in paths:
+        for source in json.loads(pq.read_metadata(path).metadata[b"parcels:sources"]):
+            found.setdefault(source["id"], source)
+    return list(found.values())

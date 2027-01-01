@@ -14,7 +14,15 @@ from parcels.pipeline.conform import conform
 from parcels.pipeline.fetch import Client, Response, fetch, probe, urllib_transport
 from parcels.pipeline.run import run
 from parcels.pipeline.work import PipelineError, read_json
-from parcels.tests.pipeline import BLOCKS, FIXTURES, LICENSE, RECORD, TABLE, conformed, record
+from parcels.tests.pipeline import (
+    BLOCKS,
+    FIXTURES,
+    LICENSE,
+    RECORD,
+    TABLE,
+    conformed,
+    record,
+)
 
 OLD = email.utils.formatdate(time.time() - 86_400, usegmt=True)
 
