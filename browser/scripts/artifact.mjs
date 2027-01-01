@@ -27,7 +27,7 @@ mkdirSync(out,{recursive:true});
 const [packed] = JSON.parse(execFileSync("npm",["pack","--ignore-scripts","--pack-destination",out,"--json"]));
 const archive = join(out,packed.filename);
 const entries = new Set(packed.files.map(f=>f.path));
-for (const name of [".","./bridge","./ontology","./local","./local.wasm","./analysis","./raster","./spatial.wasm","./raster.wasm"]) {
+for (const name of [".","./bridge","./ontology","./local","./local.wasm","./analysis","./raster","./zarr","./spatial.wasm","./raster.wasm"]) {
   const item = pkg.exports[name];
   for (const path of typeof item === "string" ? [item] : [item.default,item.types]) {
     assert.ok(entries.has(path.slice(2)),path+" missing from package");
