@@ -87,12 +87,156 @@ before allocation. Split them into smaller requests.
 
 Set `limits` with the same fields as the browser. The native ceilings per
 band are the defaults of 1,000,000 work units (`maxCells`) and 67,108,864
-decoded bytes (`maxBytes`). The default `tileSize` is 128 and `cacheTiles`
-is 8. Byte and cell exhaustion fail the call. For visibility,
+decoded bytes (`maxBytes`). You can lower them but not raise them. See
+[what fits on a global grid](#check-what-fits-on-a-global-grid). The
+default `tileSize` is 128 and `cacheTiles` is 8. Byte and cell
+exhaustion fail the call. For visibility,
 `input.maxRays` can stop before an observer. Check `complete` and resume
 with `input.offset` set to `nextStation`. Allow enough rays for every
 target point at one station. Check `completeObstacles` separately before
 accepting a visible window.
+
+### Check what fits on a global grid
+
+One call can spend 1,000,000 work units on a band. A higher `maxCells` or
+`maxBytes` is refused before any work:
+
+```text
+native raster limits cannot exceed maxCells 1000000 and maxBytes 67108864
+```
+
+| Operation | Work units |
+| --- | --- |
+| `points` | One per point |
+| `profile` | One per station and offset |
+| `surface-from-height` | As `points` or `profile`, counted for each of the two bands on its own |
+| `zones` | One per candidate centre, which is any centre in the bounding box of a polygon of the zone. Each polygon counts its own, so a centre in two boxes costs two |
+| `point-series` | One per point and slice |
+| `zone-series` | The candidate centres once, as in `zones`, then one per included cell on the grid and slice, and at least one per zone and slice |
+| `visibility` | One per ray, and one per terrain cell a ray crosses |
+
+All zones of a request share the budget. For one zone over the whole
+globe this gives:
+
+| Grid | Columns × rows | Candidate centres | Included cells | Most slices in one `zone-series` |
+| --- | --- | ---: | ---: | ---: |
+| 0.25° | 1440 × 721 | 1,038,961 | 1,038,240 | none |
+| 0.25° | 1440 × 720 | 1,036,800 | 1,036,800 | none |
+| 1° | 360 × 181 | 65,341 | 65,160 | 14 |
+| 1° | 360 × 180 | 64,800 | 64,800 | 14 |
+| 2.5° | 144 × 73 | 10,585 | 10,512 | 94 |
+| 2.5° | 144 × 72 | 10,368 | 10,368 | 95 |
+
+The grids with an odd number of rows have centres on the poles and on the
+±180° meridian. Both ends of the zone's ring, at −180° and 180°, are then
+candidates, which adds one per row. The others have centres half a step
+from both. At 0.25° even `zones` on one slice does not fit. At 1° a
+series of 14 slices costs 64,800 × 15 = 972,000 units, and one of 15 is
+refused before the first read:
+
+```text
+raster cell budget exceeded, a series counts every slice
+```
+
+The other bounds can come first. Eight slices of a 1440 × 721 grid fill
+the 67,108,864 decoded bytes, and with more than three characters per
+number they no longer fit in a 32 MiB request. Values for many points
+soon pass the 768 KiB result.
+
+### Go past the ceiling
+
+**Split the work into several requests.** Each request has its own
+budget. Cut a zone along a parallel that runs between cell centres. A
+centre exactly on the shared edge is on the boundary of both parts and
+belongs to neither, so its cell would be lost. On the 1440 × 721 grid,
+whose rows lie at multiples of 0.25°, cut at 0.125°.
+
+Cutting along meridians needs more care, because ±180° is an edge too. A
+centre there counts only when one zone covers it from both sides. Keep
+both sides in the same part, as two polygons in the `geometries` of one
+zone, and make both cuts elsewhere, between centres. A western and an
+eastern half, or the two halves of a Pacific zone sent as separate zones,
+lose every centre on that meridian without an error.
+
+For the cut at 0.125°, put this `input` beside the `band` and `data` in
+`north.json`:
+
+```json
+{"frame": "WGS84", "weights": "area", "zones": [{"id": "north", "geometries": [
+  "POLYGON((-180 0.125,-90 0.125,0 0.125,90 0.125,180 0.125,180 90,90 90,0 90,-90 90,-180 90,-180 0.125))"
+]}]}
+```
+
+Write `south.json` the same way, from −90° to 0.125°. Then run both and
+join the means by area:
+
+```sh
+for part in north south; do
+  relate run geo-analyze --operation zones --request @$part.json --json -d ./demo > $part.out
+done
+jq -s 'map(.details.result.zones[0])
+  | (map(.values.integralM2) | add) / (map(.validAreaM2) | add)' north.out south.out
+```
+
+Both parts need `"weights": "area"` and no `minCoverage`, which would
+drop a part with many gaps. Join them as follows.
+
+| Operation | Mean of the whole zone |
+| --- | --- |
+| `zones` | Sum of `integralM2` over sum of `validAreaM2` |
+| `zone-series`, in each slice | Sum of `mean` × `validAreaM2` over sum of `validAreaM2` |
+
+Leave out a part without data, whose `mean` or `values` is `null`. `min`
+and `max` join as the lowest and highest of the parts. A median,
+percentiles and `std` do not join this way.
+
+To split a long series, send a run of slices in each request, with their
+coordinates in `axes`. Values per zone or point and slice, such as `mean`
+and `validAreaM2`, are ordered by zone or point first. With more than one,
+append them zone by zone: all slices of the first zone from every
+request, then those of the second. Append `coordinates` and other columns
+with one value per slice as they are. Every request pays for the
+candidate centres again.
+
+However you split, work out a trend, a threshold count or another
+`reduce` statistic from the joined slice means, since those of the parts
+do not combine in general.
+
+**Or call the kernel yourself**, where the caller sets the limits. The
+same zone over the whole grid in Node, with the
+[browser package](../browser/README.md) installed and `band` and `data` as
+in the request:
+
+```js
+import { readFileSync } from "node:fs";
+import { openRaster } from "@johnymontana/spatially-relate/raster";
+
+const wasm = new URL(import.meta.resolve("@johnymontana/spatially-relate/raster.wasm"));
+const model = await openRaster(band, { data: Float64Array.from(data, v => v ?? NaN) },
+  { rasterWasm: readFileSync(wasm) });
+const world = "POLYGON((-180 -90,-90 -90,0 -90,90 -90,180 -90,180 90,90 90,0 90,-90 90,-180 90,-180 -90))";
+const { zones } = await model.zones({ frame: "WGS84", weights: "area",
+  zones: [{ id: "world", geometries: [world] }] }, { maxCells: 1_038_961 });
+console.log(zones[0].values.mean);
+```
+
+In Rust, pass `Limits` to the [raster crate](../crates/relate-geo-raster/src/lib.rs).
+The [Rust example](../crates/relate-geo-raster/examples/terrain.rs) shows
+how to run the returned future without an async runtime.
+
+```rust
+use relate_geo_raster::{Limits, Raster};
+
+let limits = Limits { max_cells: 1_038_961, ..Limits::default() };
+let mut raster = Raster::from_array(band, &values, None, limits)?;
+let zones = raster.zones(query).await?;
+```
+
+Raise `maxBytes` as well for more than eight slices of this grid. The
+work, and the memory for the grid and the cells of a zone, then have no
+bound but yours.
+
+## Compare with the browser
 
 See [terrain conventions](terrain.md) for coverage and sight-line
 semantics and [native geometry](native-geometry.md) for route encounters.

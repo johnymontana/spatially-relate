@@ -175,6 +175,9 @@ def load(path: str | Path) -> Record:
         raise PipelineError(f"{path}: {e}") from None
     # First and alone: the other messages quote the record, and so the credential.
     faults = list(_url_faults(data))
+    access = data.get("access") if isinstance(data, dict) else None
+    if isinstance(access, dict) and access.get("format")=="shapefile" and access.get("encoding")=="utf-16":
+        faults.append("a shapefile cannot be utf-16")
     if not faults:
         faults = [f"{e.json_path}: {e.message}" for e in _validator().iter_errors(data)]
     if not faults:

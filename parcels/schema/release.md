@@ -80,6 +80,7 @@ reader never needs a directory listing.
 | `created` | string | UTC date on which the release was assembled, `YYYY-MM-DD` | `"2027-01-20"` |
 | `profile` | string | Always `public` | `"public"` |
 | `parcel_schema` | string | The `parcels:schema` of every data object, the same in all | `"0.1"` |
+| `gate.lifted` | array of strings | Exact exceptions allowed at assembly, whether or not used. An empty list means the default gate. Absence in an older manifest means unknown. A replacement retains the original declaration | `[]` |
 | `totals.objects` | integer | Number of entries in `objects` | `6` |
 | `totals.bytes` | integer | Sum of their `bytes` | `174802` |
 | `totals.rows` | integer | Sum of their `rows`, which is the number of parcels | `61` |
@@ -294,7 +295,10 @@ objects and row groups left after pruning. In a plan of a release:
 
 The run's `source` is the address of the release directory, `<base>/<release>`. Its details
 have the release id and the SHA-256 of the manifest it read. With `--provenance`, each parcel
-gets [`releaseId`](parcel.md#provenance).
+gets [`releaseId`](parcel.md#provenance). The command includes the source
+credits in its JSON details. The stored `GeoImportRun` has no details
+property, so the credits travel in its `message`. Preserve this field
+when copying the run.
 
 ## `stores.json`
 

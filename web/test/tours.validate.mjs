@@ -32,12 +32,14 @@ relate.initSync({
 // src/tours.ts and src/store/pack.ts are TypeScript with extensionless
 // imports; bundle them with the esbuild vite already depends on, then import
 // the bundles.
+const city = process.env.VITE_PARCEL_CITY === "1";
 const outdir = mkdtempSync(join(tmpdir(), "tours-"));
 execFileSync(join(appRoot, "node_modules", ".bin", "esbuild"), [
   join(appRoot, "src", "tours.ts"),
   join(appRoot, "src", "walkshed.ts"),
   join(appRoot, "src", "store", "pack.ts"),
   join(appRoot, "src", "store", "timetable.ts"),
+  `--define:import.meta.env=${JSON.stringify({ VITE_PARCEL_CITY: city ? "1" : "0" })}`,
   "--bundle",
   "--format=esm",
   `--outdir=${outdir}`,
@@ -129,6 +131,8 @@ assert.match(coverageText(), /unknown/);
 // store that is not committed (pdx, h3-fusion) are checked for syntax
 // against the fixtures store.
 const COMMITTED = ["fixtures", "warehouse", "borders"];
+assert.equal(TOURS.some(t => t.id === "parcel-city"), city);
+if (city) COMMITTED.push("parcel-city");
 const stores = new Map();
 for (const id of COMMITTED) {
   const packDir = join(appRoot, "public", "stores", id);
@@ -225,6 +229,18 @@ for (const tour of TOURS) {
       failures += 1;
       console.error(`FAIL ${tour.id} step ${i} (${step.title}): ${env.error}`);
       continue;
+    }
+    if (tour.id === "parcel-city") {
+      if (i === 0) assert.deepEqual(env.rows, [{ parcels: 34, footprints: 32 }]);
+      if (i === 1) {
+        assert.equal(env.rows.length, 3);
+        assert.equal(env.rows.filter(row => row.lead).length, 1);
+      }
+      if (i === 2) {
+        assert.equal(env.rows.length, 4);
+        assert.equal(new Set(env.rows.map(row => row.neighbour)).size, 4);
+        assert.ok(env.rows.every(row => row.metres > 0));
+      }
     }
     if (own && env.rows.length === 0) {
       failures += 1;
