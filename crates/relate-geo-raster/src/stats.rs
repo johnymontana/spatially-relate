@@ -222,6 +222,10 @@ impl<R: Reader> Raster<R> {
             let period = self.band.period();
             let cyclic = self.band.full_circle();
             let last = self.band.width as f64 - 1.;
+            // Rounding error of a column near ±180°, in columns: a few units
+            // of the last place of a full turn, which outgrows any fixed
+            // fraction of a cell as the step shrinks.
+            let slack = period.map_or(0., |p| (4. * f64::EPSILON * p).max(1e-9));
             let mut boxes = vec![];
             for shape in &shapes {
                 for poly in parts(shape) {
@@ -239,7 +243,7 @@ impl<R: Reader> Raster<R> {
                             rows = EDGE_TOLERANCE;
                         }
                         if period.is_some() && coord.x.abs() == 180. {
-                            columns = 1e-9;
+                            columns = slack;
                         }
                         let Coord { x, y } = self.band.pixel_at(coord);
                         if !x.is_finite()
@@ -265,8 +269,8 @@ impl<R: Reader> Raster<R> {
                         // puts on it. The boxes below visit the real ones.
                         for &p in period.iter().filter(|_| !cyclic) {
                             for turn in [-p, p] {
-                                let a = (turn - 0.5 + 1e-9).ceil().max(c0);
-                                let b = (turn + last + 0.5 - 1e-9).ceil() - 1.;
+                                let a = (turn - 0.5 + slack).ceil().max(c0);
+                                let b = (turn + last + 0.5 - slack).ceil() - 1.;
                                 let b = b.min(c1);
                                 if a <= b {
                                     boxes.push((c0 as i32, y0, a as i32 - 1, y1));
@@ -278,8 +282,8 @@ impl<R: Reader> Raster<R> {
                         // Zones use -180..180. Where the grid's own
                         // longitudes are a turn away, visit those columns.
                         for turn in period.iter().flat_map(|&p| [-p, p]) {
-                            let c0 = (x0 + turn - 1e-9).ceil().max(0.);
-                            let c1 = (x1 + turn + 1e-9).floor().min(last);
+                            let c0 = (x0 + turn - slack).ceil().max(0.);
+                            let c1 = (x1 + turn + slack).floor().min(last);
                             if c0 <= c1 {
                                 boxes.push((c0 as i32, y0, c1 as i32, y1));
                             }
@@ -334,9 +338,9 @@ impl<R: Reader> Raster<R> {
                                 }
                                 // Both sides of the meridian may have such
                                 // a column. Count the one at 180°.
-                                if (p.x.abs() - 180.).abs() <= 1e-9 * self.band.affine[0].abs() {
+                                if (p.x.abs() - 180.).abs() <= slack * self.band.affine[0].abs() {
                                     let east = self.band.pixel_at(Coord { x: 180., y: p.y }).x;
-                                    if p.x < 0. && (east - east.round()).abs() <= 1e-9 {
+                                    if p.x < 0. && (east - east.round()).abs() <= slack {
                                         continue;
                                     }
                                     p.x = 180_f64.copysign(p.x);

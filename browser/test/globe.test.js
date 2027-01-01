@@ -13,12 +13,14 @@ const zone = async (model, geometry, options = {}, limits) => (await model.zones
   zones: [{ id: "zone", geometries: [geometry] }], ...options }, limits)).zones[0];
 
 test("area weights hold for the wide columns of a zonal mean", async () => {
-  // 288 - 40 sin²(lat) on one-degree rows, whose mean over the ellipsoid is 274.6185.
+  // 288 - 40 sin²(lat), whose mean over the ellipsoid is 274.61886. Sampled at
+  // the centres of one-degree rows, its area-weighted mean is 274.61853.
   for (const width of [1, 2, 3, 4, 360]) {
     const model = await open({ affine: [360 / width,0,-180,0,-1,90], width, height: 180 },
       (_, row) => 288 - 40 * Math.sin((89.5 - row) * Math.PI / 180) ** 2);
     const all = await zone(model, world, { weights: "area", minCoverage: 1 });
-    assert.ok(Math.abs(all.values.mean - 274.6185) < 2e-3);
+    assert.ok(Math.abs(all.values.mean - 274.61853) < 1e-5);
+    assert.ok(Math.abs(all.values.mean - 274.61886) < 5e-4);
     assert.ok(all.values.std > 10 && all.values.median < all.values.max);
     assert.ok(Math.abs(all.validAreaM2 / ellipsoid - 1) < 1e-12);
     assert.equal((await zone(model, world)).validAreaM2, all.validAreaM2);
@@ -26,8 +28,8 @@ test("area weights hold for the wide columns of a zonal mean", async () => {
 });
 
 test("cells without area return null values, never a null mean", async () => {
-  // A rotated grid whose cells are a full turn wide from corner to corner.
-  const model = await open({ affine: [0,360,-180,-10,0,90], width: 18, height: 1 }, col => col);
+  // A residue of rotation has these cells measured corner to corner, a full turn apart.
+  const model = await open({ affine: [0,360,-180,-10,1e-17,90], width: 18, height: 1 }, col => col);
   const all = await zone(model, world, { weights: "area" });
   assert.deepEqual([all.valid, all.coverage, all.values], [18, 0, null]);
 });

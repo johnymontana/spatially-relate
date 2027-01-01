@@ -58,8 +58,9 @@ export interface Samples extends Metadata {
 }
 /** "area" weighs each included centre by the area of its cell. In WGS84 that is
  * the exact ellipsoidal area between its parallels and meridians, or between
- * its four corners on a rotated grid. Coverage, mean, median and percentiles then use those weights. The
- * default "equal" counts every centre once. */
+ * its four corners on a grid at another angle. Coverage, mean, median and
+ * percentiles then use those weights. The default "equal" counts every centre
+ * once. */
 export type Weights = "equal" | "area";
 export interface Zones {
   frame: string; minCoverage?: number; percentiles?: readonly number[]; weights?: Weights;

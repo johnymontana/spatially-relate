@@ -232,8 +232,9 @@ meets it, as does one in a sliver that rounding leaves between that row
 and the pole. A grid with a row of samples on a pole is accepted,
 although half of each of those cells would pass the pole. The cells end
 at the pole and `validAreaM2` counts them as polar caps. Row centres beyond a
-pole are refused. A rotated or skewed WGS 84 grid has no seam along a
-meridian. It must stay within ±180° and ±90° and never wraps.
+pole are refused. A rotated or skewed WGS 84 grid, or one stored with
+latitude along its rows, has no seam along a meridian here. It must stay
+within ±180° and ±90° and never wraps.
 
 Profile lines and zone polygons use −180° to 180° whatever the grid
 uses, and a line or ring that crosses the antimeridian is split there
@@ -371,8 +372,9 @@ console.log(mean === integralM2 / zone.validAreaM2, zone.coverage); // true, 1
 The weight is the area that `validAreaM2` sums. In WGS 84 it is the exact
 area on the ellipsoid between the cell's two parallels and two meridians,
 ending at a pole. It holds for cells of any size, including the single
-360° column of a zonal mean, and all cells add up to the ellipsoid. A
-rotated or skewed WGS 84 grid uses the geodesic polygon through a cell's
+360° column of a zonal mean, and for a grid stored with latitude along
+its rows. All cells add up to the ellipsoid. A rotated or skewed
+WGS 84 grid uses the geodesic polygon through a cell's
 four corners instead, so keep its cells to a few degrees. In a local
 frame every cell has the same area. Inclusion still tests the centre, so
 a cell counts whole or not at all. Valid cells without any area yield

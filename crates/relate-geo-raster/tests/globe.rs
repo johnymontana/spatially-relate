@@ -168,8 +168,8 @@ fn zonal_mean_columns_give_the_mean_over_the_surface() {
         else {
             panic!("no values with {columns} columns")
         };
-        // The rest is the value taken at the centre of each row.
-        assert!((mean - exact).abs() < 2e-3, "{columns}: {mean} {exact}");
+        // The rest, 0.00034, is the value taken at the centre of each row.
+        assert!((mean - exact).abs() < 5e-4, "{columns}: {mean} {exact}");
         assert!(median < max && std > 10.);
         // The default statistics report the same area.
         let plain = zone(&band, &data, &[WORLD], json!({}));
@@ -178,10 +178,36 @@ fn zonal_mean_columns_give_the_mean_over_the_surface() {
 }
 
 #[test]
+fn a_grid_stored_by_longitude_has_the_areas_of_one_stored_by_latitude() {
+    let warmth = |row: u32, dy: f64| {
+        let lat = 90. - dy * (row as f64 + 0.5);
+        288. - 40. * lat.to_radians().sin().powi(2)
+    };
+    for (columns, rows) in [(1, 180), (2, 180), (4, 180), (72, 36)] {
+        let (dx, dy) = (360. / columns as f64, 180. / rows as f64);
+        let by_row = grid([dx, 0., -180., 0., -dy, 90.], "corner", columns, rows);
+        let by_column = grid([0., dx, -180., -dy, 0., 90.], "corner", rows, columns);
+        let results = [
+            (&by_row, field(&by_row, |_, row| warmth(row, dy))),
+            (&by_column, field(&by_column, |col, _| warmth(col, dy))),
+        ]
+        .map(|(band, data)| {
+            let all = zone(band, &data, &[WORLD], json!({"weights": "area"}));
+            assert!((all.valid_area_m2 / ELLIPSOID_M2 - 1.).abs() < 1e-12);
+            let Some(Values::Continuous { mean, .. }) = all.values else {
+                panic!("no values with {columns} columns")
+            };
+            mean
+        });
+        assert!((results[0] - results[1]).abs() < 1e-9, "{results:?}");
+    }
+}
+
+#[test]
 fn cells_without_area_give_no_area_weighted_values() {
-    // Rows along meridians: a rotated grid, measured corner to corner. Its
-    // only column of cells is a full turn wide, so the corners coincide.
-    let mut band = grid([0., 360., -180., -10., 0., 90.], "corner", 18, 1);
+    // A residue of rotation makes this a skewed grid, measured corner to
+    // corner. Its cells are a full turn wide, so the corners coincide.
+    let mut band = grid([0., 360., -180., -10., 1e-17, 90.], "corner", 18, 1);
     let data = field(&band, |col, _| col as f64);
     let all = zone(&band, &data, &[WORLD], json!({"weights": "area"}));
     assert_eq!((all.included, all.valid, all.coverage), (18, 18, 0.));
@@ -275,6 +301,39 @@ fn centres_on_a_missing_antimeridian_column_count_once() {
         ((-180 88.5,-177 88.5,-177 90,-180 90,-180 88.5)))";
     let east = grid([1., 0., 160., 0., -1., 90.], "center", 20, 20);
     assert_eq!(counts(&zone(&east, &data, &[cap], json!({}))), (10, 4, 6));
+}
+
+#[test]
+fn a_centre_on_the_antimeridian_counts_once_at_any_step() {
+    // Rounding of a longitude near 180° grows past any fixed fraction of a
+    // cell on fine grids. Centres lie k steps from ±180°, k from -8 to 8.
+    for n in [
+        1, 7, 60, 1200, 3600, 10_800, 36_000, 43_200, 50_000, 100_000, 108_000, 200_000, 360_000,
+        500_000, 1_000_000,
+    ] {
+        let step = 1. / n as f64;
+        let [west, east, south] = [180. - 8.5 * step, -180. + 8.5 * step, 10. - 1.5 * step];
+        let strip = format!(
+            "MULTIPOLYGON((({west} {south},180 {south},180 10,{west} 10,{west} {south})),\
+                ((-180 {south},{east} {south},{east} 10,-180 10,-180 {south})))"
+        );
+        // The first of five columns. The last three grids store the one on
+        // the meridian.
+        for first in [
+            -180. + step,
+            -180. + 3. * step,
+            180. - 5. * step,
+            -180. - 5. * step,
+            180. + step,
+            -180.,
+            180. - 4. * step,
+            -180. - 2. * step,
+        ] {
+            let band = grid([step, 0., first, 0., -step, 10.], "center", 5, 5);
+            let all = zone(&band, &[1.; 25], &[&strip], json!({}));
+            assert_eq!(counts(&all), (17, 5, 12), "1/{n} {first}");
+        }
+    }
 }
 
 #[test]

@@ -246,24 +246,26 @@ impl Band {
     /// and meridians is its share of the ellipsoidal band between its two
     /// parallels: Δλ b²/2 (q(φ₂) - q(φ₁)), with
     /// q(φ) = sin φ / (1 - e² sin² φ) + atanh(e sin φ) / e. This is exact at
-    /// any width. A rotated or skewed cell is the geodesic polygon through
-    /// its four corners, which suits cells up to a few degrees only.
+    /// any width, whichever of the two the grid's columns follow. A cell at
+    /// another angle is the geodesic polygon through its four corners,
+    /// which suits cells up to a few degrees only.
     fn area_m2(&self, col: f64, row: f64) -> f64 {
         if self.space() == Space::Planar {
             return self.det().abs();
         }
-        if self.period().is_some() {
+        let [a, b, _, d, e, _] = self.affine;
+        if b == 0. && d == 0. || a == 0. && e == 0. {
             // A cell that nominally passes a pole ends there.
             let [p, q] =
-                [-0.5, 0.5].map(|y| self.world(col, row + y).y.clamp(-90., 90.).to_radians());
+                [-0.5, 0.5].map(|h| self.world(col + h, row + h).y.clamp(-90., 90.).to_radians());
             let (s, t) = (p.sin(), q.sin());
             // Differences in closed form keep small cells precise.
             let rise = 2. * ((p + q) / 2.).cos() * ((q - p) / 2.).sin().abs();
             let e2 = FLATTENING * (2. - FLATTENING);
-            let (e, b) = (e2.sqrt(), SEMI_MAJOR_M * (1. - FLATTENING));
+            let (ecc, polar) = (e2.sqrt(), SEMI_MAJOR_M * (1. - FLATTENING));
             let band = rise * (1. + e2 * s * t) / ((1. - e2 * s * s) * (1. - e2 * t * t))
-                + (e * rise / (1. - e2 * s * t)).atanh() / e;
-            return self.affine[0].abs().to_radians() * b * b / 2. * band;
+                + (ecc * rise / (1. - e2 * s * t)).atanh() / ecc;
+            return (a.abs() + b.abs()).to_radians() * polar * polar / 2. * band;
         }
         let coords = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(x, y)| {
             let mut c = self.world(col + x, row + y);
