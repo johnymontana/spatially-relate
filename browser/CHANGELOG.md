@@ -4,6 +4,7 @@
 
 - The raster module opens global WGS 84 grids: 0–360° longitudes, a full circle of columns and rows on the poles. Positions in −180..180 sample a 0–360° grid and the reverse, bilinear sampling and tile reads continue across the seam of a full circle, and zones match across either convention. `planWindows` and `registration` follow the same turns of longitude. On a −180..180 global grid, bilinear samples within half a cell of ±180° now blend the two edge columns, and a position on 180° or on a pole that the grid meets is inside it (#260).
 - Import `openZarr` from `@johnymontana/spatially-relate/zarr` to sample an array of a Zarr store over HTTP. It returns the band and tile reader that `openRaster` takes for one plane of a regular longitude/latitude grid, and requests only the chunks a query touches. Versions 2 and 3 with `gzip`, `zlib` or no compression are supported. Supply `codecs` for other compressors, `verify` or `sha256Verifier` to check each object, and `resolve` for storage APIs. See the [guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/zarr-grids.md) (#263).
+- Raster `zones` take `weights: "area"` to weigh each included centre by the area of its cell, ellipsoidal in WGS 84. Coverage, mean, median and percentiles then follow area, so a mean over a longitude and latitude grid no longer leans towards the poles. Summaries add `weights`, `includedAreaM2`, `values.std` and `values.integralM2`, or `values.areaM2` per code of a class grid. Results without the option are unchanged (#264).
 
 ## 0.6.0 - 2026-12-27
 

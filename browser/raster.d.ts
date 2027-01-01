@@ -53,15 +53,24 @@ export interface Samples extends Metadata {
   valid: Uint8Array; quality: Uint8Array; coverage: number;
   lengthM: number | null; validMetres: number[]; stepM: number | null; method: Method;
 }
+/** "area" weighs each included centre by the area of its cell, ellipsoidal in
+ * WGS84. Coverage, mean, median and percentiles then use those weights. The
+ * default "equal" counts every centre once. */
+export type Weights = "equal" | "area";
 export interface Zones {
-  frame: string; minCoverage?: number; percentiles?: readonly number[];
+  frame: string; minCoverage?: number; percentiles?: readonly number[]; weights?: Weights;
   zones: readonly { id: string; geometries: readonly string[]; exclude?: readonly string[] }[];
 }
+/** `weights`, `includedAreaM2`, `areaM2`, `std` and `integralM2` are present
+ * only with area weights. `coverage` is then validAreaM2 / includedAreaM2 and
+ * `mean` is integralM2 / validAreaM2. */
 export interface Summary {
   id: string; included: number; valid: number; outside: number; coverage: number;
   validAreaM2: number; method: "pixelCenter"; bufferBytes: number;
-  values: null | { histogram: Record<string, number> } |
-    { min: number; max: number; mean: number; median: number; percentiles: [number, number][] };
+  weights?: "area"; includedAreaM2?: number;
+  values: null | { histogram: Record<string, number>; areaM2?: Record<string, number> } |
+    { min: number; max: number; mean: number; median: number; percentiles: [number, number][];
+      std?: number; integralM2?: number };
 }
 export interface Observer {
   stationM: number; deck: XYZ; eyeHeightM: number;
