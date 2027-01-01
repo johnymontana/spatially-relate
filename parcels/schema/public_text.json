@@ -1,5 +1,31 @@
 {
   "description": "The words that decide whether a public text column may be published. parcel.md states the rules under Profiles; public_faults in __init__.py is the reference. Words and phrases are in the normalised form of an owner name and match whole words. protected_uses are regular expressions that are searched in the same form.",
+  "wisconsin_municipalities": {
+    "55131": {
+      "GTNV": "VILLAGE OF GERMANTOWN"
+    },
+    "55133": {
+      "CHQV": "VILLAGE OF CHENEQUA",
+      "DELC": "CITY OF DELAFIELD",
+      "DELT": "TOWN OF DELAFIELD",
+      "EGLT": "TOWN OF EAGLE",
+      "EGLV": "VILLAGE OF EAGLE",
+      "LANV": "VILLAGE OF LANNON",
+      "MNFV": "VILLAGE OF MENOMONEE FALLS",
+      "MRTT": "TOWN OF MERTON",
+      "MSKC": "CITY OF MUSKEGO",
+      "MUKT": "TOWN OF MUKWONAGO",
+      "MUKV": "VILLAGE OF MUKWONAGO",
+      "NSHV": "VILLAGE OF NASHOTAH",
+      "OCLV": "VILLAGE OF OCONOMOWOC LAKE",
+      "OCOC": "CITY OF OCONOMOWOC",
+      "OCOT": "TOWN OF OCONOMOWOC",
+      "OTWT": "TOWN OF OTTAWA",
+      "WAKC": "CITY OF WAUKESHA",
+      "WAKT": "TOWN OF WAUKESHA",
+      "WLSV": "VILLAGE OF WALES"
+    }
+  },
   "not_names": [
     "THE", "OF", "AND", "OR", "ET", "ETAL", "ETUX", "ETVIR", "JR", "SR", "II", "III", "IV",
     "MR", "MRS", "MS", "CO",

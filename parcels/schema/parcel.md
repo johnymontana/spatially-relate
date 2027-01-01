@@ -313,6 +313,18 @@ also checks for names split across fields or written without separators.
   or looks like prose (a run of four letters, a line break, or over two
   characters with no digit). A name on an unnumbered tract is unsafe even
   without an owner field. Keep the keys of survivors and recompute stacks.
+- The four-letter rule has one narrow exception. For `us-wi-statewide`
+  in `us/wi`, require an exact, case-sensitive match to a county code and
+  its public locality in [`wisconsin_municipalities`](public_text.json).
+  In Washington County (`55131`) the four-letter prefix must be followed
+  by one ASCII space and six or nine ASCII digits. In Waukesha County
+  (`55133`) it must be followed immediately by seven or ten ASCII digits.
+  The number must end there. Drop the row if a source withholds the
+  address, the locality itself must be withheld, or the prefix alone
+  matches two tokens of a contributing owner in either order. Also drop
+  it if an owner name contains the prefix after folding and removing spaces.
+  All other checks still apply. [ADR 0097](../../docs/adr/ADR/0097.md)
+  gives the evidence and limits.
 - Withhold the line, number, street and unit together for a name, malformed
   component, role, line break, missing street or trailing state and ZIP
   where a locality or postal code exists. Check the locality and postal

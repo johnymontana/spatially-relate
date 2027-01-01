@@ -35,6 +35,8 @@ ADDRESS_LINE = ("address", "number", "street", "unit")
 #: The columns of the public profile that copy a source's own text, apart from parcel_id and
 #: owner_name.
 PUBLIC_TEXT = (*ADDRESS_LINE, "locality", "postcode", "use_code", "use_desc")
+#: The number and its provenance, needed by both conform and check.
+PUBLIC_NUMBER = ("parcel_id", "source_id", "country", "region", "jurisdiction")
 
 
 @cache
@@ -416,7 +418,28 @@ def names_protected_status(text: str) -> bool:
     return _public_words()["uses"].search(_folded(text)) is not None
 
 
-def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str, str]:
+def _wisconsin_number(row: Mapping[str, Any], number: str) -> bool:
+    """Only the municipal codes and exact numeric layouts reviewed in ADR 0097."""
+    if (
+        row.get("source_id") != "us-wi-statewide"
+        or row.get("country") != "us"
+        or row.get("region") != "wi"
+    ):
+        return False
+    county = row.get("jurisdiction")
+    codes = _load("public_text.json")["wisconsin_municipalities"].get(county, {})
+    prefix = number[:4]
+    if prefix not in codes or row["locality"] != codes[prefix] or names_a_role(prefix):
+        return False
+    suffix = number[4:]
+    if county == "55131":
+        return re.fullmatch(r" [0-9]{6}(?:[0-9]{3})?", suffix) is not None
+    return county == "55133" and re.fullmatch(r"[0-9]{7}(?:[0-9]{3})?", suffix) is not None
+
+
+def public_faults(
+    row: Mapping[str, Any], names: Iterable[str] = (), *, address_withheld: bool = False
+) -> dict[str, str]:
     """The public text columns of a row whose value must not be published, each with the
     reason: `owner name`, `role`, `line break`, `place`, `no street` or `protected status`.
     `names` are the owner names that any source gives for the row. A fault of `parcel_id`
@@ -424,17 +447,25 @@ def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str
     names = tuple(dict.fromkeys(names))
     faults: dict[str, str] = {}
     number = row["parcel_id"] or ""
+    municipal = False
     if any(holds_name(number, n) or is_named_after(number, n) for n in names):
         faults["parcel_id"] = "owner name"
     elif not number.isdigit() and names_a_role(number):
         faults["parcel_id"] = "role"
-
     elif not number.isdigit() and (
-        _BREAK.search(number)
-        or re.search(r"[^\W\d_]{4,}", number)
-        or (not any(c.isdigit() for c in number) and len(number) > 2)
+        _BREAK.search(number) or (not any(c.isdigit() for c in number) and len(number) > 2)
     ):
         faults["parcel_id"] = "free text"
+    elif not number.isdigit() and re.search(r"[^\W\d_]{4,}", number):
+        municipal = not address_withheld and _wisconsin_number(row, number)
+        if not municipal:
+            faults["parcel_id"] = "free text"
+        elif any(
+            holds_name(number[:4], n) or number[:4] in _folded(n).replace(" ", "")
+            for n in names
+        ):
+            # Digits can obscure reversed tokens. Also reject split owner initials.
+            faults["parcel_id"] = "owner name"
 
     parts = " ".join(row[c] for c in ADDRESS_LINE[1:] if row[c] is not None)
     lines = [t for t in dict.fromkeys((row["address"], parts)) if t]
@@ -478,6 +509,9 @@ def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str
     # shape check. The line and its parts still form one disclosure decision.
     if any(faults.get(c) == "owner name" for c in ADDRESS_LINE):
         faults.update({c: "owner name" for c in ADDRESS_LINE if row[c] is not None})
+    # A municipal code is safe only with its corroborating public locality.
+    if municipal and "locality" in faults:
+        faults.setdefault("parcel_id", "free text")
     first = row.get("owner_name")
     if (
         len(names) > 1
