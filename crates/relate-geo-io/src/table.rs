@@ -7,7 +7,6 @@ use crate::remote::RangeReader;
 use arrow_array::cast::AsArray;
 use arrow_array::types::{Float64Type, Int64Type};
 use arrow_array::{Array, ArrayRef, RecordBatch};
-use arrow_schema::DataType;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
     ParquetRecordBatchReaderBuilder,
@@ -17,6 +16,10 @@ use parquet::file::reader::ChunkReader;
 use std::fs::File;
 use std::io;
 use std::ops::Range;
+
+/// The column types that [`Row`] gives back, so that a caller needs no
+/// Arrow crate of its own.
+pub use arrow_schema::DataType as Type;
 
 /// Compressed bytes of row groups held at once.
 const BATCH_BYTES: u64 = 64 * 1024 * 1024;
@@ -164,7 +167,7 @@ impl Table {
     pub fn read(
         &self,
         groups: &[usize],
-        columns: &[(&str, DataType)],
+        columns: &[(&str, Type)],
         visit: &mut dyn FnMut(&Row) -> Result<(), String>,
     ) -> io::Result<()> {
         let named = |e: String| fatal(format!("{}: {e}", self.label));
@@ -249,10 +252,10 @@ mod tests {
         let (low, high) = table.bounds(0, "country").unwrap();
         assert!(low <= high && low == b"ca");
         let columns = [
-            ("code", DataType::Utf8),
-            ("name", DataType::Utf8),
-            ("parcels", DataType::Int64),
-            ("bbox.xmin", DataType::Float64),
+            ("code", Type::Utf8),
+            ("name", Type::Utf8),
+            ("parcels", Type::Int64),
+            ("bbox.xmin", Type::Float64),
         ];
         let all: Vec<usize> = (0..table.row_groups()).collect();
         let (mut rows, mut names) = (0, 0);
@@ -275,8 +278,8 @@ mod tests {
             .unwrap();
         assert!(first > 0 && first < 58);
         for (wrong, says) in [
-            (("nothing", DataType::Utf8), "lacks the column 'nothing'"),
-            (("parcels", DataType::Utf8), "'parcels' is not Utf8"),
+            (("nothing", Type::Utf8), "lacks the column 'nothing'"),
+            (("parcels", Type::Utf8), "'parcels' is not Utf8"),
         ] {
             let e = table.read(&all, &[wrong], &mut |_| Ok(())).unwrap_err();
             assert!(e.to_string().contains(says), "{e}");

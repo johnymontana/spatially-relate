@@ -15,6 +15,21 @@ use std::sync::OnceLock;
 /// version of it is readable: a minor version only adds.
 pub const MAJOR: u64 = 0;
 
+/// The major version of a release's JSON files (`parcels/schema/release.md`)
+/// that this importer reads.
+const RELEASE_MAJOR: u64 = 0;
+
+/// The form of a release id. `release.schema.json` and `columns.json` have
+/// the same pattern.
+pub const RELEASE_ID: &str = r"^[0-9]{4}\.(0[1-9]|1[0-2])(\.([1-8]|9[1-9]?))?$";
+
+/// A property of the parcel that a release gives and no column holds.
+pub const RELEASE_PROPERTY: &str = "releaseId";
+
+pub fn is_release_id(text: &str) -> bool {
+    matches(RELEASE_ID, text)
+}
+
 /// A column's type in the contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
@@ -240,6 +255,33 @@ pub fn parse_area(selector: &str) -> Result<Area, String> {
     })
 }
 
+/// The two numbers of a `<major>.<minor>` version.
+fn version_numbers(text: &str) -> Option<(u64, u64)> {
+    let number = |s: &str| -> Option<u64> {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+    };
+    let (major, minor) = text.split_once('.')?;
+    Some((number(major)?, number(minor)?))
+}
+
+/// Check the `version` of a release's `latest.json` or `manifest.json`.
+pub fn check_layout(version: Option<&str>) -> Result<(), String> {
+    match version.map(|v| (v, version_numbers(v))) {
+        Some((_, Some((RELEASE_MAJOR, _)))) => Ok(()),
+        Some((text, _)) => Err(format!(
+            "its release layout is version {text}, and this parcel-to-graph reads version \
+             {RELEASE_MAJOR}.x only: it needs a newer parcel-to-graph"
+        )),
+        None => Err(
+            "it has no version, so this parcel-to-graph cannot tell how to read it. Check the \
+             address, or use a newer parcel-to-graph"
+                .into(),
+        ),
+    }
+}
+
 /// Check a file's `parcels:schema` value.
 pub fn check_version(version: Option<&str>) -> Result<String, String> {
     let Some(text) = version else {
@@ -249,15 +291,7 @@ pub fn check_version(version: Option<&str>) -> Result<String, String> {
                 .into(),
         );
     };
-    let parsed = text.split_once('.').and_then(|(major, minor)| {
-        let number = |s: &str| -> Option<u64> {
-            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| s.parse().ok())
-                .flatten()
-        };
-        Some((number(major)?, number(minor)?))
-    });
-    match parsed {
+    match version_numbers(text) {
         Some((MAJOR, _)) => Ok(text.to_string()),
         Some((major, _)) => Err(format!(
             "its parcel schema is version {text}, and this parcel-to-graph reads version \
@@ -535,7 +569,48 @@ mod tests {
     }
 
     #[test]
+    fn release_ids_and_their_property_are_the_contract_s() {
+        let schema = |file: &str| -> serde_json::Value {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../parcels/schema/");
+            serde_json::from_str(&std::fs::read_to_string(format!("{dir}{file}")).unwrap()).unwrap()
+        };
+        let columns = schema("columns.json");
+        let given = columns["manifest_properties"].as_array().unwrap();
+        assert_eq!(
+            given.len(),
+            1,
+            "another manifest property needs an importer"
+        );
+        assert_eq!(given[0]["property"], RELEASE_PROPERTY);
+        assert_eq!(given[0]["from"], "release");
+        assert_eq!(given[0]["option"], "--provenance");
+        assert_eq!(given[0]["pattern"], RELEASE_ID);
+        assert!(is_release_id(given[0]["example"].as_str().unwrap()));
+        let release = schema("release.schema.json").to_string();
+        assert!(release.contains(&serde_json::json!(RELEASE_ID).to_string()));
+        for good in ["2027.01", "2027.12", "2027.01.1", "2027.01.9", "2027.01.91"] {
+            assert!(is_release_id(good), "{good}");
+        }
+        for bad in [
+            "latest",
+            "2027.1",
+            "2027.00",
+            "2027.13",
+            "2027.01.0",
+            "2027.01.10",
+            "2027.01.",
+        ] {
+            assert!(!is_release_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn versions() {
+        assert!(check_layout(Some("0.1")).is_ok() && check_layout(Some("0.9")).is_ok());
+        for bad in [Some("1.0"), Some("x"), None] {
+            let e = check_layout(bad).unwrap_err();
+            assert!(e.contains("newer parcel-to-graph"), "{e}");
+        }
         assert!(check_version(Some("0.1")).is_ok());
         assert!(check_version(Some("0.27")).is_ok());
         let e = check_version(Some("1.0")).unwrap_err();

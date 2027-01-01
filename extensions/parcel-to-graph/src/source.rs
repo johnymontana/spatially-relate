@@ -1,13 +1,16 @@
 //! Where the parcels come from: an ordered list of parts, each one
 //! normalised file, checked against the contract before a row is read.
 //!
-//! [`open`] is the only place that knows a part is a local file. A
-//! published release read by URL would list its parts from the release's
-//! manifest instead, in the same order, and hand the same [`Part`]s on.
+//! [`open`] takes a file or a directory. [`crate::release`] lists the parts
+//! of a published release from its manifest instead, in the same order,
+//! and hands the same [`Part`]s on.
 
 use crate::contract::{self, ON_REQUEST};
+use crate::release::{is_release_dir, Release};
 use crate::select::Selection;
+use geo::Rect;
 use relate_geo_io::geoparquet::{DataPlan, GeoparquetSource};
+use relate_geo_io::remote::object::ObjectSource;
 use relate_geo_io::{is_remote, Column, Crs, FeatureSource, ReadOptions, ReadStats};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,6 +25,13 @@ pub trait ParcelFile: FeatureSource {
     fn has_covering(&mut self) -> io::Result<bool>;
     /// The read the current clip and projection amount to.
     fn data_plan(&mut self) -> io::Result<DataPlan>;
+    fn num_rows(&mut self) -> io::Result<u64>;
+    /// Leave out the row groups that miss one of `boxes`.
+    fn prune(&mut self, boxes: &[Rect<f64>]) -> io::Result<()>;
+    /// The bytes that read would receive from a server.
+    fn transfer_bytes(&mut self) -> io::Result<u64> {
+        Ok(0)
+    }
 }
 
 impl ParcelFile for GeoparquetSource {
@@ -36,6 +46,40 @@ impl ParcelFile for GeoparquetSource {
     }
     fn data_plan(&mut self) -> io::Result<DataPlan> {
         GeoparquetSource::data_plan(self)
+    }
+    fn num_rows(&mut self) -> io::Result<u64> {
+        GeoparquetSource::num_rows(self)
+    }
+    fn prune(&mut self, boxes: &[Rect<f64>]) -> io::Result<()> {
+        let groups = self.row_groups_meeting(boxes)?;
+        self.set_row_groups(Some(groups));
+        Ok(())
+    }
+}
+
+impl ParcelFile for ObjectSource {
+    fn key_value(&mut self, key: &str) -> io::Result<Option<String>> {
+        self.footer().key_value(key)
+    }
+    fn file_columns(&mut self) -> io::Result<Vec<Column>> {
+        self.footer().file_columns()
+    }
+    fn has_covering(&mut self) -> io::Result<bool> {
+        self.footer().has_covering()
+    }
+    fn data_plan(&mut self) -> io::Result<DataPlan> {
+        self.footer().data_plan()
+    }
+    fn num_rows(&mut self) -> io::Result<u64> {
+        self.footer().num_rows()
+    }
+    fn prune(&mut self, boxes: &[Rect<f64>]) -> io::Result<()> {
+        let groups = self.footer().row_groups_meeting(boxes)?;
+        self.set_row_groups(Some(groups));
+        Ok(())
+    }
+    fn transfer_bytes(&mut self) -> io::Result<u64> {
+        ObjectSource::transfer_bytes(self)
     }
 }
 
@@ -54,13 +98,16 @@ pub struct Credit {
 pub struct Part {
     /// How the part is named in messages: its path below the one given.
     pub name: String,
-    /// Its size on disk.
+    /// The size of the file.
     pub bytes: u64,
     /// The columns of the contract that it has.
     pub columns: BTreeSet<String>,
     pub credits: Vec<Credit>,
     pub version: String,
     pub profile: String,
+    /// Boxes that a row group must meet to be read, from the index of a
+    /// release. The rows are still chosen by their own values.
+    pub boxes: Vec<Rect<f64>>,
     pub file: Box<dyn ParcelFile>,
 }
 
@@ -70,9 +117,11 @@ pub struct Source {
     pub parts: Vec<Part>,
     /// What the run should warn about, learned from the footers.
     pub warnings: Vec<String>,
+    /// The release the parts are of, when they were found through one.
+    pub release: Option<Release>,
 }
 
-fn named(name: &str, e: impl std::fmt::Display) -> String {
+pub(crate) fn named(name: &str, e: impl std::fmt::Display) -> String {
     let text = e.to_string();
     if text.contains(name) {
         text
@@ -131,12 +180,18 @@ pub fn open(path: &Path) -> Result<Source, String> {
     let label = path.display().to_string();
     if is_remote(path) {
         return Err(format!(
-            "{label}: parcel-to-graph reads local files only for now. Download the files you \
-             need and pass their path"
+            "{label}: the positional PATH_OR_URL names local files only. --release reads a \
+             published release by its address"
         ));
     }
     let mut warnings = Vec::new();
     let files = if path.is_dir() {
+        if is_release_dir(path) {
+            warnings.push(format!(
+                "{label} is part of a release. Read as a directory, its files are not held to \
+                 its manifest and --provenance stores no release id: use --release for that"
+            ));
+        }
         let (parts, others) = listed(path)?;
         if parts.is_empty() {
             return Err(format!(
@@ -173,19 +228,26 @@ pub fn open(path: &Path) -> Result<Source, String> {
             &mut warnings,
         )?);
     }
-    if !unknown.is_empty() {
-        let unknown: Vec<String> = unknown.into_iter().collect();
-        warnings.push(format!(
-            "columns that schema version {} does not have were ignored: {}",
-            parts.last().map(|p| p.version.as_str()).unwrap_or_default(),
-            some(&unknown)
-        ));
-    }
+    note_unknown(&unknown, &parts, &mut warnings);
     Ok(Source {
         label,
         parts,
         warnings,
+        release: None,
     })
+}
+
+/// Warn about columns that the contract does not have.
+pub(crate) fn note_unknown(unknown: &BTreeSet<String>, parts: &[Part], warnings: &mut Vec<String>) {
+    if unknown.is_empty() {
+        return;
+    }
+    let unknown: Vec<String> = unknown.iter().cloned().collect();
+    warnings.push(format!(
+        "columns that schema version {} does not have were ignored: {}",
+        parts.last().map(|p| p.version.as_str()).unwrap_or_default(),
+        some(&unknown)
+    ));
 }
 
 /// The first few of a list, and how many more there are.
@@ -199,7 +261,7 @@ fn some(names: &[String]) -> String {
 }
 
 /// Hold one file to the contract.
-fn check(
+pub(crate) fn check(
     name: String,
     bytes: u64,
     mut file: Box<dyn ParcelFile>,
@@ -276,6 +338,7 @@ fn check(
         credits,
         version,
         profile,
+        boxes: Vec::new(),
         file,
     })
 }
@@ -285,6 +348,8 @@ fn check(
 pub struct Cost {
     pub files: Vec<Value>,
     pub upload: u64,
+    /// Bytes the read would receive from a server.
+    pub transfer: u64,
     pub projected: u64,
     pub uncompressed: u64,
     pub row_upper_bound: u64,
@@ -294,7 +359,7 @@ pub struct Cost {
 
 impl Source {
     /// Ask every part for these columns only, and prune on the clip.
-    pub fn narrow(&mut self, columns: &[&str], selection: &Selection) {
+    pub fn narrow(&mut self, columns: &[&str], selection: &Selection) -> Result<(), String> {
         for part in &mut self.parts {
             let present = columns
                 .iter()
@@ -303,7 +368,12 @@ impl Source {
                 .collect();
             part.file.set_columns(Some(present));
             part.file.set_clip(selection.clip);
+            if !part.boxes.is_empty() {
+                let pruned = part.file.prune(&part.boxes);
+                pruned.map_err(|e| named(&part.name, e))?;
+            }
         }
+        Ok(())
     }
 
     pub fn has_column(&self, name: &str) -> bool {
@@ -319,19 +389,31 @@ impl Source {
             }
             Ok(())
         };
+        let remote = self.release.as_ref().is_some_and(|r| r.files.remote());
         for part in &mut self.parts {
             let plan = part.file.data_plan().map_err(|e| named(&part.name, e))?;
+            let transfer = part
+                .file
+                .transfer_bytes()
+                .map_err(|e| named(&part.name, e))?;
+            cost.transfer = cost.transfer.saturating_add(transfer);
             cost.upload = cost.upload.saturating_add(part.bytes);
             cost.projected = cost.projected.saturating_add(plan.bytes());
             cost.uncompressed = cost.uncompressed.saturating_add(plan.uncompressed_bytes);
             cost.row_upper_bound = cost.row_upper_bound.saturating_add(plan.rows);
             cost.row_groups += plan.row_groups;
             cost.row_groups_read += plan.row_groups_read;
-            within("--max-transfer-bytes", cost.upload, max_transfer)?;
+            // A release has counted what it read already.
+            let read = match &self.release {
+                Some(r) => r.files.received().saturating_add(cost.transfer),
+                None => cost.upload,
+            };
+            within("--max-transfer-bytes", read, max_transfer)?;
             within("--max-decoded-bytes", cost.uncompressed, max_decoded)?;
             cost.files.push(json!({
                 "source": part.name,
-                "uploadBytes": part.bytes,
+                "uploadBytes": if remote { 0 } else { part.bytes },
+                "transferBytes": transfer,
                 "rowUpperBound": plan.rows,
                 "rowGroups": plan.row_groups,
                 "rowGroupsRead": plan.row_groups_read,
@@ -339,12 +421,18 @@ impl Source {
                 "uncompressedBytes": plan.uncompressed_bytes,
             }));
         }
+        if let Some(release) = &self.release {
+            cost.upload = release.files.uploaded();
+        }
         Ok(cost)
     }
 
     /// What the last pass over the parts read.
     pub fn stats(&self) -> ReadStats {
-        let mut all = ReadStats::default();
+        let mut all = match &self.release {
+            Some(release) => release.files.stats(),
+            None => ReadStats::default(),
+        };
         for part in &self.parts {
             all.merge(&part.file.stats());
         }
@@ -552,7 +640,7 @@ mod tests {
         })
         .unwrap();
         let selection = Selection::default();
-        source.narrow(&["key"], &selection);
+        source.narrow(&["key"], &selection).unwrap();
         let mut window =
             crate::select::Windowed::new(&mut source.parts, &selection, 0, None, false);
         assert_eq!(window.by_ref().count(), 10);

@@ -4,6 +4,8 @@
 //! - [`contract`]: the parcel schema, the area kinds, the owner key.
 //! - [`source`]: the ordered parts of a source, each checked against the
 //!   contract before anything is written.
+//! - [`release`]: the parts of a published release, found through its
+//!   manifest and its area index, [`areas`].
 //! - [`select`]: the areas, the box, the polygon and the window.
 //! - [`shape`]: what one parcel becomes.
 //! - this module: the envelope, the run, `--list-areas` and `--plan`.
@@ -15,22 +17,26 @@
 
 #![deny(unused_must_use)]
 
+pub mod areas;
 pub mod contract;
+pub mod release;
 pub mod select;
 pub mod shape;
 pub mod source;
 
+use areas::{Kind, Matching, LISTED};
 use relate_geo_child::statements::{self, parcels};
 use relate_geo_child::upload::Upload;
 use relate_geo_child::Session;
 use relate_geo_io::Window;
+use release::Address;
 use select::{Selection, Windowed};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use shape::{Shape, DEFAULT_LABEL};
 use source::{Credit, Source};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Parcels per round of writes, which is also the host's rows per call.
 const CHUNK: usize = 1000;
@@ -40,13 +46,8 @@ const CHUNK_BYTES: u64 = 6 * 1024 * 1024;
 /// Memory to open a store, per parcel: 2.9 GB per million parcels,
 /// measured on one US state.
 const OPEN_BYTES_PER_PARCEL: u64 = 2_900;
-/// Codes listed per area kind in the `--json` summary of `--list-areas`.
-const LISTED_CODES: usize = 500;
 /// Selectors named in its one-line report.
 const NAMED_SELECTORS: usize = 40;
-/// Sources credited in the run's one-line report. `details.sources` has
-/// them all.
-const NAMED_SOURCES: usize = 20;
 
 /// The request envelope: the manifest's flags verbatim (kebab-case).
 #[derive(Debug, Deserialize, Serialize)]
@@ -60,6 +61,10 @@ pub struct Envelope {
         skip_serializing_if = "Option::is_none"
     )]
     pub path_or_url: Option<String>,
+    /// The address of a published release, or of the base of several: an
+    /// https address or a local directory.
+    #[serde(default)]
+    pub release: String,
     /// `<country>/<kind>/<code>`; a parcel in any of them passes.
     #[serde(default)]
     pub area: Vec<String>,
@@ -72,6 +77,10 @@ pub struct Envelope {
     /// List the area codes of the selected parcels, and write nothing.
     #[serde(default)]
     pub list_areas: bool,
+    /// With `--list-areas` and `--release`: list the areas whose name
+    /// contains this.
+    #[serde(default)]
+    pub area_name: String,
     /// Parcels per run (0 = all).
     #[serde(default)]
     pub max_rows: i64,
@@ -123,11 +132,29 @@ fn default_max_vertices() -> i64 {
     50_000
 }
 
+/// Where the parcels come from.
+#[derive(Debug, PartialEq)]
+pub enum Input {
+    Path(PathBuf),
+    Release(Address),
+}
+
+impl Input {
+    fn text(&self) -> String {
+        match self {
+            Self::Path(path) => path.display().to_string(),
+            Self::Release(address) => address.text(),
+        }
+    }
+}
+
 /// The validated invocation.
 #[derive(Debug)]
 pub struct Opts {
-    pub path: PathBuf,
+    pub input: Input,
     pub selection: Selection,
+    /// What `--area-name` looks for.
+    pub area_name: Option<String>,
     pub offset: u64,
     pub limit: Option<u64>,
     pub label: String,
@@ -143,10 +170,37 @@ impl Envelope {
     /// no-op.
     pub fn opts(&self) -> Result<Opts, String> {
         let path = self.path_or_url.as_deref().unwrap_or_default().trim();
-        if path.is_empty() {
+        let release = self.release.trim();
+        let input = match (path.is_empty(), release.is_empty()) {
+            (false, false) => {
+                return Err(
+                    "--release and the positional PATH_OR_URL each name a source: give one".into(),
+                )
+            }
+            (true, true) => {
+                return Err(
+                    "the PATH_OR_URL positional is required, or --release: a normalised parcel \
+                     file, a directory laid out as \
+                     country=/region=/jurisdiction=/part-<n>.parquet, or the address of a release"
+                        .into(),
+                )
+            }
+            (false, true) => Input::Path(PathBuf::from(path)),
+            (true, false) => Input::Release(Address::parse(release)?),
+        };
+        let given = |s: &str| !s.trim().is_empty();
+        let area_name = given(&self.area_name).then(|| self.area_name.trim().to_string());
+        if area_name.is_some() && !self.list_areas {
             return Err(
-                "the PATH_OR_URL positional is required: a normalised parcel file, or a \
-                 directory laid out as country=/region=/jurisdiction=/part-<n>.parquet"
+                "--area-name searches the list of areas and selects none: it goes with \
+                 --list-areas"
+                    .into(),
+            );
+        }
+        if area_name.is_some() && release.is_empty() {
+            return Err(
+                "--area-name needs --release: a parcel file holds the codes of its areas and no \
+                 names"
                     .into(),
             );
         }
@@ -197,7 +251,6 @@ impl Envelope {
             .iter()
             .map(|a| contract::parse_area(a.trim()))
             .collect::<Result<Vec<_>, _>>()?;
-        let given = |s: &str| !s.trim().is_empty();
         let bbox = given(&self.bbox)
             .then(|| Window::parse_bbox(self.bbox.trim()))
             .transpose()?;
@@ -206,9 +259,35 @@ impl Envelope {
         } else {
             Vec::new()
         };
+        let selection = Selection::new(areas, bbox, polygons)?;
+        if let Input::Release(address) = &input {
+            if selection.is_empty() && !self.list_areas {
+                return Err(
+                    "--release needs --area, --bbox or --polygon: a release is too large to \
+                     import whole. --list-areas shows its areas"
+                        .into(),
+                );
+            }
+            if self.offset > 0 && address.pinned().is_none() {
+                return Err(format!(
+                    "--offset counts the parcels of one release, so --release must name it, such \
+                     as {}/2027.01",
+                    address.text().trim_end_matches('/')
+                ));
+            }
+            if self.upload.plan && self.upload.max_features != 0 {
+                return Err(
+                    "--max-features counts the rows an import sends, which the plan of a release \
+                     cannot know: it reads no parcel. Give it to the import, and --max-rows to \
+                     either"
+                        .into(),
+                );
+            }
+        }
         Ok(Opts {
-            path: PathBuf::from(path),
-            selection: Selection::new(areas, bbox, polygons)?,
+            input,
+            selection,
+            area_name,
             offset: self.offset as u64,
             limit: (self.max_rows > 0).then_some(self.max_rows as u64),
             label: label.to_string(),
@@ -219,6 +298,7 @@ impl Envelope {
                 sales: self.sales,
                 simplify_m: self.simplify_m as f64,
                 max_vertices: self.max_vertices as usize,
+                release: self.provenance.then_some(Value::Null),
             },
             max_transfer: self.upload.max_transfer_bytes as u64,
             max_decoded: self.upload.max_decoded_bytes as u64,
@@ -251,10 +331,30 @@ impl Envelope {
 pub fn import(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
     // Before validation, so a refused request stores nothing either.
     session.run().read_only = envelope.list_areas || envelope.upload.plan;
-    let opts = envelope.opts()?;
+    let mut opts = envelope.opts()?;
     session.run().window = envelope.window_label();
-    session.run().source = opts.path.display().to_string();
-    let mut source = source::open(Path::new(&opts.path))?;
+    session.run().source = opts.input.text();
+    let mut source = match &opts.input {
+        Input::Path(path) => source::open(path)?,
+        Input::Release(address) => release::open(
+            address,
+            &opts.selection,
+            envelope.list_areas,
+            opts.max_transfer,
+        )?,
+    };
+    if let Some(release) = &source.release {
+        let run = session.run();
+        // From here on the run is about this release, whatever is current
+        // when the next window runs.
+        run.resolve_arg("release", release.address.clone());
+        run.source = release.address.clone();
+        run.detail("release", release.id.clone());
+        run.detail("manifestSha256", release.manifest_sha256.clone());
+        if let Some(id) = &mut opts.shape.release {
+            *id = json!(release.id);
+        }
+    }
     for warning in std::mem::take(&mut source.warnings) {
         session.run().warn(warning);
     }
@@ -265,6 +365,8 @@ pub fn import(session: &mut impl Session, envelope: Envelope) -> Result<(), Stri
     session.run().detail("files", source.parts.len());
     if envelope.list_areas {
         list_areas(session, &opts, source)
+    } else if envelope.upload.plan && source.release.is_some() {
+        plan_release(session, &opts, source)
     } else if envelope.upload.plan {
         plan(session, &opts, source)
     } else {
@@ -332,7 +434,9 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
         .iter()
         .filter(|c| source::on_request(c.name).is_none())
         .count();
-    note_absent(session, opts, &source, selected < all);
+    if !source.parts.is_empty() {
+        note_absent(session, opts, &source, selected < all);
+    }
 
     // A label is in one space throughout, and these files are in WGS 84.
     let stored = session
@@ -355,7 +459,7 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
 
     let mut columns = shape.read();
     columns.extend(opts.selection.columns());
-    source.narrow(&columns, &opts.selection);
+    source.narrow(&columns, &opts.selection)?;
     let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
     session.run().detail("uploadBytes", cost.upload);
 
@@ -487,6 +591,9 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
             uncredited.join(", ")
         ));
     }
+    if let Some(mixed) = share_alike_beside_others(&source, &used) {
+        session.run().warn(mixed);
+    }
     let message = headline(opts, &source.label, &tally, &credits);
     session.run().detail("sources", json!(credits));
     session
@@ -494,21 +601,44 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
         .map_err(String::from)
 }
 
-/// The source records the written parcels name, and the ids that no file
-/// describes.
+/// Every source of each file that a written parcel came from, and the ids
+/// that parcels name and their file does not describe. A parcel names its
+/// geometry source only, and a table that gave it an owner or a value is
+/// owed credit too.
 fn credits(source: &Source, used: &BTreeSet<(usize, String)>) -> (Vec<Credit>, Vec<String>) {
     let (mut found, mut missing) = (BTreeSet::new(), BTreeSet::new());
     for (part, id) in used {
-        match source.parts[*part].credits.iter().find(|c| c.id == *id) {
-            Some(c) => {
-                found.insert(c.clone());
-            }
-            None => {
-                missing.insert(id.clone());
-            }
+        let listed = &source.parts[*part].credits;
+        found.extend(listed.iter().cloned());
+        if !listed.iter().any(|c| c.id == *id) {
+            missing.insert(id.clone());
         }
     }
     (found.into_iter().collect(), missing.into_iter().collect())
+}
+
+/// What to say when some of the written parcels are share-alike and some
+/// are not: derived data that mixes them has two sets of terms to meet.
+fn share_alike_beside_others(source: &Source, used: &BTreeSet<(usize, String)>) -> Option<String> {
+    let bound = |c: &&Credit| c.license_class == "share-alike";
+    let parts: BTreeSet<usize> = used.iter().map(|(part, _)| *part).collect();
+    let (theirs, others): (Vec<_>, Vec<_>) = parts
+        .iter()
+        .map(|p| &source.parts[*p].credits)
+        .partition(|c| c.iter().any(|c| bound(&c)));
+    if theirs.is_empty() || others.is_empty() {
+        return None;
+    }
+    let ids: BTreeSet<&str> = theirs
+        .iter()
+        .flat_map(|c| c.iter().filter(bound))
+        .map(|c| c.id.as_str())
+        .collect();
+    Some(format!(
+        "some of the parcels are share-alike, which binds data derived from them to the same \
+         terms. Their sources: {}",
+        ids.into_iter().collect::<Vec<_>>().join(", ")
+    ))
 }
 
 /// The run's one line, which the store keeps: what was written, from
@@ -529,32 +659,118 @@ fn headline(opts: &Opts, from: &str, tally: &Tally, credits: &[Credit]) -> Strin
     }
     text.push_str(&format!(" from {from}"));
     if !credits.is_empty() {
-        let mut named: Vec<String> = credits
+        // All of them: this line is what the store keeps of the credits.
+        // One source retrieved on two days is one credit.
+        let named: BTreeSet<String> = credits
             .iter()
-            .take(NAMED_SOURCES)
             .map(|c| match &c.attribution {
                 Some(a) => format!("{} ({}, credit: {a})", c.id, c.license_class),
                 None => format!("{} ({})", c.id, c.license_class),
             })
             .collect();
-        if credits.len() > NAMED_SOURCES {
-            named.push(format!(
-                "{} more, in the --json summary",
-                credits.len() - NAMED_SOURCES
-            ));
-        }
+        let named: Vec<String> = named.into_iter().collect();
         text.push_str(&format!(". Sources: {}", named.join(", ")));
+    }
+    // The run hides a whole message that holds an address with a query,
+    // which could be a secret. A credit line is public and must show, so
+    // the addresses in it lose their scheme.
+    if relate_geo_child::privacy::diagnostic(&text) != text {
+        text = text.replace("https://", "").replace("http://", "");
     }
     text
 }
 
 // ---- the read-only modes ------------------------------------------------
 
-/// Count the area codes of the selected parcels.
+/// List the areas of the source: from the index of a release when nothing
+/// is selected, and else by counting the selected parcels.
 fn list_areas(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
+    let matching = opts.area_name.as_deref().map(Matching::new);
+    let index = source.release.as_ref().and_then(|r| r.index.as_ref());
+    let (kinds, parcels) = match (index, opts.selection.is_empty()) {
+        (Some(index), true) => {
+            let all = source.release.as_ref().map(|r| r.rows);
+            // The release has this many, and a name only some of them.
+            (index.list(matching.as_ref())?, all.unwrap_or_default())
+        }
+        _ => {
+            let (codes, parcels) = count_areas(session, opts, &mut source)?;
+            let index = source.release.as_ref().and_then(|r| r.index.as_ref());
+            let names = index.map(|index| index.names(&codes)).transpose()?;
+            let kinds = codes.iter().enumerate().map(|(i, codes)| {
+                let name = |code: &String| names.as_ref().and_then(|n| n[i].get(code));
+                let mut kind = Kind::default();
+                for (code, n) in codes {
+                    let name = name(code).map(String::as_str);
+                    if matching.as_ref().is_none_or(|m| m.holds(name)) {
+                        kind.add(code, name, *n);
+                    }
+                }
+                kind
+            });
+            (kinds.collect(), parcels)
+        }
+    };
+    session.run().detail("reader", source.stats().to_json());
+
+    let named_by_release = source.release.is_some();
+    let (mut areas, mut named, mut total) = (Vec::new(), Vec::new(), 0);
+    for (kind, found) in contract::area_kinds()
+        .iter()
+        .zip(&kinds)
+        .filter(|(_, k)| k.total > 0)
+    {
+        total += found.total;
+        let prefix = format!("{}/{}", kind.country, kind.kind);
+        for a in found.listed.iter().take(NAMED_SELECTORS - named.len()) {
+            let name = a.name.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
+            named.push(format!("{prefix}/{}{name} ({})", a.code, a.parcels));
+        }
+        let listed = found.listed.iter().map(|a| {
+            let mut one = json!({"code": a.code, "parcels": a.parcels});
+            if named_by_release {
+                one["name"] = json!(a.name);
+            }
+            one
+        });
+        areas.push(json!({
+            "area": prefix,
+            "property": kind.property,
+            "codes": found.total,
+            "listed": listed.collect::<Vec<_>>(),
+        }));
+    }
+    session.run().detail("parcels", parcels);
+    session.run().detail("areas", areas);
+    let mut message = match &opts.area_name {
+        Some(text) => format!(
+            "{total} areas with '{text}' in their name in {}",
+            source.label
+        ),
+        None => format!("{parcels} parcels in {total} areas of {}", source.label),
+    };
+    if !named.is_empty() {
+        message.push_str(&format!(": {}", named.join(", ")));
+    }
+    let more = total - named.len() as u64;
+    if more > 0 {
+        message.push_str(&format!(
+            ", and {more} more (--json lists up to {LISTED} codes of each kind; --area narrows \
+             the list)"
+        ));
+    }
+    session.finish(&message, &[]).map_err(String::from)
+}
+
+/// Count the area codes of the selected parcels, by kind, and the parcels.
+fn count_areas(
+    session: &mut impl Session,
+    opts: &Opts,
+    source: &mut Source,
+) -> Result<(Vec<BTreeMap<String, u64>>, u64), String> {
     let kinds = contract::area_kinds();
     let columns: Vec<&str> = kinds.iter().map(|k| k.column.as_str()).collect();
-    source.narrow(&columns, &opts.selection);
+    source.narrow(&columns, &opts.selection)?;
     source.cost(opts.max_transfer, opts.max_decoded)?;
     let mut codes: Vec<BTreeMap<String, u64>> = vec![BTreeMap::new(); kinds.len()];
     let mut parcels = 0_u64;
@@ -573,42 +789,7 @@ fn list_areas(session: &mut impl Session, opts: &Opts, mut source: Source) -> Re
         }
     }
     finish_scan(session, &mut window)?;
-    drop(window);
-    session.run().detail("reader", source.stats().to_json());
-
-    let (mut areas, mut named, mut total) = (Vec::new(), Vec::new(), 0);
-    for (kind, codes) in kinds.iter().zip(&codes).filter(|(_, c)| !c.is_empty()) {
-        total += codes.len();
-        let prefix = format!("{}/{}", kind.country, kind.kind);
-        for (code, n) in codes.iter().take(NAMED_SELECTORS - named.len()) {
-            named.push(format!("{prefix}/{code} ({n})"));
-        }
-        let listed: Vec<Value> = codes
-            .iter()
-            .take(LISTED_CODES)
-            .map(|(code, n)| json!({"code": code, "parcels": n}))
-            .collect();
-        areas.push(json!({
-            "area": prefix,
-            "property": kind.property,
-            "codes": codes.len(),
-            "listed": listed,
-        }));
-    }
-    session.run().detail("parcels", parcels);
-    session.run().detail("areas", areas);
-    let mut message = format!("{parcels} parcels in {total} areas of {}", source.label);
-    if !named.is_empty() {
-        message.push_str(&format!(": {}", named.join(", ")));
-    }
-    if total > named.len() {
-        message.push_str(&format!(
-            ", and {} more (--json lists up to {LISTED_CODES} codes of each kind; --area \
-             narrows the list)",
-            total - named.len()
-        ));
-    }
-    session.finish(&message, &[]).map_err(String::from)
+    Ok((codes, parcels))
 }
 
 /// Report a read-only pass's skips, and fail if it failed.
@@ -631,7 +812,7 @@ fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
     // What the import itself reads, so that the same parcels are left out.
     let mut columns = shape.read();
     columns.extend(opts.selection.columns());
-    source.narrow(&columns, &opts.selection);
+    source.narrow(&columns, &opts.selection)?;
     let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
 
     let (mut parcels, mut links, mut assessments, mut sales) = (0_u64, 0_u64, 0_u64, 0_u64);
@@ -723,6 +904,63 @@ fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
     session.finish(&message, &[]).map_err(String::from)
 }
 
+/// What the import of a release would read, from its manifest, its index
+/// and the footers of its files. No parcel is read, so the plan gives the
+/// most there can be and not what there is.
+fn plan_release(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
+    let mut columns = opts.shape.read();
+    columns.extend(opts.selection.columns());
+    source.narrow(&columns, &opts.selection)?;
+    let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
+    let release = source.release.as_ref().ok_or("no release is open")?;
+    let rows = [release.indexed, opts.limit]
+        .into_iter()
+        .flatten()
+        .fold(cost.row_upper_bound, u64::min);
+    let memory = rows.saturating_mul(OPEN_BYTES_PER_PARCEL);
+    let stats = release.files.stats();
+    let mut files = cost.files;
+    let all_files = files.len();
+    files.truncate(4096);
+    let plan = json!({
+        "estimate": true,
+        "release": release.id,
+        "manifestSha256": release.manifest_sha256,
+        "metadataBytes": release.files.metadata_bytes(),
+        "transferBytes": cost.transfer,
+        "networkBytes": stats.bytes_fetched,
+        "reusedBytes": stats.reused_bytes,
+        "uploadBytes": cost.upload,
+        "projectedBytes": cost.projected,
+        "uncompressedBytes": cost.uncompressed,
+        "rowUpperBound": rows,
+        "openMemoryBytes": memory,
+        "rowGroups": cost.row_groups,
+        "rowGroupsRead": cost.row_groups_read,
+        "fileCount": all_files,
+        "files": files,
+        "unknown": [
+            "parcels", "nodes", "relationships", "writeRows", "storedParcels", "importMemory",
+            "recordMemory"
+        ],
+    });
+    session.run().detail("plan", plan);
+    let size = if release.files.remote() {
+        format!("receive {} more", human_bytes(cost.transfer))
+    } else {
+        format!("read {}", human_bytes(cost.projected))
+    };
+    let message = format!(
+        "estimate: at most {rows} parcels from {}. The import would {size}, from {all_files} \
+         files, and a store of that many parcels takes about {} of memory to open (2.9 GB per \
+         million parcels, measured on one US state; owners, assessments and sales add to it). \
+         Nothing was written",
+        source.label,
+        human_bytes(memory)
+    );
+    session.finish(&message, &[]).map_err(String::from)
+}
+
 fn human_bytes(bytes: u64) -> String {
     match bytes {
         b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
@@ -783,6 +1021,15 @@ mod tests {
     fn a_wrong_flag_is_refused_before_a_file_is_opened() {
         for (flags, says) in [
             (json!({"PATH_OR_URL": ""}), "positional is required"),
+            (
+                json!({"release": "./r", "area": ["us/state/99"]}),
+                "give one",
+            ),
+            (
+                json!({"area-name": "x", "list-areas": true}),
+                "needs --release",
+            ),
+            (json!({"area-name": "x"}), "goes with --list-areas"),
             (json!({"area": ["us/zip/53703"]}), "us/zcta"),
             (json!({"bbox": "1,2,3"}), "--bbox expects"),
             (json!({"offset": -1}), "--offset must not be negative"),
@@ -803,6 +1050,67 @@ mod tests {
             let e = envelope(flags.clone()).opts().unwrap_err();
             assert!(e.contains(says), "{flags}: {e}");
         }
+    }
+
+    #[test]
+    fn a_release_needs_a_selector_and_a_pinned_id_for_a_window() {
+        let of = |mut flags: Value| {
+            flags["PATH_OR_URL"] = Value::Null;
+            envelope(flags).opts()
+        };
+        let base = "https://d.example/parcels";
+        let area = json!(["us/state/99"]);
+        for (flags, says) in [
+            (
+                json!({"release": base}),
+                "needs --area, --bbox or --polygon",
+            ),
+            (
+                json!({"release": base, "plan": true}),
+                "needs --area, --bbox or --polygon",
+            ),
+            (
+                json!({"release": base, "area": area, "offset": 5}),
+                "https://d.example/parcels/2027.01",
+            ),
+            (
+                json!({"release": base, "area": area, "plan": true, "max-features": 5}),
+                "--max-features",
+            ),
+            (
+                json!({"release": "latest", "area": area}),
+                "no public release",
+            ),
+        ] {
+            let e = of(flags.clone()).unwrap_err();
+            assert!(e.contains(says), "{flags}: {e}");
+        }
+        let pinned = format!("{base}/2027.01");
+        let o = of(json!({"release": pinned, "area": area, "offset": 5, "max-features": 5}));
+        assert_eq!(o.unwrap().input.text(), pinned);
+        let o = of(json!({"release": base, "list-areas": true, "area-name": " x "})).unwrap();
+        assert_eq!(o.area_name.as_deref(), Some("x"));
+        let released = |p: bool| of(json!({"release": base, "area": area, "provenance": p}));
+        assert_eq!(released(true).unwrap().shape.release, Some(Value::Null));
+        assert_eq!(released(false).unwrap().shape.release, None);
+    }
+
+    #[test]
+    fn a_credit_with_an_address_is_not_hidden() {
+        let opts = envelope(json!({})).opts().unwrap();
+        let credit = Credit {
+            id: "us-a".into(),
+            license_class: "attribution".into(),
+            license_url: "https://d.example/terms".into(),
+            attribution: Some("Town, https://d.example/item?id=1".into()),
+            retrieved: "2027-01-15".into(),
+            roll_year: None,
+        };
+        let mut later = credit.clone();
+        later.retrieved = "2027-02-15".into();
+        let text = headline(&opts, "x", &Tally::default(), &[credit, later]);
+        assert!(text.ends_with("Sources: us-a (attribution, credit: Town, d.example/item?id=1)"));
+        assert_eq!(relate_geo_child::privacy::diagnostic(&text), text);
     }
 
     #[test]

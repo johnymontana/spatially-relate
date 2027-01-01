@@ -4,10 +4,12 @@
   "version": "0.4.0",
   "protocol": "2025-06-18",
   "flags": [
+    {"kind": "string", "name": "release", "default": ""},
     {"kind": "repeatable", "name": "area", "default": []},
     {"kind": "string", "name": "bbox", "default": ""},
     {"kind": "string", "name": "polygon", "default": ""},
     {"kind": "boolean", "name": "list-areas", "default": false},
+    {"kind": "string", "name": "area-name", "default": ""},
     {"kind": "integer", "name": "max-rows", "default": 0},
     {"kind": "integer", "name": "offset", "default": 0},
     {"kind": "string", "name": "label", "default": "Parcel"},
