@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -24,10 +25,11 @@ from .release import (
     entry_of,
     parse,
     read_latest,
+    read_manifest,
     verify,
 )
 from .stores import read_stores
-from .work import PipelineError, Report, Work
+from .work import PipelineError, Report, Work, write_json
 
 KINDS = {
     ".parquet": "application/vnd.apache.parquet",
@@ -107,6 +109,58 @@ def upload(
         "replaced": before and before["release"],
         "withdrawn": latest["withdrawn"],
     }
+
+
+def pull(
+    work: Work,
+    base: str | Path,
+    release: str | None = None,
+    *,
+    environment: Mapping[str, str] | None = None,
+    client: Any = None,
+) -> Report:
+    """Download the published release with its stores, so that `stores` can add to them.
+    Stops when the current release is not `release`."""
+    given = settings(os.environ if environment is None else environment)
+    bucket = Bucket(client or connect(given), given.bucket)
+    base = Path(base).resolve()
+    latest = remote_latest(bucket)
+    if latest is None:
+        raise PipelineError("the bucket has no release")
+    id = latest["release"]
+    if release not in (None, id):
+        raise PipelineError(f"the published release is {id} and not {release}")
+    directory = download(bucket, base, latest)
+    catalogue = bucket.read(f"{id}/{STORES}", LIMITS[MANIFEST])
+    if catalogue is not None:
+        for entry in parse(STORES, catalogue)["stores"]:
+            bucket.download(f"{id}/{entry['path']}", directory / entry["path"])
+        (directory / STORES).write_bytes(catalogue)
+    write_json(base / LATEST, latest)
+    manifest = read_manifest(directory, id, entry_of(latest))
+    report = Report("pull", counts={"stores": len(read_stores(directory, manifest))})
+    report.detail |= {"release": id, "directory": str(directory)}
+    return report.save(work)
+
+
+def download(bucket: Bucket, base: Path, latest: dict[str, Any]) -> Path:
+    """The current release under `base`, downloaded when it is not there."""
+    id, entry = latest["release"], entry_of(latest)
+    directory = base / id
+    if directory.exists():
+        return directory
+    partial = base / f".{id}.download"
+    shutil.rmtree(partial, ignore_errors=True)
+    try:
+        bucket.download(f"{id}/{MANIFEST}", partial / MANIFEST)
+        manifest = read_manifest(partial, id, entry)
+        paths = [o["path"] for o in manifest["objects"]]
+        for path in [*paths, *(f["path"] for f in manifest["files"].values())]:
+            bucket.download(f"{id}/{path}", partial / path)
+        os.replace(partial, directory)
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+    return directory
 
 
 def _small(manifest: dict[str, Any]) -> list[dict[str, Any]]:

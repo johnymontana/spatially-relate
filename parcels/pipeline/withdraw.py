@@ -18,7 +18,7 @@ import pyarrow as pa
 from ..schema import release as contract
 from .bucket import Bucket, connect, settings
 from .fetch import Client
-from .publish import remote_latest, upload
+from .publish import download, remote_latest, upload
 from .release import (
     AREAS,
     LATEST,
@@ -30,7 +30,6 @@ from .release import (
     entry_of,
     next_id,
     parse,
-    read_manifest,
     verify,
     write_latest,
 )
@@ -71,7 +70,7 @@ def withdraw(
     gone_before = set(before["withdrawn"])
 
     with work.scratch("withdraw") as scratch, work.duckdb(scratch) as con:
-        directory = _local(bucket, base, before)
+        directory = download(bucket, base, before)
         manifest = verify(con, directory, current, entry_of(before))
         places: dict[str, list[str]] = {}
         for o in manifest["objects"]:
@@ -145,26 +144,6 @@ def withdraw(
         report.warn("caches may hold deleted objects for a day: purge them at the host")
         report.warn("tell whoever keeps a mirror to delete the withdrawn releases")
     return report.save(work)
-
-
-def _local(bucket: Bucket, base: Path, latest: dict[str, Any]) -> Path:
-    """The current release under `base`, downloaded when it is not there."""
-    id, entry = latest["release"], entry_of(latest)
-    directory = base / id
-    if directory.exists():
-        return directory
-    partial = base / f".{id}.download"
-    shutil.rmtree(partial, ignore_errors=True)
-    try:
-        bucket.download(f"{id}/{MANIFEST}", partial / MANIFEST)
-        manifest = read_manifest(partial, id, entry)
-        paths = [o["path"] for o in manifest["objects"]]
-        for path in [*paths, *(f["path"] for f in manifest["files"].values())]:
-            bucket.download(f"{id}/{path}", partial / path)
-        os.replace(partial, directory)
-    finally:
-        shutil.rmtree(partial, ignore_errors=True)
-    return directory
 
 
 def _numbers(con, files: list[Path], keys: set[str]) -> set[str]:

@@ -136,16 +136,16 @@ def release(
     for root in inputs:
         _suppressed(Path(root), listed, report)
         with unreadable_as_error(str(root)):
-            found, theirs = _read_work(Path(root))
+            found, theirs = read_work(Path(root))
         places += found
         for id, t in theirs.items():
             if terms.setdefault(id, t) != t:
                 raise PipelineError(f"{id}: two work directories hold different records of it")
-    _one_directory_each(places)
+    one_directory_each(places)
     id = next_id(created, [replaced["release"], *replaced["withdrawn"]])
 
     with work.scratch("release") as scratch, work.duckdb(scratch) as con:
-        _guard(con, places, gate, listed)
+        guard(con, places, gate, listed)
         withheld = 0
 
         def fill(directory: Path) -> None:
@@ -154,7 +154,10 @@ def release(
                 for file in place.files:
                     target = directory / place.directory / file.name
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    withheld += _copy(con, file, target, gate.organisation_names)
+                    if gate.organisation_names:
+                        shutil.copyfile(file, target)
+                    else:
+                        withheld += withhold_names(con, file, target)
 
         manifest = assemble(
             work, con, base, id, created, fill, terms, names, replaced["withdrawn"], row_group
@@ -245,7 +248,7 @@ def _suppressed(root: Path, listed, report: Report) -> None:
         report.warn(f"{root}: no suppression list was applied")
 
 
-def _read_work(root: Path) -> tuple[list[Place], dict[str, Terms]]:
+def read_work(root: Path) -> tuple[list[Place], dict[str, Terms]]:
     """The jurisdictions under normalised/ of a work directory, and the terms of the sources."""
     tree = root / TREES["public"]
     places = []
@@ -303,7 +306,7 @@ def _directory(place: Place) -> str:
     return f"share-alike/{owners.pop()}/{path.as_posix()}"
 
 
-def _one_directory_each(places: list[Place]) -> None:
+def one_directory_each(places: list[Place]) -> None:
     """A jurisdiction lies in one place, so that a key occurs once; and a release holds one
     retrieval of a source."""
     seen, credits = set(), {}
@@ -316,7 +319,7 @@ def _one_directory_each(places: list[Place]) -> None:
                 raise PipelineError(f"{credit['id']}: two retrievals of one source")
 
 
-def _guard(con, places: list[Place], gate: Gate, listed) -> None:
+def guard(con, places: list[Place], gate: Gate, listed) -> None:
     """Refuse what the gate holds back and what a suppression list names. Nothing is left
     out in silence: the caller says what to release."""
     refused = []
@@ -345,11 +348,11 @@ def _guard(con, places: list[Place], gate: Gate, listed) -> None:
         raise PipelineError("before the legal review a release has no " + "; no ".join(refused))
 
 
-def _copy(con, source: Path, target: Path, names: bool) -> int:
-    """Copy a data object, without the names of organisations unless `names`. Returns how
-    many names were left out. A file that has none is copied byte for byte."""
+def withhold_names(con, source: Path, target: Path) -> int:
+    """Copy a data object without the names of organisations. Returns how many were left
+    out. A file that has none is copied byte for byte."""
     found = con.execute(f"SELECT count(owner_name) FROM {read([source])}").fetchall()[0][0]
-    if names or not found:
+    if not found:
         shutil.copyfile(source, target)
         return 0
     file = pq.ParquetFile(source)
