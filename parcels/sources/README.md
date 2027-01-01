@@ -161,10 +161,44 @@ fresh collection. The Virginia tables now share a download for identical URLs.
   commercial use. The maintainer decided on 2027-01-01 to hold Hawaii until the review settles
   which text applies. This is an exception to the rule above that a record takes the more
   restrictive class. Kauai County's and Honolulu's tables carry terms of their own as well.
+- **Texas** remains unverified. The download host answered HTTP 403. No official county
+  archive was opened. [Check a local county archive](#check-a-texas-county-archive) before
+  considering this source for a release.
 - **Washington** has three known rows with a person's name in the address field. The record
   leaves those parcels out. The pipeline also checks [public text](../schema/parcel.md#public-text).
 - **Wisconsin** lets a judicial officer ask for removal of personal information. The notes name
   the statute, which a person must read.
+
+## Check a Texas county archive
+
+Use this procedure for [issue 306](https://github.com/johnymontana/spatially-relate/issues/306).
+Obtain an official TxGIO county zip only where the publisher permits access. Keep both the
+archive and a private scratch directory outside the repository. In the archive listing, find
+the name of the shapefile without its directory or `.shp` extension. Match the county and
+vintage to [the record](us/tx/stratmap.json), then run from the repository root.
+
+```sh
+python3 -m parcels.sources.verify_texas "$county_fips" "$zip_path" \
+  --layer "$shapefile_stem" --scratch "$scratch_directory"
+```
+
+The checker reads local files only. It compares the layer and `.prj` with the expected
+layout, checks the declared text encoding, counts features before and after the source filter
+and runs `conform`, `write` and `check`. It removes its temporary copies of both profiles on
+exit. The JSON output gives counts and non-null percentages. The county count covers this
+archive only. For a statewide total, sum one official count per listed county of one vintage.
+
+Record the vintage, county, archive digest, confirmed field spelling, projection, encoding,
+counts and fill rates. Keep raw values, paths, profiles and diagnostics private. Check all
+five configured owner redactions, including the two with asterisks, the three general null
+texts, three owner nulls, and year placeholders 1000 and 1799. A zero count leaves a marker
+unconfirmed. Check locally that withheld addresses under Texas Tax Code §25.025 leave the
+four configured address components blank or carry a recognised marker.
+
+Separately, read the publisher's grant and confirm whether it covers the appraisal districts'
+contributions. Record the exact applicable words and URL in `license.text` and `license.url`
+after review. The catalogue label alone cannot settle that question. Keep the source a
+candidate until a maintainer confirms the mapping and signs off on the terms.
 
 ## Add or change a record
 
