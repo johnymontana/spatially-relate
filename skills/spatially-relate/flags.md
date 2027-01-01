@@ -124,28 +124,30 @@ One service day of a transit feed.
 ## parcel-to-graph `<PATH_OR_URL>`
 
 Land parcels in the [parcel schema](../../parcels/schema/parcel.md), from one GeoParquet file
-or a directory of them, to `Parcel` nodes. Local files only: no public parcel release exists
-yet.
+or a directory of them, or from a published release, to `Parcel` nodes. No public parcel
+release exists yet, and no address is built in.
 
 | Flag | Meaning |
 | --- | --- |
+| `--release` | Read a published release instead of the positional: an `https` address or a local directory, with or without a release id at its end. Needs `--area`, `--bbox` or `--polygon`, except with `--list-areas`. Its files are checked against its manifest before anything is written |
 | `--area` | Repeatable: import the parcels that lie in this area, `<country>/<kind>/<code>`, such as `us/county/55025` or `gb/lad/E09000033`. Repeats are a union. `--list-areas` shows the codes present |
 | `--bbox` | `minLon,minLat,maxLon,maxLat`. Keeps parcels whose bounds meet the box |
 | `--polygon` | WKT, or a file of GeoJSON or WKT polygons, in WGS 84. Keeps parcels that intersect one of them |
-| `--list-areas` | Read-only: count the selected parcels in each area and write nothing. Takes the selection flags only |
-| `--max-rows`, `--offset` | A window of parcels, counted in file order after the selection |
+| `--list-areas` | Read-only: count the selected parcels in each area and write nothing. Takes the selection flags only. With `--release` and no selector it reads the release's index and no parcel |
+| `--area-name` | With `--list-areas` and `--release`: list only the areas whose name contains this text, in any case. Use the selector it prints with `--area` |
+| `--max-rows`, `--offset` | A window of parcels, counted in file order after the selection. `--offset` with `--release` needs the release id in the address |
 | `--label` | The node label (default `Parcel`) |
 | `--field` | Repeatable: keep only these property groups (`address`, `use`, `value`, `tax`, `improvements`, `lot`, `sale`, `owner`, `stack`, `area`) or single columns. Identity and geometry are always written, and money always brings `currency` |
 | `--owners` | Also write `(:Owner)` nodes and `OWNED_BY`, where the file holds a name. Takes away links that a later file no longer gives |
 | `--history` | Also write an `(:Assessment)` node for the roll year and `HAS_ASSESSMENT` |
 | `--sales` | Also write a `(:Sale)` node for the last sale and `HAS_SALE` |
 | `--raw-props` | Keep the unmapped source columns as the JSON text `raw`, which only full-profile files hold |
-| `--provenance` | Keep the day the source was retrieved, as `retrieved` |
+| `--provenance` | Keep the day the source was retrieved, as `retrieved`, and the release id, as `releaseId` |
 | `--simplify-m` | Simplify boundaries with this tolerance in metres. Neighbours can then stop touching |
 | `--max-vertices` | Skip (and name) a parcel with more vertices than this after simplification (default 50000, 0 for no cap) |
 | `--strict` | Fail on the first parcel that cannot be read or stored instead of skipping it |
-| `--plan` | Read-only: estimate parcels, nodes, relationships and the memory to open the store. Writes nothing and records no run |
-| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). `--max-features` counts rows sent, which `writeRows` of a plan against the same store gives. A refusal never advances the source cursor |
+| `--plan` | Read-only: estimate parcels, nodes, relationships and the memory to open the store. Of a release it reads no parcel and gives the most there can be (`rowUpperBound`, `transferBytes`). Writes nothing and records no run |
+| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). `--max-features` counts rows sent, which `writeRows` of a plan against the same store gives; the plan of a release cannot, and refuses it. A refusal never advances the source cursor |
 | `--json` | Print the run summary as one JSON object and nothing else |
 
 ## geo-enrich

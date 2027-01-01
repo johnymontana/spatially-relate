@@ -15,6 +15,7 @@ import pytest
 import shapely
 
 from parcels import schema
+from parcels.pipeline import encoding
 from parcels.pipeline import geometry as geo
 from parcels.pipeline.conform import conform
 from parcels.pipeline.gdal import convert_layer
@@ -543,8 +544,184 @@ def test_text_that_is_not_utf8_is_null_counted_and_withholds(work, tmp_path):
         cwd=ROOT,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert done.returncode == 2 and "Traceback" not in done.stderr
+
+
+ENCODED = {
+    "utf-8": "utf-8",
+    "utf-16": "utf-16",
+    "iso-8859-1": "iso-8859-1",
+    "iso-8859-15": "iso-8859-15",
+    "windows-1250": "cp1250",
+    "windows-1252": "cp1252",
+    "mac-roman": "mac-roman",
+    "cp437": "cp437",
+    "cp850": "cp850",
+}
+
+
+def test_the_encodings_are_those_of_the_schema():
+    every = schema.source_schema()["properties"]["access"]["properties"]["encoding"]["enum"]
+    assert list(ENCODED) == every == list(encoding.ENCODINGS)
+
+
+@pytest.mark.parametrize("name", ENCODED)
+def test_a_csv_is_read_in_its_encoding(work, tmp_path, name):
+    path = source(tmp_path, [({"ID": "é1"}, lot(0)), ({"ID": "2"}, lot(1))])
+    text = "ID,CITÉ\né1,Montréal\n2,Zürich\n"
+    joined = table(
+        tmp_path, "t", "", {"locality": "CITÉ"}, access={"encoding": name, "where": "CITÉ <> 'x'"}
+    )
+    bom = b"\xef\xbb\xbf" if name == "utf-8" else b""
+    (tmp_path / "t.csv").write_bytes(bom + text.encode(ENCODED[name]))
+    report = conform(path, work, tables=[joined])
+    assert "unreadableValues" not in report.counts
+    assert {k: r["locality"] for k, r in conformed(work).items()} == {
+        "us/99001/é1": "Montréal",
+        "us/99001/2": "Zürich",
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "city", "owner"),
+    [
+        ("windows-1252", b"Montr\x81al", b"J\x81 LLC"),
+        ("utf-16", b"\x00\xdcx\x00", b"\x00\xdc"),
+    ],
+)
+def test_csv_text_that_does_not_decode_is_unreadable(work, tmp_path, name, city, owner):
+    path = source(tmp_path, [({"ID": str(i), "OWN": "ALDER ROW LLC"}, lot(i)) for i in range(2)],
+                  {"owner_name": "OWN"})  # fmt: skip
+    table(tmp_path, "t", "", {"locality": "C", "owner_name": "O"}, access={"encoding": name})
+    code = "utf-16-le" if name == "utf-16" else "cp1252"
+    (tmp_path / "t.csv").write_bytes(
+        (b"\xff\xfe" if name == "utf-16" else b"")
+        + "ID,C,O\n0,".encode(code) + city + ",ALDER ROW LLC\n1,é,".encode(code) + owner
+        + "\n".encode(code)
+    )  # fmt: skip
+    report = conform(path, work)
+    assert report.detail["unreadableValues"] == {"us-zz-t:locality": 1, "us-zz-t:owner_name": 1}
+    got = {k[-1]: (r["locality"], r["owner_name"]) for k, r in conformed(work).items()}
+    assert got == {"0": (None, "ALDER ROW LLC"), "1": ("é", None)}
+
+
+def shapes(directory, rows, stored, cpg=None):
+    """A shapefile whose text has the encoding `stored` and whose .cpg file names `cpg`."""
+    directory.mkdir()
+    pyogrio.raw.write(
+        directory / "p.shp",
+        geometry=np.array([shapely.to_wkb(lot(i)) for i in range(len(rows))], object),
+        field_data=[np.array([r[f] for r in rows], object) for f in rows[0]],
+        fields=np.array(list(rows[0]), object),
+        driver="ESRI Shapefile",
+        geometry_type="Polygon",
+        crs="EPSG:4326",
+        encoding=stored,
+    )
+    (directory / "p.cpg").unlink(missing_ok=True)
+    data = bytearray((directory / "p.dbf").read_bytes())
+    data[29] = 0  # the header names no encoding
+    (directory / "p.dbf").write_bytes(data.replace(b"~", b"\x81"))
+    if cpg:
+        (directory / "p.cpg").write_text(cpg)
+
+
+@pytest.mark.parametrize(
+    ("stored", "declared", "cpg", "lost"),
+    [
+        ("CP1252", "windows-1252", None, True),
+        ("CP1252", "windows-1252", "UTF-8", True),  # the record goes first
+        ("CP1252", None, "1252", True),
+        ("CP1252", None, "ANSI 1252", True),
+        ("CP1250", "windows-1250", None, True),
+        ("UTF-8", None, None, True),
+        ("UTF-8", None, "65001", True),
+        ("UTF-8", "utf-8", "1252", True),
+        ("CP850", "cp850", None, False),
+        ("MACINTOSH", "mac-roman", None, False),
+        ("MACINTOSH", None, "MacRoman", False),
+        ("ISO-8859-15", "iso-8859-15", None, False),
+    ],
+)
+def test_a_shapefile_is_read_in_its_encoding(work, tmp_path, stored, declared, cpg, lost):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))], {"locality": "CITÉ", "owner_name": "OWN"})
+    rows = [
+        {"ID": "1", "CITÉ": "Montréal", "OWN": "ALDER ROW LLC"},
+        {"ID": "2", "CITÉ": "Z~rich", "OWN": "ALDER ROW LLC"},
+        {"ID": "3", "CITÉ": "x", "OWN": "ALD~R LLC"},
+        {"ID": "4", "CITÉ": "é", "OWN": None},
+    ]
+    shapes(tmp_path / "s", rows, stored, cpg)
+    data = json.loads(path.read_text())
+    data["access"] = {"protocol": "file", "url": "s/p.shp", "format": "shapefile"}
+    data["access"] |= {"encoding": declared} if declared else {}
+    path.write_text(json.dumps(data))
+    report = conform(path, work)
+    got = {k[-1]: (r["locality"], r["owner_name"]) for k, r in conformed(work).items()}
+    assert got["1"] == ("Montréal", "ALDER ROW LLC") and got["4"] == ("é", None)
+    if lost:
+        assert got["2"] == (None, "ALDER ROW LLC") and got["3"] == ("x", None)
+        faults = {"us-zz-test:locality": 1, "us-zz-test:owner_name": 1}
+        assert report.detail["unreadableValues"] == faults
+    else:
+        assert got["2"][0].startswith("Z") and got["3"][1].startswith("ALD")
+        assert "unreadableValues" not in report.counts
+    assert not [w for w in report.warnings if "converted" in w]
+
+
+def test_a_table_can_be_a_dbf_file(work, tmp_path):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    shapes(tmp_path / "s", [{"ID": "1", "CITY": "Montréal"}], "CP850")
+    for file in (tmp_path / "s").iterdir():
+        if file.suffix != ".dbf":
+            file.unlink()
+    access = {"format": "shapefile", "url": "s/p.dbf", "encoding": "cp850"}
+    table(tmp_path, "t", "", {"locality": "CITY"}, access=access)
+    conform(path, work)
+    assert conformed(work)["us/99001/1"]["locality"] == "Montréal"
+
+
+@pytest.mark.parametrize(("encoding_", "cpg"), [("utf-16", None), (None, "NOT-A-CODE")])
+def test_a_shapefile_in_an_encoding_that_cannot_be_used_is_an_error(work, tmp_path, encoding_, cpg):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    shapes(tmp_path / "s", [{"ID": "1"}], "UTF-8", cpg)
+    data = json.loads(path.read_text())
+    data["access"] = {"protocol": "file", "url": "s/p.shp", "format": "shapefile"}
+    data["access"] |= {"encoding": encoding_} if encoding_ else {}
+    path.write_text(json.dumps(data))
+    with pytest.raises(PipelineError, match="cannot be utf-16|set access.encoding"):
+        conform(path, work)
+
+
+@pytest.mark.parametrize(
+    ("url", "parts", "message"),
+    [
+        ("https://example.org/a.zip?token=SECRET", None, "access.url has a parameter"),
+        ("https://example.org/a.zip?f=1&X-Api-Key=SECRET", None, "access.url has a parameter"),
+        ("https://me:SECRET@example.org/a.zip", None, "access.url has user information"),
+        ("https://example.org/SECRET b.zip", None, "access.url is not an http"),
+        ("https://example.org/{part}", {"99001": "a?sig=SECRET"}, "the part 99001 has a parameter"),
+    ],
+)
+def test_a_record_with_a_credential_in_a_url_is_refused(tmp_path, url, parts, message):
+    path = source(tmp_path, [({"ID": "1"}, lot(0))])
+    data = json.loads(path.read_text())
+    data["access"] = {"protocol": "http", "url": url, "format": "gpkg"}
+    if parts:
+        data["access"]["parts"] = parts
+        del data["coverage"]["jurisdiction"]
+    path.write_text(json.dumps(data))
+    with pytest.raises(PipelineError, match=message) as e:
+        load(path)
+    assert "SECRET" not in str(e.value)
+    data["access"] = {"protocol": "file", "url": "features.gpkg", "format": "gpkg"}
+    data["license"]["url"] = "https://example.org/terms?auth=SECRET"
+    path.write_text(json.dumps(data))
+    with pytest.raises(PipelineError, match="license.url has a parameter") as e:
+        load(path)
+    assert "SECRET" not in str(e.value)
 
 
 def test_unmapped_text_that_is_not_utf8_leaves_the_raw_column(work, tmp_path):

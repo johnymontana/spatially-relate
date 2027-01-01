@@ -101,6 +101,9 @@ release tag before relying on a feature in an installed package.
 | [0083](ADR/0083.md) | Import | Import normalised parcels with an eleventh extension | proposed · maintainer review pending | implemented | [Source](../../extensions/parcel-to-graph/src/lib.rs) · [Evidence](ADR/0083.md#evidence) |
 | [0084](ADR/0084.md) | Import | Normalise parcel sources in a Python pipeline outside the extension | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/conform.py) · [Evidence](ADR/0084.md#evidence) |
 | [0085](ADR/0085.md) | Import | Store land parcels as one label with stacks and separate records | proposed · maintainer review pending | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0085.md#evidence) |
+| [0086](ADR/0086.md) | Interoperability | Publish parcels by licence class and never a person's name | proposed · maintainer review pending | planned | [Source](../../docs/parcel-data-policy.md) · [Evidence](ADR/0086.md#evidence) |
+| [0087](ADR/0087.md) | Interoperability | Host parcel releases on Cloudflare R2 with a Source Cooperative mirror | proposed · maintainer review pending | planned | [Source](../../parcels/schema/release.md) · [Evidence](ADR/0087.md#evidence) |
+| [0088](ADR/0088.md) | Import | Publish parcel releases from the pipeline, with the pointer last | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/release.py) · [Evidence](ADR/0088.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

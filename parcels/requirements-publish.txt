@@ -1,0 +1,2 @@
+# What the publish and withdraw stages need beside requirements.txt.
+boto3>=1.36

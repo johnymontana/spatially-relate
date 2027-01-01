@@ -1,0 +1,73 @@
+{
+  "id": "us-fl-parcels-east-harn",
+  "coverage": {
+    "country": "us",
+    "region": "fl"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Map%20Data/2026F/2026F%20PIN/{part}.zip",
+    "format": "shapefile",
+    "parts": {
+      "12009": "brevard_2026pin",
+      "12011": "broward_2026pin",
+      "12019": "clay_2026pin",
+      "12031": "duval_2026pin",
+      "12035": "flagler_2026pin",
+      "12051": "hendry_2026pin",
+      "12069": "lake_2026pin",
+      "12085": "martin_2026pin",
+      "12087": "monroe_2026pin",
+      "12095": "orange_2026pin",
+      "12097": "osceola_2026pin",
+      "12099": "palmbeach_2026pin",
+      "12107": "putnam_2026pin",
+      "12109": "stjohns_2026pin",
+      "12127": "volusia_2026pin"
+    }
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "restricted",
+    "url": "https://floridarevenue.com/Pages/conditions.aspx",
+    "text": "No material from MyFlorida.com or any Web site owned, operated, licensed or controlled by THE STATE OF FLORIDA or DMS may be copied, reproduced, republished, uploaded, posted, transmitted, or distributed in any way. Materials may be downloaded on any single personal computer, for non-commercial use only providing all copyright and other proprietary notices are kept intact.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "non_parcel": {
+    "field": "PARCELNO",
+    "pattern": "(?!(?:CONFIDENTIAL|NO PID|NO PIN IN TAX ROLL|TBD|UNK|Bad Parcel|X+|<Null>|[?* -]+)$)\\D+|([1-9])\\1{5,}|6666-666|44444400\\d\\d|0+(?:RIVER|LAKE)|00-00-00-(?:0000-0RDS|RAIL-ROAD)-0000|ROW-\\d+/\\d+"
+  },
+  "conform": {
+    "srs": "EPSG:2881",
+    "parcel_id": {
+      "field": "PARCELNO",
+      "nulls": [
+        "-- ---",
+        "-9999-",
+        "0",
+        "0000000000000",
+        "00000000000000",
+        "0000000000000000",
+        "9999",
+        "?",
+        "??",
+        "???",
+        "????",
+        "<Null>",
+        "Bad Parcel",
+        "CONFIDENTIAL",
+        "NO PID",
+        "NO PIN IN TAX ROLL",
+        "TBD",
+        "UNK",
+        "XXXXXXXXXXXXXXXXXX"
+      ]
+    }
+  },
+  "notes": "Counties whose 2026 shapefile is in NAD_1983_HARN_StatePlane_Florida_East_FIPS_0901_Feet: Brevard, Broward, Clay, Duval, Flagler, Hendry, Lake, Martin, Monroe, Orange, Osceola, Palm Beach, Putnam, Saint Johns, Volusia. 4,204,458 features.\n\nPublisher: Florida Department of Revenue, Property Tax Oversight, from files that the 67 county property appraisers submit. Landing page: https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx. Checked live on 2027-01-01: the landing page, the shapefile readme (https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Map%20Data/Parcel%20Shapefiles%20Readme.pdf), the listing of the 2026 folder, and the projection, field and row count inside each of the 67 zip files. Nine counties were downloaded and conformed: Baker, DeSoto, Flagler, Franklin, Glades, Gulf, Monroe, Okeechobee and Sumter. The release is 2026, published on 2026-04-28 to 2026-05-01: 10,951,117 features. The Department collects the files each April. The year is in the folder and the file names, so access.url and every part need an edit each year. The names are not regular: three end in pin.shp.\n\nWhy 16 records: each county keeps its own coordinate system, and a record has one srs. The 2026 files use eight: the three State Plane zones in US survey feet, on NAD 83, NAD 83 (HARN) and NAD 83 (2011). HARN differs from the other two by about 0.6 m in WGS 84 with the PROJ of this check, so the datums are not merged. Each geometry record has one tax roll record, because a table joins one geometry source. A county that changes its coordinate system must move to another pair, and its source_id changes with it. Compare the .prj files with the records at each release.\n\nThe same folder level has files named PAR, which are these shapes joined to the July roll. They are not used: they hold owner names cut to 33 characters and an older roll. The Florida Geographic Information Office serves the PAR files as one ArcGIS layer: https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0. It had 10,949,394 features on 2027-01-01, last edited 2026-11-16. Reading it needs about 5,500 pages of 122 fields, and its 97,244 features without a roll row have no county.\n\nTerms: two texts of the Department's web site disagree, and the more restrictive one is followed until a person decides. The class is restricted because the Conditions of Use page (license.url) forbids copying and distributing material of any web site that the State of Florida owns or operates, and allows a download for non-commercial use only. Against it stands the landing page, which is about this data: \"There are no restrictions on the use of tax rolls or public records unless specified here: Ch. 119, F.S. - Public Records\". Section 119.01 gives any person the right to inspect and copy public records. The Conditions of Use are a general text written for MyFlorida.com. The landing page does not link them: its privacy notice links a page of MyFlorida.com that is gone. A legal reviewer may find that the sentence about tax rolls and chapter 119 come first. The class would then be presumed and not open, because that sentence is a statement about the law and not a licence. While the class is restricted, no county of Florida gets a public file. The item page of the ArcGIS layer (https://www.arcgis.com/home/item.html?id=efa909d6b1c841d298b0a649e7f71cf2) says that the data is owned and maintained by each county property appraiser's office and that the Department does not guarantee its accuracy, its completeness or its compliance with public records laws. Chapter 119 was not read in full, and no county's own terms were read. The item page asks anyone who finds a confidential record to notify the Department at once.\n\nJurisdiction: the county of the file. The Department numbers the counties 11 to 77 in alphabetical order, and the codes here are their FIPS codes. The census block on the roll (the first rows of each file) gives the same county for 64 of them. Putnam, Holmes and Taylor print the block as a rounded number, which agrees with the code.\n\nParcel numbers: PARCELNO is the only field. Some features are not parcels and carry a label (ROAD, Water, ROW, EASEMENT, a lake's name) or a filler number. The pattern takes values without a digit, six or more equal digits (St. Johns and Hamilton counties), 44444400 and two digits, and a few road and river codes. It was written from the 97,244 features of the ArcGIS layer that have no roll row, and takes 3,669 of them. It matches no number on the rolls of 14 counties. Labels for land whose number is missing (NO PID, CONFIDENTIAL, UNK and others) are nulls of parcel_id, and those rows are counted apart. Broward has some 12-digit numbers that end in 0000 on no roll, which look like plat remainders. They stay as parcels without attributes, because nothing in the file says what they are.\n\nA parcel in several pieces has one feature per piece in some counties. They get the suffixes #2 and #3, and each carries the roll's values, so a sum over them counts the value more than once. In the nine counties 1,357 of 396,779 rows have a suffix.\n\nCondominiums: some counties draw one shape for a building and have a roll row for each unit. Units without a shape of their own are not in the output. Miami-Dade and St. Johns publish a separate table of them beside the shapefiles, and this version of the contract cannot use it. Miami-Dade has 939,447 roll rows and 596,837 features."
+}

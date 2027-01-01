@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 import shapely
 
 from .. import schema
+from ..schema import release as contract
 from . import geometry as geo
 from .conform import PUBLIC_NAME
 from .record import Record, load
@@ -35,6 +36,8 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
         raise PipelineError(f"{source} is empty: run conform")
     credits = read_json(source / "sources.json")
     work.clear(*TREES.values())
+    # What an earlier suppression reported is not true of the new files.
+    work.path("reports/suppress.json").unlink(missing_ok=True)
     report.counts = {"parcels": 0, "publicParcels": 0, "files": 0, "bytes": 0}
     refused = {} if "public" in profiles else {"public": "not asked for"}
     with work.scratch("write") as scratch, work.duckdb(scratch) as con:
@@ -69,11 +72,10 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
 
 def not_public(sources: list[dict]) -> str | None:
     """Why the sources of a file may not appear in a public one."""
-    classes = {s["license_class"] for s in sources}
-    if "restricted" in classes:
-        return "a restricted source"
-    if "share-alike" in classes and len(classes) > 1:
-        return "a share-alike source beside others"
+    try:
+        contract.object_class(sources)
+    except ValueError as e:
+        return str(e)
     return None
 
 
@@ -150,9 +152,8 @@ def write_partition(
     return rows
 
 
-def groups(reader, fields: pa.Schema):
+def groups(reader, fields: pa.Schema, size: int = schema.MAX_ROW_GROUP_ROWS):
     """Tables of exactly the row-group size: DuckDB's batches come in other sizes."""
-    size = schema.MAX_ROW_GROUP_ROWS
     waiting: list[pa.RecordBatch] = []
     held = 0
     for batch in reader:

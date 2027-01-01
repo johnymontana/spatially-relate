@@ -21,6 +21,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pyogrio
 
+from . import encoding
 from .record import Record
 from .work import PipelineError, Report
 
@@ -29,7 +30,7 @@ BATCH_ROWS = 65_536
 SUFFIXES = {
     "fgdb": (".gdb",),
     "gpkg": (".gpkg",),
-    "shapefile": (".shp",),
+    "shapefile": (".shp", ".dbf"),
     "geojson": (".geojson", ".geojsonl", ".json"),
     "flatgeobuf": (".fgb",),
     "geoparquet": (".parquet", ".geoparquet"),
@@ -50,8 +51,8 @@ DRIVERS = {
     "esri-json": ("ESRIJSON",),
 }
 ANY_LAYER = tuple(dict.fromkeys(d for drivers in DRIVERS.values() for d in drivers))
-VIRTUAL = re.compile(r"\s*CREATE(?>\s|/\*.*?\*/|--[^\n]*\n)+VIRTUAL\b", re.I | re.S)
-INDEX = re.compile(r'CREATE VIRTUAL TABLE ("[^"]*"|\w+) USING (rtree|fts\d)\s*\(', re.I)
+VIRTUAL = re.compile(r"\s*CREATE(?>\s|/\*.*?\*/|--[^\n]*\n)+VIRTUAL\b", re.IGNORECASE | re.DOTALL)
+INDEX = re.compile(r'CREATE VIRTUAL TABLE ("[^"]*"|\w+) USING (rtree|fts\d)\s*\(', re.IGNORECASE)
 
 
 def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report: Report) -> Path:
@@ -65,6 +66,7 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
     spatial = record.joins is None
     where = access.get("where")
     options: list[str] = []
+    marked = False
     if access["format"] == "esri-json":
         files = sorted(source.glob("page-*.json"))
         if not files:
@@ -79,6 +81,10 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
             dataset = _from_geoparquet(dataset, record, scratch / f"{name}-copy.gpkg", report)
             layer = LAYER
         elif access["format"] == "csv":
+            if access.get("encoding", "utf-8") != "utf-8":
+                dataset = encoding.csv_as_utf8(
+                    Path(dataset), access["encoding"], scratch / f"{name}-utf8"
+                )
             # Text stays text: a leading zero is part of a parcel number.
             options = ["AUTODETECT_TYPE=NO", "EMPTY_STRING_AS_NULL=YES"]
             geometry = access.get("geometry", {})
@@ -88,8 +94,19 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
                 options.append(f"X_POSSIBLE_NAMES={geometry['x']}")
                 options.append(f"Y_POSSIBLE_NAMES={geometry['y']}")
             dataset = f"CSV:{dataset}"
+        elif access["format"] == "shapefile":
+            found = _shapefile(Path(dataset), layer)
+            dataset, name_of, marked = encoding.shapefile(
+                found,
+                access.get("encoding"),
+                _named_encoding(record, found),
+                scratch / f"{name}-marked",
+            )
+            options = [f"ENCODING={name_of}"]
         layer, expected = _layer(record, str(dataset), layer, where, options)
         _ogr2ogr(str(dataset), layer, out, record, spatial, where, options, False, report)
+        if marked:
+            encoding.restore(out, LAYER)
     got = pyogrio.read_info(out, layer=LAYER, force_feature_count=True)["features"]
     if expected and not got:
         raise PipelineError(f"{record.id}: GDAL could not read a single row")
@@ -138,7 +155,9 @@ class Batches:
 
 def _run(command: list[str]) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(command, capture_output=True, text=True, errors="replace")
+        return subprocess.run(
+            command, capture_output=True, text=True, errors="replace", check=False
+        )
     except FileNotFoundError:
         raise PipelineError(f"{command[0]} is not on PATH: install GDAL 3.8 or newer") from None
 
@@ -228,6 +247,32 @@ def _dataset(source: Path, access: dict, into: Path) -> Path:
     if found.is_file():
         _refuse_virtual_tables(found)
     return found
+
+
+def _shapefile(found: Path, layer: str | None) -> Path:
+    """The .shp, or the .dbf of a table, when `found` is the directory it lies in."""
+    if not found.is_dir():
+        return found
+    for suffix in (".shp", ".dbf"):
+        files = [p for p in sorted(found.iterdir()) if p.suffix.lower() == suffix]
+        if layer:
+            files = [p for p in files if p.stem == layer]
+        if len(files) == 1:
+            return files[0]
+    raise PipelineError(f"{found.name} does not hold one shapefile")
+
+
+def _named_encoding(record: Record, dataset: str | Path) -> str:
+    """The encoding that the .cpg file or the header of a shapefile names, or nothing."""
+    done = _run(["ogrinfo", "-json", "-so", *_only(DRIVERS["shapefile"]), str(dataset)])
+    try:
+        layer = json.loads(done.stdout)["layers"][0]
+    except (ValueError, LookupError):
+        raise PipelineError(f"{record.id}: GDAL cannot open it: {_quiet(done.stderr)}") from None
+    found = layer.get("metadata", {}).get("SHAPEFILE", {})
+    # GDAL leaves the first empty when it does not know the name.
+    names = ("SOURCE_ENCODING", "ENCODING_FROM_CPG", "ENCODING_FROM_LDID")
+    return next((found[n] for n in names if found.get(n)), "")
 
 
 def _refuse_virtual_tables(path: Path) -> None:

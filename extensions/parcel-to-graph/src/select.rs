@@ -66,6 +66,13 @@ impl Selection {
         })
     }
 
+    /// The boxes that whatever holds a selected parcel must meet.
+    pub fn boxes(&self) -> Vec<Rect<f64>> {
+        // Without a polygon the clip is the box itself.
+        let around = self.clip.filter(|_| !self.polygons.is_empty());
+        self.bbox.into_iter().chain(around).collect()
+    }
+
     /// The columns the selection reads.
     pub fn columns(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.areas.iter().map(|a| a.kind.column.as_str())
