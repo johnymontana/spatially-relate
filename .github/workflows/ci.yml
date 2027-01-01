@@ -19,7 +19,7 @@ env:
   # The relate release every job tests against. Bump together with the
   # `relate-wire` tag in Cargo.toml.
   RELATE_VERSION: v1.7.0
-  PACKAGES: geo-import geo-enrich geo-inspect geo-describe osm-to-graph gtfs-to-graph overture-to-graph geo-route geo-export geo-analyze
+  PACKAGES: geo-import geo-enrich geo-inspect geo-describe osm-to-graph gtfs-to-graph overture-to-graph parcel-to-graph geo-route geo-export geo-analyze
 
 jobs:
   lint:

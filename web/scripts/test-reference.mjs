@@ -56,8 +56,8 @@ try {
   }
   await page.goto(base + "reference/index.html");
   const guides = page.locator("main table tbody tr");
-  await expect(guides).toHaveCount(10);
-  for (let i = 0; i < 10; i++) {
+  await expect(guides).toHaveCount(11);
+  for (let i = 0; i < 11; i++) {
     const links = await guides.nth(i).locator("a").evaluateAll(nodes => nodes.map(n => n.href));
     assert.equal(links.length, 2);
     for (const url of links) {
@@ -67,7 +67,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  console.log("Verified five task searches, keyboard navigation, mobile layout and ten command guides.");
+  console.log("Verified five task searches, keyboard navigation, mobile layout and eleven command guides.");
 } finally {
   await browser?.close();
   await new Promise(resolve => site.httpServer.close(resolve));

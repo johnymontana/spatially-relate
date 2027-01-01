@@ -1,0 +1,193 @@
+"""Write: the two profiles as partitioned GeoParquet, in the layout and order of parcel.md."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import shapely
+
+from .. import schema
+from . import geometry as geo
+from .conform import PUBLIC_NAME
+from .record import Record, load
+from .work import PipelineError, Report, Work, read_json, sql_name, sql_text
+
+#: The directory of each profile under the work directory.
+TREES = {"public": "normalised", "full": "full"}
+
+
+def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> Report:
+    """Write normalised/ and full/ from stamped/, or from conformed/ when nothing was
+    stamped."""
+    record = record if isinstance(record, Record) else load(record)
+    source = work.path("stamped")
+    report = Report("write", record.id)
+    if not source.is_dir():
+        source = work.path("conformed")
+        report.warn("not stamped: every area column is null")
+    files = sorted(source.glob("*.parquet"))
+    if not files:
+        raise PipelineError(f"{source} is empty: run conform")
+    credits = read_json(source / "sources.json")
+    work.clear(*TREES.values())
+    report.counts = {"parcels": 0, "publicParcels": 0, "files": 0, "bytes": 0}
+    refused = {} if "public" in profiles else {"public": "not asked for"}
+    with work.scratch("write") as scratch, work.duckdb(scratch) as con:
+        for path in files:
+            code = path.stem
+            reason = not_public(credits[code])
+            if reason and "public" in profiles:
+                refused[code] = reason
+            for profile in profiles:
+                if profile == "public" and reason:
+                    continue
+                target = partition(work.path(TREES[profile]), record.country, record.region, code)
+                rows = write_partition(
+                    con,
+                    f"read_parquet({sql_text(path)})",
+                    target,
+                    profile,
+                    credits[code],
+                    public_name=PUBLIC_NAME,
+                )
+                report.add("parcels" if profile == "full" else "publicParcels", rows)
+                report.add("files")
+                report.add("bytes", target.stat().st_size)
+    if "full" not in profiles:
+        report.counts["parcels"] = report.counts["publicParcels"]
+    if set(refused) - {"public"}:
+        reasons = ", ".join(sorted(set(refused.values())))
+        report.warn(f"no public file for {len(refused)} jurisdictions: {reasons}")
+    report.detail["withheldFromPublic"] = refused
+    return report.save(work)
+
+
+def not_public(sources: list[dict]) -> str | None:
+    """Why the sources of a file may not appear in a public one."""
+    classes = {s["license_class"] for s in sources}
+    if "restricted" in classes:
+        return "a restricted source"
+    if "share-alike" in classes and len(classes) > 1:
+        return "a share-alike source beside others"
+    return None
+
+
+def partition(root: Path, country: str, region: str, jurisdiction: str, part: int = 0) -> Path:
+    return (
+        root
+        / f"country={country}"
+        / f"region={region}"
+        / f"jurisdiction={jurisdiction}"
+        / f"part-{part}.parquet"
+    )
+
+
+def write_partition(
+    con, relation: str, target: Path, profile: str, sources: list[dict], public_name=None
+) -> int:
+    """Sort `relation`, the rows of one jurisdiction, and write them as one file.
+
+    `public_name` is the column that holds the owner name of the public profile. Without it
+    the rows are in the profile already.
+    """
+    *extent, rows = con.execute(
+        f"""SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax), count(*)
+        FROM {relation}"""
+    ).fetchall()[0]
+    if not rows:
+        return 0
+
+    def curve(x, y):
+        return pa.array(geo.hilbert(x.to_numpy(), y.to_numpy(), extent))
+
+    fields = schema.arrow_schema(profile)
+    names = ", ".join(
+        f"{sql_name(public_name)} AS owner_name"
+        if public_name and profile == "public" and n == "owner_name"
+        else sql_name(n)
+        for n in fields.names
+    )
+    con.create_function("curve", curve, ["DOUBLE", "DOUBLE"], "BIGINT", type="arrow")
+    try:
+        reader = con.sql(
+            f"""SELECT {names} FROM {relation}
+            ORDER BY curve((bbox.xmin + bbox.xmax) / 2, (bbox.ymin + bbox.ymax) / 2),
+                key"""
+        ).to_arrow_reader(schema.MAX_ROW_GROUP_ROWS)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".tmp")
+        kinds: set[int] = set()
+        box = [np.inf, np.inf, -np.inf, -np.inf]
+        written = 0
+        with pq.ParquetWriter(temporary, fields, compression="zstd") as out:
+            for table in groups(reader, fields):
+                if profile == "public":
+                    guard(table)
+                shapes = geo.read_wkb(table["geometry"].to_pylist())
+                kinds.update(shapely.get_type_id(shapes).tolist())
+                here = shapely.total_bounds(shapes)
+                box = [*np.minimum(box[:2], here[:2]), *np.maximum(box[2:], here[2:])]
+                out.write_table(table, row_group_size=schema.MAX_ROW_GROUP_ROWS)
+                written += table.num_rows
+            out.add_key_value_metadata(
+                {
+                    "geo": json.dumps(geoparquet(kinds, box)),
+                    "parcels:schema": schema.version(),
+                    "parcels:profile": profile,
+                    "parcels:sources": json.dumps(sources, ensure_ascii=False),
+                }
+            )
+        if written != rows:
+            raise PipelineError(f"{target}: wrote {written} of {rows} rows")
+        os.replace(temporary, target)
+    finally:
+        con.remove_function("curve")
+    return rows
+
+
+def groups(reader, fields: pa.Schema):
+    """Tables of exactly the row-group size: DuckDB's batches come in other sizes."""
+    size = schema.MAX_ROW_GROUP_ROWS
+    waiting: list[pa.RecordBatch] = []
+    held = 0
+    for batch in reader:
+        waiting.append(batch.cast(fields))
+        held += batch.num_rows
+        if held >= size:
+            table = pa.Table.from_batches(waiting)
+            for start in range(0, held - size + 1, size):
+                yield table.slice(start, size)
+            rest = table.slice(held - held % size)
+            waiting, held = rest.to_batches(), rest.num_rows
+    if held:
+        yield pa.Table.from_batches(waiting, fields)
+
+
+def guard(table: pa.Table) -> None:
+    """The last look before a name is published: the contract's own test, on every name."""
+    pairs = pa.table([table["owner_name"], table["owner_kind"]], names=["name", "kind"])
+    for row in pairs.group_by(["name", "kind"]).aggregate([]).to_pylist():
+        if row["name"] is not None and not schema.may_publish_owner(row["name"], row["kind"]):
+            raise PipelineError("a name that must be withheld reached the public profile")
+
+
+def geoparquet(kinds: set[int], box: list[float]) -> dict:
+    names = {0: "Point", 3: "Polygon", 6: "MultiPolygon"}
+    return {
+        "version": "1.1.0",
+        "primary_column": "geometry",
+        "columns": {
+            "geometry": {
+                "encoding": "WKB",
+                "geometry_types": sorted(names[k] for k in kinds),
+                "orientation": "counterclockwise",
+                "bbox": [float(v) for v in box],
+                "covering": {"bbox": {c: ["bbox", c] for c in geo.CORNERS}},
+            }
+        },
+    }

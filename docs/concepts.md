@@ -64,7 +64,7 @@ Four numbers appear in these docs. They change independently.
 | Number | Names | Where it is declared |
 | --- | --- | --- |
 | Relate | The database engine and CLI host from upstream | The pinned release in the [runtime matrix](../examples/site/runtime.qmd) |
-| Spatial extensions | The ten native commands in this repository | `version` in `Cargo.toml` and each `extension.json` |
+| Spatial extensions | The eleven native commands in this repository | `version` in `Cargo.toml` and each `extension.json` |
 | npm package | `@johnymontana/spatially-relate` for the browser | `browser/package.json` |
 | Convention | The stored property contract | The first paragraph of the [convention](conventions.md) |
 

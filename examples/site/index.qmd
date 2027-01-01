@@ -153,7 +153,7 @@ This example uses small synthetic files included in the checkout.
 3. A route tests the drive from `a` to `b` and back, with road a–b open and closed.
 
 [Try the closure in the browser](#detour). Select **Close a–b**, then **Reset · open**.
-To replay it with the CLI, [install the extensions](https://github.com/johnymontana/spatially-relate/blob/main/README.md#install-all-ten-extensions) and run
+To replay it with the CLI, [install the extensions](https://github.com/johnymontana/spatially-relate/blob/main/README.md#install-all-eleven-extensions) and run
 `python3 examples/routing/inspect_shift.py` from the checkout. The
 [script](https://github.com/johnymontana/spatially-relate/blob/main/examples/routing/inspect_shift.py) shows every command and checks the results.
 
