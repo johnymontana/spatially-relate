@@ -75,6 +75,9 @@ website:
         - section: "Export and share"
           contents:
             - how-to/derivatives.qmd
+        - section: "Published parcel data"
+          contents:
+            - how-to/parcel-removal.qmd
         - section: "With an agent"
           contents:
             - agents.qmd
@@ -132,4 +135,5 @@ website:
         - section: "Choices"
           contents:
             - runtime.qmd
+            - explanation/parcel-data-policy.qmd
             - explanation/decisions.qmd
