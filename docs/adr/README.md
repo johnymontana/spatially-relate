@@ -111,9 +111,11 @@ release tag before relying on a feature in an installed package.
 | [0092](ADR/0092.md) | Import | Prepare census boundaries and names one region at a time | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/areas.py) · [Evidence](ADR/0092.md#evidence) |
 | [0093](ADR/0093.md) | Import | Build county parcel stores by running the installed extensions | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/store.py) · [Evidence](ADR/0093.md#evidence) |
 | [0094](ADR/0094.md) | Import | Dispatch parcel operations manually and seal harvests before staging | proposed · maintainer review pending | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0094.md#evidence) |
-| [0095](ADR/0095.md) | Import | Expose parcel release permissions and define removal when no rows remain | proposed · maintainer review pending | planned | [Source](../../parcels/schema/release.md) · [Evidence](ADR/0095.md#evidence) |
+| [0095](ADR/0095.md) | Import | Expose parcel release permissions and define removal when no rows remain | proposed · maintainer review pending | implemented | [Source](../../parcels/schema/release.md) · [Evidence](ADR/0095.md#evidence) |
 | [0096](ADR/0096.md) | Import | Generate a parcel catalogue locally and rehearse a synthetic city tour | proposed · maintainer review pending | implemented | [Source](../../parcels/catalogue.py) · [Evidence](ADR/0096.md#evidence) |
 | [0097](ADR/0097.md) | Import | Limit Wisconsin parcel number exceptions to reviewed county formats | proposed · maintainer review pending | implemented | [Source](../../parcels/schema/parcel.md) · [Evidence](ADR/0097.md#evidence) |
+| [0098](ADR/0098.md) | Import | Retain removal aliases for overlapping INSPIRE authority files | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/inspire.py) · [Evidence](ADR/0098.md#evidence) |
+| [0099](ADR/0099.md) | Import | Reserve New Brunswick release keys for assessment accounts | proposed · maintainer review pending | implemented | [Source](../../parcels/sources/ca/nb/assessment.json) · [Evidence](ADR/0099.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

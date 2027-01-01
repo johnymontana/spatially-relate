@@ -63,10 +63,23 @@
       "title": "latest.json",
       "type": "object",
       "additionalProperties": false,
-      "required": ["version", "release", "manifest", "manifest_bytes", "manifest_sha256", "withdrawn"],
+      "required": ["version", "release", "withdrawn"],
+      "if": { "properties": { "release": { "type": "null" } } },
+      "then": {
+        "properties": {
+          "withdrawn": { "minItems": 1 },
+          "manifest": false,
+          "manifest_bytes": false,
+          "manifest_sha256": false
+        }
+      },
+      "else": { "required": ["manifest", "manifest_bytes", "manifest_sha256"] },
       "properties": {
         "version": { "$ref": "#/$defs/version" },
-        "release": { "$ref": "#/$defs/release" },
+        "release": {
+          "anyOf": [{ "$ref": "#/$defs/release" }, { "type": "null" }],
+          "description": "The current release id, or null after the last parcel is withdrawn."
+        },
         "manifest": {
           "type": "string",
           "pattern": "^[0-9.]+/manifest\\.json$",
@@ -78,7 +91,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/release" },
-          "description": "Every release that was published here and then deleted. Never the current one."
+          "description": "Every withdrawn release id, including those still pending deletion. Never the current one."
         }
       }
     },

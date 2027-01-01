@@ -19,6 +19,7 @@ import shapely
 from .. import schema
 from ..schema import check as reference
 from . import geometry as geo
+from . import inspire
 from .work import PipelineError, Report, Work, sql_name, sql_text
 from .write import TREES, input_rows
 
@@ -62,8 +63,13 @@ def check(
                 places.setdefault(path.parent, []).append(path)
             # A work tree holds one profile. A full file among the public ones is a leak.
             expected = None if trees else {v: k for k, v in TREES.items()}[root.name]
+            review = inspire.Review()
             for place, parts in places.items():
-                check_place(con, scratch, root, place, parts, expected, problems, report, named)
+                check_place(con, scratch, root, place, parts, expected, problems, report, named, review)
+            try:
+                review.verify(con)
+            except PipelineError as exc:
+                problems.append({"path": "country=gb", "rule": str(exc), "rows": 0, "keys": []})
     if report.detail.get("publicJurisdictions"):
         missing = report.detail["notChecked"] = list(UNCHECKED)
         if report.detail.get("withoutFullProfile"):
@@ -79,7 +85,7 @@ def check(
     return report.save(work)
 
 
-def check_place(con, scratch, root, place, parts, expected, problems, report, named) -> None:
+def check_place(con, scratch, root, place, parts, expected, problems, report, named, review) -> None:
     """The files of one jurisdiction."""
     where = place.relative_to(root).as_posix()
 
@@ -97,7 +103,10 @@ def check_place(con, scratch, root, place, parts, expected, problems, report, na
             readable = False
             continue
         report.add("parcels", file.metadata.num_rows)
-        metadata = {k.decode(): v.decode() for k, v in (file.metadata.metadata or {}).items()}
+        metadata = {
+            k.decode(): v.decode() for k, v in (file.metadata.metadata or {}).items()
+            if k != inspire.KEY
+        }
         profile = metadata.get("parcels:profile")
         profiles.add(profile)
         faults = reference.check_layout(file)
@@ -120,6 +129,13 @@ def check_place(con, scratch, root, place, parts, expected, problems, report, na
                 for r in con.execute(f"SELECT DISTINCT source_id FROM {read([path])}").fetchall()
             ]
             faults += reference.check_sources(metadata.get("parcels:sources"), rows, profile)
+            if inspire.KEY in file.metadata.metadata or any(
+                r["source_id"] in inspire.PREFIX for r in rows
+            ):
+                try:
+                    review.add(con, path)
+                except PipelineError as exc:
+                    faults.append(str(exc))
         for fault in faults:
             bad(fault, path=name)
     numbers = sorted(int(m[1]) for p in parts if (m := _PART.search(p.name)))
@@ -254,6 +270,11 @@ def check_public_text(con, place: Path, parts, named: list[Path], bad, report) -
     names, join = "f.owner_name AS name, NULL AS name_2", ""
     audit = None
     if found:
+        if "country=gb" in label.parts:
+            try:
+                inspire.compare(con, parts, found)
+            except PipelineError as exc:
+                bad(str(exc))
         audit = found[0].parents[4] / "privacy" / (place.name.partition("=")[2] + ".parquet")
         con.execute(f"CREATE OR REPLACE TEMP VIEW whole AS SELECT * FROM {read(found)}")
         names = "w.owner_name AS name, w.owner_name_2 AS name_2"

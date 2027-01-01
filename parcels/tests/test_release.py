@@ -612,13 +612,20 @@ def test_the_current_release_is_downloaded_when_it_is_not_here(made, work, tmp_p
     }
 
 
+def legacy_replacement(work, base, s3):
+    """Seed a pre-retirement origin, which retained all previous releases."""
+    fresh = FakeS3()
+    published(work, base, fresh)
+    s3.objects.update(fresh.objects)
+
+
 def test_an_older_release_with_a_listed_parcel_goes_too(made, work, tmp_path):
     s3 = FakeS3()
-    published(work, made, s3)
+    legacy_replacement(work, made, s3)
     shutil.move(made / "2027.01", tmp_path / "kept")
     works = fixture_works(tmp_path / "in2", "99003")
     release(work, works, made, created="2027-02-03")
-    published(work, made, s3)
+    legacy_replacement(work, made, s3)
     # The current release does not hold the parcel; the older one does.
     report = withdrawn(work, made, s3, listed(tmp_path, "key\nus/99001/000-100\n"))
     assert (report.counts["parcelsRemoved"], report.counts["releasesDeleted"]) == (0, 1)
@@ -627,7 +634,7 @@ def test_an_older_release_with_a_listed_parcel_goes_too(made, work, tmp_path):
     assert {k.split("/")[0] for k in s3.objects} == {"latest.json", "2027.02"}
     # An older release without it stays.
     release(work, works, made, created="2027-03-03")
-    published(work, made, s3)
+    legacy_replacement(work, made, s3)
     report = withdrawn(work, made, s3, listed(tmp_path, "key\nus/99001/000-100\n"))
     assert report.counts["releasesDeleted"] == 0
     assert {k.split("/")[0] for k in s3.objects} == {"latest.json", "2027.02", "2027.03"}
@@ -678,13 +685,13 @@ def test_older_releases_are_not_searched_by_owner_in_silence(work, tmp_path, bas
     works = fixture_works(tmp_path / "in", "99001")
     shutil.copytree(FIXTURES / "full", works[0] / "full")
     release(work, works, base, created="2027-01-20")
-    published(work, base, s3)
+    legacy_replacement(work, base, s3)
     # The owner leaves the harvest, and the older release still has the parcels.
     digest = schema.owner_key("99001", "JORDAN EXAMPLE").rpartition("/")[2]
     path = listed(tmp_path, f"owner_hash\n{digest}\n")
     suppress(Work(works[0], memory="1GB"), path)
     release(work, works, base, created="2027-02-03")
-    published(work, base, s3)
+    legacy_replacement(work, base, s3)
     report = withdrawn(work, base, s3, path, full=works)
     assert (report.counts["releasesDeleted"], report.counts["unmatchedOwners"]) == (0, 1)
     assert any("match no parcel of the current" in w for w in report.warnings)
@@ -693,18 +700,81 @@ def test_older_releases_are_not_searched_by_owner_in_silence(work, tmp_path, bas
     assert not any("by owner" in w for w in report.warnings)
 
 
-def test_a_takedown_of_every_parcel_says_what_to_do(work, tmp_path, base):
+def test_a_takedown_of_every_parcel_is_atomic_and_keeps_all_ids(work, tmp_path, base):
     s3 = FakeS3()
     works = fixture_works(tmp_path / "in", "99003")
     for created in ("2027-01-20", "2027-02-03"):
         release(work, works, base, created=created)
-        published(work, base, s3)
+        legacy_replacement(work, base, s3)
     log = list(s3.log)
     path = listed(tmp_path, "\n".join(["key", *rows(base / "2027.02")]))
-    with pytest.raises(PipelineError, match="still published: delete latest.json and then ") as e:
+    before = dict(s3.objects)
+    s3.fail_at = "put latest"
+    with pytest.raises(PipelineError, match="SlowDown") as error:
         withdrawn(work, base, s3, path)
-    assert "2027.01/, 2027.02/ from the bucket" in str(e.value) and "us/" not in str(e.value)
-    assert s3.log == log and read_latest(base)["release"] == "2027.02"
+    assert "us/" not in str(error.value)
+    assert s3.log == log and s3.objects == before
+    assert read_latest(base)["release"] == "2027.02"
+
+    s3.fail_at = "delete 2027.01/country"
+    with pytest.raises(PipelineError, match="SlowDown"):
+        withdrawn(work, base, s3, path)
+    pointer = {"version": contract.version(), "release": None, "withdrawn": ["2027.01", "2027.02"]}
+    assert json.loads(s3.objects["latest.json"]["Body"]) == pointer == read_latest(base)
+    assert s3.log[len(log)] == ("put", "latest.json")
+    assert s3.log[len(log)+1] == ("delete", "2027.01/manifest.json")
+    s3.fail_at = None
+    report = withdrawn(work, base, s3, path)
+    assert report.counts["objectsDeleted"] > 0 and report.counts["sent"] == 0
+    assert set(s3.objects) == {"latest.json"}
+    assert [p.name for p in base.iterdir()] == ["latest.json"]
+    log = list(s3.log)
+    assert withdrawn(work, base, s3, path).counts["objectsDeleted"] == 0
+    assert log == s3.log
+    with pytest.raises(PipelineError, match="No current release"):
+        published(work, base, s3)
+    report = release(work, works, base, created="2027-02-10")
+    assert report.detail["release"] == "2027.02.1"
+    published(work, base, s3)
+    assert read_latest(base)["withdrawn"] == pointer["withdrawn"]
+
+
+def test_replacement_retires_previous_stores_after_the_switch(work, tmp_path, base):
+    works = fixture_works(tmp_path / "in", "99003")
+    s3 = FakeS3()
+    release(work, works, base, created="2027-01-01")
+    published(work, base, s3)
+    for key in ["2027.01/stores/example.tar.gz", "2027.01/stores.json", "other/keep", "2027.03/future"]:
+        s3.objects[key] = {"Body": b"synthetic", "Metadata": {}}
+    original = dict(s3.objects)
+    release(work, works, base, created="2027-02-01")
+    s3.fail_at = "put latest"
+    with pytest.raises(PipelineError, match="SlowDown"):
+        published(work, base, s3)
+    assert all(s3.objects[k] == v for k, v in original.items())
+    s3.fail_at = "delete 2027.01/stores"
+    with pytest.raises(PipelineError, match="SlowDown"):
+        published(work, base, s3)
+    current = json.loads(s3.objects["latest.json"]["Body"])
+    assert current["release"] == "2027.02" and current["withdrawn"] == ["2027.01"]
+    assert s3.log[-1][0] == "delete"
+    assert "2027.01/manifest.json" not in s3.objects
+    s3.fail_at = None
+    report = published(work, base, s3)
+    assert report.counts["sent"] == 0 and report.counts["deleted"] > 0
+    assert not any(k.startswith("2027.01/") for k in s3.objects)
+    assert "other/keep" in s3.objects and "2027.03/future" in s3.objects
+    assert not published(work, base, s3).counts["deleted"]
+
+
+def test_a_null_release_keeps_a_reserved_id_even_if_local_content_survives(made, work):
+    s3 = FakeS3()
+    now = read_latest(made)
+    pointer = {"version": contract.version(), "release": None, "withdrawn": [*now["withdrawn"], now["release"]]}
+    s3.objects["latest.json"] = {"Body": json.dumps(pointer).encode(), "Metadata": {}}
+    with pytest.raises(PipelineError, match="withdrawn"):
+        published(work, made, s3)
+    assert not s3.log
 
 
 def test_a_takedown_does_not_look_done_when_it_is_not(work, tmp_path, base):
@@ -877,3 +947,69 @@ def test_disclosure_agrees_with_objects_and_old_manifests_still_read(made, work)
     write_json(path, data)
     repoint(made)
     assert "gate" not in verified(work, made)
+
+
+def test_publishing_cannot_inject_a_future_cleanup_target(work, made):
+    s3 = FakeS3()
+    published(work, made, s3)
+    key = "2027.12/stores/keep.tar.gz"
+    s3.objects[key] = {"Body": b"synthetic", "Metadata": {}}
+    original = dict(s3.objects)
+    pointer = read_latest(made)
+    pointer["withdrawn"].append("2027.12")
+    write_json(made / "latest.json", pointer)
+    with pytest.raises(PipelineError, match="unrelated"):
+        published(work, made, s3)
+    assert s3.objects == original
+
+
+def test_first_publish_cannot_reserve_a_future_id(work, made):
+    pointer = read_latest(made)
+    pointer["withdrawn"].append("9999.12.99")
+    write_json(made / "latest.json", pointer)
+    s3 = FakeS3()
+    with pytest.raises(PipelineError, match="newer than all withdrawn"):
+        published(work, made, s3)
+    assert not s3.log
+
+
+def test_superseding_a_failed_upload_retires_its_manifest(work, made, tmp_path):
+    s3 = FakeS3()
+    published(work, made, s3)
+    inputs = fixture_works(tmp_path / "in", "99003")
+    release(work, inputs, made, created="2027-02-01")
+    s3.fail_at = "put latest"
+    with pytest.raises(PipelineError, match="SlowDown"):
+        published(work, made, s3)
+    assert "2027.02/manifest.json" in s3.objects
+    s3.fail_at = None
+    release(work, inputs, made, created="2027-03-01")
+    published(work, made, s3)
+    assert read_latest(made)["withdrawn"] == ["2026.12", "2027.01", "2027.02"]
+    assert {k.split("/")[0] for k in s3.objects} == {"latest.json", "2027.03"}
+
+
+def test_cleanup_checks_the_listing_and_the_current_pointer(made, work, tmp_path):
+    class BadListing(FakeS3):
+        changed = False
+
+        def list_objects_v2(self, **kw):
+            page = super().list_objects_v2(**kw)
+            if kw.get("Prefix") == "2027.02/" and not self.changed:
+                page.setdefault("Contents", []).append({"Key": "2027.01/manifest.json"})
+            if kw.get("Prefix") == "2027.01/" and self.changed:
+                self.objects["latest.json"] = original
+            return page
+
+    s3 = BadListing()
+    published(work, made, s3)
+    original = s3.objects["latest.json"]
+    release(work, fixture_works(tmp_path / "in", "99003"), made, created="2027-02-01")
+    with pytest.raises(PipelineError, match="outside the expected release"):
+        published(work, made, s3)
+    assert s3.objects["latest.json"] == original
+    s3.changed = True
+    with pytest.raises(PipelineError, match="changed during cleanup"):
+        published(work, made, s3)
+    assert "2027.01/manifest.json" in s3.objects
+    assert not any(op == "delete" for op, _ in s3.log)

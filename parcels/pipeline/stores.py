@@ -50,6 +50,8 @@ def stores(
     latest = read_latest(base)
     if latest is None:
         raise PipelineError(f"{base} holds no {LATEST}: run release")
+    if latest["release"] is None:
+        raise PipelineError("No current release")
     directory = base / latest["release"]
     manifest = read_manifest(directory, latest["release"], entry_of(latest))
     found = sorted(archives.glob("*.tar.gz"))

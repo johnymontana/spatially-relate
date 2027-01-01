@@ -20,6 +20,7 @@ import shapely
 
 from .. import schema
 from . import geometry as geo
+from . import inspire
 from .gdal import FID, GEOMETRY, Batches, to_geopackage
 from .record import Record, load, tables_of
 from .state import Input, inputs_of
@@ -85,6 +86,7 @@ def conform(
     all_tables = tables_of(record, tables)
     bridges = {t.id: t for t in all_tables if not t.conform}
     joined = [t for t in all_tables if t.conform]
+    inspire.validate(record, all_tables)
     inputs = {r.id: inputs_of(r, work, retrieved) for r in (record, *all_tables)}
     work.clear("records", "conformed", "stamped", "normalised", "full", "privacy")
     for r in (record, *all_tables):  # a release states the terms the data came under
@@ -132,7 +134,7 @@ def conform(
     if not counts["parcels"]:
         report.save(work)
         raise PipelineError(f"{record.id}: no parcel is left: see {work.path('reports')}")
-    dropped = sum(
+    dropped = counts.get("inspireDuplicates", 0) + sum(
         counts[k]
         for k in (
             "unreadable",
@@ -179,6 +181,8 @@ def read_features(
         *MARKS.items(),
         *((j, pa.string()) for j in joins),
     ]
+    if record.id in inspire.PREFIX:
+        extra.append(("footprint", pa.string()))
     fields = pa.schema(extra + [(n, TYPES[n]) for n in MERGED_NAMES])
     key_fields = pa.schema([("jurisdiction", pa.string()), *((j, pa.string()) for j in joins)])
     mapper: Mapper | None = None
@@ -286,6 +290,8 @@ def feature_batch(mapper, tables, batch, part, scope, keys, key_fields, report) 
         "area": pa.array(shapely.area(geoms)),
         "raw": mapper.raw(batch.take(take)),
     }
+    if mapper.record.id in inspire.PREFIX:
+        table["footprint"] = pa.array(geo.identity(["gb"] * len(geoms), geoms), pa.string())
     table |= {f"join_{n}": a.take(take) for n, a in enumerate(joins)}
     return pa.table(table)
 
@@ -482,12 +488,17 @@ def merge(record, mappers, retrieved, sources, work, scratch, con, report, links
     credits = {}
     any_row = " OR ".join(f"present_{n}" for n in range(len(mappers) - 1)) or "FALSE"
     without, alone = [0] * (len(mappers) - 1), 0
-    for directory in sorted((scratch / "features").glob("jurisdiction=*")):
+    directories = sorted((scratch / "features").glob("jurisdiction=*"))
+    overlaps = record.id in inspire.PREFIX
+    if directories and overlaps:
+        inspire.prepare(con, scratch, report)
+    for directory in directories:
         code = directory.name.partition("=")[2]
-        con.execute(
-            f"""CREATE OR REPLACE TEMP VIEW g AS SELECT *
-            FROM read_parquet({sql_text(directory / "*.parquet")}, hive_partitioning = false)"""
-        )
+        rows = f"read_parquet({sql_text(directory / '*.parquet')}, hive_partitioning = false)"
+        selected = inspire.survivors(rows, len(without)) if overlaps else f"SELECT * FROM {rows}"
+        con.execute(f"CREATE OR REPLACE TEMP VIEW g AS {selected}")
+        if overlaps and not con.execute("SELECT 1 FROM g LIMIT 1").fetchone():
+            continue
         for n in range(len(mappers) - 1):
             attach = scratch / f"attach-{n}" / directory.name
             # A jurisdiction with no table row still needs the columns: read no row of g.
@@ -713,6 +724,8 @@ def emit(record: Record, code: str, retrieved: str, path: Path, con, report) -> 
         "stack_lead": "coalesce(k.key = s.lead, TRUE)",
     }
     fields = pa.schema([*schema.arrow_schema(), *PUBLIC])
+    if record.id in inspire.PREFIX:
+        fields = fields.with_metadata(inspire.metadata(inspire.outputs(con)))
     selected = []
     for f in schema.arrow_schema():
         expression = derived.get(f.name, f"k.{sql_name(f.name)}")

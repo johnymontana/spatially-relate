@@ -18,10 +18,9 @@ import pyarrow as pa
 from ..schema import release as contract
 from .bucket import Bucket, connect, settings
 from .fetch import Client
-from .publish import remote_latest, upload
+from .publish import remote_latest, retire, upload
 from .release import (
     AREAS,
-    LATEST,
     MANIFEST,
     NAMES,
     SOURCES,
@@ -69,6 +68,20 @@ def withdraw(
         raise PipelineError("the bucket has no release")
     current = before["release"]
     gone_before = set(before["withdrawn"])
+    if current is None:
+        # A previous run may have switched the pointer before deletion failed.
+        # Never fetch an absent manifest or construct a path from a null id.
+        deleted = retire(bucket, before)
+        write_latest(base, None, None, gone_before)
+        _remove_local(base, gone_before)
+        report.counts = {
+            "listedKeys": len(keys), "listedOwners": len(owners),
+            "unmatchedKeys": len(keys), "unmatchedOwners": len(owners),
+            "parcelsRemoved": 0, "releasesDeleted": 0, "objectsDeleted": deleted, "sent": 0,
+        }
+        report.detail |= {"release": None, "withdrawn": before["withdrawn"]}
+        report.warn("no current release to search")
+        return report.save(work)
 
     with work.scratch("withdraw") as scratch, work.duckdb(scratch) as con:
         directory = _local(bucket, base, before)
@@ -80,7 +93,7 @@ def withdraw(
         trees = [Path(f) for f in full]
         for place, paths in places.items():
             files = [directory / p for p in paths]
-            drop, matched = of_numbers(con, files, keys)
+            drop, matched = of_numbers(con, files, keys, historical=numbers)
             found_keys |= matched
             named, matched = owners_by_full(con, files, trees, owners)
             found_owners |= matched
@@ -91,19 +104,17 @@ def withdraw(
                 gone[place] = drop
         others = {i for i in bucket.directories() if contract.is_release_id(i)}
         others -= {current, *gone_before}
-        doomed = {i for i in others if _holds(con, bucket, i, numbers, scratch / "older")}
+        doomed = {
+            i for i in others
+            if (gone and i < current) or _holds(con, bucket, i, numbers, scratch / "older")
+        }
         kept = others - doomed
         doomed |= {current} if gone else set()
         withdrawn = gone_before | doomed
         removed = sum(map(len, gone.values()))
         if removed == manifest["totals"]["rows"]:
-            # A release holds at least one parcel, so there is no next one to point to.
-            raise PipelineError(
-                f"the list names every parcel of {current}, and a release cannot be empty. "
-                f"Nothing was changed and the parcels are still published: delete {LATEST} and "
-                f"then {', '.join(f'{i}/' for i in sorted(doomed))} from the bucket by hand"
-            )
-        if gone:
+            write_latest(base, None, None, withdrawn)
+        elif gone:
             id = next_id(created or today(), [current, *withdrawn])
             if (base / id).exists():
                 shutil.rmtree(base / id)  # of an earlier run that did not reach the pointer
@@ -112,15 +123,16 @@ def withdraw(
             id = current
             write_latest(base, id, entry_of(before), withdrawn)
 
-    upload(work, base, bucket, given, web or Client(), report)
+    try:
+        upload(work, base, bucket, given, web or Client(), report, withdraw_from=before)
+    except PipelineError:
+        # A failed switch must not leave a local tombstone for a live release.
+        # If the switch succeeded, preserve the new pointer for deletion retries.
+        if remote_latest(bucket) == before:
+            write_latest(base, current, entry_of(before), gone_before)
+        raise
     sent = report.counts
-    deleted = 0
-    for id in sorted(withdrawn):
-        # The manifest first: a reader of a deleted release then finds no manifest.
-        deleted += bucket.delete(
-            sorted(bucket.keys(f"{id}/"), key=lambda k, id=id: k != f"{id}/{MANIFEST}")
-        )
-        shutil.rmtree(base / id, ignore_errors=True)
+    _remove_local(base, withdrawn)
     report.counts = {
         "listedKeys": len(keys),
         "listedOwners": len(owners),
@@ -128,10 +140,12 @@ def withdraw(
         "unmatchedOwners": len(owners - found_owners),
         "parcelsRemoved": removed,
         "releasesDeleted": len(doomed),
-        "objectsDeleted": deleted + sent["deleted"],
+        "objectsDeleted": sent["deleted"],
         "sent": sent["sent"],
     }
-    if gone:
+    if report.detail["release"] is None:
+        report.warn("no current release remains")
+    elif gone:
         report.warn("the new release has no prebuilt stores: build them again")
     if report.counts["unmatchedKeys"] or report.counts["unmatchedOwners"]:
         report.warn("some entries of the list match no parcel of the current release")
@@ -145,6 +159,13 @@ def withdraw(
         report.warn("caches may hold deleted objects for a day: purge them at the host")
         report.warn("tell whoever keeps a mirror to delete the withdrawn releases")
     return report.save(work)
+
+
+def _remove_local(base, withdrawn):
+    for id in withdrawn:
+        directory = base / id
+        if (directory / MANIFEST).is_file() and not directory.is_symlink():
+            shutil.rmtree(directory)
 
 
 def _local(bucket: Bucket, base: Path, latest: dict[str, Any]) -> Path:
@@ -182,10 +203,13 @@ def _holds(con, bucket: Bucket, id: str, numbers: set[str], scratch: Path) -> bo
     """Whether a release of the bucket has a parcel with one of `numbers`. It goes by the
     objects and not by a manifest, which an upload that stopped lacks."""
     places = {tuple(n.split("/")[:2]) for n in numbers}
+    # An INSPIRE alias can point to a different authority's directory.
+    inspect_gb = any(country == "gb" for country, _ in places)
     for key in bucket.keys(f"{id}/"):
         parts = dict(p.split("=", 1) for p in key.split("/") if "=" in p)
         if not key.endswith(".parquet") or (
             (parts.get("country"), parts.get("jurisdiction")) not in places
+            and not (inspect_gb and parts.get("country") == "gb")
         ):
             continue
         path = scratch / "object.parquet"

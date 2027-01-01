@@ -1,6 +1,13 @@
 """Joins, identifiers and privacy boundaries of the Canadian source records."""
 
+import datetime
+import json
 from pathlib import Path
+
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
 
 from parcels.pipeline.record import load, tables_of
 
@@ -46,3 +53,80 @@ def test_nova_scotia_joins_on_the_account_and_has_no_sale_fields():
     for table in tables:
         assert table.join_fields("table") == table.join_fields("geometry") == ["aan"]
         assert not any(column.startswith("last_sale") for column in table.conform)
+
+
+def test_registry_map_alone_cannot_replace_assessment_keys():
+    from parcels.pipeline.release import _terms
+    from parcels.pipeline.work import PipelineError
+
+    registry = load(CA / "nb/parcels.json")
+    with pytest.raises(PipelineError, match="collide with assessment accounts"):
+        _terms(registry, registry.source_entry("2027-01-01", None))
+    assessment = load(CA / "nb/assessment.json")
+    assert {"address", "number", "street", "unit", "postcode"}.isdisjoint(assessment.conform)
+    assert not any(c.startswith("last_sale_") for c in assessment.conform)
+    assert assessment.conform["locality"]["field"] == "TA_Desc"
+    assert not any("location" in str(value).lower() for value in assessment.conform.values())
+    credit = assessment.source_entry("2027-01-01", None)
+    with pytest.raises(PipelineError, match="nobody has reviewed"):
+        _terms(assessment, credit)
+    for key, value in (
+        ("use_desc", "Location"),
+        ("locality", {"field": "Location"}),
+        ("parcel_id", {"field": "Pan", "lookup": {"00000000": "11111111"}}),
+        ("use_class", {"field": "Descript", "lookup": "different"}),
+    ):
+        changed = load(CA / "nb/assessment.json")
+        changed.conform[key] = value
+        with pytest.raises(PipelineError, match="requires the assessment"):
+            _terms(changed, credit)
+
+
+def test_new_brunswick_checks_the_actual_files_and_every_credit(tmp_path):
+    from parcels.pipeline.release import describe
+    from parcels.pipeline.work import PipelineError
+    from parcels.pipeline.write import partition
+    from parcels.tests.releases import CURRENT
+
+    template = pq.ParquetFile(next((CURRENT / "country=ca").rglob("part-*.parquet"))).read()
+    [credit, *_] = json.loads(template.schema.metadata[b"parcels:sources"])
+    assessment = "ca-nb-assessment"
+    blocked = {
+        "address": "1 Test Way", "number": "1", "street": "Test Way", "unit": "1",
+        "use_code": "Z", "use_desc": "Test location", "owner_name": "Fixture LLC",
+        "postcode": "X0X 0X0", "last_sale_year": 2026, "last_sale_month": 1,
+        "last_sale_date": datetime.date(2026, 1, 1), "last_sale_price": 0.0,
+    }
+    path = partition(tmp_path, "ca", "nb", "13")
+    path.parent.mkdir(parents=True)
+
+    def write_case(ids=(assessment,), **changes):
+        values = dict.fromkeys(blocked) | {
+            "source_id": assessment, "region": "nb", "jurisdiction": "13",
+        } | changes
+        table = template
+        for name, value in values.items():
+            field = table.schema.field(name)
+            column = pa.array([value] * table.num_rows, type=field.type)
+            table = table.set_column(table.schema.get_field_index(name), field, column)
+        credits = [credit | {"id": id} for id in ids]
+        metadata = table.schema.metadata | {b"parcels:sources": json.dumps(credits).encode()}
+        pq.write_table(table.replace_schema_metadata(metadata), path)
+
+    with duckdb.connect() as con:
+        write_case()
+        assert describe(con, tmp_path)[0][0]["source_ids"] == [assessment]
+        for credit_ids, changes in [
+            (["ca-nb-example"], {"source_id": "ca-nb-example"}),
+            ([assessment, "ca-nb-example"], {}),
+            ([assessment], {"source_id": "ca-nb-example"}),
+            ([assessment], {"region": "zz"}),
+            ([assessment], {"jurisdiction": "99"}),
+        ]:
+            write_case(credit_ids, **changes)
+            with pytest.raises(PipelineError, match="only assessment"):
+                describe(con, tmp_path)
+        for field, value in blocked.items():
+            write_case(**{field: value})
+            with pytest.raises(PipelineError, match="excludes sales and free-text"):
+                describe(con, tmp_path)

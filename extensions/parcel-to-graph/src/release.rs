@@ -366,13 +366,17 @@ impl Files {
 
 // ---- the JSON files -----------------------------------------------------
 
-#[derive(Debug, Deserialize)]
 struct Latest {
+    current: Option<Current>,
+    withdrawn: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Current {
     release: String,
     manifest: String,
     manifest_bytes: u64,
     manifest_sha256: String,
-    withdrawn: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -547,31 +551,84 @@ pub struct Release {
     pub indexed: Option<u64>,
 }
 
-/// The sentence that says which release is current, and whether `id` is
-/// known to be deleted. Nothing when `latest.json` cannot be read.
-fn current(files: &mut Files, address: &Address, id: &str) -> Option<(bool, String)> {
+/// Read the same pointer for resolution and for a missing pin's diagnostic.
+/// Only an explicit null, with history and no manifest fields, means empty.
+fn latest(files: &mut Files, address: &Address) -> Result<Latest, String> {
     let at = address.at("latest.json");
-    let text = files.whole(&at, MAX_LATEST).ok()??;
-    let latest: Latest = parse(&at, &text).ok()?;
-    is_release_id(&latest.release)
-        .then(|| (latest.withdrawn.iter().any(|w| w == id), latest.release))
+    let text = files.whole(&at, MAX_LATEST)?.ok_or_else(|| {
+        format!(
+            "{at} is missing: --release takes the address that holds it, or that and a \
+             release id, such as {}",
+            address.at("2027.01")
+        )
+    })?;
+    let mut pointer: Value = parse(&at, &text)?;
+    let withdrawn: Vec<String> = serde_json::from_value(pointer["withdrawn"].take())
+        .map_err(|e| format!("{at}: invalid withdrawn list: {e}"))?;
+    if withdrawn.iter().any(|id| !is_release_id(id))
+        || withdrawn.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(format!(
+            "{at}: expected distinct withdrawn release ids in order"
+        ));
+    }
+    let current = if pointer.get("release") == Some(&Value::Null) {
+        if withdrawn.is_empty()
+            || ["manifest", "manifest_bytes", "manifest_sha256"]
+                .iter()
+                .any(|field| pointer.get(field).is_some())
+        {
+            return Err(format!(
+                "{at}: a null release requires withdrawn ids and no manifest fields"
+            ));
+        }
+        None
+    } else {
+        let now: Current = serde_json::from_value(pointer)
+            .map_err(|e| format!("{at}: not as a release states it: {e}"))?;
+        if !is_release_id(&now.release) || withdrawn.contains(&now.release) {
+            return Err(format!(
+                "{at}: expected a valid release id absent from withdrawn"
+            ));
+        }
+        if now.manifest != format!("{}/manifest.json", now.release) {
+            return Err(format!(
+                "{at}: it names the manifest '{}' for release '{}'",
+                now.manifest, now.release
+            ));
+        }
+        if now.manifest_bytes == 0
+            || now.manifest_sha256.len() != 64
+            || !now
+                .manifest_sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(format!("{at}: invalid manifest size or digest"));
+        }
+        Some(now)
+    };
+    Ok(Latest { current, withdrawn })
 }
 
 /// Why there is no manifest of a pinned release.
 fn missing(files: &mut Files, address: &Address, id: &str) -> String {
     let none = format!("there is no release {id} at {}", address.base);
-    match current(files, address, id) {
-        // Never another release in place of the one asked for.
-        Some((true, now)) => format!(
-            "release {id} was withdrawn from {}. The current release is {now}",
-            address.base
-        ),
-        Some((false, now)) if now == id => format!(
+    let Ok(pointer) = latest(files, address) else {
+        return none;
+    };
+    let what = if pointer.withdrawn.iter().any(|w| w == id) {
+        format!("release {id} was withdrawn from {}", address.base)
+    } else {
+        none
+    };
+    match pointer.current {
+        Some(now) if now.release == id => format!(
             "{} names release {id}, and its manifest.json is missing. Try again later",
             address.at("latest.json")
         ),
-        Some((false, now)) => format!("{none}. The current release is {now}"),
-        None => none,
+        Some(now) => format!("{what}. The current release is {}", now.release),
+        None => format!("{what}. There is no current release"),
     }
 }
 
@@ -581,27 +638,10 @@ fn manifest(files: &mut Files, address: &Address) -> Result<(String, Manifest, S
     let (id, stated) = match &address.pinned {
         Some(id) => (id.clone(), None),
         None => {
-            let at = address.at("latest.json");
-            let text = files.whole(&at, MAX_LATEST)?.ok_or_else(|| {
-                format!(
-                    "{at} is missing: --release takes the address that holds it, or that and a \
-                     release id, such as {}",
-                    address.at("2027.01")
-                )
-            })?;
-            let latest: Latest = parse(&at, &text)?;
-            if !is_release_id(&latest.release)
-                || latest.manifest != format!("{}/manifest.json", latest.release)
-            {
-                return Err(format!(
-                    "{at}: it names the manifest '{}' for release '{}'",
-                    latest.manifest, latest.release
-                ));
-            }
-            (
-                latest.release,
-                Some((latest.manifest_bytes, latest.manifest_sha256)),
-            )
+            let now = latest(files, address)?
+                .current
+                .ok_or_else(|| format!("there is no current release at {}", address.base))?;
+            (now.release, Some((now.manifest_bytes, now.manifest_sha256)))
         }
     };
     let at = address.at(&format!("{id}/manifest.json"));
@@ -1260,6 +1300,98 @@ mod tests {
             format!("there is no release 2026.12 at {base}")
         );
         assert!(open(&base).contains("latest.json is missing"));
+    }
+
+    #[test]
+    fn an_empty_base_never_tries_a_withdrawn_manifest() {
+        let server = crate::test_server::Server::start();
+        let base = server.url("/p");
+        let pointer = serde_json::json!({
+            "version": "0.1", "release": null, "withdrawn": ["2026.12", "2027.01"]
+        });
+        server.put("/p/latest.json", pointer.to_string().into_bytes());
+        let read = |value: &str, purpose| {
+            server.reset();
+            open(
+                &Address::parse(value).unwrap(),
+                &selection(&["us/county/99001"], None),
+                false,
+                purpose,
+                0,
+            )
+            .err()
+            .unwrap()
+        };
+        for purpose in [Purpose::Plan, Purpose::Import, Purpose::List] {
+            assert_eq!(
+                read(&base, purpose),
+                format!("there is no current release at {base}")
+            );
+            assert_eq!(server.log(), ["GET /p/latest.json"]);
+        }
+        for id in ["2026.12", "2027.01"] {
+            assert_eq!(
+                read(&format!("{base}/{id}"), Purpose::Import),
+                format!("release {id} was withdrawn from {base}. There is no current release")
+            );
+            assert_eq!(
+                server.log(),
+                [
+                    format!("GET /p/{id}/manifest.json"),
+                    "GET /p/latest.json".into()
+                ]
+            );
+        }
+        assert_eq!(
+            read(&format!("{base}/2026.07"), Purpose::Plan),
+            format!("there is no release 2026.07 at {base}. There is no current release")
+        );
+    }
+
+    #[test]
+    fn malformed_pointers_are_never_taken_for_a_withdrawal() {
+        use serde_json::json;
+        let valid = json!({"version": "0.1", "release": null, "withdrawn": ["2026.12"]});
+        let mut invalid = vec![
+            json!({"version":"0.1", "withdrawn":["2026.12"]}),
+            json!({"version":"0.1", "release":null}),
+            json!({"version":"0.1", "release":null, "withdrawn":[]}),
+            json!({"version":"0.1", "release":null, "withdrawn":[null]}),
+            json!({"version":"0.1", "release":null, "withdrawn":["2026.12", "2026.13"]}),
+            json!({"version":"0.1", "release":null, "withdrawn":["2026.12", "2026.12"]}),
+            json!({"version":"0.1", "release":null, "withdrawn":["2026.12", "2026.11"]}),
+        ];
+        for field in ["manifest", "manifest_bytes", "manifest_sha256"] {
+            let mut pointer = valid.clone();
+            pointer[field] = Value::Null;
+            invalid.push(pointer);
+        }
+        for pointer in invalid {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path().display().to_string();
+            std::fs::write(dir.path().join("latest.json"), pointer.to_string()).unwrap();
+            let address = Address::parse(&base).unwrap();
+            let mut files = Files::new(&address, 0);
+            assert!(latest(&mut files, &address).is_err(), "{pointer}");
+            assert_eq!(
+                missing(&mut files, &address, "2026.12"),
+                format!("there is no release 2026.12 at {base}"),
+                "{pointer}"
+            );
+        }
+        let error = refusal(false, "latest.json", |l| {
+            l["withdrawn"] = json!(["2027.01"])
+        });
+        assert!(error.contains("absent from withdrawn"), "{error}");
+    }
+
+    #[test]
+    fn the_current_release_can_predate_a_withdrawn_one() {
+        // Only a newly allocated id must come after every retired id.
+        let error = refusal(false, "latest.json", |l| {
+            l["withdrawn"] = serde_json::json!(["2026.12", "2027.01.1"])
+        });
+        assert_eq!(error, "");
     }
 
     #[test]

@@ -24,7 +24,7 @@ import pyarrow.parquet as pq
 
 from .. import schema
 from ..schema import release as contract
-from . import boundary
+from . import boundary, inspire
 from .check import check
 from .fetch import Client
 from .geometry import CORNERS
@@ -294,6 +294,30 @@ def _read_work(root: Path) -> tuple[list[Place], dict[str, Terms]]:
 def _terms(record: Record, credit: dict[str, Any]) -> Terms:
     if record.source_entry(credit["retrieved"], credit["roll_year"]) != credit:
         raise PipelineError(f"{record.id}: its record differs from the files: run conform")
+    if record.id == "ca-nb-parcels":
+        raise PipelineError("registry parcel numbers collide with assessment accounts in New Brunswick")
+    if record.country == "ca" and (record.region == "nb" or record.jurisdiction == "13"):
+        # Allow only the reviewed source fields, including the fixed use lookup.
+        # A record's credits alone do not bind its mapping.
+        expected = {
+            "parcel_id": "Pan",
+            "roll_year": "Assess_Yr",
+            "use_class": {"field": "Descript", "lookup": "nb-assessment-description"},
+            "total_value": {"field": "Assess_Val", "kind": "assessed"},
+            "value_year": "Assess_Yr",
+            "tax_amount": "Tax_Levy",
+            "tax_year": "Assess_Yr",
+        }
+        fields = {k: v for k, v in record.conform.items() if k not in {"srs", "locality"}}
+        locality = record.conform.get("locality")
+        if (
+            record.id != "ca-nb-assessment"
+            or fields != expected
+            or not isinstance(locality, dict)
+            or locality.get("field") != "TA_Desc"
+            or set(locality) - {"field", "nulls"}
+        ):
+            raise PipelineError("New Brunswick requires the assessment account and taxing authority")
     if record.access["protocol"] == "file":
         raise PipelineError(f"{record.id}: a source with the protocol file is not released")
     if record.data["status"] == "candidate" or "reviewed" not in record.data["license"]:
@@ -327,11 +351,16 @@ def _one_directory_each(places: list[Place]) -> None:
     """A jurisdiction lies in one place, so that a key occurs once; and a release holds one
     retrieval of a source."""
     seen, credits = set(), {}
+    regions = {}
     for place in places:
         if place.label in seen:
             raise PipelineError(f"{place.label} comes from two inputs")
         seen.add(place.label)
         for credit in place.credits:
+            if credit["id"] in inspire.PREFIX:
+                root = place.root.resolve()
+                if regions.setdefault(credit["id"], root) != root:
+                    raise PipelineError("INSPIRE authorities must come from one regional harvest")
             if credits.setdefault(credit["id"], credit) != credit:
                 raise PipelineError(f"{credit['id']}: two retrievals of one source")
 
@@ -432,16 +461,27 @@ def assemble(
     return manifest
 
 
-def write_latest(base: Path, id: str, entry: dict[str, Any], withdrawn: Iterable[str]) -> dict:
+def write_latest(
+    base: Path, id: str | None, entry: dict[str, Any] | None, withdrawn: Iterable[str]
+) -> dict:
     document = {
         "version": contract.version(),
         "release": id,
-        "manifest": f"{id}/{MANIFEST}",
-        "manifest_bytes": entry["bytes"],
-        "manifest_sha256": entry["sha256"],
-        "withdrawn": sorted(set(withdrawn)),
     }
+    if id is not None:
+        if entry is None:
+            raise PipelineError("no manifest for the current release")
+        document.update(
+            manifest=f"{id}/{MANIFEST}",
+            manifest_bytes=entry["bytes"],
+            manifest_sha256=entry["sha256"],
+        )
+    elif entry is not None:
+        raise PipelineError("no manifest when there is no current release")
+    document["withdrawn"] = sorted(set(withdrawn))
     validate(LATEST, document)
+    if len(json.dumps(document, indent=2)) + 1 > LIMITS[LATEST]:
+        raise PipelineError("withdrawal history exceeds the latest.json reader limit")
     write_json(base / LATEST, document)
     return document
 
@@ -536,6 +576,7 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
     box = ", ".join(f"{'min' if c.endswith('min') else 'max'}(bbox.{c})" for c in CORNERS)
     paths = [p.relative_to(directory).as_posix() for p in directory.rglob("part-*.parquet")]
     objects, sources = [], {}
+    review = inspire.Review()
     for path in sorted(paths, key=contract.object_order):
         file = directory / path
         metadata = pq.read_metadata(file).metadata
@@ -556,6 +597,24 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
         own = dict(
             con.execute(f"SELECT source_id, count(*) FROM {read([file])} GROUP BY ALL").fetchall()
         )
+        if inspire.KEY in metadata or inspire.PREFIX.keys() & own.keys():
+            review.add(con, file)
+        if place["country"] == "ca" and (place["region"] == "nb" or place["jurisdiction"] == "13"):
+            if (
+                place["region"] != "nb" or place["jurisdiction"] != "13"
+                or [c["id"] for c in credits] != ["ca-nb-assessment"]
+                or set(own) != {"ca-nb-assessment"}
+            ):
+                raise PipelineError("only assessment accounts may supply New Brunswick parcels")
+            # Check the file itself, including when verifying a release from an older harvest.
+            if con.execute(
+                f"SELECT 1 FROM {read([file])} WHERE address IS NOT NULL OR number IS NOT NULL "
+                "OR street IS NOT NULL OR unit IS NOT NULL OR postcode IS NOT NULL "
+                "OR use_code IS NOT NULL OR use_desc IS NOT NULL OR owner_name IS NOT NULL "
+                "OR last_sale_date IS NOT NULL OR last_sale_year IS NOT NULL "
+                "OR last_sale_month IS NOT NULL OR last_sale_price IS NOT NULL LIMIT 1"
+            ).fetchone():
+                raise PipelineError("New Brunswick excludes sales and free-text locations")
         try:
             license = contract.object_class(credits)
         except ValueError as e:
@@ -585,6 +644,7 @@ def _describe(con, directory: Path) -> tuple[list[dict[str, Any]], list[dict[str
                 {code}, {sql_text(path)}, count(*), {box}
                 FROM {read([file])} WHERE {code} IS NOT NULL GROUP BY {code}"""
             )
+    review.verify(con)
     if not objects:
         raise PipelineError("a release without a parcel")
     directories = {(o["country"], o["jurisdiction"], o["path"].rpartition("/")[0]) for o in objects}
@@ -619,6 +679,14 @@ def validate(name: str, document: Any) -> None:
     validator = jsonschema.Draft202012Validator(contract.json_schema(Path(name).stem))
     for e in validator.iter_errors(document):
         raise PipelineError(f"{name}: {e.json_path}: {e.message[:200]}")
+    if name == LATEST:
+        current, withdrawn = document["release"], document["withdrawn"]
+        if current in withdrawn or withdrawn != sorted(withdrawn):
+            raise PipelineError("invalid withdrawn release list")
+        if current and document["manifest"] != f"{current}/{MANIFEST}":
+            raise PipelineError("the pointer names another release's manifest")
+        if any(not contract.is_release_id(i) for i in withdrawn):
+            raise PipelineError("invalid withdrawn release id")
 
 
 def parse(name: str, data: bytes) -> dict[str, Any]:
@@ -638,6 +706,8 @@ def read_latest(base: Path) -> dict[str, Any] | None:
 
 
 def entry_of(latest: dict[str, Any]) -> dict[str, Any]:
+    if latest["release"] is None:
+        raise PipelineError("No current release")
     return {"bytes": latest["manifest_bytes"], "sha256": latest["manifest_sha256"]}
 
 
@@ -683,6 +753,8 @@ def verify(con, directory: Path, id: str, entry: dict[str, Any]) -> dict[str, An
         | {"jurisdictions": s["coverage"]["jurisdictions"]}
         for s in sources
     ]
+    if any(c["id"] == "ca-nb-parcels" for c in credits):
+        wrong("only assessment accounts may supply New Brunswick parcels")
     if stated != credits:
         wrong(f"{SOURCES} differs from the data objects")
     if document.get("boundaries", []) != boundary.read(directory / o["path"] for o in objects):
