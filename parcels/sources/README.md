@@ -106,6 +106,42 @@ a fault. No record has been run on a whole state except `us-hi-parcels`, and no 
 through `stamp`. Several mappings were corrected after the sample runs. The notes of a record
 say what was inferred and not read.
 
+### United Kingdom
+
+| Area | Record | Class | Owners | Sample and coverage |
+| --- | --- | --- | --- | --- |
+| England | `gb-eng-inspire` | `restricted` | no | 296 authorities. Rutland and Melton had 52,053 polygons before removing repeats |
+| Wales | `gb-wls-inspire` | `restricted` | no | 22 authorities. Merthyr Tydfil had 28,345 polygons |
+| England and Wales | `gb-*-price-paid` (two tables) | `attribution` | no | Price and transfer date only. No address mapping |
+| England and Wales | `gb-*-inspire-lookup` (two tables) | `attribution` | no | November 2026 had 75,675 links for 70,239 transactions |
+
+HM Land Registry publishes the indicative extents of registered freehold titles.
+A default run reads polygons alone. The licence in each archive grants reuse with
+credit, but older metadata on data.gov.uk restricts Ordnance Survey geometry. A
+person must compare both with the [current conditions](https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions).
+The page refused an automated request. The polygon records remain restricted.
+
+A boundary polygon can appear in two authorities. The sample had 81 IDs in both
+Rutland and Melton. Authority-specific keys preserve those occurrences. For totals
+across authorities, compare footprints for each INSPIRE ID and count an identical
+footprint once. Investigate differing footprints before computing totals.
+The maintainer must decide whether releases should retain both keys.
+
+For a local sale join, copy the region's three JSON files to a private scratch
+directory outside the checkout, preserving the `gb/eng` or `gb/wls` layout.
+Put [pp-complete.csv](https://www.gov.uk/government/statistical-data-sets/price-paid-data-downloads)
+in `gb/out`. Concatenate the available [monthly lookup CSVs](https://www.gov.uk/government/statistical-data-sets/transaction-unique-identifier-and-inspire-id-look-up-table-dataset)
+in that directory as `pp-inspire-id-lookup.csv`. Keep both files headerless.
+Pass both `--table` paths explicitly, one for `price-paid.json` and one for
+`inspire-lookup.json`. Only transactions with one linked polygon qualify.
+The whole price attaches to that polygon even when the sale includes other land.
+Sale prices await legal review. Never commit the inputs or publish this output.
+
+Scotland has no record. Registers of Scotland publishes by registration county,
+while the contract takes a local authority code. Its download site names OGL v3
+and its information sheet points to personal, non-commercial use. A person must
+obtain written confirmation and settle the jurisdiction before adding a record.
+
 ## Parts and continuity
 
 New records may give each part its [coordinate system or join keys](../schema/source.md#joins).

@@ -1,0 +1,55 @@
+{
+  "id": "gb-wls-inspire",
+  "coverage": {
+    "country": "gb",
+    "region": "wls"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://use-land-property-data.service.gov.uk/datasets/inspire/download/{part}.zip",
+    "format": "gml",
+    "layer": "PREDEFINED",
+    "parts": {
+      "W06000001": "Isle_of_Anglesey_County_Council",
+      "W06000002": "Gwynedd_Council",
+      "W06000003": "Conwy_County_Borough_Council",
+      "W06000004": "Denbighshire_County_Council",
+      "W06000005": "Flintshire_County_Council",
+      "W06000006": "Wrexham_County_Borough_Council",
+      "W06000008": "Ceredigion_County_Council",
+      "W06000009": "Pembrokeshire_County_Council",
+      "W06000010": "Carmarthenshire_County_Council",
+      "W06000011": "Swansea_Council",
+      "W06000012": "Neath_Port_Talbot_County_Borough_Council",
+      "W06000013": "Bridgend_County_Borough_Council",
+      "W06000014": "Vale_of_Glamorgan_Council",
+      "W06000015": "Cardiff_Council",
+      "W06000016": "Rhondda_Cynon_Taf_County_Borough_Council",
+      "W06000018": "Caerphilly_County_Borough_Council",
+      "W06000019": "Blaenau_Gwent_County_Borough_Council",
+      "W06000020": "Torfaen_County_Borough_Council",
+      "W06000021": "Monmouthshire_County_Council",
+      "W06000022": "Newport_City_Council",
+      "W06000023": "Powys_County_Council",
+      "W06000024": "Merthyr_Tydfil_County_Borough_Council"
+    }
+  },
+  "cadence": "monthly",
+  "license": {
+    "class": "restricted",
+    "url": "https://use-land-property-data.service.gov.uk/datasets/inspire/download/Merthyr_Tydfil_County_Borough_Council.zip",
+    "text": "Index Polygons Spatial data (INSPIRE) service. Conditions of use. Your use of the Index Polygons Spatial data (INSPIRE) service is governed by conditions.\nThe INSPIRE Index Polygons and attributes provided in this service are available for use and reuse under the Open Government Licence (OGL). This licence enables public bodies to make their data available free of charge for reuse.\nUse under the OGL is free. If you fail to comply with any of the conditions of the OGL then the rights granted to you under the licence will end automatically.\nUnder the OGL, when reusing the data you must acknowledge the source of the data and include the following attribution statement:\nThis information is subject to Crown copyright and database rights [year of supply or date of publication] and is reproduced with the permission of HM Land Registry.\nIf you are reusing the polygons (including the associated geometry, namely x, y co-ordinates), you must also display the following Ordnance Survey attribution statement:\nThe polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights [year of supply or date of publication] Ordnance Survey 100026316.\nYou must provide a link to these conditions, where possible. You can use this link https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions.",
+    "attribution": true,
+    "attribution_text": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey 100026316. Conditions: https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions. Licensed under the Open Government Licence v3.0: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "conform": {
+    "srs": "EPSG:27700",
+    "parcel_id": "INSPIREID"
+  },
+  "notes": "HM Land Registry INSPIRE Index Polygons for Wales show indicative extents of registered freehold titles. The source has an identifier, two dates and a polygon. It lacks title numbers, addresses, use, values and owners. Gaps include leaseholds and unregistered land.\n\nOn 2027-01-01 the download page listed 318 files dated 6 December 2026, with updates on the first Sunday of each month. The 296 English and 22 Welsh authorities matched the April 2023 GSS codes by name in the ONS list LAD_APR_2023_UK_NC. The sample covered Merthyr Tydfil (W06000024, 28,345 features). Fetch keeps the anonymous cookie in memory. GML parsing stays local.\n\nThe licence URL points to the sampled archive. INSPIRE Download Licence.pdf in the archive permits reuse with both credits and excludes personal data. Older metadata on data.gov.uk places tighter Ordnance Survey limits on reuse of the geometry. Automated requests to the conditions page returned 403. The record stays restricted until a person compares the current conditions with both texts. Update the year of supply in the credits for later editions.\n\nINSPIREID is nationally assigned and unique within a file. A boundary polygon can occur in two authorities, with different keys. The Rutland and Melton files share 81 IDs. For totals across authorities, compare footprints within each ID. Count identical footprints once and investigate disagreements. An ID can change when the polygon is amended. The maintainer must settle any changes to keys and removals. The two sale tables require explicit selection."
+}
