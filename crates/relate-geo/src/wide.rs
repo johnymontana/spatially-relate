@@ -386,6 +386,14 @@ fn shared_boundary(a: &Shape, b: &Shape, tol: f64) -> (f64, bool) {
     let (mut total, mut near) = (0.0, false);
     for l in boundary(other) {
         let (w, s, e, n) = measure::expand_rect_m(&l.bounding_rect(), tol);
+        // Around a pole the box is the whole globe, as one fixed turn of
+        // it. Every turn of every edge there then needs a look, because
+        // `l` may lie on another one.
+        let (w, e) = if e - w >= 360.0 {
+            (f64::NEG_INFINITY, f64::INFINITY)
+        } else {
+            (w, e)
+        };
         for turn in [-360.0, 0.0, 360.0] {
             let found = AABB::from_corners([w + turn, s], [e + turn, n]);
             for hit in wide.tree.locate_in_envelope_intersecting(found) {
@@ -1480,6 +1488,82 @@ mod tests {
             &shape("POLYGON((10 70,40 70,20 90,10 70))"),
             &cap
         ));
+    }
+
+    /// A sector between two latitudes, east from one meridian to another,
+    /// stored in -180..180.
+    fn sector(w: f64, e: f64, base: &str, top: &str) -> Shape {
+        let corner = |i: i32, y: &str| {
+            let x = w + (e - w) * f64::from(i) / 4.0;
+            format!("{:.7} {y}", if x > 180.0 { x - 360.0 } else { x })
+        };
+        let south = (0..=4).map(|i| corner(i, base));
+        let north = (0..=4).rev().map(|i| corner(i, top));
+        let c: Vec<String> = south.chain(north).chain([corner(0, base)]).collect();
+        shape(&format!("POLYGON(({}))", c.join(",")))
+    }
+
+    /// Every meridian reaches the pole, so a search around it says nothing
+    /// about which turn of an edge lies beside the other one.
+    #[test]
+    fn meridians_shared_up_to_a_pole_count_at_any_longitude() {
+        let at = |y| Coord { x: 0.0, y };
+        let arc = measure::geodesic_distance_m(at(60.0), at(90.0));
+        let shared = |a: &Shape, b: &Shape| {
+            let length = |a, b| overlap(a, b, 0.05, WGS).unwrap().shared_boundary_m.unwrap();
+            let (there, back) = (length(a, b), length(b, a));
+            assert!((there - back).abs() < 1.0, "{there} {back}");
+            there / arc
+        };
+        for start in (-180..180).step_by(10) {
+            let w = f64::from(start);
+            let wide = sector(w, w + 200.0, "60", "90");
+            let rest = sector(w + 200.0, w + 360.0, "60", "90");
+            let part = sector(w + 200.0, w + 250.0, "60", "90");
+            let halves = [
+                sector(w, w + 180.0, "60", "90"),
+                sector(w + 180.0, w + 360.0, "60", "90"),
+            ];
+            assert!(matches!(
+                (&wide, &rest, &halves),
+                (
+                    Shape::Wide(_),
+                    Shape::Narrow(_),
+                    [Shape::Wide(_), Shape::Wide(_)]
+                )
+            ));
+            for (a, b, meridians) in [
+                (&wide, &rest, 2.0),
+                (&wide, &part, 1.0),
+                (&halves[0], &halves[1], 2.0),
+            ] {
+                let got = shared(a, b);
+                assert!((got - meridians).abs() < 1e-3, "{start} {got} {meridians}");
+            }
+        }
+        // Two features that are wide only because of a distant part.
+        let a = shape("MULTIPOLYGON(((-100 60,-70 60,-70 90,-100 90,-100 60)),((100 0,110 0,110 10,100 10,100 0)))");
+        let b = shape("MULTIPOLYGON(((-70 60,-40 60,-40 90,-70 90,-70 60)),((100 -30,110 -30,110 -20,100 -20,100 -30)))");
+        assert!((shared(&a, &b) - 1.0).abs() < 1e-3);
+    }
+
+    /// At 70° north, 1e-7° of longitude is 4 mm and 1e-5° is 38 cm. Only
+    /// the side that runs toward the pole is near the other sector.
+    #[test]
+    fn a_tolerance_applies_beside_a_pole_at_any_longitude() {
+        for start in (-180..180).step_by(10) {
+            let w = f64::from(start);
+            // Near enough to the pole to be searched for at every meridian.
+            let narrow = sector(w + 260.0, w + 360.0, "60", "89.99999");
+            for (gap, touches) in [(1e-7, true), (1e-5, false)] {
+                let wide = sector(w + gap, w + 200.0, "70", "80");
+                assert!(!holds("intersects", &narrow, &wide), "{start} {gap}");
+                for (a, b) in [(&narrow, &wide), (&wide, &narrow)] {
+                    let got = touches_within(a, b, 0.05, WGS).unwrap();
+                    assert_eq!(got, touches, "{start} {gap}");
+                }
+            }
+        }
     }
 
     #[test]

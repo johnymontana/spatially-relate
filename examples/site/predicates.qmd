@@ -200,8 +200,10 @@ accuracy. Inspect observations close to a cutoff.
   positive distances involving lines or areas. Keep the combined extent
   within 2° per axis, ±85° latitude and 0.9% endpoint cosine variation.
   Allow roughly 1% for distortion. Subdivide wider features. Longitude
-  wraps at ±180° along the narrow interval. Pair joins reject a residual
-  span of 180° or more. Named frames use Euclidean metres throughout.
+  wraps at ±180° along the narrow interval. The DE-9IM predicates also
+  accept features 180° wide or more and regions around a pole. Distances
+  between full geometries and `match` still reject them. Named frames use
+  Euclidean metres throughout.
 
 See the [distance limits](https://github.com/johnymontana/spatially-relate/blob/main/extensions/geo-enrich/README.md#distance)
 and [storage convention](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md).
