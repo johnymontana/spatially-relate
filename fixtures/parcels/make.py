@@ -22,14 +22,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
-import numpy as np  # noqa: E402
-import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
-import pyogrio  # noqa: E402
-import shapely  # noqa: E402
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pyogrio
+import shapely
 
-from parcels import schema  # noqa: E402
-from parcels.schema import release as contract  # noqa: E402
+from parcels import schema
+from parcels.schema import release as contract
 
 SEED = 20270101
 CELL = 0.001

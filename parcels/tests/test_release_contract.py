@@ -174,7 +174,8 @@ def test_release_order_is_by_directory_then_number():
         "share-alike/us-zz-a-b/country=us/region=zz/jurisdiction=3/part-0.parquet",
         "share-alike/us-zz-a/country=us/region=zz/jurisdiction=3/part-0.parquet",
     ]
-    assert sorted(paths[::-1], key=release.object_order) == paths
+    backwards = paths[::-1]
+    assert sorted(backwards, key=release.object_order) == paths
 
 
 @pytest.mark.parametrize("path", OBJECTS)

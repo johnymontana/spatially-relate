@@ -3,6 +3,7 @@
 import copy
 import csv
 import json
+import math
 import re
 import subprocess
 import sys
@@ -427,6 +428,10 @@ def test_the_raw_source_has_the_counts_it_promises():
 # --- the generator -----------------------------------------------------------------------
 
 
+def is_nan(value) -> bool:
+    return isinstance(value, float) and math.isnan(value)
+
+
 def content(path: Path):
     """What a file says, without the marks of the library versions that wrote it."""
     if path.suffix == ".parquet":
@@ -436,7 +441,7 @@ def content(path: Path):
         return file.read().to_pylist(), groups, metadata
     if path.suffix == ".gpkg":
         meta, _, wkb, values = pyogrio.raw.read(path)
-        cells = [["" if v != v or v is None else v for v in column] for column in values]
+        cells = [["" if v is None or is_nan(v) else v for v in column] for column in values]
         return meta["crs"], list(meta["fields"]), [bytes(g) for g in wkb], cells
     if path.name in ("latest.json", "manifest.json"):
         # Sizes and digests of Parquet files change with the library that wrote them.
