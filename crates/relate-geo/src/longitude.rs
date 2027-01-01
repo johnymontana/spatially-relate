@@ -192,6 +192,18 @@ fn step(a: Coord, b: Coord, long: bool) -> (f64, f64) {
     }
 }
 
+/// The change of longitude along every edge of a line or ring. Joins take
+/// it from here, so that they agree with the stored box.
+pub(crate) fn steps(path: &LineString, ring: bool) -> Vec<f64> {
+    let long = if ring {
+        reads_long(path)
+    } else {
+        on_seam(&path.0)
+    };
+    let edges = path.0.windows(2);
+    edges.map(|w| step(w[0], w[1], long).0).collect()
+}
+
 /// Whether the edges of `ring` with [`two_readings`] run the long way.
 ///
 /// This looks at how the ring is built and not at whether it is valid, so
@@ -256,21 +268,29 @@ fn winding(ring: &LineString, long: bool) -> f64 {
 }
 
 /// The pole a ring encloses when its edges lead all the way round the
-/// globe: the one on the smaller side, as the geodesic area has it.
+/// globe: the one on the side of the equator where the ring mostly lies
+/// ([`mean_sine`]).
 fn goes_round(ring: &LineString) -> Option<f64> {
     let long = reads_long(ring);
     if winding(ring, long) == 0. {
         return None;
     }
-    // Twice the area between the ring and the equator, with a sign for
-    // the direction of travel.
-    let (mut north, mut turn) = (0., 0.);
-    for w in ring.0.windows(2) {
-        let dx = step(w[0], w[1], long).0;
-        north += dx * ((w[0].y + w[1].y) * 0.5).to_radians().sin();
-        turn += dx;
-    }
-    Some(if north * turn < 0. { -90. } else { 90. })
+    let edges = ring.0.windows(2);
+    let edges = edges.map(|w| (step(w[0], w[1], long).0, w[0].y, w[1].y));
+    Some(if mean_sine(edges) < 0. { -90. } else { 90. })
+}
+
+/// The mean sine of latitude along a ring that goes round the globe, from
+/// the change of longitude and the two latitudes of each edge. The ring
+/// encloses the pole of the same sign, and near zero it about halves the
+/// globe. Joins read the side here too, so that they agree with the stored
+/// box. `areaM2` measures the smaller side of the geodesic polygon. That can
+/// be the other side when edges are very long.
+pub(crate) fn mean_sine(edges: impl Iterator<Item = (f64, f64, f64)>) -> f64 {
+    let (area, turn) = edges.fold((0., 0.), |(area, turn), (dx, a, b)| {
+        (area + dx * ((a + b) * 0.5).to_radians().sin(), turn + dx)
+    });
+    area / turn
 }
 
 /// The ring with every short step taken literally, so that it may run

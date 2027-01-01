@@ -25,10 +25,11 @@
 mod matching;
 mod reconcile;
 
-use geo::{BoundingRect, Coord, Geometry};
+use geo::{Coord, Geometry};
 use relate_geo::grid;
 use relate_geo::index::{PointIndex, SpatialIndex};
 use relate_geo::predicate::{self, Predicate};
+use relate_geo::wide::{self, Shape};
 use relate_geo::wire;
 use relate_geo::wkt_io;
 use relate_geo::Space;
@@ -322,6 +323,9 @@ fn parse_bbox(s: &str) -> Result<[f64; 4], String> {
 #[derive(Clone, Copy, PartialEq)]
 enum Need {
     Points,
+    /// Full geometry for the DE-9IM predicates, at any width.
+    Shapes,
+    /// Full geometry for distances, which need one local projection.
     Geometries,
 }
 
@@ -332,7 +336,7 @@ struct Side {
     eligible: Option<Vec<bool>>,
     ids: Vec<i64>,
     keys: Vec<String>,
-    geoms: Vec<Geometry<f64>>,
+    shapes: Vec<Shape>,
     points: Vec<Coord<f64>>,
     boxes: SpatialIndex,
     sphere: PointIndex,
@@ -342,7 +346,7 @@ struct Side {
 struct Node {
     id: i64,
     key: String,
-    geom: Option<Geometry<f64>>,
+    shape: Option<Shape>,
     point: Option<Coord<f64>>,
 }
 
@@ -356,7 +360,7 @@ fn decode_node(row: &Value, label: &str, need: Need, space: Space) -> Result<Nod
         .and_then(Value::as_str)
         .ok_or_else(|| format!("a :{label} node has no key property (was it imported by a spatially-relate package?)"))?
         .to_string();
-    let (geom, point) = match need {
+    let (shape, point) = match need {
         Need::Points => {
             let c = row
                 .get("loc")
@@ -364,20 +368,25 @@ fn decode_node(row: &Value, label: &str, need: Need, space: Space) -> Result<Nod
                 .ok_or_else(|| format!(":{label} node '{key}' has no loc"))?;
             (None, Some(c))
         }
-        Need::Geometries => {
+        Need::Shapes | Need::Geometries => {
             let wkt = row
                 .get("geom")
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!(":{label} node '{key}' has no geom"))?;
             let g = wkt_io::parse(wkt).map_err(|e| format!(":{label} node '{key}': {e}"))?;
-            let g = seam::prepare(g, space).map_err(|e| format!(":{label} node '{key}': {e}"))?;
-            (Some(g), None)
+            let shape = if need == Need::Shapes {
+                Shape::prepare(g, space)
+            } else {
+                seam::prepare(g, space).map(Shape::Narrow)
+            };
+            let shape = shape.map_err(|e| format!(":{label} node '{key}': {e}"))?;
+            (Some(shape), None)
         }
     };
     Ok(Node {
         id,
         key,
-        geom,
+        shape,
         point,
     })
 }
@@ -385,8 +394,15 @@ fn decode_node(row: &Value, label: &str, need: Need, space: Space) -> Result<Nod
 fn columns(need: Need) -> &'static [&'static str] {
     match need {
         Need::Points => &["loc"],
-        Need::Geometries => &["geom"],
+        Need::Shapes | Need::Geometries => &["geom"],
     }
+}
+
+/// The geometry of a shape read for distances ([`Need::Geometries`]).
+fn planar(shape: &Shape) -> Result<&Geometry, String> {
+    shape
+        .narrow()
+        .ok_or_else(|| "full-geometry distances need features under 180° wide".into())
 }
 
 /// Read a whole label into memory.
@@ -405,7 +421,7 @@ fn read_side(
         eligible: membership.map(|_| Vec::new()),
         ids: Vec::new(),
         keys: Vec::new(),
-        geoms: Vec::new(),
+        shapes: Vec::new(),
         points: Vec::new(),
         boxes: SpatialIndex::bulk_load(&[]),
         sphere: PointIndex::bulk_load(&[]),
@@ -425,8 +441,8 @@ fn read_side(
         }
         side.ids.push(node.id);
         side.keys.push(node.key);
-        if let Some(g) = node.geom {
-            side.geoms.push(g);
+        if let Some(s) = node.shape {
+            side.shapes.push(s);
         }
         if let Some(p) = node.point {
             side.points.push(p);
@@ -434,7 +450,9 @@ fn read_side(
     }
     match need {
         Need::Points => side.sphere = PointIndex::bulk_load_in(&side.points, space),
-        Need::Geometries => side.boxes = SpatialIndex::bulk_load_in(&side.geoms, space),
+        Need::Shapes | Need::Geometries => {
+            side.boxes = SpatialIndex::bulk_load_shapes(&side.shapes, space)
+        }
     }
     Ok(side)
 }
@@ -599,56 +617,56 @@ fn matches_for(
     let mut out = Vec::new();
     match opts.mode {
         Mode::De9im(pred) => {
-            let ga = a.geom.as_ref().expect("geometries were read");
-            let abox = ga
-                .bounding_rect()
-                .ok_or_else(|| format!("from-node '{}' has an empty geometry", a.key))?;
+            let sa = a.shape.as_ref().expect("geometries were read");
+            not_empty(sa, &a.key)?;
             let tolerant = pred == Predicate::Touches && opts.tolerance_m > 0.0;
-            let candidates = if tolerant {
-                to.boxes
-                    .candidates_near(&abox, opts.tolerance_m, opts.space)
-            } else if opts.space == Space::Geographic {
-                to.boxes
-                    .candidates_wrapping(abox.min().x, abox.min().y, abox.max().x, abox.max().y)
-            } else {
-                to.boxes.candidates(&abox).collect()
-            };
-            for j in candidates {
+            let radius = tolerant.then_some(opts.tolerance_m);
+            for j in to.boxes.candidates_for(sa, radius, opts.space) {
                 search.candidates += 1;
                 if to.ids[j] == a.id {
                     continue; // never relate a feature to itself
                 }
                 search.refinements += 1;
-                let (left, right) = seam::align(ga, &to.geoms[j], opts.space);
-                let (ga, gb) = (left.as_ref(), right.as_ref());
-                let holds = if tolerant {
-                    predicate::touches_within_in(ga, gb, opts.tolerance_m, opts.space)
-                } else {
-                    predicate::eval(pred, ga, gb)
+                let sb = &to.shapes[j];
+                let refused = |e| {
+                    format!(
+                        "cannot compare :{} '{}' to :{} '{}': {e}",
+                        opts.from, a.key, opts.to, to.keys[j]
+                    )
                 };
+                let holds = if tolerant {
+                    wide::touches_within(sa, sb, opts.tolerance_m, opts.space)
+                } else {
+                    wide::eval(pred, sa, sb, opts.space)
+                }
+                .map_err(refused)?;
                 if holds {
                     // overlapFraction is relative to the stored start node.
                     let (start, end) = if opts.undirected() && a.key > to.keys[j] {
-                        (gb, ga)
+                        (sb, sa)
                     } else {
-                        (ga, gb)
+                        (sa, sb)
                     };
-                    out.push((j, measure_props(start, end, opts, None)));
+                    out.push((j, measure_props(start, end, opts).map_err(refused)?));
                 }
             }
         }
         Mode::DWithin(radius) if opts.geometry => {
-            let ga = a.geom.as_ref().expect("geometries were read");
-            let abox = ga
-                .bounding_rect()
-                .ok_or_else(|| format!("from-node '{}' has an empty geometry", a.key))?;
-            for j in to.boxes.candidates_near(&abox, radius, opts.space) {
+            let sa = a.shape.as_ref().expect("geometries were read");
+            not_empty(sa, &a.key)?;
+            for j in to.boxes.candidates_for(sa, Some(radius), opts.space) {
                 search.candidates += 1;
                 if to.ids[j] == a.id {
                     continue;
                 }
                 search.refinements += 1;
-                let d = full_distance(ga, &to.geoms[j], opts, &a.key, &to.keys[j])?;
+                let d = full_distance(
+                    planar(sa)?,
+                    planar(&to.shapes[j])?,
+                    opts,
+                    &a.key,
+                    &to.keys[j],
+                )?;
                 if d <= radius {
                     out.push((j, distance_props(opts, d, None)));
                 }
@@ -678,6 +696,13 @@ fn matches_for(
     Ok(out)
 }
 
+fn not_empty(shape: &Shape, key: &str) -> Result<(), String> {
+    if shape.boxes().is_empty() {
+        return Err(format!("from-node '{key}' has an empty geometry"));
+    }
+    Ok(())
+}
+
 fn full_distance(
     a: &Geometry,
     b: &Geometry,
@@ -702,16 +727,11 @@ fn distance_props(opts: &Opts, d: f64, rank: Option<usize>) -> Map<String, Value
 }
 
 /// The optional measured properties of §3.2.
-fn measure_props(
-    a: &Geometry<f64>,
-    b: &Geometry<f64>,
-    opts: &Opts,
-    distance_m: Option<f64>,
-) -> Map<String, Value> {
+fn measure_props(a: &Shape, b: &Shape, opts: &Opts) -> Result<Map<String, Value>, &'static str> {
     let mut props = Map::new();
     let wants = |n: &str| opts.props.iter().any(|r| r == n);
     if wants("overlapAreaM2") || wants("overlapFraction") || wants("sharedBoundaryM") {
-        let o = predicate::overlap_in(a, b, opts.tolerance_m, opts.space);
+        let o = wide::overlap(a, b, opts.tolerance_m, opts.space)?;
         if wants("overlapAreaM2") {
             if let Some(v) = o.area_m2 {
                 props.insert("overlapAreaM2".into(), json!(v));
@@ -729,11 +749,11 @@ fn measure_props(
         }
     }
     if wants("distanceM") {
-        if let Some(d) = distance_m.or_else(|| measure::geometry_distance_in(a, b, opts.space)) {
+        if let Some(d) = wide::distance_m(a, b, opts.space)? {
             props.insert("distanceM".into(), json!(d));
         }
     }
-    props
+    Ok(props)
 }
 
 /// The pairing modes (DE-9IM, radius, kNN). The to-side is held in
@@ -746,7 +766,7 @@ fn run_pairs(
     scope: Option<reconcile::Scope>,
 ) -> Result<(String, Vec<String>), String> {
     let need = match opts.mode {
-        Mode::De9im(_) => Need::Geometries,
+        Mode::De9im(_) => Need::Shapes,
         Mode::DWithin(_) if opts.geometry => Need::Geometries,
         _ => Need::Points,
     };

@@ -1,5 +1,6 @@
 //! Read-only, source-preserving footprint and road proposals.
 use super::*;
+use geo::BoundingRect;
 use relate_geo::linear::LineIndex;
 
 const COLUMNS: &[&str] = &[
@@ -128,17 +129,14 @@ pub(super) fn propose(
     let stmt = statements::paged_read(&opts.to, COLUMNS, opts.to_where.as_deref())
         .map_err(|e| e.to_string())?;
     let mut targets = vec![];
-    let mut geoms = vec![];
+    let mut shapes = vec![];
     for row in session.read_paged(&stmt, 512)? {
         let row = row?;
-        geoms.push(
-            decode_node(&row, &opts.to, Need::Geometries, opts.space)?
-                .geom
-                .unwrap(),
-        );
+        let node = decode_node(&row, &opts.to, Need::Geometries, opts.space)?;
+        shapes.extend(node.shape);
         targets.push(row);
     }
-    let index = SpatialIndex::bulk_load_in(&geoms, opts.space);
+    let index = SpatialIndex::bulk_load_shapes(&shapes, opts.space);
     let stmt = statements::paged_read(&opts.from, COLUMNS, opts.filter_from().as_deref())
         .map_err(|e| e.to_string())?;
     let mut after = opts.from_cursor - 1;
@@ -153,7 +151,8 @@ pub(super) fn propose(
                 session.continue_from("from-cursor", node.id);
                 break 'pages;
             }
-            let geom = node.geom.unwrap();
+            let shape = node.shape.as_ref().ok_or("missing geometry")?;
+            let geom = planar(shape)?;
             let rect = geom
                 .bounding_rect()
                 .ok_or("cannot match an empty geometry")?;
@@ -163,7 +162,7 @@ pub(super) fn propose(
                 if row["id"] == other["id"] {
                     continue;
                 }
-                let (left, right) = relate_geo::seam::align(&geom, &geoms[j], opts.space);
+                let (left, right) = relate_geo::seam::align(geom, planar(&shapes[j])?, opts.space);
                 let (geom, target) = (left.as_ref(), right.as_ref());
                 let distance = full_distance(
                     geom,

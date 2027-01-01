@@ -7,10 +7,13 @@ use geo::{
 };
 use proptest::prelude::*;
 use relate_geo::longitude::join_bboxes;
+use relate_geo::predicate::Predicate;
 use relate_geo::rejections::{fault, Fault};
+use relate_geo::wide::{eval, overlap, Shape};
 use relate_geo::wkt_io::parse;
 use relate_geo::{Space, StoredGeometry};
 use serde_json::Value;
+use std::str::FromStr;
 
 const WGS: Space = Space::Geographic;
 
@@ -471,4 +474,240 @@ fn a_broken_belt_is_named_for_what_is_broken() {
     // A step at the antimeridian in a ring round the pole is not a side.
     let step = "POLYGON((0 64,90 62,180 60,180 65,-180 65,-180 70,-90 62,0 64))";
     assert_eq!(check(step), Some(Fault::GoesRound));
+}
+
+fn holds(name: &str, a: &Shape, b: &Shape) -> bool {
+    eval(Predicate::from_str(name).unwrap(), a, b, WGS).unwrap()
+}
+
+fn pin(x: f64, y: f64) -> Shape {
+    Shape::prepare(Geometry::Point(Point::new(x, y)), WGS).unwrap()
+}
+
+/// Import and join read the same edges, each with its own purpose. What
+/// one stores and accepts, the other must place in the same region.
+#[test]
+fn a_join_reads_global_regions_as_their_boxes_do() {
+    for (name, g) in regions() {
+        let stored = StoredGeometry::encode(&g).unwrap();
+        let shape = Shape::prepare(parse(&stored.geom).unwrap(), WGS).unwrap();
+        assert!(
+            holds("within", &pin(stored.lon, stored.lat), &shape),
+            "{name}"
+        );
+        let mut inside = 0;
+        for x in (-1799..1800).step_by(if name == "across-line" { 2 } else { 60 }) {
+            for y in (-89..90).step_by(4) {
+                let (x, y) = (f64::from(x) / 10., f64::from(y));
+                let within = holds("within", &pin(x, y), &shape);
+                if name != "across-line" {
+                    assert_eq!(within, g.contains(&Point::new(x, y)), "{name} {x} {y}");
+                }
+                inside += usize::from(within);
+                assert!(!within || in_box(stored.bbox, x, y), "{name} {x} {y}");
+            }
+        }
+        assert!(inside > 9, "{name} {inside}");
+    }
+}
+
+/// Long steep edges leave the two sides of these rings close in size.
+#[test]
+fn a_join_takes_the_side_of_a_polar_ring_that_its_box_takes() {
+    for (ring, pole) in [
+        ("0 -89,120 45,-120 45,0 -89", -90.),
+        ("0 89,120 -45,-120 -45,0 89", 90.),
+        ("-65 89.5,55 -30,175 -31,-65 89.5", 90.),
+        ("-178 42,110 -21,38 -35,-34 -22,-106 40,-178 42", 90.),
+        ("0 -60,90 -62,180 -60,-90 -62,0 -60", -90.),
+    ] {
+        let g = parse(&format!("POLYGON(({ring}))")).unwrap();
+        let stored = StoredGeometry::encode(&g).unwrap();
+        let [_, south, _, north] = stored.bbox;
+        assert_eq!((south == -90., north == 90.), (pole < 0., pole > 0.));
+        let shape = Shape::prepare(parse(&stored.geom).unwrap(), WGS).unwrap();
+        assert!(holds("within", &pin(7., pole), &shape), "{ring}");
+        assert!(!holds("intersects", &pin(7., -pole), &shape), "{ring}");
+        let loc = pin(stored.lon, stored.lat);
+        assert!(holds("within", &loc, &shape), "{ring}");
+    }
+}
+
+/// A belt with one edge from 180 to -180 is stored with a full box, while
+/// a join names that edge. Vertices along it settle the matter.
+#[test]
+fn a_join_asks_for_vertices_on_a_belt_that_import_accepts() {
+    for (wkt, joins) in [
+        ("POLYGON((-180 10,180 10,180 20,-180 20,-180 10))", false),
+        (
+            "POLYGON((-180 10,0 10,180 10,180 20,0 20,-180 20,-180 10))",
+            true,
+        ),
+    ] {
+        assert_eq!(check(wkt), None, "{wkt}");
+        assert_eq!(bbox(wkt), [-180., 10., 180., 20.], "{wkt}");
+        match Shape::prepare(parse(wkt).unwrap(), WGS) {
+            Ok(belt) => assert!(joins && holds("within", &pin(180., 15.), &belt), "{wkt}"),
+            Err(why) => assert!(!joins && why.contains("one edge joins 180°"), "{why}"),
+        }
+    }
+}
+
+/// The same ring started, and so closed, on another meridian.
+fn turned(wkt: &str, by: i32) -> String {
+    let turn = |x: f64| {
+        let x = x + f64::from(by);
+        if x > 180. {
+            x - 360.
+        } else if x < -180. {
+            x + 360.
+        } else {
+            x
+        }
+    };
+    let ring = wkt.split(',').map(|c| {
+        let (x, y) = c.split_once(' ').unwrap();
+        format!("{} {y}", turn(x.parse().unwrap()))
+    });
+    format!("POLYGON(({}))", ring.collect::<Vec<_>>().join(","))
+}
+
+/// A region that covers every longitude has to close somewhere. Wherever
+/// that is, and whichever vertex comes first, the sides that only close it
+/// are no boundary.
+#[test]
+fn a_region_may_close_on_any_meridian() {
+    let rings = [
+        // Belt, belt with steps where it closes, north cap, south cap.
+        (
+            "0 10,90 10,180 10,-90 10,0 10,0 20,-90 20,180 20,90 20,0 20",
+            10.,
+            20.,
+        ),
+        (
+            "0 10,120 10,-120 10,0 10,0 14,0 20,-120 20,120 20,0 20,0 13",
+            10.,
+            20.,
+        ),
+        (
+            "0 60,120 60,-120 60,0 60,0 90,-120 90,120 90,0 90",
+            60.,
+            90.,
+        ),
+        (
+            "0 -60,90 -60,180 -60,-90 -60,0 -60,0 -90,-90 -90,180 -90,90 -90,0 -90",
+            -90.,
+            -60.,
+        ),
+    ];
+    for (ring, south, north) in rings {
+        let vertices: Vec<&str> = ring.split(',').collect();
+        let middle = (south + north) / 2.;
+        for at in (-150..180).step_by(30).chain([1, -77]) {
+            for first in 0..vertices.len() {
+                let mut c = vertices.clone();
+                c.rotate_left(first);
+                c.push(c[0]);
+                let wkt = turned(&c.join(","), at);
+                let g = parse(&wkt).unwrap();
+                assert_eq!(fault(&g, WGS), None, "{wkt}");
+                let stored = StoredGeometry::encode(&g).unwrap();
+                assert_eq!(stored.bbox, [-180., south, 180., north], "{wkt}");
+                let shape = Shape::prepare(parse(&stored.geom).unwrap(), WGS)
+                    .unwrap_or_else(|e| panic!("{wkt}: {e}"));
+                let here = f64::from(at);
+                for x in [here, here + 1., here + 100.] {
+                    let x = if x > 180. { x - 360. } else { x };
+                    assert!(holds("within", &pin(x, middle), &shape), "{wkt} {x}");
+                    assert!(!holds("touches", &pin(x, middle), &shape), "{wkt} {x}");
+                    for edge in [south, north] {
+                        let pole = edge.abs() == 90.;
+                        assert_eq!(holds("within", &pin(x, edge), &shape), pole, "{wkt} {x}");
+                        assert_eq!(holds("touches", &pin(x, edge), &shape), !pole, "{wkt} {x}");
+                    }
+                }
+                let (w, e) = (here - 1., here + 1.);
+                let (w, e) = (if w < -180. { w + 360. } else { w }, e);
+                let (s, n) = (middle - 2., middle + 2.);
+                let across = [
+                    format!("LINESTRING({w} {s},{e} {n})"),
+                    format!("LINESTRING({at} {s},{at} {n})"),
+                    format!("POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))"),
+                    format!("POLYGON(({at} {s},{e} {s},{e} {n},{at} {n},{at} {s}))"),
+                ];
+                for other in across {
+                    let other = Shape::prepare(parse(&other).unwrap(), WGS).unwrap();
+                    assert!(holds("within", &other, &shape), "{wkt}");
+                    assert!(!holds("crosses", &other, &shape), "{wkt}");
+                    assert!(!holds("overlaps", &other, &shape), "{wkt}");
+                    let shared = overlap(&other, &shape, 0.05, WGS).unwrap();
+                    assert!(shared.shared_boundary_m.unwrap_or(0.) == 0., "{wkt}");
+                }
+                // One region, wherever it closes.
+                let home = parse(&turned(&format!("{ring},{}", vertices[0]), 50)).unwrap();
+                let home = Shape::prepare(home, WGS).unwrap();
+                assert!(holds("equals", &shape, &home), "{wkt}");
+            }
+        }
+    }
+    // Where only part of the closing sides meet, the rest is a boundary.
+    let step = "POLYGON((0 10,120 10,-120 10,0 15,0 25,-120 20,120 20,0 20,0 10))";
+    assert_eq!(check(step), None);
+    let step = Shape::prepare(parse(step).unwrap(), WGS).unwrap();
+    for (y, within) in [(12., false), (17., true), (22., false)] {
+        assert_eq!(holds("within", &pin(0., y), &step), within, "{y}");
+        assert_eq!(holds("touches", &pin(0., y), &step), !within, "{y}");
+    }
+}
+
+/// An edge between the two signs of 180 has two readings. Where the stored
+/// box takes it for a step along the antimeridian, so does a join.
+#[test]
+fn a_join_reads_an_edge_between_both_signs_of_180_as_the_box_does() {
+    let prepare = |wkt: &str| Shape::prepare(parse(wkt).unwrap(), WGS);
+    for (signs, plain) in [
+        (
+            "POLYGON((0 10,90 10,180 10,-180 20,90 20,0 20,0 10))",
+            "POLYGON((0 10,90 10,180 10,180 20,90 20,0 20,0 10))",
+        ),
+        (
+            "LINESTRING(0 0,90 0,180 5,-180 6,-90 0)",
+            "LINESTRING(0 0,90 0,180 5,180 6,-90 0)",
+        ),
+        (
+            "LINESTRING(0 0,90 0,180 5,-180 5,-90 0)",
+            "LINESTRING(0 0,90 0,180 5,-90 0)",
+        ),
+        (
+            "POLYGON((0 60,90 62,180 60,-180 60,-90 62,0 60))",
+            "POLYGON((0 60,90 62,180 60,-90 62,0 60))",
+        ),
+    ] {
+        assert_eq!(check(signs), check(plain), "{signs}");
+        let (a, b) = (prepare(signs).unwrap(), prepare(plain).unwrap());
+        assert!(holds("equals", &a, &b), "{signs}");
+    }
+    // Along the pole as well: the ring closes without the turn at the top.
+    let star = "POLYGON((0 60,-180 -90,60 30,180 90,-180 90,0 60))";
+    assert_eq!(check(star), None);
+    let star = prepare(star).unwrap();
+    for (x, y, within) in [
+        (-90.5, 44.7, true),
+        (-150.5, -45.3, true),
+        (-30.5, 14.7, false),
+        (30.5, 74.7, false),
+    ] {
+        assert_eq!(holds("within", &pin(x, y), &star), within, "{x} {y}");
+    }
+    // Read as running all the way round, at one latitude or at two.
+    for wkt in [
+        "LINESTRING(-180 0,180 0)",
+        "LINESTRING(-180 0,180 10)",
+        "POLYGON((-180 40,180 10,170 20,180 30,-180 40))",
+        "POLYGON((-180 60,0 60,180 60,-180 90,-180 60))",
+    ] {
+        assert_eq!(check(wkt), None, "{wkt}");
+        let why = prepare(wkt).unwrap_err();
+        assert!(why.contains("one edge joins 180°"), "{wkt}: {why}");
+    }
 }
