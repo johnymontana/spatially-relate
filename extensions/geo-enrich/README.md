@@ -115,9 +115,37 @@ representative points answer the question. Intersections have distance zero.
 The [WKT convention](../../docs/conventions.md#node-properties) takes
 the narrow interval across ±180°. `--bbox 179,-1,-179,1` filters source
 locations on both sides. The geometry index splits wrapping extents and
-tests each pair once. If a feature still spans 180° or more the command
-identifies its key and stops. Preview with `--dry-run` first because
-earlier batches can already be committed on a failed write run.
+tests each pair once.
+
+### Wide and polar features
+
+The DE-9IM predicates accept features 180° wide or more, such as an ocean
+basin, Antarctica or a country with distant territories. Draw a region
+around a pole closed along ±180° and the pole, as GeoJSON files do, or as a
+plain ring around the pole. Neither the cut nor the pole counts as a
+boundary, so a point at 180° or at the pole can be `within`. The stored
+feature does not change ([ADR 0080](../../docs/adr/ADR/0080.md)).
+
+```console
+$ relate run geo-enrich --from Region --predicate touches --props sharedBoundaryM -d ./store
+```
+
+With a wide feature in the pair, `sharedBoundaryM` is measured stretch by
+stretch. `overlapAreaM2` follows the edges as drawn, which differs from
+`areaM2` where edges are many degrees long.
+
+The command names the key and stops when:
+
+- one edge joins 180° to −180° away from a pole. Add vertices along it
+- a ring goes around the globe more than once, or divides it in half
+- a hole around a pole lies outside its polygon, or rings cross
+  where the shape is cut. Rings that cross elsewhere are not detected
+- a geometry collection is at least 180° wide
+- `--geometry` distances or `--predicate match` meet a wide feature. Split
+  it, or use representative points for distances.
+
+Preview with `--dry-run` first because earlier batches can already be
+committed on a failed write run.
 
 ## Local frames
 

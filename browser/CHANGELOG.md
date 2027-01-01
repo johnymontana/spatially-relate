@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The raster module opens global WGS 84 grids: 0–360° longitudes, a full circle of columns and rows on the poles. Positions in −180..180 sample a 0–360° grid and the reverse, bilinear sampling and tile reads continue across the seam of a full circle, and zones match across either convention. `planWindows` and `registration` follow the same turns of longitude. On a −180..180 global grid, bilinear samples within half a cell of ±180° now blend the two edge columns, and a position on 180° or on a pole that the grid meets is inside it (#260).
+- `geo-enrich` predicates accept features 180° wide or more, including regions around a pole, with the same results as the native command. They used to reject the whole join. A box or line drawn with one edge from 180° to −180° away from a pole is now rejected by name, where it used to match nothing (#271).
 
 ## 0.6.0 - 2026-12-27
 

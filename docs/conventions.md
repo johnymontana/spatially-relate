@@ -51,9 +51,15 @@ Rules:
   `geo-enrich` pair joins use that interval. A ring from 179° to −179°
   enclosing the seam is two degrees wide. Both signs of 180° identify
   the same meridian. A split polygon's cut is internal where the two
-  sides meet. Geodesic area follows the short edges. Split a feature
-  into smaller features before a full-shape join if both spans are
-  at least 180°. See [ADR 0048](adr/ADR/0048.md).
+  sides meet. Geodesic area follows the short edges.
+  See [ADR 0048](adr/ADR/0048.md).
+- **Features around the globe.** When both spans are at least 180°,
+  `geo-enrich` predicates follow the edges the short way around. Neither
+  a cut at ±180° nor an edge along a pole is a boundary. A ring that goes
+  once around the globe encloses the pole on its smaller side, as `areaM2`
+  does. Do not draw one edge from 180° to −180° except along a pole.
+  Full-shape distances still need a narrower feature.
+  See [ADR 0080](adr/ADR/0080.md).
 - **One winding.** Polygon rings are stored oriented per RFC 7946 (exterior
   counter-clockwise, holes clockwise) whatever the source used, and areas are measured
   independently of winding.
