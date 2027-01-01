@@ -6,6 +6,7 @@ use geo::{
     BoundingRect, Contains, Coord, CoordsIter, Geometry, LineString, MultiPolygon, Point, Polygon,
 };
 use proptest::prelude::*;
+use relate_geo::index::SpatialIndex;
 use relate_geo::longitude::join_bboxes;
 use relate_geo::predicate::Predicate;
 use relate_geo::rejections::{fault, Fault};
@@ -13,6 +14,7 @@ use relate_geo::wide::{eval, overlap, Shape};
 use relate_geo::wkt_io::parse;
 use relate_geo::{Space, StoredGeometry};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 const WGS: Space = Space::Geographic;
@@ -709,5 +711,413 @@ fn a_join_reads_an_edge_between_both_signs_of_180_as_the_box_does() {
         assert_eq!(check(wkt), None, "{wkt}");
         let why = prepare(wkt).unwrap_err();
         assert!(why.contains("one edge joins 180°"), "{wkt}: {why}");
+    }
+}
+
+/// The belt between two sides, given as (longitude, south, north) going
+/// east once round the globe, with its ring closed at `first`. Every
+/// choice has the same vertices. Away from the closing sides 180° is one
+/// vertex, and on them it has both signs, as RFC 7946 files write it.
+fn closed(sides: &[(f64, f64, f64)], first: usize) -> Geometry<f64> {
+    let n = sides.len();
+    let at = |i: usize| {
+        let (x, south, north) = sides[(first + i) % n];
+        let x = if x.abs() != 180. {
+            x
+        } else if i == 0 {
+            -180.
+        } else {
+            180.
+        };
+        (x, south, north)
+    };
+    let south = (0..=n).map(at).map(|(x, y, _)| (x, y));
+    let north = (0..=n).rev().map(at).map(|(x, _, y)| (x, y));
+    let ring = south.chain(north).chain([(at(0).0, at(0).1)]);
+    Geometry::Polygon(Polygon::new(ring.collect(), vec![]))
+}
+
+/// A belt between two parallels with `n` vertices along each, closed at
+/// the longitude `at`.
+fn parallels(n: i32, at: f64, south: f64, north: f64) -> Geometry<f64> {
+    let sides: Vec<_> = (0..n)
+        .map(|i| (-180. + 360. / f64::from(n) * f64::from(i), south, north))
+        .collect();
+    let first = sides.iter().position(|s| s.0 == at).unwrap();
+    closed(&sides, first)
+}
+
+/// What an import stores, as a join reads it back.
+fn joined(g: &Geometry<f64>) -> Shape {
+    let stored = StoredGeometry::encode(g).unwrap();
+    Shape::prepare(parse(&stored.geom).unwrap(), WGS).unwrap_or_else(|e| panic!("{e}: {g:?}"))
+}
+
+/// The names of the predicates that hold from `a` to `b`.
+fn relations(a: &Shape, b: &Shape) -> Vec<&'static str> {
+    let all = Predicate::ALL.iter().copied();
+    all.filter(|name| holds(name, a, b)).collect()
+}
+
+/// Shared length, overlap and its fraction, in both directions.
+fn measures(a: &Shape, b: &Shape) -> [Option<f64>; 6] {
+    let there = overlap(a, b, 0.05, WGS).unwrap();
+    let back = overlap(b, a, 0.05, WGS).unwrap();
+    [
+        there.shared_boundary_m,
+        there.area_m2,
+        there.fraction,
+        back.shared_boundary_m,
+        back.area_m2,
+        back.fraction,
+    ]
+}
+
+/// The tolerance on measured numbers in `tests/parity/README.md`.
+fn assert_same_measures(found: [Option<f64>; 6], wanted: [Option<f64>; 6], what: &str) {
+    for pair in found.into_iter().zip(wanted) {
+        match pair {
+            (Some(a), Some(b)) => {
+                assert!((a - b).abs() <= 1e-8 * b.abs().max(1.), "{what}: {a} {b}")
+            }
+            (a, b) => assert_eq!(a, b, "{what}"),
+        }
+    }
+}
+
+const CLOSED_AT: [f64; 4] = [-180., 0., 37.5, -120.];
+
+/// 60°S to 50°S, closed on four meridians, against everything that a join
+/// can meet there. The expected predicates are written out, so four forms
+/// that are wrong in the same way fail too.
+#[test]
+fn a_belt_joins_the_same_wherever_it_closes() {
+    let forms = CLOSED_AT.map(|at| {
+        let g = parallels(48, at, -60., -50.);
+        assert_eq!(fault(&g, WGS), None, "{at}");
+        let stored = StoredGeometry::encode(&g).unwrap();
+        assert_eq!(stored.bbox, [-180., -60., 180., -50.], "{at}");
+        joined(&g)
+    });
+    let touches: &[&str] = &["intersects", "touches"];
+    let overlaps: &[&str] = &["intersects", "overlaps"];
+    let holds_it: &[&str] = &["intersects", "contains", "covers"];
+    let edge: &[&str] = &["intersects", "touches", "covers"];
+    let inside: &[&str] = &["intersects", "within", "coveredBy"];
+    let equal: &[&str] = &[
+        "intersects",
+        "within",
+        "contains",
+        "covers",
+        "coveredBy",
+        "equals",
+    ];
+    let crosses: &[&str] = &["intersects", "crosses"];
+    let mut others: Vec<(String, Geometry<f64>, &[&str])> = Vec::new();
+    let mut add = |name: String, wkt: String, expected| {
+        others.push((name, parse(&wkt).unwrap(), expected));
+    };
+    // A region, a pin and a line of every kind at each closing meridian,
+    // and at one where no form closes.
+    for at in [180., 0., 37.5, -120., 99.] {
+        let (w, e) = (at - 5., if at == 180. { -175. } else { at + 5. });
+        let rect = |w: f64, s: f64, e: f64, n: f64| {
+            format!("POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))")
+        };
+        for (name, wkt, expected) in [
+            ("north", rect(w, -50., e, -40.), touches),
+            ("south", rect(w, -70., e, -60.), touches),
+            ("beside", rect(w, -50., at, -40.), touches),
+            ("through", rect(w, -55., e, -40.), overlaps),
+            ("inside", rect(w, -57., e, -53.), holds_it),
+            ("up to", rect(w, -60., at, -50.), holds_it),
+            ("apart", rect(w, -49., e, -40.), &[]),
+            ("pin", format!("POINT({at} -55)"), holds_it),
+            ("pin on the edge", format!("POINT({at} -50)"), edge),
+            ("pin outside", format!("POINT({at} -49)"), &[]),
+            (
+                "on the meridian",
+                format!("LINESTRING({at} -60,{at} -50)"),
+                holds_it,
+            ),
+            (
+                "over the meridian",
+                format!("LINESTRING({w} -58,{e} -52)"),
+                holds_it,
+            ),
+            (
+                "across the belt",
+                format!("LINESTRING({w} -65,{e} -45)"),
+                crosses,
+            ),
+            (
+                "along the edge",
+                format!("LINESTRING({w} -50,{e} -50)"),
+                edge,
+            ),
+        ] {
+            add(format!("{name} {at}"), wkt, expected);
+        }
+    }
+    add(
+        "wide box".into(),
+        "POLYGON((-100 -50,0 -50,100 -50,100 -40,0 -40,-100 -40,-100 -50))".into(),
+        touches,
+    );
+    add(
+        "world".into(),
+        "POLYGON((-180 -90,180 -90,180 90,-180 90,-180 -90))".into(),
+        inside,
+    );
+    // Other belts, each closed on a meridian of its own as well.
+    for at in CLOSED_AT.into_iter().chain([-37.5]) {
+        others.push((
+            format!("same belt closed on {at}"),
+            parallels(48, at, -60., -50.),
+            equal,
+        ));
+    }
+    for at in [0., -30.] {
+        for (south, north, expected) in [
+            (-50., -40., touches),
+            (-70., -60., touches),
+            (-55., -45., overlaps),
+            (-57., -53., holds_it),
+            (-65., -45., inside),
+            (-45., -40., &[]),
+        ] {
+            let name = format!("belt {south} {north} closed on {at}");
+            others.push((name, parallels(12, at, south, north), expected));
+        }
+    }
+    let shapes: Vec<Shape> = others.iter().map(|(_, g, _)| joined(g)).collect();
+    let index = SpatialIndex::bulk_load_shapes(&shapes, WGS);
+    let first: Vec<_> = shapes.iter().map(|s| measures(&forms[0], s)).collect();
+    let mut seen = BTreeSet::new();
+    for (at, form) in CLOSED_AT.iter().zip(&forms) {
+        let found = index.candidates_for(form, None, WGS);
+        for (i, (name, _, expected)) in others.iter().enumerate() {
+            let what = format!("closed on {at}, {name}");
+            let other = &shapes[i];
+            assert_eq!(relations(form, other), *expected, "{what}");
+            let back = relations(other, form);
+            for name in Predicate::ALL {
+                let turned = match *name {
+                    "within" => "contains",
+                    "contains" => "within",
+                    "covers" => "coveredBy",
+                    "coveredBy" => "covers",
+                    same => same,
+                };
+                assert_eq!(back.contains(name), expected.contains(&turned), "{what}");
+            }
+            assert!(expected.is_empty() || found.contains(&i), "{what}");
+            assert_same_measures(measures(form, other), first[i], &what);
+            seen.extend(expected.iter().copied());
+        }
+    }
+    assert_eq!(seen.len(), Predicate::ALL.len());
+
+    // The numbers are right, and not only the same. 10° of the parallel
+    // at 50°S on the WGS 84 ellipsoid, and the whole of it.
+    let phi = 50f64.to_radians();
+    let radius = 6_378_137. * phi.cos() / (1. - 0.006_694_379_990_14 * phi.sin().powi(2)).sqrt();
+    for (name, degrees) in [("north 0", 10f64), ("belt -50 -40 closed on -30", 360.)] {
+        let i = others.iter().position(|o| o.0 == name).unwrap();
+        for form in &forms {
+            let shared = overlap(form, &shapes[i], 0.05, WGS).unwrap();
+            let ratio = shared.shared_boundary_m.unwrap() / (radius * degrees.to_radians());
+            assert!((ratio - 1.).abs() < 1e-4, "{name} {ratio}");
+        }
+    }
+}
+
+/// A belt with uneven sides once round the globe, and the indexes of the
+/// vertices that it is to close on. The steps of [`band`] repeat until
+/// they are all the way round.
+fn round_belt() -> impl Strategy<Value = (Vec<(f64, f64, f64)>, Vec<usize>)> {
+    let step = (0.5f64..120., -60.0f64..-1., 1.0f64..60.);
+    let cut = (0.0f64..360., -60.0f64..-1., 1.0f64..60.);
+    (
+        -180.0f64..180.,
+        prop::collection::vec(step, 2..14),
+        prop::collection::vec(cut, 3),
+    )
+        .prop_map(|(west, steps, cuts)| {
+            // Random closing meridians first, so that they stay.
+            let mut round = cuts;
+            let mut x = 0.;
+            for (dx, low, high) in steps.into_iter().cycle() {
+                round.push((x, low, high));
+                x += dx;
+                if x >= 359.5 {
+                    break;
+                }
+            }
+            let mut sides: Vec<(f64, f64, f64, bool)> = Vec::new();
+            for (i, (x, low, high)) in round.into_iter().enumerate() {
+                let apart = |s: &(f64, f64, f64, bool)| {
+                    let d = (s.0 - x).abs();
+                    d.min(360. - d) > 0.01
+                };
+                if sides.iter().all(apart) {
+                    sides.push((x, low, high, i < 3));
+                }
+            }
+            sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let close = (0..sides.len()).filter(|i| sides[*i].3).collect();
+            let sides = sides.iter().map(|s| (wrap(west + s.0), s.1, s.2)).collect();
+            (sides, close)
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// The pairs of a belt do not depend on the meridian it closes on.
+    #[test]
+    fn a_belt_keeps_its_pairs_when_its_closing_meridian_moves(
+        (sides, close) in round_belt(),
+        from in 0usize..1000,
+        pins in prop::collection::vec((-180.0f64..180., -70.0f64..70.), 8),
+    ) {
+        let n = sides.len();
+        let from = from % n;
+        let to = (from + 1) % n;
+        let (a, b) = (sides[from], sides[to]);
+        let polygon = |ring: Vec<(f64, f64)>| Geometry::Polygon(Polygon::new(ring.into(), vec![]));
+        let lifted = |low: bool| -> Vec<_> {
+            let side = |s: &(f64, f64, f64)| if low { (s.0, -75., s.1) } else { (s.0, s.2, 75.) };
+            sides.iter().map(side).collect()
+        };
+        // Each with a predicate that has to hold, when there is one.
+        let mut others = vec![
+            // Between two vertices: the region north of the belt there, one
+            // half over its northern side, and one from side to side.
+            (polygon(vec![(a.0, a.2), (b.0, b.2), (b.0, 75.), (a.0, 75.), (a.0, a.2)]), Some("touches")),
+            (polygon(vec![(a.0, 0.), (b.0, 0.), (b.0, 75.), (a.0, 75.), (a.0, 0.)]), Some("overlaps")),
+            (polygon(vec![(a.0, a.1), (b.0, b.1), (b.0, b.2), (a.0, a.2), (a.0, a.1)]), Some("contains")),
+            // The rest of the globe to 75°, on both sides, and the belt.
+            (closed(&lifted(false), from), Some("touches")),
+            (closed(&lifted(true), to), Some("touches")),
+            (closed(&sides, from), Some("equals")),
+            (parallels(4, 90., -0.5, 0.5), Some("contains")),
+            (parallels(3, -60., 0., 75.), Some("overlaps")),
+            (parallels(6, -180., -75., 75.), Some("within")),
+        ];
+        // Small features on each closing meridian, and pins anywhere.
+        for i in &close {
+            let (x, low, high) = sides[*i];
+            let (w, e) = (wrap(x - 0.2), wrap(x + 0.2));
+            others.extend([
+                (polygon(vec![(w, -0.5), (e, -0.5), (e, 0.5), (w, 0.5), (w, -0.5)]), Some("contains")),
+                (Geometry::LineString(vec![(x, low), (x, high)].into()), Some("contains")),
+                (Geometry::LineString(vec![(x, 0.), (x, 75.)].into()), Some("crosses")),
+                (Point::new(x, 0.3).into(), Some("contains")),
+                (Point::new(x, low).into(), Some("touches")),
+                (Point::new(x, high).into(), Some("touches")),
+            ]);
+        }
+        others.extend(pins.into_iter().map(|(x, y)| (Point::new(x, y).into(), None)));
+        let others: Vec<_> = others.into_iter().map(|(g, name)| (joined(&g), name)).collect();
+        let index = {
+            let shapes: Vec<Shape> = others.iter().map(|o| o.0.clone()).collect();
+            SpatialIndex::bulk_load_shapes(&shapes, WGS)
+        };
+        let mut first: Option<Vec<_>> = None;
+        for i in close {
+            let g = closed(&sides, i);
+            prop_assert_eq!(fault(&g, WGS), None);
+            let b = StoredGeometry::encode(&g).unwrap().bbox;
+            prop_assert_eq!((b[0], b[2]), (-180., 180.));
+            let form = joined(&g);
+            let found = index.candidates_for(&form, None, WGS);
+            let mut pairs = Vec::new();
+            for (k, (other, wanted)) in others.iter().enumerate() {
+                let there = relations(&form, other);
+                prop_assert!(wanted.is_none_or(|w| there.contains(&w)), "{} {:?} {:?}", k, wanted, there);
+                prop_assert!(there.is_empty() || found.contains(&k), "{}", k);
+                prop_assert_eq!(holds("within", other, &form), there.contains(&"contains"), "{}", k);
+                // Regions only: the rest has no length or area.
+                pairs.push((there, (k < 4).then(|| measures(&form, other))));
+            }
+            let wanted = first.get_or_insert_with(|| pairs.clone());
+            for (k, (found, wanted)) in pairs.iter().zip(wanted).enumerate() {
+                prop_assert_eq!(&found.0, &wanted.0, "{}", k);
+                if let (Some(found), Some(wanted)) = (found.1, wanted.1) {
+                    assert_same_measures(found, wanted, &format!("{k}"));
+                }
+            }
+        }
+    }
+}
+
+/// Validation finds any crossing. A join finds one where it cuts the
+/// shape, and does not repair it.
+#[test]
+fn a_belt_that_crosses_itself_where_it_is_cut_is_refused() {
+    let sides = |dip: f64| -> Vec<(f64, f64, f64)> {
+        (-6..6)
+            .map(|i| f64::from(i) * 30.)
+            .map(|x| (x, -60., if x == 90. { dip } else { -50. }))
+            .collect()
+    };
+    let (valid, crossed) = (sides(-55.), sides(-70.));
+    for first in 0..valid.len() {
+        let at = valid[first].0;
+        let g = closed(&valid, first);
+        assert_eq!(fault(&g, WGS), None, "{at}");
+        assert!(Shape::prepare(g, WGS).is_ok(), "{at}");
+        let g = closed(&crossed, first);
+        assert_eq!(fault(&g, WGS), Some(Fault::RingCrossesItself), "{at}");
+        let why = Shape::prepare(g, WGS).unwrap_err();
+        assert!(why.contains("the rings cross or overlap"), "{at}: {why}");
+    }
+}
+
+/// Two parts that share a side are one region drawn in two pieces, which
+/// is not a valid multipolygon. Validation names it. In a feature at least
+/// 180° wide a join takes the shared side for a cut, on any meridian.
+#[test]
+fn parts_of_a_wide_region_that_share_a_side_join_as_one() {
+    let parts = "MULTIPOLYGON(((-100 0,0 0,30 0,30 20,0 20,-100 20,-100 0)),((30 10,100 10,100 30,30 30,30 10)))";
+    let whole = "POLYGON((-100 0,0 0,30 0,30 10,100 10,100 30,30 30,30 20,0 20,-100 20,-100 0))";
+    let move_by = |wkt: &str, by: f64| {
+        use geo::MapCoords;
+        parse(wkt).unwrap().map_coords(|c| Coord {
+            x: wrap(c.x + by),
+            y: c.y,
+        })
+    };
+    // Shared on 30°, on 120° with the eastern part over ±180°, on -100°.
+    for by in [0., 90., -130.] {
+        let (g, one) = (move_by(parts, by), move_by(whole, by));
+        assert_eq!(fault(&g, WGS), Some(Fault::PartsShareAnEdge), "{by}");
+        assert_eq!(fault(&one, WGS), None, "{by}");
+        let (g, one) = (joined(&g), joined(&one));
+        assert!(matches!(g, Shape::Wide(_)));
+        assert!(holds("equals", &g, &one), "{by}");
+        let x = wrap(30. + by);
+        // Shared from 10° to 20°, a side of one part beyond.
+        for (y, name) in [(15., "within"), (5., "touches"), (25., "touches")] {
+            let found = relations(&pin(x, y), &g);
+            assert!(found.contains(&name), "{by} {y} {found:?}");
+            assert_eq!(found, relations(&pin(x, y), &one), "{by} {y}");
+        }
+        let across = "POLYGON((29 12,31 12,31 18,29 18,29 12))";
+        let across = joined(&move_by(across, by));
+        assert!(holds("within", &across, &g), "{by}");
+        let wanted = measures(&one, &across);
+        assert_same_measures(measures(&g, &across), wanted, "over the shared side");
+        // The shared side is no boundary, so nothing runs along it.
+        let beside = joined(&move_by("POLYGON((30 10,40 10,40 20,30 20,30 10))", by));
+        let length = overlap(&beside, &g, 0.05, WGS).unwrap().shared_boundary_m;
+        let bottom = joined(&move_by("POLYGON((30 0,40 0,40 10,30 10,30 0))", by));
+        let under = overlap(&bottom, &g, 0.05, WGS).unwrap().shared_boundary_m;
+        let (length, under) = (length.unwrap(), under.unwrap());
+        // 10° of the parallel at 10° is 1,096 km. Of the meridian below it
+        // is 1,106 km more.
+        assert!((length / 1_096_000. - 1.).abs() < 2e-3, "{by} {length}");
+        assert!((under / 2_202_000. - 1.).abs() < 2e-3, "{by} {under}");
     }
 }
