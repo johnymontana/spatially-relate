@@ -7,6 +7,7 @@ blocks do not nest in, a test of their own.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,11 +15,13 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pyogrio
 import shapely
 
 from .. import schema
+from . import boundary
 from . import geometry as geo
 from .gdal import GEOMETRY, LAYER, convert_layer
 from .record import Record, load
@@ -27,7 +30,10 @@ from .work import PipelineError, Report, Work, sql_name, sql_text, unreadable_as
 #: Per country: the field of the block layer that holds the code, and how many characters
 #: of it each kind takes.
 BLOCKS = {
-    "us": ("GEOID20", {"state": 2, "county": 5, "tract": 11, "block_group": 12, "block": 15}),
+    "us": (
+        "GEOID20",
+        {"state": 2, "county": 5, "tract": 11, "block_group": 12, "block": 15},
+    ),
     "ca": ("DBUID", {"province": 2, "cd": 4, "da": 8, "db": 11}),
     "gb": ("OA21CD", {"oa": 9}),
 }
@@ -100,6 +106,8 @@ def stamp(
         work.duckdb(scratch) as con,
     ):
         finder = Finder(Path(blocks), block_layer, field, scratch / "blocks.gpkg")
+        prepared = [Path(blocks), *(t.path for t in layers.values())]
+        credits = boundary.read((p for p in prepared if p.suffix == ".parquet"), country)
         others = {
             kind: Finder(t.path, None, t.code, scratch / f"{kind}.gpkg")
             for kind, t in layers.items()
@@ -117,6 +125,7 @@ def stamp(
                 assign,
                 con,
                 report,
+                credits,
             )
     (work.path("stamped") / "sources.json").write_bytes((source / "sources.json").read_bytes())
     if report.counts["outsideEveryBlock"]:
@@ -128,25 +137,80 @@ class Finder:
     """Finds the polygon of a layer that holds a point."""
 
     def __init__(self, source: Path, layer: str | None, field: str, copy: Path):
-        self.path, self.field = convert_layer(source, copy, layer), field
+        self.field, self.rows = field, None
+        if source.suffix == ".parquet":
+            self.rows = AreaFile(source, field)
+            return
+        self.path = convert_layer(source, copy, layer)
         if field not in pyogrio.read_info(self.path, layer=LAYER)["fields"]:
             raise PipelineError(f"{source} has no field {field}")
 
     def near(self, box: tuple[float, ...]) -> tuple[shapely.STRtree, np.ndarray]:
         """The polygons around a jurisdiction, in the byte order of their codes."""
         pad = 1e-6
-        _, table = pyogrio.read_arrow(
-            self.path,
-            layer=LAYER,
-            columns=[self.field],
-            bbox=(box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad),
-        )
+        box = (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad)
+        if self.rows is None:
+            _, table = pyogrio.read_arrow(self.path, layer=LAYER, columns=[self.field], bbox=box)
+        else:
+            table = self.rows.near(box)
         codes = np.array(
-            [schema.source_text(v) or "" for v in table[self.field].to_pylist()], dtype=object
+            [schema.source_text(v) or "" for v in table[self.field].to_pylist()],
+            dtype=object,
         )
         order = np.argsort([c.encode() for c in codes], kind="stable")
         shapes = shapely.from_wkb(table[GEOMETRY].to_numpy(zero_copy_only=False))
         return shapely.STRtree(shapes[order]), codes[order]
+
+
+class AreaFile:
+    """A GeoParquet layer that `areas` wrote: read by row group, without a copy through GDAL."""
+
+    def __init__(self, source: Path, field: str):
+        try:
+            self.file, self.field = pq.ParquetFile(source), field
+        except (pa.ArrowException, OSError) as e:
+            raise PipelineError(f"{source} cannot be read: {type(e).__name__}") from None
+        names = self.file.schema_arrow.names
+        if field not in names:
+            raise PipelineError(f"{source} has no field {field}")
+        try:
+            about = json.loads((self.file.metadata.metadata or {}).get(b"geo", b"{}"))
+            column = about["columns"]["geometry"]
+            valid = (
+                about["primary_column"] == "geometry"
+                and column["encoding"] == "WKB"
+                and "crs" not in column
+                and column["covering"]["bbox"] == {c: ["bbox", c] for c in geo.CORNERS}
+                and self.file.schema_arrow.field("geometry").type == pa.binary()
+                and self.file.schema_arrow.field("bbox").type
+                == pa.struct([(c, pa.float64()) for c in geo.CORNERS])
+            )
+        except (KeyError, ValueError, TypeError):
+            valid = False
+        if not valid:
+            raise PipelineError(f"{source} is not a layer that the areas stage wrote")
+        parts = self.file.metadata.row_group(0) if self.file.num_row_groups else None
+        columns = range(parts.num_columns) if parts else ()
+        self.corners = {parts.column(i).path_in_schema: i for i in columns}
+
+    def near(self, box: tuple[float, ...]) -> pa.Table:
+        """The rows whose box meets `box`."""
+
+        def meets(group: int) -> bool:
+            about = self.file.metadata.row_group(group)
+            of = {c: about.column(self.corners[f"bbox.{c}"]).statistics for c in geo.CORNERS}
+            if any(s is None or not s.has_min_max for s in of.values()):
+                return True
+            low = of["xmin"].min <= box[2] and of["ymin"].min <= box[3]
+            return low and of["xmax"].max >= box[0] and of["ymax"].max >= box[1]
+
+        groups = [i for i in range(self.file.num_row_groups) if meets(i)]
+        table = self.file.read_row_groups(groups, columns=[self.field, "bbox", "geometry"])
+        at = {c: pc.struct_field(table["bbox"], c) for c in geo.CORNERS}
+        low = pc.and_(pc.less_equal(at["xmin"], box[2]), pc.less_equal(at["ymin"], box[3]))
+        high = pc.and_(pc.greater_equal(at["xmax"], box[0]), pc.greater_equal(at["ymax"], box[1]))
+        table = table.filter(pc.and_(low, high))
+        return pa.table({self.field: table[self.field], GEOMETRY: table["geometry"]})
 
 
 def locate(tree: shapely.STRtree, codes: np.ndarray, points: np.ndarray) -> list[str | None]:
@@ -185,7 +249,7 @@ def load_assignment(con, kind: str, table: Table) -> None:
         raise PipelineError(f"{kind}: {several} blocks have more than one code")
 
 
-def stamp_file(path, out, kinds, prefixes, finder, others, assign, con, report) -> None:
+def stamp_file(path, out, kinds, prefixes, finder, others, assign, con, report, credits) -> None:
     extent = con.execute(
         f"""SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax)
         FROM read_parquet({sql_text(path)})"""
@@ -204,6 +268,8 @@ def stamp_file(path, out, kinds, prefixes, finder, others, assign, con, report) 
 
     file = pq.ParquetFile(path)
     with pq.ParquetWriter(out, file.schema_arrow, compression="zstd", compression_level=1) as to:
+        if credits:
+            to.add_key_value_metadata(boundary.metadata(credits))
         for batch in file.iter_batches(65_536):
             shapes = geo.read_wkb(batch["geometry"].to_pylist())
             points = shapely.point_on_surface(shapes)

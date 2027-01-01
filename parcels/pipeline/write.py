@@ -13,6 +13,7 @@ import shapely
 
 from .. import schema
 from ..schema import release as contract
+from . import boundary
 from . import geometry as geo
 from .conform import PUBLIC_DROP, PUBLIC_NAME, PUBLIC_WITHHELD
 from .record import Record, load
@@ -43,13 +44,14 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
     with work.scratch("write") as scratch, work.duckdb(scratch) as con:
         for path in files:
             code = path.stem
+            boundaries = boundary.read([path], record.country)
             reason = not_public(credits[code])
             if reason and "public" in profiles:
                 refused[code] = reason
             for profile in profiles:
                 if profile == "public" and reason:
                     continue
-                relation = f"read_parquet({sql_text(path)})"
+                relation = input_rows(path)
                 if profile == "full":
                     # Preserve the decisions that cannot be inferred from the winning source.
                     # Keep this beside the private tree, even after suppress clears conformed/.
@@ -65,7 +67,13 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
                     relation = public_relation(con, relation)
                 target = partition(work.path(TREES[profile]), record.country, record.region, code)
                 rows = write_partition(
-                    con, relation, target, profile, credits[code], public_name=PUBLIC_NAME
+                    con,
+                    relation,
+                    target,
+                    profile,
+                    credits[code],
+                    public_name=PUBLIC_NAME,
+                    boundaries=boundaries,
                 )
                 report.add("parcels" if profile == "full" else "publicParcels", rows)
                 if not rows:
@@ -79,6 +87,20 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
         report.warn(f"no public file for {len(refused)} jurisdictions: {reasons}")
     report.detail["withheldFromPublic"] = refused
     return report.save(work)
+
+
+def input_rows(path: Path) -> str:
+    """Use the same whole-line decision for output and for the private audit.
+
+    Older conformed and stamped files can mark just one part of the line
+    after matching an owner across fields. Never reconstruct its other parts.
+    """
+    line = "[" + ", ".join(map(sql_text, schema.ADDRESS_LINE)) + "]"
+    return f"""(SELECT * REPLACE (
+        CASE WHEN list_has_any({PUBLIC_WITHHELD}, {line})
+             THEN list_distinct(list_concat({PUBLIC_WITHHELD}, {line}))
+             ELSE {PUBLIC_WITHHELD} END AS {PUBLIC_WITHHELD}
+        ) FROM read_parquet({sql_text(path)}))"""
 
 
 def public_relation(con, relation: str) -> str:
@@ -125,7 +147,7 @@ def partition(root: Path, country: str, region: str, jurisdiction: str, part: in
 
 
 def write_partition(
-    con, relation: str, target: Path, profile: str, sources: list[dict], public_name=None
+    con, relation: str, target: Path, profile: str, sources: list[dict], public_name=None, boundaries=None
 ) -> int:
     """Sort `relation`, the rows of one jurisdiction, and write them as one file.
 
@@ -173,6 +195,7 @@ def write_partition(
                 written += table.num_rows
             out.add_key_value_metadata(
                 {
+                    **boundary.metadata(boundaries or []),
                     "geo": json.dumps(geoparquet(kinds, box)),
                     "parcels:schema": schema.version(),
                     "parcels:profile": profile,

@@ -56,7 +56,7 @@ SECTIONS = {
             "recipe-browser-import", "browser-imports",
         ]),
         ("Export and share", ["derivatives"]),
-        ("Published parcel data", ["parcel-removal"]),
+        ("Published parcel data", ["parcel-removal", "parcel-operations"]),
         ("With an agent", ["agents.qmd", "recipe-mcp-agent"]),
         ("Deploy and release", ["offline.qmd", "migrate-proximity-join.qmd", "native-releases", "npm-releases"]),
     ],

@@ -127,4 +127,15 @@ def attribution(document: dict[str, Any], created: str) -> str:
                 "",
                 *(f"> {line}".rstrip() for line in s["license_text"].splitlines()),
             ]
+    if document.get("boundaries"):
+        lines += ["", "## Boundary sources"]
+        for s in document["boundaries"]:
+            lines += [
+                "",
+                f"### {s['id']}",
+                "",
+                s["attribution"],
+                "",
+                f"Retrieved {s['retrieved']} under [{s['license_class']}]({s['license_url']}).",
+            ]
     return "\n".join(lines) + "\n"

@@ -1,0 +1,39 @@
+{
+  "id": "ca-ns-residential",
+  "coverage": {
+    "country": "ca",
+    "region": "ns"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://www.thedatazone.ca/resource/a859-xvcs.csv?%24select=aan%2Cyear_built%2Cbedrooms%2Csquare_foot_living_area&%24limit=1000000",
+    "format": "csv"
+  },
+  "cadence": "unknown",
+  "license": {
+    "class": "attribution",
+    "url": "https://www.pvsc.ca/sites/default/files/shared/Open%20Data%20and%20Information%20Government%20Licence%20-%20PVSC%20and%20Participating%20Municipalities.pdf",
+    "text": "Open Data & Information Government Licence – PVSC & Participating Municipalities You are encouraged to use the Information that is available under this licence with only a few conditions. Using Information under this licence Use of any Information indicates your acceptance of the terms below. The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below. You are free to: Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose. You must, where you do any of the above: Acknowledge the source of the Information by including any attribution statement specified by the Information Provider(s) and, where possible, provide a link to this licence. If the Information Provider does not provide a specific attribution statement, or if you are using Information from several information providers and multiple attributions are not practical for your product or application, you must use the following attribution statement: Contains information licensed under the Open Data & Information Government Licence – PVSC & Participating Municipalities The terms of this licence are important, and if you fail to comply with any of them, the rights granted to you under this licence, or any similar licence granted by the Information Provider, will end automatically. Exemptions This licence does not grant you any right to use: Personal Information; Information or Records not accessible under the Freedom of Information and Protection of Privacy Act (Nova Scotia) or any other applicable laws; third party rights the Information Provider is not authorized to license; the names, crests, logos, or other official symbols of the Information Provider; and Information subject to other intellectual property rights, including patents, trade-marks and official marks.",
+    "attribution": true,
+    "attribution_text": "Contains information licensed under the Open Data & Information Government Licence – PVSC & Participating Municipalities",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "ca-ns-accounts",
+  "join_key": {
+    "table": "aan",
+    "geometry": "aan"
+  },
+  "conform": {
+    "year_built": "year_built",
+    "bedrooms": "bedrooms",
+    "building_area_m2": {
+      "field": "square_foot_living_area",
+      "scale": 0.09290304
+    }
+  },
+  "notes": "Property Valuation Services Corporation, Nova Scotia. https://www.thedatazone.ca/d/a859-xvcs. Residential Dwelling Characteristics. The service counted 386,186 rows on 378,881 accounts. Multiple dwellings may repeat an account's living unit total. Do not sum them. The pipeline leaves conflicting rows unattached. Living area is the published floor area in square feet, converted to square metres. It may exclude unfinished space. The CSV export requests up to one million records to avoid the API's default page. Check the live count before harvesting. If it reaches that limit, stop and update the request. The licence excludes personal information and third-party rights the publisher cannot license."
+}

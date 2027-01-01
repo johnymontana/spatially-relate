@@ -24,6 +24,7 @@ import pyarrow.parquet as pq
 
 from .. import schema
 from ..schema import release as contract
+from . import boundary
 from .check import check
 from .fetch import Client
 from .geometry import CORNERS
@@ -284,6 +285,7 @@ def _read_work(root: Path) -> tuple[list[Place], dict[str, Terms]]:
             if record is None:
                 raise PipelineError(f"{root}: no record of {credit['id']}: run conform")
             terms[record.id] = _terms(record, credit)
+        boundary.read(place.files, place.country)
         place.directory = _directory(place)
     return places, terms
 
@@ -481,6 +483,8 @@ def _index(con, directory, id, created, terms, names, row_group) -> dict[str, An
         order = contract.json_schema("sources")["$defs"]["source"]["required"]
         sources.append({k: (entry | added)[k] for k in order})
     document = head | {"sources": sources}
+    if boundaries := boundary.read(directory / o["path"] for o in objects):
+        document["boundaries"] = boundaries
     validate(SOURCES, document)
     write_json(directory / SOURCES, document)
     (directory / ATTRIBUTION).write_text(contract.attribution(document, created), encoding="utf-8")
@@ -677,6 +681,8 @@ def verify(con, directory: Path, id: str, entry: dict[str, Any]) -> dict[str, An
     ]
     if stated != credits:
         wrong(f"{SOURCES} differs from the data objects")
+    if document.get("boundaries", []) != boundary.read(directory / o["path"] for o in objects):
+        wrong("boundary credits differ from the data objects")
     text = (directory / ATTRIBUTION).read_bytes()
     if text != contract.attribution(document, manifest["created"]).encode():
         wrong(f"{ATTRIBUTION} is not made from {SOURCES}")
