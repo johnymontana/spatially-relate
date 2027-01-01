@@ -1,0 +1,55 @@
+{
+  "id": "gb-wls-inspire",
+  "coverage": {
+    "country": "gb",
+    "region": "wls"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://use-land-property-data.service.gov.uk/datasets/inspire/download/{part}.zip",
+    "format": "gml",
+    "layer": "PREDEFINED",
+    "parts": {
+      "W06000001": "Isle_of_Anglesey_County_Council",
+      "W06000002": "Gwynedd_Council",
+      "W06000003": "Conwy_County_Borough_Council",
+      "W06000004": "Denbighshire_County_Council",
+      "W06000005": "Flintshire_County_Council",
+      "W06000006": "Wrexham_County_Borough_Council",
+      "W06000008": "Ceredigion_County_Council",
+      "W06000009": "Pembrokeshire_County_Council",
+      "W06000010": "Carmarthenshire_County_Council",
+      "W06000011": "Swansea_Council",
+      "W06000012": "Neath_Port_Talbot_County_Borough_Council",
+      "W06000013": "Bridgend_County_Borough_Council",
+      "W06000014": "Vale_of_Glamorgan_Council",
+      "W06000015": "Cardiff_Council",
+      "W06000016": "Rhondda_Cynon_Taf_County_Borough_Council",
+      "W06000018": "Caerphilly_County_Borough_Council",
+      "W06000019": "Blaenau_Gwent_County_Borough_Council",
+      "W06000020": "Torfaen_County_Borough_Council",
+      "W06000021": "Monmouthshire_County_Council",
+      "W06000022": "Newport_City_Council",
+      "W06000023": "Powys_County_Council",
+      "W06000024": "Merthyr_Tydfil_County_Borough_Council"
+    }
+  },
+  "cadence": "monthly",
+  "license": {
+    "class": "attribution",
+    "url": "https://use-land-property-data.service.gov.uk/datasets/inspire#conditions",
+    "text": "Index Polygons Spatial data (INSPIRE) service. Conditions of use. Your use of the Index Polygons Spatial data (INSPIRE) service is governed by conditions.\nThe INSPIRE Index Polygons and attributes provided in this service are available for use and reuse under the Open Government Licence (OGL). This licence enables public bodies to make their data available free of charge for reuse.\nUse under the OGL is free. If you fail to comply with any of the conditions of the OGL then the rights granted to you under the licence will end automatically.\nUnder the OGL, when reusing the data you must acknowledge the source of the data and include the following attribution statement:\nThis information is subject to Crown copyright and database rights [year of supply or date of publication] and is reproduced with the permission of HM Land Registry.\nIf you are reusing the polygons (including the associated geometry, namely x, y co-ordinates), you must also display the following Ordnance Survey attribution statement:\nThe polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights [year of supply or date of publication] Ordnance Survey 100026316.\nYou must provide a link to these conditions, where possible. You can use this link https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions.",
+    "attribution": true,
+    "attribution_text": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey 100026316. Conditions: https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions. Licensed under the Open Government Licence v3.0: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "conform": {
+    "srs": "EPSG:27700",
+    "parcel_id": "INSPIREID"
+  },
+  "notes": "HM Land Registry INSPIRE Index Polygons, Wales: the indicative extents of registered freehold titles. The source has an id, two dates and the polygon. It has no title number, address, use, value or owner. Leasehold and unregistered land is absent, so gaps are expected. Landing page: https://use-land-property-data.service.gov.uk/datasets/inspire. Verified live on 2027-01-01: the download page lists 318 files, one for each local authority of England (296) and Wales (22). It dates the data 6 December 2026 and says that new files appear on the first Sunday of every month. The landing page itself refused an automated request (403), so its #conditions section was not seen. license.text was read in 'INSPIRE Download Licence.pdf', which is inside each downloaded zip. Read in full: Merthyr Tydfil (W06000024, 28,345 features). The other files were not opened and the total was not counted. The Planning Data service of MHCLG (https://www.planning.data.gov.uk/dataset/title-boundary), which collects the English files, gives 22,838,303 polygons, collected on 2026-12-07. attribution_text holds the two statements that the conditions require, with the year of supply in place of the bracketed text, the link they ask for and the link that the Open Government Licence asks for. Change the year 2026 when files of a later year are fetched. The licence does not cover personal data in the information. The parts map each file to the GSS code of 1 April 2023 by name, against the ONS list LAD_APR_2023_UK_NC. The 318 names match that list one to one. INSPIREID is unique in a file. HM Land Registry numbers the polygons nationally, and a polygon on a boundary is in the files of both authorities. Such a polygon becomes two parcels, one in each jurisdiction (81 ids are in both Rutland and Melton), so do not add up counts or areas over jurisdictions without removing repeats of parcel_id. An id can change when a polygon is amended. The download needs cookies: the service sets an anonymous session, redirects to the same address and then to a signed address that lasts 60 seconds. The fetch stage keeps no cookies, so it cannot download these files yet. Until it can, download the zips by hand and run from a copy of this record with the protocol file. The GML also names a schema on an internal host of HM Land Registry, which GDAL tries to reach and passes over with a message. gb-wls-price-paid beside this record joins by default and needs a local file. To run without sale prices, give it the header line alone, as its notes say."
+}
