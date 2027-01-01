@@ -107,13 +107,33 @@ class Bucket:
         with _cut_off(key):
             return answer["Body"].read(limit + 1)
 
-    def download(self, key: str, path: Path) -> None:
+    def download(self, key: str, path: Path, *, size: int | None = None) -> None:
         if (answer := self._call("get_object", Key=key)) is None:
             raise PipelineError(f"the bucket has no {key}")
         path.parent.mkdir(parents=True, exist_ok=True)
         with _cut_off(key), open(path, "wb") as f:
             while data := answer["Body"].read(1 << 20):
+                if size is not None and f.tell() + len(data) > size:
+                    raise PipelineError("unexpected object size")
                 f.write(data)
+            if size is not None and f.tell() != size:
+                raise PipelineError("unexpected object size")
+
+    def matches(self, key: str, entry: dict) -> bool:
+        """Absence permits upload. An immutable key with different bytes never does."""
+        if (answer := self._call("get_object", Key=key)) is None:
+            return False
+        digest = hashlib.sha256()
+        size = 0
+        with _cut_off(key):
+            while data := answer["Body"].read(1 << 20):
+                size += len(data)
+                if size > entry["bytes"]:
+                    break
+                digest.update(data)
+        if size != entry["bytes"] or digest.hexdigest() != entry["sha256"]:
+            raise PipelineError("stored archive differs from its digest")
+        return True
 
     def put(self, key: str, path: Path, entry: dict[str, Any], kind: str, cache: str) -> bool:
         """Upload a file unless the bucket has it. `entry` has its bytes and sha256. Returns

@@ -1013,3 +1013,127 @@ def test_cleanup_checks_the_listing_and_the_current_pointer(made, work, tmp_path
         published(work, made, s3)
     assert "2027.01/manifest.json" in s3.objects
     assert not any(op == "delete" for op, _ in s3.log)
+
+
+@pytest.fixture(scope="module")
+def batch_origin(tmp_path_factory):
+    """The synthetic US release and its first parcel-only county catalogue."""
+    root = tmp_path_factory.mktemp("batch-origin")
+    local = root / "local"
+    work = Work(root / "work", memory="1GB")
+    release(work, fixture_works(root / "in", *US), local, created="2027-01-25")
+    stores(work, local, archive(root / "county", local, layers=[]))
+    return local
+
+
+def store_batch(origin, s3, tmp_path, monkeypatch, city=True):
+    from parcels.operations import catalogue_stores
+
+    root = tmp_path / "batch"
+    root.mkdir()
+    options = {"area": "us/place/9900100", "parcels": 34} if city else {}
+    archive(root / "archives", origin, layers=[], **options)
+    monkeypatch.setenv("SELECTION", options.get("area", "us/county/99001"))
+    catalogue_stores(root, root / "base", bucket.Bucket(s3, "parcels"))
+
+
+def test_store_batches_keep_prior_areas_without_writing_the_pointer(
+    batch_origin, work, tmp_path, monkeypatch
+):
+    s3 = FakeS3()
+    published(work, batch_origin, s3)
+    index = "2027.01/stores.json"
+    (county,) = json.loads(s3.objects[index]["Body"])["stores"]
+    log = len(s3.log)
+    store_batch(batch_origin, s3, tmp_path, monkeypatch)
+    kept, city = json.loads(s3.objects[index]["Body"])["stores"]
+    assert county == kept and city["area"] == "us/place/9900100"
+    assert s3.log[log:] == [("put", "2027.01/" + city["path"]), ("put", index)]
+    store_batch(batch_origin, s3, tmp_path / "batch", monkeypatch, city=False)
+    assert json.loads(s3.objects[index]["Body"])["stores"][1] == city
+    assert ("put", "latest.json") not in s3.log[log:]
+
+
+@pytest.mark.parametrize("fault", ["archive", "missing", "size", "credits", "path", "id", "area"])
+def test_a_bad_earlier_store_stops_a_batch(batch_origin, work, tmp_path, monkeypatch, fault):
+    s3 = FakeS3()
+    published(work, batch_origin, s3)
+    index = "2027.01/stores.json"
+    catalogue = json.loads(s3.objects[index]["Body"])
+    (entry,) = catalogue["stores"]
+    key = "2027.01/" + entry["path"]
+    if fault == "archive":
+        s3.objects[key]["Body"] = bytes(entry["bytes"])
+    elif fault == "missing":
+        del s3.objects[key]
+    elif fault == "size":
+        entry["bytes"] -= 1
+    elif fault == "credits":
+        entry["layers"][0]["origin"] = "another release"
+    elif fault == "path":
+        entry["path"] = "../../escape"
+    elif fault == "id":
+        catalogue["release"] = "2027.02"
+    elif fault == "area":
+        entry["area"] = "us/county/99003"
+    s3.objects[index]["Body"] = json.dumps(catalogue).encode()
+    log = list(s3.log)
+    with pytest.raises(PipelineError):
+        store_batch(batch_origin, s3, tmp_path, monkeypatch)
+    assert s3.log == log
+
+
+@pytest.mark.parametrize("change", ["pointer", "catalogue", "damaged"])
+def test_store_batch_checks_the_origin_before_replacing_the_index(
+    batch_origin, work, tmp_path, monkeypatch, change
+):
+    s3 = FakeS3()
+    published(work, batch_origin, s3)
+    index = "2027.01/stores.json"
+    put = s3.put_object
+
+    def during_upload(**kwargs):
+        result = put(**kwargs)
+        key = kwargs["Key"]
+        if key.endswith(".tar.gz"):
+            if change == "pointer":
+                del s3.objects["latest.json"]
+            elif change == "catalogue":
+                s3.objects[index]["Body"] += b" "
+            else:
+                s3.objects[key]["Body"] = b"truncated"
+        return result
+
+    monkeypatch.setattr(s3, "put_object", during_upload)
+    old = len(s3.log)
+    with pytest.raises(PipelineError, match="changed|digest"):
+        store_batch(batch_origin, s3, tmp_path, monkeypatch)
+    assert len(s3.log) == old + 1 and s3.log[-1][1].endswith(".tar.gz")
+
+
+def test_batch_rejects_stale_local_stores_and_files_outside_the_selection(
+    batch_origin, tmp_path, work
+):
+    from parcels.operations import check_archives
+    from parcels.pipeline.publish import publish_stores
+
+    local = shutil.copytree(batch_origin, tmp_path / "local")
+    current = read_latest(local)
+    directory = local / current["release"]
+    archives = archive(tmp_path / "city", local, area="us/place/9900100", layers=[], parcels=34)
+    stores(work, local, archives)
+    data = (directory / "stores.json").read_bytes()
+    manifest = read_json(directory / "manifest.json")
+    with pytest.raises(PipelineError, match="unselected"):
+        publish_stores(None, directory, manifest, current, None, {"us/place/9900100"})
+    with pytest.raises(PipelineError, match="wrong release"):
+        publish_stores(
+            None, directory, manifest, current | {"release": "2027.02"}, data, {"us/place/9900100"}
+        )
+    with pytest.raises(PipelineError, match="counties"):
+        check_archives(archives, "us-place-9900100")
+    path = archives / "us-place-9900100.tar.gz"
+    path.rename(tmp_path / "elsewhere")
+    path.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(PipelineError, match="incomplete"):
+        check_archives(archives, "us/place/9900100")

@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 
 from .. import schema
 from ..schema import release as contract
+from .bucket import LARGEST, Bucket
 from .release import (
     AREAS,
     ATTRIBUTION,
@@ -99,7 +100,17 @@ def read_stores(directory: Path, manifest: dict[str, Any]) -> list[dict[str, Any
     path = directory / STORES
     if not path.is_file():
         return []
-    document = parse(STORES, path.read_bytes())
+    entries = _entries(directory, manifest, path.read_bytes())
+    for entry in entries:
+        archive = directory / entry["path"]
+        if not archive.is_file() or digest(archive) != {k: entry[k] for k in ("bytes", "sha256")}:
+            raise PipelineError(f"{STORES}: {entry['path']} is not the archive it describes")
+    return entries
+
+
+def _entries(directory: Path, manifest: dict, data: bytes) -> list[dict]:
+    """Check the catalogue against the release before using any of its paths."""
+    document = parse(STORES, data)
     if document["release"] != manifest["release"]:
         raise PipelineError(f"{STORES} is of the release {document['release']}")
     ids = [s["id"] for s in document["stores"]]
@@ -109,10 +120,26 @@ def read_stores(directory: Path, manifest: dict[str, Any]) -> list[dict[str, Any
         made = expected(directory, manifest, entry["area"], entry)
         if {k: entry[k] for k in made} != made:
             raise PipelineError(f"{STORES}: {entry['id']} does not agree with the release")
-        archive = directory / entry["path"]
-        if not archive.is_file() or digest(archive) != {k: entry[k] for k in ("bytes", "sha256")}:
-            raise PipelineError(f"{STORES}: {entry['path']} is not the archive it describes")
     return document["stores"]
+
+
+def restore_stores(directory: Path, manifest: dict, bucket: Bucket, data: bytes) -> None:
+    """Restore only the current, parcel-only catalogue into a fresh protected workspace."""
+    release = manifest["release"]
+    for entry in _entries(directory, manifest, data):
+        count, _, sources = held(directory, manifest, entry["area"])
+        if (
+            not count
+            or entry["bytes"] > LARGEST
+            or entry["layers"] != [parcel_layer(directory, release, sources, entry["parcels"])]
+        ):
+            raise PipelineError("unverified store size, layers or credits")
+        archive = directory / entry["path"]
+        bucket.download(f"{release}/{entry['path']}", archive, size=entry["bytes"])
+        if digest(archive)["sha256"] != entry["sha256"]:
+            raise PipelineError("previous store digest differs from the catalogue")
+        _check_archive(archive, entry, release)
+    (directory / STORES).write_bytes(data)
 
 
 def expected(directory: Path, manifest: dict, area: str, given: dict) -> dict[str, Any]:
@@ -250,6 +277,8 @@ def _check_archive(archive: Path, entry: dict[str, Any], release: str) -> None:
                 if not (member.isfile() or member.isdir()) or ".." in path.parts:
                     raise PipelineError(f"{archive.name}: {member.name} is not a plain file")
                 if path == PurePosixPath(ATTRIBUTION) and member.isfile():
+                    if text is not None or member.size > 16_000_000:
+                        raise PipelineError("duplicate or oversized store attribution")
                     text = tar.extractfile(member).read().decode("utf-8")
                 elif path.parts[:1] != (entry["id"],):
                     raise PipelineError(f"{archive.name}: {member.name} does not belong in it")

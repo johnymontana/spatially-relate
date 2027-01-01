@@ -4,7 +4,7 @@
     "workflow_dispatch": {
       "inputs": {
         "areas": {
-          "description": "All US county or place selectors, comma-separated (up to 200)",
+          "description": "US county or place selectors for this batch, comma-separated (up to 200)",
           "type": "string",
           "required": true
         }
