@@ -78,6 +78,7 @@ ask for.
 ## What comes first
 
 1. **The first release** holds US sources with an explicit licence. It names no owner at all.
+   Florida and Texas are planned for it, under the same rules.
 2. **After a legal review** we may add the names of organisations and public bodies, sources of
    the class presumed, and UK sale prices without addresses.
 
@@ -100,8 +101,9 @@ correction there reaches a later release.
 
 A release does not change once it is out. So that we can still remove a parcel, we make a new
 release without it and delete the old ones that hold it. We keep a private list of removed
-parcels, so that they do not come back. The list would itself point to the people it protects.
-It is never published.
+parcels and leave them out of later releases. A parcel that the agency gives a new number [can
+come back](parcel-removal.md#what-we-cannot-do), and then has to be reported again. The list would
+itself point to the people it protects. It is never published.
 
 We cannot recall copies that others have already downloaded, and we cannot change the agency's
 own website.

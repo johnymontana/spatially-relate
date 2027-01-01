@@ -38,7 +38,7 @@ viewer's **Export counts** applies an even smaller list to its journal.
 | Field viewer | Original positions, device times, optional notes, decision and receipt journal, staged and rollback sources | Precise exports require an explicit action. Removal and rollback keep the journal. Reconcile pending events before retiring a profile. |
 | Python and notebooks | Original frames, plots, exception context, temporary inputs, SQL or Cypher results, IPYNB outputs and checkpoints | Work offline in a private directory. Clear outputs and review embedded HTML, paths, maps and attachments before distribution. |
 | MCP | Configured database, approved source aliases, trusted client's requests, tool output, progress tokens and client logs | Use local stdio and the [scoped example](../mcp/README.md#limit-an-import-to-one-source-and-label). Protect the client as well as the server. A hosted client can transmit the whole response. |
-| Parcel files and stores | Downloads from agencies, files of the full profile, stores made with `--owners`, and the suppression list. They can name people and where they live | Keep the suppression list outside every checkout. To remove an owner for good, build a fresh store. See [parcel data](#parcel-data). |
+| Parcel files and stores | Downloads from agencies, files of the full profile, stores made with `--owners` or `--raw-props`, and the suppression list. They can name people and where they live | Keep the suppression list outside every checkout. To remove an owner for good, build a fresh store. See [parcel data](#parcel-data). |
 
 Set a retention deadline and identify the custodian before capture. Include
 source and derived snapshots, histories, sync files, receipts, application
@@ -57,10 +57,16 @@ included. The [pipeline](../parcels/pipeline/README.md) writes it on your
 machine only. Do not publish it or share a store made from it. You take on the
 duties that the agency's terms and privacy law attach to it.
 
-`parcel-to-graph` writes owners only with `--owners`. A later import removes
-links to former owners. Their `Owner` nodes keep the name. An import also
-removes no parcel that a newer release lacks. Build a fresh store after a
-parcel has been withdrawn.
+`parcel-to-graph` writes `Owner` nodes only with `--owners`. With `--raw-props` it
+stores the source columns that the schema does not map, as the property `raw`.
+Those can hold a person's name too, even without `--owners`.
+
+Importing again does not clean a store. A later import with `--owners` removes
+links to former owners, but their `Owner` nodes keep the name. An import without
+`--owners` leaves the old links, with the mailing addresses on them. An import
+without `--raw-props` leaves `raw`. No import removes a parcel that a newer
+release lacks. Build a fresh store to remove an owner, or after a parcel has been
+withdrawn.
 
 No parcel release exists yet. Reading one from its host will show that host your
 IP address and the files you read, and so the county you are interested in.

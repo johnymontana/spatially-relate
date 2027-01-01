@@ -41,8 +41,8 @@ You need not say why you ask or prove who you are.
 ### If you want every parcel under a name removed
 
 Add one line to the private report: the owner's name exactly as the office prints it, and the
-county. We then look for that name each time we build a release. This also helps when an office
-gives a parcel a new number.
+county. We then look for that name each time we build a release. This can also catch a parcel that
+gets a new number, but [not always](#what-we-cannot-do).
 
 ### If the name of an organisation should go
 
@@ -61,7 +61,7 @@ Do not send any of these, even in the private report:
 
 1. A maintainer reads the report and answers in it. If the parcel cannot be found, they ask.
 2. The parcel goes on a private list. Every parcel with the same number goes with it. Several
-   flats can share one number. Every later release leaves them out.
+   flats can share one number. Later releases leave that number out.
 3. We build a new release without the parcel and do not wait for the next planned one.
 4. We delete the earlier releases that hold the parcel, their ready-made databases, and the
    copies on mirrors that we control.
@@ -69,9 +69,16 @@ Do not send any of these, even in the private report:
 
 The closed report stays on GitHub, where you and the maintainers can still read it.
 
-**What we cannot do.** We cannot recall copies that other people downloaded. Someone who holds an
-old copy and a new one can compare them and see that a parcel is missing. We do not say which
-parcels were removed, or why.
+### What we cannot do
+
+- **We cannot promise that the parcel stays out for good.** Our list holds its number. If the
+  office renumbers the parcel, splits it or merges it with another, it can appear again under the
+  new number. Adding the owner's name catches this only where the office still gives us that name
+  in the same form. It does not help where the office hides the name, spells it differently or
+  gives us no names at all. If you see the parcel again, send a new report.
+- We cannot recall copies that other people downloaded. Someone who holds an old copy and a new
+  one can compare them and see that a parcel is missing. We do not say which parcels were removed,
+  or why.
 
 ## How long it takes
 
