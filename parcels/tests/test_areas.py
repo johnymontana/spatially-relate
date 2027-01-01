@@ -335,3 +335,21 @@ def test_credit_text_cannot_come_from_a_layer(tmp_path):
 def test_no_northern_ireland_layer(tmp_path):
     with pytest.raises(PipelineError, match="no layer"):
         areas.areas("gb", "nir", Work(tmp_path), service({}, 27700))
+
+
+def test_cached_page_tampering_is_detected_before_joining(tmp_path):
+    work = Work(tmp_path)
+    client = service({"0": {"PRUID": "13", "PRNAME": "Test Province"}}, 3347)
+    record = areas.Source(
+        "ca-statcan-province-nb", "Test", "statcan", f"{areas.STATCAN}/0", "esri-json"
+    )
+
+    def read():
+        shop = areas.Shop(work, client, areas.Report("areas"), tmp_path, {})
+        return list(shop.rows(record))
+
+    assert read() == read()
+    page = next((tmp_path / "raw" / record.id).glob("data.pages/page-*.json"))
+    page.write_bytes(page.read_bytes().replace(b"Test Province", b"Changed"))
+    with pytest.raises(PipelineError, match="cached data changed"):
+        read()

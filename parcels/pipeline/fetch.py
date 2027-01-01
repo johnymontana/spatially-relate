@@ -418,18 +418,24 @@ def _fetch_layer(record, url, name, before, work, client, report) -> tuple[dict[
         report.warn(f"{record.id}: the layer grew from {layer.count} to {begun['rows']} rows")
     if not begun["pages"]:
         raise PipelineError(f"{record.id}: the layer has no rows")
-    digest = hashlib.sha256()
-    for file in sorted(pages.glob("page-*.json")):
-        digest.update(bytes.fromhex(_digest(file)))
+    digest = _page_digest(pages)
     (pages / "begun.json").unlink()
     target = directory / f"{name}.pages"
     shutil.rmtree(target, ignore_errors=True)
     pages.rename(target)
     report.add("rows", begun["rows"])
-    return found | {"path": target.name, "sha256": digest.hexdigest()}, True
+    return found | {"path": target.name, "sha256": digest}, True
 
 
 # --- shared ----------------------------------------------------------------------------------
+
+
+def _page_digest(pages: Path) -> str:
+    """The SHA-256 of the digests of the raw ArcGIS pages, in page order."""
+    digest = hashlib.sha256()
+    for file in sorted(pages.glob("page-*.json")):
+        digest.update(bytes.fromhex(_digest(file)))
+    return digest.hexdigest()
 
 
 def _digest(path: Path) -> str:

@@ -8,12 +8,12 @@ licence of each is written beside the result.
 from __future__ import annotations
 
 import csv
-import datetime
 import http.client
 import io
 import json
 import os
 import re
+import time
 import zipfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -28,7 +28,16 @@ import shapely
 from .. import schema
 from . import boundary
 from . import geometry as geo
-from .fetch import Client, Layer, _digest, _host, _validators, fetch, probe
+from .fetch import (
+    Client,
+    Layer,
+    _digest,
+    _host,
+    _page_digest,
+    _validators,
+    fetch,
+    probe,
+)
 from .gdal import GEOMETRY, Batches, to_geopackage
 from .record import Record, matches
 from .stamp import BLOCKS, locate
@@ -219,13 +228,19 @@ class Shop:
                 "local" if file else "downloaded" if counts["downloaded"] else "unchanged"
             )
         state = read_state(record, self.work)
+        path = inputs_of(record, self.work).files[0][1]
+        # A conditional request validates the publisher's version. Check the local copy
+        # too, including every page of a server layer before reading its first feature.
+        digest = _page_digest(path) if source.format == "esri-json" else _digest(path)
+        if digest != state["files"][0]["sha256"]:
+            raise PipelineError(f"{source.id}: cached data changed, remove its directory under raw/")
         if file is not None:
             # The date of a copy that `fetch` did not make is that of the file.
-            stamp = datetime.datetime.fromtimestamp(file.stat().st_mtime, datetime.UTC)
-            self.used.append((source, state["files"][0]["sha256"], stamp.date().isoformat()))
+            stamp = time.strftime("%Y-%m-%d", time.gmtime(file.stat().st_mtime))
+            self.used.append((source, state["files"][0]["sha256"], stamp))
         else:
             self.used.append((source, state["files"][0]["sha256"], state["retrieved"]))
-        return inputs_of(record, self.work).files[0][1]
+        return path
 
     def _keeps(self, record: Record) -> bool:
         """Whether the copy of a layer stays because its server gives nothing to compare.
