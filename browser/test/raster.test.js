@@ -302,6 +302,39 @@ test("stacks select a slice and give typed series with closed-form reductions", 
   assert.ok(!("selection" in await (await grid()).points({ frame: "yard", points: [[0,0]] })));
 });
 
+test("thresholds count the valid slices that pass", async () => {
+  // Two cells, raw 16-bit integers in tenths of a degree, one of them missing.
+  const band = { source: "model", layer: "tasmax", kind: "continuous", frame: "yard", datum: "unknown",
+    units: "degC", affine: [1,0,0,0,1,0], pixel: "center", width: 2, height: 1, scale: 0.1, noData: -999,
+    axes: [{ name: "time", values: [0,1,2,3], units: "days since 2000-07-01" }] };
+  const days = await openRaster(band, { data: Int16Array.from([360,300, 350,320, 380,340, 340,-999]) }, assets);
+  const thresholds = [{ greaterThan: 35 }, { atLeast: 35 }, { lessThan: 35 }, { atMost: 35 }];
+  const query = { frame: "yard", points: [[0,0],[1,0]], along: { axis: "time" }, reduce: { thresholds } };
+  const { reduced } = await days.pointSeries(query);
+  assert.ok(reduced.count instanceof Uint32Array && reduced.thresholds[0].passed instanceof Float64Array);
+  assert.deepEqual(reduced.thresholds.map(({ passed, ...threshold }) => threshold), thresholds);
+  assert.deepEqual([...reduced.count], [4,3]);
+  assert.deepEqual(reduced.thresholds.map(t => [...t.passed]), [[2,NaN],[3,NaN],[1,NaN],[2,NaN]]);
+  const partial = await days.pointSeries({ ...query, series: false, reduce: { thresholds, minCount: 3, statistics: ["max"] } });
+  assert.deepEqual(partial.reduced.thresholds.map(t => [...t.passed]), [[2,0],[3,0],[1,3],[2,3]]);
+  assert.deepEqual([...partial.reduced.max], [38,34]);
+
+  // Half of the zone is above 34.5 every day. Its mean is on one day of three.
+  const zones = [{ id: "both", geometries: ["POLYGON((-1 -1,1.5 -1,1.5 1,-1 1,-1 -1))"] }];
+  const hot = { thresholds: [{ greaterThan: 34.5 }] };
+  const zone = await days.zoneSeries({ frame: "yard", zones, along: { axis: "time", indices: [0,2] }, reduce: hot });
+  assert.deepEqual([...zone.mean], [33,33.5,36]);
+  assert.deepEqual([zone.reduced.count[0], ...zone.reduced.thresholds[0].passed], [3, 1]);
+  // Without thresholds the result has no such key.
+  const plain = await days.pointSeries({ ...query, reduce: { statistics: ["max"] } });
+  assert.deepEqual(Object.keys(plain.reduced), ["minCount","count","max"]);
+  for (const bad of [NaN, Infinity, null, "35"]) {
+    await assert.rejects(days.pointSeries({ ...query, reduce: { thresholds: [{ atLeast: bad }] } }), /expected f64/);
+  }
+  await assert.rejects(days.pointSeries({ ...query, reduce: { thresholds: [{ above: 35 }] } }), /unknown variant/);
+  await assert.rejects(days.pointSeries({ ...query, reduce: {} }), /statistics or thresholds/);
+});
+
 test("tile readers receive the slice and budgets count every one", async () => {
   const seen = [];
   const reader = { readWindow({ x, y, width, height, index }) {

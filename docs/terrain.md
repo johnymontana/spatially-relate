@@ -363,10 +363,11 @@ percentiles, a standard deviation or a class histogram, call `zones` with
 one slice selected. A class grid has a point series only.
 
 `reduce` adds `reduced`, with a column for each of the `statistics`
-`mean`, `min`, `max`, `sum` and `trend`. Every slice counts alike,
-whatever its spacing. `trend` is the least squares slope per unit of the
-axis coordinate, per day for `days since`. Missing values enter as
-follows.
+`mean`, `min`, `max`, `sum` and `trend`. It can also
+[count slices past a threshold](#count-slices-above-or-below-a-threshold).
+Every slice counts alike, whatever its spacing. `trend` is the least
+squares slope per unit of the axis coordinate, per day for `days since`.
+Missing values enter as follows.
 
 - A slice without a value is left out. `count` says how many had one.
 - A result needs `minCount` valid slices, by default all of them. With
@@ -400,6 +401,52 @@ cells in memory, reported as `bufferBytes`. Pass `series: false` to
 map needs to stay small.
 
 [ADR 0082](adr/ADR/0082.md) records these choices.
+
+### Count slices above or below a threshold
+
+Put up to 16 `thresholds` in `reduce`, with or without `statistics`, to
+count slices such as days above 35 °C. Each is an object with one key,
+`greaterThan`, `atLeast`, `lessThan` or `atMost`, and a number in the
+band's units after scale and offset.
+
+```js
+const hot = await openRaster({
+  source: "model", layer: "tasmax", kind: "continuous", frame: "yard",
+  datum: "unknown", units: "degC", pixel: "center",
+  affine: [1, 0, 0, 0, 1, 0], width: 2, height: 1,
+  axes: [{ name: "time", values: [0, 1, 2], units: "days since 2000-07-01" }],
+}, { data: Float64Array.of(36, 30, 36, 32, 38, 34) }); // west, east, once a day
+const reduce = { thresholds: [{ greaterThan: 35 }] };
+const cells = await hot.pointSeries({ frame: "yard", points: [[0, 0], [1, 0]],
+  along: { axis: "time" }, reduce });
+console.log(cells.reduced.thresholds[0].passed, cells.reduced.count); // 3, 0 of 3, 3 days
+const both = await hot.zoneSeries({ frame: "yard", along: { axis: "time" }, reduce,
+  zones: [{ id: "both", geometries: ["POLYGON((-1 -1,2 -1,2 1,-1 1,-1 -1))"] }] });
+console.log(both.mean, both.reduced.thresholds[0].passed); // 33, 34, 36 and 1 day
+```
+
+`reduced.thresholds` repeats each threshold in the order of the request
+and adds `passed`, one number per point or zone. It is out of
+`reduced.count`, the valid slices, so the fraction is `passed / count`. A
+missing slice neither passes nor fails. With fewer than `minCount` valid
+slices `passed` is NaN, or `null` in native JSON.
+
+For a point, the sample in each slice is compared. For a zone it is the
+slice's `mean`, the only statistic a threshold takes. **The count is not
+the share of the zone's area above the threshold.** In the example the
+west half is above 35 °C every day, so half of the area always is. The
+mean of the zone is above 35 °C on one day. For days per cell, count a
+`pointSeries` at the cell centres, and average those counts with the cell
+areas as weights for the mean days over the area. To count days on which
+any cell is above 35 °C, count the slices of `zoneSeries` whose `max` is above it.
+
+Values are compared as 64-bit floats without a tolerance, and a value
+equal to the threshold passes `atLeast` and `atMost` only. Rounding can
+put a value just beside the decimal you have in mind. A raw 3 with a
+`scale` of 0.1 decodes to slightly more than 0.3, a `Float32Array` holds
+308.15 as slightly less, and the mean of equal cells can miss their value
+by a few last digits. Where that matters, put the threshold between two
+values the data can take, such as 0.35.
 
 ### Profile and signed offsets
 

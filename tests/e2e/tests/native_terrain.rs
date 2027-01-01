@@ -62,11 +62,26 @@ fn raster_examples_are_read_only_and_return_the_browser_columns() {
     assert_eq!(reduced["count"], json!([3, 2]));
     assert!((reduced["trend"][0].as_f64().unwrap() - 0.5).abs() < 1e-12);
     assert!(reduced["trend"][1].is_null());
+    // The middle slice of the first point is exactly on the threshold.
+    assert_eq!(
+        reduced["thresholds"],
+        json!([
+            {"greaterThan": 10.5, "passed": [1.0, null]},
+            {"atLeast": 10.5, "passed": [2.0, null]},
+        ])
+    );
 
     let zones = run("zone-series");
     assert_eq!(zones["mean"], json!([10.5, 11.5, 12.0]));
     assert_eq!(zones["coverage"], json!([1.0, 1.0, 0.5]));
     assert_eq!(zones["reduced"]["sum"], json!([34.0]));
+    assert_eq!(
+        zones["reduced"]["thresholds"],
+        json!([
+            {"greaterThan": 11.0, "passed": [2.0]},
+            {"atMost": 11.5, "passed": [2.0]},
+        ])
+    );
 
     let sight = run("visibility");
     assert_eq!(sight["rows"][0]["blocker"], "shed");

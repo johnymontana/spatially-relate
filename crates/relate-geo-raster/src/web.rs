@@ -135,6 +135,17 @@ impl Columns {
                 columns.numbers(key, column)?;
             }
         }
+        if !r.thresholds.is_empty() {
+            let list = Array::new();
+            for t in &mut r.thresholds {
+                let entry = Columns(Object::new());
+                let (key, limit) = t.threshold.parts();
+                entry.set(key, limit)?;
+                entry.numbers("passed", &mut t.passed)?;
+                list.push(&entry.0);
+            }
+            columns.set("thresholds", list)?;
+        }
         self.set("reduced", columns.0)
     }
     fn finish(
