@@ -82,6 +82,8 @@ use crate::{FeatureSource, Format, ReadOptions};
 #[cfg(feature = "remote")]
 mod disk;
 #[cfg(feature = "remote")]
+pub mod object;
+#[cfg(feature = "remote")]
 mod source;
 pub mod stac;
 #[cfg(all(test, feature = "remote"))]
@@ -132,6 +134,19 @@ const DEMAND_CACHE: u64 = 64 * 1024 * 1024;
 // Traffic accounting
 // ---------------------------------------------------------------------------
 
+/// Where a request may be redirected to.
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Redirects {
+    /// Wherever the server says.
+    #[default]
+    Any,
+    /// Only to `https://`. The first request must be one too.
+    Https,
+    /// Nowhere: a redirect is an unexpected reply.
+    Never,
+}
+
 /// Requests made and bytes received, shared by everything one source does.
 #[cfg(feature = "remote")]
 #[derive(Debug, Default)]
@@ -147,6 +162,7 @@ pub(crate) struct Traffic {
     pub(crate) body_lock: Mutex<()>,
     pub(crate) footer_requests: AtomicU64,
     pub(crate) footer_bytes: AtomicU64,
+    pub(crate) redirects: Redirects,
 }
 
 /// What a request is for.
@@ -315,7 +331,10 @@ fn exchange(ask: &Ask<'_>, traffic: &Traffic, class: Class) -> Result<Reply, Fai
     if let Some(etag) = ask.if_range {
         req = req.header("If-Range", etag);
     }
-    if !ask.follow {
+    if traffic.redirects == Redirects::Https {
+        req = req.config().https_only(true).build();
+    }
+    if !ask.follow || traffic.redirects == Redirects::Never {
         req = req
             .config()
             .max_redirects(0)
@@ -1449,6 +1468,15 @@ impl RangeReader {
     /// 0 when the object does not end in the Parquet magic.
     pub fn footer_len(&self) -> u64 {
         self.inner.footer_len
+    }
+
+    /// The whole object, when it arrived with its tail and is still held.
+    pub fn whole(&self) -> Option<Bytes> {
+        self.cache()
+            .pinned
+            .iter()
+            .find(|s| s.start == 0 && s.data.len() as u64 == self.inner.len)
+            .map(|s| s.data.clone())
     }
 
     /// HTTP requests made through this reader's counters so far.

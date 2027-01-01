@@ -268,6 +268,15 @@ impl Run {
         self.skipped
     }
 
+    /// Replace an argument that named a moving thing (the latest release)
+    /// by what it was resolved to, so that the command which continues the
+    /// run and its record name the same source.
+    pub fn resolve_arg(&mut self, name: &str, value: impl Into<Value>) {
+        if let Some(args) = self.args.as_object_mut() {
+            args.insert(name.to_string(), value.into());
+        }
+    }
+
     /// Attach a package-specific fact to the summary's `details`.
     pub fn detail(&mut self, name: &str, value: impl Into<Value>) {
         self.details.insert(name.to_string(), value.into());

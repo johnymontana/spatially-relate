@@ -1,7 +1,10 @@
 //! One transfer allowance and one set of counters for an import, including
 //! release resolution, index lookups, listings, suffixes and data requests.
-use super::{entries, releases_counted, source::RemoteSource, RangeReader, Traffic, DEFAULT_TAIL};
-use crate::{FeatureSource, ReadOptions};
+use super::{
+    entries, fetch, parallel, releases_counted, shown, source::RemoteSource, status_error, Ask,
+    Class, RangeReader, Redirects, Traffic, Verb, DEFAULT_TAIL, WORKERS,
+};
+use crate::{FeatureSource, ReadOptions, ReadStats};
 use geo::Rect;
 use serde_json::{json, Value};
 use std::{
@@ -33,6 +36,74 @@ impl Budget {
                 ..Traffic::default()
             }),
             metadata_bytes: 0,
+        }
+    }
+
+    /// The same, for requests that may only be redirected as `redirects`
+    /// says. What was verified over one connection is then not replaced
+    /// over a weaker one.
+    pub fn redirecting(max_transfer_bytes: Option<u64>, redirects: Redirects) -> Self {
+        Self {
+            traffic: Arc::new(Traffic {
+                max_transfer_bytes,
+                redirects,
+                ..Traffic::default()
+            }),
+            metadata_bytes: 0,
+        }
+    }
+
+    /// A small file whole, or `None` when the server says that it is not
+    /// there: 404, or the 403 of a bucket that hides what is missing. One
+    /// larger than `max` bytes is an error, and is not read out.
+    pub fn whole(&mut self, url: &str, max: u64) -> io::Result<Option<Vec<u8>>> {
+        let before = self.network_bytes();
+        let reply = fetch(
+            &Ask {
+                verb: Verb::Get,
+                if_range: None,
+                url,
+                range: None,
+                max_body: max,
+                follow: true,
+            },
+            &self.traffic,
+            Class::Listing,
+        );
+        self.metadata_bytes += self.network_bytes() - before;
+        let reply = reply?;
+        match reply.status {
+            200 if reply.truncated => Err(io::Error::other(format!(
+                "{}: larger than the {max} bytes that such a file may have",
+                shown(url)
+            ))),
+            200 => Ok(Some(reply.body)),
+            403 | 404 => Ok(None),
+            _ => Err(status_error(url, &reply)),
+        }
+    }
+
+    /// Open objects by URL, a few at a time, each with a guess at how long
+    /// its footer is. A guess of the whole object reads it in one request.
+    pub fn objects(&mut self, wanted: Vec<(String, u64)>) -> io::Result<Vec<RangeReader>> {
+        let before = self.network_bytes();
+        let opened = parallel(wanted, WORKERS, |_, (url, tail)| {
+            RangeReader::open_counted(url, tail, self.traffic.clone())
+        });
+        self.metadata_bytes += self.network_bytes() - before;
+        opened
+    }
+
+    /// What the network has cost so far.
+    pub fn stats(&self) -> ReadStats {
+        let load = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
+        ReadStats {
+            requests: load(&self.traffic.requests),
+            bytes_fetched: load(&self.traffic.bytes),
+            reused_bytes: load(&self.traffic.reused),
+            footer_requests: load(&self.traffic.footer_requests),
+            footer_bytes: load(&self.traffic.footer_bytes),
+            ..ReadStats::default()
         }
     }
 
