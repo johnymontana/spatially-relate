@@ -262,7 +262,10 @@ def index_of(
         base = text
         with _open(sender, f"{base}/{LATEST}") as f:
             latest = parse(LATEST, f.read(LIMITS[LATEST] + 1))
-        entry, id = entry_of(latest), latest["release"]
+        id = latest["release"]
+        if id is None:
+            raise PipelineError("No current release")
+        entry = entry_of(latest)
         if latest["manifest"] != f"{id}/{MANIFEST}":
             raise PipelineError("latest.json names a manifest of another release")
     address = f"{base}/{id}"

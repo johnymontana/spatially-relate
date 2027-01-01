@@ -36,6 +36,10 @@ UNPUBLISHED = """
 county stores to download. The source records describe candidates for review.
 Tests and examples use [synthetic parcels](../fixtures/parcels/README.md).
 """
+WITHDRAWN = """
+**No current release.** The last parcel release was withdrawn. There are
+no parcel files or prebuilt stores to download.
+"""
 
 
 def _stores(directory: Path) -> list[dict]:
@@ -155,7 +159,7 @@ def _archives(stores: list[dict], base: str) -> list[str]:
 
 
 def render(mirror: Path | None = None, public_base: str | None = None) -> str:
-    """No input means no releases. A supplied mirror must identify one current release."""
+    """Distinguish an unpublished service from a mirror with a withdrawn release."""
     if mirror is None and public_base is None:
         return TITLE + UNPUBLISHED + GUIDES
     if (
@@ -171,6 +175,8 @@ def render(mirror: Path | None = None, public_base: str | None = None) -> str:
     if not latest:
         raise PipelineError("missing latest.json")
     release = latest["release"]
+    if release is None:
+        return TITLE + WITHDRAWN + GUIDES
     if (
         not is_release_id(release)
         or latest["manifest"] != f"{release}/{MANIFEST}"
