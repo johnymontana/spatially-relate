@@ -600,6 +600,48 @@ fn budgets_count_every_slice_and_a_tile_is_read_once_per_slice() {
 }
 
 #[test]
+fn points_on_a_pole_share_the_tiles_of_the_last_row() {
+    // The height is a multiple of the tile size, so the row that a pole's
+    // edge nominally falls in would start another row of tiles.
+    let north_up = stack();
+    let mut south_up = stack();
+    south_up.affine = [10., 0., 0., 0., 10., -90.];
+    for band in [north_up, south_up] {
+        let data = field(&band);
+        for pole in [90_f64, -90.] {
+            // The pole and the centre of its row, on every meridian.
+            let at: Vec<_> = (0..36)
+                .flat_map(|i| [5., 0.].map(|d| [i as f64 * 10. - 175., pole - pole.signum() * d]))
+                .collect();
+            for method in ["nearest", "bilinear"] {
+                let reader = Counted {
+                    band: &band,
+                    data: &data,
+                    windows: vec![],
+                };
+                // The budget holds each tile of the row once per slice.
+                let limits = Limits {
+                    tile_size: 6,
+                    cache_tiles: 1,
+                    max_bytes: 6 * 6 * (36 * 8),
+                    ..Limits::default()
+                };
+                let mut grid = Raster::new(band.clone(), reader, limits).unwrap();
+                let q = json!({"frame": "WGS84", "points": at, "method": method,
+                    "select": {"level": {"index": 0}}, "along": {"axis": "time"}});
+                let out = points(&mut grid, q).unwrap();
+                assert_eq!(grid.usage().reads, 6 * 6, "{method} at {pole}");
+                assert_eq!(out.coverage, [1.; 6]);
+                // The pole takes the value of the row's centre.
+                for pair in out.values.chunks(2 * DAYS.len()) {
+                    assert_eq!(pair[..DAYS.len()], pair[DAYS.len()..]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_cached_tile_belongs_to_its_slice() {
     let band = stack();
     let data = field(&band);

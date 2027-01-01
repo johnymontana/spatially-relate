@@ -149,12 +149,12 @@ impl<R: Reader> Raster<R> {
         Ok(())
     }
 
-    pub(crate) async fn observe(&mut self, p: Coord, method: Method) -> Result<Observation> {
+    /// The pixel position that a sample reads, or `None` off the grid.
+    pub(crate) fn locate(&self, p: Coord) -> Option<Coord> {
         let Coord { x, mut y } = self.band.pixel_at(p);
         let (w, h) = (self.band.width as f64, self.band.height as f64);
         // Longitude is periodic: take the turn that falls on the grid.
         let x = self.band.wrap(x);
-        let cyclic = self.band.full_circle();
         // No row lies beyond a pole, so an edge that meets one is closed.
         if self.band.period().is_some()
             && p.y.abs() == 90.
@@ -162,9 +162,16 @@ impl<R: Reader> Raster<R> {
         {
             y = y.clamp(0., h - 1.);
         }
-        if !(-0.5..w - 0.5).contains(&x) || !(-0.5..h - 0.5).contains(&y) {
+        let on_grid = (-0.5..w - 0.5).contains(&x) && (-0.5..h - 0.5).contains(&y);
+        on_grid.then_some(Coord { x, y })
+    }
+
+    pub(crate) async fn observe(&mut self, p: Coord, method: Method) -> Result<Observation> {
+        let Some(Coord { x, y }) = self.locate(p) else {
             return Ok(Observation::Outside);
-        }
+        };
+        let (w, h) = (self.band.width as f64, self.band.height as f64);
+        let cyclic = self.band.full_circle();
         if method == Method::Nearest {
             let cell = self
                 .cell((x + 0.5).floor() as u32, (y + 0.5).floor() as u32)

@@ -297,9 +297,9 @@ impl<R: Reader> Raster<R> {
             .map(|&p| self.position(p))
             .collect::<Result<Vec<_>>>()?;
         let order = self.by_tile(points.iter().map(|&p| {
-            let at = self.band.pixel_at(p);
-            // Casts saturate, and a position off the grid reads nothing.
-            ((self.band.wrap(at.x) + 0.5) as u32, (at.y + 0.5) as u32)
+            // A position off the grid reads nothing, so its place is free.
+            self.locate(p)
+                .map_or((0, 0), |at| ((at.x + 0.5) as u32, (at.y + 0.5) as u32))
         }));
         let held = if q.series { points.len() * slices } else { 0 };
         let mut values = vec![f64::NAN; held];
