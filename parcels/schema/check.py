@@ -27,6 +27,7 @@ from . import (
     canonical_geometry,
     columns,
     make_key,
+    may_publish_owner,
     stack_id,
     version,
 )
@@ -116,7 +117,6 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
     problems: list[str] = []
     kinds = {a["column"]: a for a in areas()}
     seen: set[str] = set()
-    repeats: dict[str, set[int]] = defaultdict(set)
     stacks: dict[tuple, list[dict]] = defaultdict(list)
 
     for row in rows:
@@ -155,19 +155,24 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
             bad("key is not unique")
         seen.add(key)
         base = make_key(row["country"], row["jurisdiction"], row["parcel_id"])
-        suffix = re.fullmatch(re.escape(base) + r"(?:#([2-9]|[1-9]\d+))?", key, re.DOTALL)
-        if not suffix:
+        # Suppression leaves gaps in the repeats, so a missing number is no fault.
+        if not re.fullmatch(re.escape(base) + r"(?:#([2-9]|[1-9]\d+))?", key, re.DOTALL):
             bad(f"key is not {base!r}, with or without a repeat suffix")
-        else:
-            repeats[base].add(int(suffix[1] or 1))
 
         if any(row[m] is not None for m in MONEY) and row["currency"] is None:
             bad("money without a currency")
         if any(row[m] is not None for m in VALUES) != (row["value_kind"] is not None):
             bad("value_kind must be set exactly when a value is")
-        named = ("government", "company") + (("individual",) if profile == "full" else ())
-        if row["owner_name"] is not None and row["owner_kind"] not in named:
-            bad(f"an owner name with owner_kind {row['owner_kind']}")
+        date, year, month = (row[f"last_sale_{p}"] for p in ("date", "year", "month"))
+        if date and (year, month) != (date.year, date.month):
+            bad("last_sale_year and last_sale_month differ from last_sale_date")
+        if month is not None and (year is None or not 1 <= month <= 12):
+            bad("last_sale_month is not a month of a year")
+        name, kind = row["owner_name"], row["owner_kind"]
+        if name is not None and kind is None:
+            bad("an owner name without an owner_kind")
+        elif name is not None and profile == "public" and not may_publish_owner(name, kind):
+            bad(f"an owner name that must be withheld, with owner_kind {kind}")
         if row.get("raw") is not None:
             try:
                 is_object = isinstance(json.loads(row["raw"]), dict)
@@ -180,11 +185,6 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
         if geom is not None:
             stacks[row["country"], row["jurisdiction"], _identity(geom)].append(row)
 
-    for base, numbers in repeats.items():
-        # A number may be skipped only because another parcel's own id already ends in it.
-        for n in range(1, max(numbers)):
-            if n not in numbers and f"{base}#{n}" not in seen:
-                problems.append(f"{base}: repeat {n} is missing")
     for (country, jurisdiction, _), members in stacks.items():
         problems += _check_stack(country, jurisdiction, members)
     return problems

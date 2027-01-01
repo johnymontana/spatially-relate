@@ -41,7 +41,7 @@
       "property": "parcelId",
       "profile": "public",
       "mapped": true,
-      "description": "The number the jurisdiction gives the parcel, as published, with leading and trailing white space removed. Never empty. It may contain any character, a slash included, and never carries the #2 suffix.",
+      "description": "The number the jurisdiction gives the parcel, as published, as text: trimmed, and a whole number without a point, exponent or separator. Never empty. It may contain any character, a slash included, and never carries the #2 suffix.",
       "example": "0709-231-0101-4"
     },
     {
@@ -84,7 +84,7 @@
       "property": "jurisdiction",
       "profile": "public",
       "mapped": true,
-      "description": "Code of the body that assigns the parcel number. US: 5-digit county FIPS, or the 10-digit county subdivision GEOID where a town assigns it (New England). Canada: 7-digit census subdivision code, or the 2-digit province code where the province assigns it. GB: the local authority's GSS code.",
+      "description": "Code of the body that assigns the parcel number. US: 5-digit county FIPS, or the 10-digit county subdivision GEOID in any state where numbers are unique only within a town, as in New England. Both are 2020 codes, in Connecticut too. Canada: 7-digit census subdivision code of 2021, or the 2-digit province code where the province assigns the number. GB: the local authority's GSS code as of 1 April 2023. A later recoding does not change it.",
       "patterns": {
         "us": "^\\d{5}(\\d{5})?$",
         "ca": "^\\d{2}(\\d{5})?$",
@@ -443,8 +443,30 @@
       "property": "lastSaleDate",
       "profile": "public",
       "mapped": true,
-      "description": "Date of the most recent sale the source records. A source that gives only a year or a month gives no date here.",
+      "description": "Date of the most recent sale the source records. Null when the source gives only a year or a month: a day is never made up.",
       "example": "2024-05-17"
+    },
+    {
+      "name": "last_sale_year",
+      "type": "int32",
+      "required": false,
+      "group": "sale",
+      "property": "lastSaleYear",
+      "profile": "public",
+      "mapped": true,
+      "description": "Year of the most recent sale. Set whenever last_sale_date is, and alone when the source gives no more.",
+      "example": 2024
+    },
+    {
+      "name": "last_sale_month",
+      "type": "int32",
+      "required": false,
+      "group": "sale",
+      "property": "lastSaleMonth",
+      "profile": "public",
+      "mapped": true,
+      "description": "Month of the most recent sale, 1 to 12. Set whenever last_sale_date is. Null when last_sale_year is.",
+      "example": 5
     },
     {
       "name": "last_sale_price",
@@ -454,7 +476,7 @@
       "property": "lastSalePrice",
       "profile": "public",
       "mapped": true,
-      "description": "Price of that sale in currency. A source's 0 is kept: it usually marks a transfer without a sale.",
+      "description": "Price of the most recent sale, in currency. A source's 0 is kept: it usually marks a transfer without a sale.",
       "example": 289000.0
     },
     {
@@ -465,7 +487,7 @@
       "property": "ownerKind",
       "profile": "public",
       "mapped": true,
-      "description": "Kind of the first owner, set even where the name is withheld. government and company need a positive match. Any other name, a trust or an estate included, is individual. unknown: the source has an owner field and it is blank or redacted. Null: the source has no owner field.",
+      "description": "Kind of the first owner, set even where the name is withheld. Classified from the name, or mapped from the source's own category. government and company need a positive match; any other name, a trust or an estate included, is individual. unknown: the owner field is blank or redacted, or the source's category does not tell a company from a person. Null: the source has no owner field.",
       "enum": [
         "government",
         "company",
@@ -482,7 +504,7 @@
       "property": null,
       "profile": "public",
       "mapped": true,
-      "description": "Name of the first owner. In the public profile it is non-null only when owner_kind is government or company. The importer writes it to the Owner node with --owners.",
+      "description": "Name of the first owner. In the public profile it is non-null only when owner_kind is government or company and the name itself is recognised as such. The importer writes it to the Owner node with --owners.",
       "example": "Alder Row Holdings LLC"
     },
     {
@@ -741,7 +763,7 @@
       "property": "areaLad",
       "profile": "public",
       "mapped": false,
-      "description": "GSS code of the local authority district. Where the parcel lies: it can differ from jurisdiction.",
+      "description": "GSS code of the local authority district as of 1 April 2023. Where the parcel lies: it can differ from jurisdiction.",
       "country": "gb",
       "example": "E09000033"
     },

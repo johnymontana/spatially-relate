@@ -249,7 +249,7 @@
       "property": "areaLad",
       "pattern": "^(E0[6-9]|W06|S12|N09)\\d{6}$",
       "example": "E09000033",
-      "description": "GSS code of the local authority district. Where the parcel lies: it can differ from jurisdiction.",
+      "description": "GSS code of the local authority district as of 1 April 2023. Where the parcel lies: it can differ from jurisdiction.",
       "derivation": "ONS lookup, by output area code.",
       "source": {
         "name": "Office for National Statistics, output area lookup; National Records of Scotland for Scotland",

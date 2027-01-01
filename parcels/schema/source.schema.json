@@ -99,6 +99,54 @@
           "type": "string",
           "minLength": 1,
           "description": "Row filter in the source's own field names."
+        },
+        "parts": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Z0-9]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "One file per jurisdiction: from jurisdiction code to the text that replaces {part} in url."
+        },
+        "geometry": {
+          "description": "Where a csv geometry source keeps its geometry.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y"
+              ],
+              "properties": {
+                "x": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "y": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "wkt"
+              ],
+              "properties": {
+                "wkt": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ]
         }
       },
       "allOf": [
@@ -148,6 +196,29 @@
             "properties": {
               "url": {
                 "pattern": "^https?://"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "parts"
+            ]
+          },
+          "then": {
+            "properties": {
+              "url": {
+                "pattern": "\\{part\\}"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "url": {
+                "not": {
+                  "pattern": "\\{part\\}"
+                }
               }
             }
           }
@@ -306,8 +377,15 @@
           "type": "boolean"
         },
         "upstream_redaction": {
-          "type": "string",
-          "minLength": 1
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/markers"
+            }
+          ]
         }
       },
       "if": {
@@ -322,6 +400,10 @@
           }
         }
       }
+    },
+    "nulls": {
+      "$ref": "#/$defs/markers",
+      "description": "Texts that mean no value in any mapped field of this source."
     },
     "non_parcel": {
       "type": "object",
@@ -383,6 +465,16 @@
         }
       }
     },
+    "latest": {
+      "enum": [
+        "roll_year",
+        "value_year",
+        "tax_year",
+        "last_sale_date",
+        "last_sale_year"
+      ],
+      "description": "The mapped column whose greatest value picks one table row when several share a key."
+    },
     "conform": {
       "type": "object",
       "properties": {
@@ -399,6 +491,12 @@
         },
         "total_value": {
           "$ref": "#/$defs/value_mapping"
+        },
+        "owner_name": {
+          "$ref": "#/$defs/name_mapping"
+        },
+        "owner_name_2": {
+          "$ref": "#/$defs/name_mapping"
         }
       },
       "propertyNames": {
@@ -431,6 +529,8 @@
           "bedrooms",
           "lot_area_m2",
           "last_sale_date",
+          "last_sale_year",
+          "last_sale_month",
           "last_sale_price",
           "owner_kind",
           "owner_name",
@@ -452,6 +552,9 @@
       "join_key"
     ],
     "join_key": [
+      "joins"
+    ],
+    "latest": [
       "joins"
     ]
   },
@@ -502,6 +605,13 @@
                 }
               ]
             }
+          },
+          "access": {
+            "not": {
+              "required": [
+                "geometry"
+              ]
+            }
           }
         }
       },
@@ -530,6 +640,50 @@
                 "required": [
                   "jurisdiction"
                 ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "access": {
+                "required": [
+                  "parts"
+                ]
+              }
+            }
+          }
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "access": {
+                  "properties": {
+                    "format": {
+                      "const": "csv"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "access": {
+                  "required": [
+                    "geometry"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "access": {
+                  "not": {
+                    "required": [
+                      "geometry"
+                    ]
+                  }
+                }
               }
             }
           }
@@ -570,6 +724,48 @@
                 }
               ]
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "conform": {
+            "required": [
+              "last_sale_date"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "conform": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "last_sale_year"
+                  ]
+                },
+                {
+                  "required": [
+                    "last_sale_month"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "conform": {
+          "dependentRequired": {
+            "last_sale_month": [
+              "last_sale_year"
+            ]
           }
         }
       }
@@ -624,7 +820,8 @@
             },
             "format": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "pattern": "%[dj]"
             },
             "lookup": {
               "oneOf": [
@@ -644,6 +841,9 @@
                   }
                 }
               ]
+            },
+            "nulls": {
+              "$ref": "#/$defs/markers"
             }
           }
         },
@@ -725,6 +925,9 @@
                   }
                 }
               ]
+            },
+            "nulls": {
+              "$ref": "#/$defs/markers"
             }
           }
         },
@@ -743,6 +946,40 @@
             }
           },
           "description": "A constant."
+        }
+      ]
+    },
+    "markers": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "name_mapping": {
+      "description": "One source field: a list could join two owners into one name.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nulls": {
+              "$ref": "#/$defs/markers"
+            }
+          }
         }
       ]
     }

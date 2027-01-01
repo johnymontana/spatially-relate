@@ -1,8 +1,9 @@
 # Normalised parcel files
 
 Reference for schema version **0.1**. The pipeline writes these files and `parcel-to-graph`
-reads them. [`columns.json`](columns.json) and [`areas.json`](areas.json) are the source of
-truth; the two long tables below are generated from them.
+reads them. [`columns.json`](columns.json), [`areas.json`](areas.json) and
+[`owner_names.json`](owner_names.json) are the source of truth; the two long tables below are
+generated from the first two.
 
 ## File format
 
@@ -10,16 +11,16 @@ truth; the two long tables below are generated from them.
 | --- | --- |
 | Container | GeoParquet 1.1, every column chunk compressed with zstd |
 | Geometry | WKB in the column `geometry`. WGS 84, longitude then latitude (OGC:CRS84), two dimensions |
-| Stored form | Valid and not empty. `Polygon`, `MultiPolygon` or `Point`. Coordinates rounded to 7 decimals. Exterior rings counter-clockwise, holes clockwise. A multipolygon of one part is a `Polygon` |
+| Stored form | Valid and not empty. `Polygon`, `MultiPolygon` or `Point`. Coordinates rounded to 7 decimals. Exterior rings counter-clockwise, holes clockwise. A multipolygon of one part is a `Polygon`, and a multipoint of one part a `Point` |
 | Bounding box | Top-level struct column `bbox` of four float64 fields, declared as the `covering` in the `geo` metadata, with column statistics |
 | Row order | By `jurisdiction`, then along a Hilbert curve over the jurisdiction's extent, then by `key` in byte order. Which Hilbert variant is used is the writer's choice |
-| Row groups | At most 20,000 rows |
+| Row groups | At most 20,480 rows, which is ten DuckDB vectors. DuckDB rounds a requested size up to a multiple of 2,048 |
 | Columns | A writer emits every column of the profile, in the order of `columns.json`, null where the source has nothing |
-| Null | An empty string, a blank and a source's own "no value" marker are null, never `""` |
+| Null | An empty string, a blank and the markers that the source record lists in `nulls` are null, never `""` |
 
-The order of rows in the files is the **release order** that `--offset` and `--max-rows`
-count in: partitions by path in byte order, parts by number, rows as stored. A reader never
-sorts.
+The order of rows in the files is the **release order**: partitions by path in byte order,
+parts by number, rows as stored. A reader never sorts. `--offset` and `--max-rows` count the
+parcels that pass `--area`, `--bbox` and `--polygon`, in release order.
 
 A reader treats a missing nullable column as null, refuses a file that lacks a required
 column, and ignores a column it does not know with a warning. "Null: no" is a rule about
@@ -80,8 +81,15 @@ area index, never on the path.
 | bbox | A struct of DOUBLE `xmin`, `ymin`, `xmax`, `ymax`, none null |
 
 `columns.json` also gives each column a `group`: `identity`, `geometry`, `address`, `use`,
-`value`, `tax`, `improvements`, `lot`, `sale`, `owner`, `stack`, `area` or `raw`. These are
-the names `--field` takes.
+`value`, `tax`, `improvements`, `lot`, `sale`, `owner`, `stack`, `area` or `raw`. `--field`
+takes the name of a group and limits the properties of the `Parcel` node to the groups named:
+
+- `identity` and `geometry` are always written and are not values of `--field`. Within
+  `identity`, `retrieved` still needs `--provenance`.
+- `raw` is not a value either: `--raw-props` alone selects it.
+- `--field` does not limit `--owners`, `--history` or `--sales`. They read the columns they
+  need.
+- Without `--field`, every group is written.
 
 <!-- begin columns -->
 
@@ -89,10 +97,10 @@ the names `--field` takes.
 | --- | --- | --- | --- | --- | --- | --- |
 | `id` | string | no | public | none | The merge key again, byte for byte equal to key. It exists because the repository's GeoParquet reader takes a feature's id from a column of this name. | `us/55025/0709-231-0101-4` |
 | `key` | string | no | public | `key` | &lt;country&gt;/&lt;jurisdiction&gt;/&lt;parcel_id&gt;, with #2, #3 and so on appended to repeats. Unique in a release and stable from one release to the next. | `us/55025/0709-231-0101-4` |
-| `parcel_id` | string | no | public | `parcelId` | The number the jurisdiction gives the parcel, as published, with leading and trailing white space removed. Never empty. It may contain any character, a slash included, and never carries the #2 suffix. | `0709-231-0101-4` |
+| `parcel_id` | string | no | public | `parcelId` | The number the jurisdiction gives the parcel, as published, as text: trimmed, and a whole number without a point, exponent or separator. Never empty. It may contain any character, a slash included, and never carries the #2 suffix. | `0709-231-0101-4` |
 | `country` | string | no | public | `country` | ISO 3166-1 alpha-2 code, lower case. One of `us`, `ca`, `gb`. | `us` |
 | `region` | string | no | public | `region` | Lower case. US: the state's postal code. Canada: the province's postal code. GB: eng, wls, sct or nir. | `wi` |
-| `jurisdiction` | string | no | public | `jurisdiction` | Code of the body that assigns the parcel number. US: 5-digit county FIPS, or the 10-digit county subdivision GEOID where a town assigns it (New England). Canada: 7-digit census subdivision code, or the 2-digit province code where the province assigns it. GB: the local authority's GSS code. | `55025` |
+| `jurisdiction` | string | no | public | `jurisdiction` | Code of the body that assigns the parcel number. US: 5-digit county FIPS, or the 10-digit county subdivision GEOID in any state where numbers are unique only within a town, as in New England. Both are 2020 codes, in Connecticut too. Canada: 7-digit census subdivision code of 2021, or the 2-digit province code where the province assigns the number. GB: the local authority's GSS code as of 1 April 2023. A later recoding does not change it. | `55025` |
 | `source_id` | string | no | public | `source` | The id of the source record that supplied the geometry. It names an entry of the file's parcels:sources metadata. | `us-wi-statewide` |
 | `roll_year` | int32 | yes | public | `rollYear` | Year of the assessment roll the row's attributes come from. Null when the source states none or carries no roll. | `2026` |
 | `retrieved` | date | no | public | `retrieved` with `--provenance` | UTC date on which the geometry source was fetched. | `2027-01-15` |
@@ -122,10 +130,12 @@ the names `--field` takes.
 | `units` | int32 | yes | public | `units` | Number of dwelling units. | `2` |
 | `bedrooms` | int32 | yes | public | `bedrooms` | Number of bedrooms. | `3` |
 | `lot_area_m2` | float64 | yes | public | `lotAreaM2` | Lot area in square metres as the source records it. Distinct from areaM2, which the importer computes from the geometry. | `809.4` |
-| `last_sale_date` | date | yes | public | `lastSaleDate` | Date of the most recent sale the source records. A source that gives only a year or a month gives no date here. | `2024-05-17` |
-| `last_sale_price` | float64 | yes | public | `lastSalePrice` | Price of that sale in currency. A source's 0 is kept: it usually marks a transfer without a sale. | `289000.0` |
-| `owner_kind` | string | yes | public | `ownerKind` | Kind of the first owner, set even where the name is withheld. government and company need a positive match. Any other name, a trust or an estate included, is individual. unknown: the source has an owner field and it is blank or redacted. Null: the source has no owner field. One of `government`, `company`, `individual`, `unknown`. | `company` |
-| `owner_name` | string | yes | public | none | Name of the first owner. In the public profile it is non-null only when owner_kind is government or company. The importer writes it to the Owner node with --owners. | `Alder Row Holdings LLC` |
+| `last_sale_date` | date | yes | public | `lastSaleDate` | Date of the most recent sale the source records. Null when the source gives only a year or a month: a day is never made up. | `2024-05-17` |
+| `last_sale_year` | int32 | yes | public | `lastSaleYear` | Year of the most recent sale. Set whenever last_sale_date is, and alone when the source gives no more. | `2024` |
+| `last_sale_month` | int32 | yes | public | `lastSaleMonth` | Month of the most recent sale, 1 to 12. Set whenever last_sale_date is. Null when last_sale_year is. | `5` |
+| `last_sale_price` | float64 | yes | public | `lastSalePrice` | Price of the most recent sale, in currency. A source's 0 is kept: it usually marks a transfer without a sale. | `289000.0` |
+| `owner_kind` | string | yes | public | `ownerKind` | Kind of the first owner, set even where the name is withheld. Classified from the name, or mapped from the source's own category. government and company need a positive match; any other name, a trust or an estate included, is individual. unknown: the owner field is blank or redacted, or the source's category does not tell a company from a person. Null: the source has no owner field. One of `government`, `company`, `individual`, `unknown`. | `company` |
+| `owner_name` | string | yes | public | none | Name of the first owner. In the public profile it is non-null only when owner_kind is government or company and the name itself is recognised as such. The importer writes it to the Owner node with --owners. | `Alder Row Holdings LLC` |
 | `owner_name_2` | string | yes | full | none | Name of the second owner. The importer writes it to a second Owner node with --owners. | `Jordan Example` |
 | `owner_mailing` | string | yes | full | none | Mailing address of the owner on one line. The importer writes it to the OWNED_BY relationship with --owners. | `PO Box 12, Exampleton` |
 | `stack_id` | string | yes | public | `stackId` | Shared by every parcel of the jurisdiction with the identical geometry: 16 hexadecimal digits. Null when the geometry is unique in the jurisdiction. | `5c1f0b7de2a94c38` |
@@ -147,7 +157,7 @@ the names `--field` takes.
 | `area_fsa` | string | yes | public | `areaFsa` | Forward sortation area: the first 3 characters of a postal code, upper case. | `E3B` |
 | `area_country` | string | yes | public | `areaCountry` | GSS code of the country. | `E92000001` |
 | `area_region` | string | yes | public | `areaRegion` | GSS code of the English region. Null outside England. | `E12000007` |
-| `area_lad` | string | yes | public | `areaLad` | GSS code of the local authority district. Where the parcel lies: it can differ from jurisdiction. | `E09000033` |
+| `area_lad` | string | yes | public | `areaLad` | GSS code of the local authority district as of 1 April 2023. Where the parcel lies: it can differ from jurisdiction. | `E09000033` |
 | `area_ward` | string | yes | public | `areaWard` | GSS code of the electoral ward. | `E05013806` |
 | `area_msoa` | string | yes | public | `areaMsoa` | GSS code of the middle layer super output area. In Scotland, the intermediate zone. | `E02000977` |
 | `area_lsoa` | string | yes | public | `areaLsoa` | GSS code of the lower layer super output area. In Scotland, the data zone. | `E01004736` |
@@ -163,6 +173,7 @@ Rules that involve more than one column:
   source, except by a declared join.
 - `value_kind` is set exactly when one of `land_value`, `improvement_value` and
   `total_value` is. `currency` is set when any money column is.
+- `last_sale_year` and `last_sale_month` agree with `last_sale_date` when it is set.
 - All areas are in square metres and all money is in the major unit of `currency`.
 
 ## Areas
@@ -190,7 +201,7 @@ the `pattern` in `areas.json` in full.
 | `ca/fsa/E3B` | `area_fsa` | `areaFsa` | Forward sortation area: the first 3 characters of a postal code, upper case. | Forward sortation area that contains the parcel's interior point: its own point-in-polygon test. |
 | `gb/country/E92000001` | `area_country` | `areaCountry` | GSS code of the country. | ONS lookup, by output area code. |
 | `gb/region/E12000007` | `area_region` | `areaRegion` | GSS code of the English region. Null outside England. | ONS lookup, by output area code. |
-| `gb/lad/E09000033` | `area_lad` | `areaLad` | GSS code of the local authority district. Where the parcel lies: it can differ from jurisdiction. | ONS lookup, by output area code. |
+| `gb/lad/E09000033` | `area_lad` | `areaLad` | GSS code of the local authority district as of 1 April 2023. Where the parcel lies: it can differ from jurisdiction. | ONS lookup, by output area code. |
 | `gb/ward/E05013806` | `area_ward` | `areaWard` | GSS code of the electoral ward. | Ward that contains the parcel's interior point: its own point-in-polygon test, because wards do not follow output areas. |
 | `gb/msoa/E02000977` | `area_msoa` | `areaMsoa` | GSS code of the middle layer super output area. In Scotland, the intermediate zone. | ONS lookup, by output area code. |
 | `gb/lsoa/E01004736` | `area_lsoa` | `areaLsoa` | GSS code of the lower layer super output area. In Scotland, the data zone. | ONS lookup, by output area code. |
@@ -216,13 +227,17 @@ Conform applies these steps in order and reports each count:
 | Step | Rule |
 | --- | --- |
 | 1. Non-parcels | Rows that the source record's `non_parcel` marks are dropped |
-| 2. Missing number | Rows whose `parcel_id` is null or blank are dropped |
-| 3. Empty geometry | Rows with null or empty geometry, or whose stored form is empty, are dropped |
-| 4. Exact duplicates | Of rows with the same key and identical geometry, the one with the most non-null columns stays; on a tie, the first in the source |
-| 5. Repeats | Rows that still share a key are put in order: largest planar area in square degrees first, then smallest stored WKB in byte order. The first keeps the key. The next get `#2`, `#3` and so on. A number is skipped when another parcel's own key is that string |
+| 2. Missing key part | Rows whose `parcel_id` is null are dropped, then rows whose `jurisdiction` is null, each with its own count. A lookup that lacks the value gives null |
+| 3. Empty geometry | Rows with null geometry, or whose stored form is empty, are dropped. An invalid geometry is repaired and only its polygons are kept, so a spike or a shared edge is lost. What is then neither polygons nor one point has an empty stored form |
+| 4. Exact duplicates | Of rows with the same key, identical geometry and the same value in every column that `conform` maps, joined columns included, one stays. Two units with one number and one footprint differ in some column, so both stay |
+| 5. Repeats | Rows that still share a key are put in order: largest planar area in square degrees first, then smallest stored WKB in byte order, then by each mapped column in the order of `columns.json` (null first, numbers and dates by value, text in byte order). The full row decides, before the public profile drops a column. The first keeps the key. The next get `#2`, `#3` and so on. A number is skipped when another parcel's own key is that string |
 
 Two geometries are **identical** when GEOS `Normalize` gives the same bytes for their stored
 forms. The vertex a ring starts at does not matter.
+
+**Suppression** removes whole rows after these steps. The suffixes of the rows that stay do
+not change, so the repeats of a number may have a gap, the first included. The stack columns
+describe the rows that stay.
 
 `parcel_id` never carries the suffix. The importer writes the key it reads and adds no
 suffix of its own.
@@ -238,7 +253,7 @@ or parking stalls on one footprint, or units valued at one point.
 | `stack_size` | 1 | The number of parcels in the stack |
 | `stack_lead` | true | true for the smallest key in byte order, false for the others |
 
-- Stacks are computed after the key steps, over the whole jurisdiction.
+- Stacks are computed after the key steps and after suppression, over the whole jurisdiction.
 - Adjacency is computed between polygon parcels with `stack_lead` true.
 - `stack_id` changes when the geometry does. It is not a key.
 
@@ -251,23 +266,42 @@ or parking stalls on one footprint, or units valued at one point.
 
 The owner rule of the public profile:
 
-- `owner_name` is non-null only when `owner_kind` is `government` or `company`. A file may
-  leave it null for those too.
-- `company` needs a corporate form in the name (LLC, Inc, Corp, LP, Ltd and the like).
-  `government` needs a government pattern. A trust, an estate and any name that matches
-  neither are `individual`.
-- `owner_kind` is `unknown` when the source has an owner field and it is blank or holds the
-  record's `upstream_redaction`. It is null when the source has no owner field.
-- A redacted name is null in both profiles. It is never filled from another source.
+- `owner_name` is non-null only when `owner_kind` is `government` or `company` **and** the
+  name itself [classifies](#owner-kind) as one of the two. A kind mapped from the source's
+  own category can withhold a name. It can never release one. A file may leave the name null
+  in any case.
+- When any record that contributes to a parcel holds its redaction marker in an owner field,
+  `owner_name`, `owner_name_2` and `owner_mailing` are null and `owner_kind` is `unknown`, in
+  both profiles. A name that is blank in one record is not filled from another either. See
+  [joins](source.md#joins).
 - `owner_kind` describes the first owner only.
+
+### Owner kind
+
+`owner_kind` is classified from `owner_name` after joins, unless the record maps it. The word
+lists are in [`owner_names.json`](owner_names.json) with test cases. `classify_owner` in
+`__init__.py` is the reference. The first rule that applies decides:
+
+| Step | The name | Kind |
+| --- | --- | --- |
+| 1 | Is null, redacted, or empty once [normalised](#owner-key) | `unknown` |
+| 2 | Contains one of `separators` as published, such as `&`, `/` or `;`, or a character outside ASCII that is not a letter | `individual` |
+| 3 | Has text after a comma that is not one of `company_endings` | `individual` |
+| 4 | Contains one of `person_words`, such as `AND`, `ET AL`, `C O`, `TRUST` or `ESTATE` | `individual` |
+| 5 | Ends with one of `company_endings`, after at least one other word | `company` |
+| 6 | Starts with one of `government_starts`, a leading `THE` aside, or ends with one of `government_endings` | `government` |
+| 7 | Is anything else | `individual` |
+
+Steps 3 to 6 compare whole words of the normalised name. The rules lean towards
+`individual`: `Sample & Sons Ltd` and `Example Real Estate LLC` are withheld.
 
 ## Graph
 
 One `Parcel` node per row, merged on `key`. Its properties are those of the column table,
-plus `loc`, `geom`, `geomType`, `bbox`, `areaM2` and `perimeterM` as
+plus `loc`, `geom`, `geomType`, `bbox`, `srid` (always 4326), `areaM2` and `perimeterM` as
 [the convention](../../docs/conventions.md) defines them, computed by the importer. A null
-column writes no property. A point parcel has no `areaM2` or `perimeterM`. Dates are strings,
-`YYYY-MM-DD`.
+column writes no property. A point parcel has no `areaM2` or `perimeterM`, and no parcel
+has `sourceSrid`, because the file is in WGS 84. Dates are strings, `YYYY-MM-DD`.
 
 `address`, `number`, `street`, `unit`, `locality` and `postcode` have the names and meaning
 of the `Address` label. `country` and `region` do not: here they are lower-case codes.
@@ -278,13 +312,15 @@ Three options add nodes. They have no geometry.
 | --- | --- | --- | --- | --- | --- |
 | `--owners` | `Owner` | `owner/<jurisdiction>/<hash>` | `name`, `kind` | `(:Parcel)-[:OWNED_BY {rank, mailing}]->(:Owner)` | `owner_name` is not null; again for `owner_name_2` |
 | `--history` | `Assessment` | `<parcel key>/<roll_year>` | `year` (from `roll_year`), `landValue`, `improvementValue`, `totalValue`, `valueKind`, `valueYear`, `marketValue`, `currency`, `taxAmount`, `taxYear` | `(:Parcel)-[:HAS_ASSESSMENT]->(:Assessment)` | `roll_year` is not null and a value or `tax_amount` is not null |
-| `--sales` | `Sale` | `<parcel key>/<last_sale_date>` | `date`, `price`, `currency` | `(:Parcel)-[:HAS_SALE]->(:Sale)` | `last_sale_date` is not null |
+| `--sales` | `Sale` | `<parcel key>/<when>` | `date`, `year`, `month`, `price`, `currency` | `(:Parcel)-[:HAS_SALE]->(:Sale)` | `last_sale_year` is not null |
 
 - `rank` is 1 for `owner_name` and 2 for `owner_name_2`. `mailing` is `owner_mailing`, on
   rank 1 only. When both names give one key, only rank 1 is written.
 - `name` is the name as published. When several spellings share a key, the last in release
   order stays. `kind` is `owner_kind`. The owner from `owner_name_2` is written without a
   `kind`, and a `kind` already stored is left alone.
+- `<when>` is `last_sale_date` as `YYYY-MM-DD`. Without a date it is `YYYY-MM` from the year
+  and month, or `YYYY` from the year alone. `date` is written only from `last_sale_date`.
 - The parcel keeps its current values as properties whether or not the options are given.
 
 ### Owner key
@@ -312,7 +348,8 @@ Characters outside ASCII are kept as step 1 leaves them.
 
 The version is `<major>.<minor>`.
 
-- A minor version may add a nullable column, an area kind or a metadata key. A reader of an
+- A minor version may add a nullable column, an area kind, a metadata key or a word in
+  `owner_names.json`. A reader of an
   older minor version still reads the file.
 - Anything else is a major version: a column removed or renamed, a type or meaning changed,
   a new enum value, a change to the key, stack or owner-key rules.

@@ -2,9 +2,7 @@
 
 Public parcel data for the United States, Canada and the United Kingdom: a catalogue of
 sources, a pipeline that puts them in one form, and the schema of that form. The extension
-`parcel-to-graph` imports the result into a Relate store. The plan is
-`relate-spatial-parcels-plan.md` at the root of the repository; its §9 holds the decisions
-taken.
+`parcel-to-graph` imports the result into a Relate store.
 
 | Part | Directory | What it is | State |
 | --- | --- | --- | --- |
@@ -18,8 +16,8 @@ The schema directory:
 | --- | --- |
 | [`parcel.md`](schema/parcel.md) | The normalised parcel file and the graph it becomes |
 | [`source.md`](schema/source.md) | The source record |
-| `columns.json`, `areas.json`, `source.schema.json` | The same rules for machines. Where prose and JSON differ, the JSON is right |
-| `__init__.py`, `check.py` | A Python loader, the reference key functions, and a checker for one file |
+| `columns.json`, `areas.json`, `owner_names.json`, `source.schema.json` | The same rules for machines. Where prose and JSON differ, the JSON is right |
+| `__init__.py`, `check.py` | A Python loader, the reference functions, and a checker for one file |
 
 Synthetic data in every shape the schema allows is in
 [`fixtures/parcels/`](../fixtures/parcels/README.md).

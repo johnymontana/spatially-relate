@@ -1,8 +1,9 @@
 """The parcel contract, loaded from the JSON files beside this module.
 
-`columns.json`, `areas.json` and `source.schema.json` are the source of truth. This module
-reads them and holds the few rules that are algorithms: the key, the stack id, the owner
-key and the canonical form of a geometry. `parcel.md` states the same rules in prose.
+`columns.json`, `areas.json`, `owner_names.json` and `source.schema.json` are the source of
+truth. This module reads them and holds the few rules that are algorithms: the key, the
+stack id, the owner key, the owner kind, the text of a number and the stored form of a
+geometry. `parcel.md` states the same rules in prose.
 
 Only the standard library is imported at load time. `arrow_schema` needs pyarrow;
 `canonical_geometry` and `stack_id` need shapely 2.1 or newer.
@@ -13,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from decimal import Decimal
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -20,8 +22,11 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 PROFILES = ("public", "full")
 LICENSE_CLASSES = ("open", "attribution", "share-alike", "presumed", "restricted")
-#: The most rows a row group of a normalised file may hold.
-MAX_ROW_GROUP_ROWS = 20_000
+#: The most rows a row group of a normalised file may hold. Ten DuckDB vectors: DuckDB
+#: rounds a requested size up to a multiple of 2,048.
+MAX_ROW_GROUP_ROWS = 20_480
+#: The owner kinds whose names may be published.
+ORGANISATIONS = ("government", "company")
 
 
 @cache
@@ -108,13 +113,34 @@ def make_key(country: str, jurisdiction: str, parcel_id: str, repeat: int = 1) -
     return base if repeat == 1 else f"{base}#{repeat}"
 
 
+def source_text(value: str | float | None) -> str | None:
+    """A source value as the text that ids, join keys, lookups and markers compare.
+
+    Text is trimmed. A whole number has no point, exponent or separator; any other number
+    is the shortest decimal that reads back as the same float64. None for a blank, and for
+    a float too large (2**53) to hold every whole number, whose digits are not reliable.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value.strip() or None
+    if isinstance(value, int):
+        return str(value)
+    if not abs(value) < 2**53:
+        return None
+    if value.is_integer():
+        return str(int(value))
+    return format(Decimal(repr(value)), "f")
+
+
 def canonical_geometry(geom):
     """The stored form of a geometry: two dimensions, 7 decimals, exterior rings
-    counter-clockwise, and a one-part multipolygon as a polygon.
+    counter-clockwise, and a multipolygon or multipoint of one part as that part.
 
-    Vertices keep their order unless rounding made the geometry invalid. Then GEOS snaps
-    it to the same 7-decimal grid as a valid one, which can leave nothing: the caller
-    drops an empty result. Applying the function twice changes nothing more.
+    Vertices keep their order unless rounding made the geometry invalid. Then GEOS repairs
+    it on the same 7-decimal grid, and only the polygons of the repair are kept: a spike or
+    the shared edge of two parts is lost. What is then neither polygons nor one point comes
+    back empty, and the caller drops it. Applying the function twice changes nothing more.
     """
     import numpy as np
     import shapely
@@ -122,12 +148,20 @@ def canonical_geometry(geom):
     def rounded(g):
         return shapely.transform(g, lambda xy: np.round(xy, 7))
 
+    def stored(g):
+        if g.geom_type in ("Point", "Polygon"):
+            return g
+        parts = shapely.get_parts(shapely.get_parts(g))  # a collection may hold multiparts
+        if g.geom_type == "MultiPoint":
+            return parts[0] if len(parts) == 1 else shapely.Point()
+        polygons = [p for p in parts if p.geom_type == "Polygon" and not p.is_empty]
+        return polygons[0] if len(polygons) == 1 else shapely.MultiPolygon(polygons)
+
     flat = shapely.force_2d(geom)
-    geom = rounded(flat)
+    geom = stored(rounded(flat))
     if not geom.is_valid:
-        geom = rounded(shapely.set_precision(shapely.make_valid(flat), 1e-7))
-    if geom.geom_type == "MultiPolygon" and len(geom.geoms) == 1:
-        geom = geom.geoms[0]
+        repaired = stored(shapely.make_valid(flat))
+        geom = stored(rounded(shapely.set_precision(repaired, 1e-7)))
     return shapely.orient_polygons(geom)
 
 
@@ -156,6 +190,37 @@ def owner_key(jurisdiction: str, name: str) -> str | None:
         return None
     digest = hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:16]
     return f"owner/{jurisdiction}/{digest}"
+
+
+def classify_owner(name: str) -> str:
+    """The owner kind that a name shows by itself. A name is an organisation's only when
+    it is positively recognised as one; every doubt is `individual`."""
+    words = _load("owner_names.json")
+    normalised = normalise_owner_name(name)
+    if not normalised:
+        return "unknown"
+    endings = words["company_endings"]
+    several = (
+        any(s in name for s in words["separators"])
+        or any(ord(c) > 127 and not c.isalpha() for c in name)
+        or any(normalise_owner_name(p) not in ("", *endings) for p in name.split(",")[1:])
+    )
+    padded = f" {normalised} "
+    if several or any(f" {w} " in padded for w in words["person_words"]):
+        return "individual"
+    if any(normalised.endswith(f" {w}") for w in endings):
+        return "company"
+    starts = padded.removeprefix(" THE").startswith(
+        tuple(f" {w} " for w in words["government_starts"])
+    )
+    if starts or any(normalised.endswith(f" {w}") for w in words["government_endings"]):
+        return "government"
+    return "individual"
+
+
+def may_publish_owner(name: str, kind: str | None) -> bool:
+    """Whether the public profile may carry `name`, whatever `kind` was mapped from."""
+    return kind in ORGANISATIONS and classify_owner(name) in ORGANISATIONS
 
 
 def column_table() -> str:
