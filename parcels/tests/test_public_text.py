@@ -221,15 +221,21 @@ def test_rewrite_partial_address_decision_and_reject_restored_line(work, tmp_pat
     from parcels.tests.pipeline import lot, source, tree
     from parcels.tests.test_stages import tamper
 
-    columns = dict(number="N", street="ST", unit="U", locality="CITY", owner_name="WHO")
-    row = dict(
-        ID="01",
-        N="42",
-        ST="Quuxleaf Road",
-        U="7",
-        CITY="Quuxroot",
-        WHO="Quuxleaf Quuxroot",
-    )
+    columns = {
+        "number": "N",
+        "street": "ST",
+        "unit": "U",
+        "locality": "CITY",
+        "owner_name": "WHO",
+    }
+    row = {
+        "ID": "01",
+        "N": "42",
+        "ST": "Quuxleaf Road",
+        "U": "7",
+        "CITY": "Quuxroot",
+        "WHO": "Quuxleaf Quuxroot",
+    }
     record = source(tmp_path, [(row, lot(1))], columns)
     conform(record, work)
     path = next(work.path("conformed").glob("*.parquet"))
