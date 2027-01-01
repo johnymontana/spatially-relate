@@ -2,7 +2,7 @@
 //! release resolution, index lookups, listings, suffixes and data requests.
 use super::{
     entries, fetch, parallel, releases_counted, shown, source::RemoteSource, status_error, Ask,
-    Class, RangeReader, Redirects, Traffic, Verb, DEFAULT_TAIL, WORKERS,
+    Class, RangeReader, Reach, Traffic, Verb, DEFAULT_TAIL, WORKERS,
 };
 use crate::{FeatureSource, ReadOptions, ReadStats};
 use geo::Rect;
@@ -39,14 +39,12 @@ impl Budget {
         }
     }
 
-    /// The same, for requests that may only be redirected as `redirects`
-    /// says. What was verified over one connection is then not replaced
-    /// over a weaker one.
-    pub fn redirecting(max_transfer_bytes: Option<u64>, redirects: Redirects) -> Self {
+    /// The same, for requests that go no further than `reach` says.
+    pub fn reaching(max_transfer_bytes: Option<u64>, reach: Reach) -> Self {
         Self {
             traffic: Arc::new(Traffic {
                 max_transfer_bytes,
-                redirects,
+                reach,
                 ..Traffic::default()
             }),
             metadata_bytes: 0,

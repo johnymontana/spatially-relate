@@ -94,6 +94,17 @@ pub struct Credit {
     pub roll_year: Option<i64>,
 }
 
+/// The bytes an import receives of a file beyond those that opening it
+/// here cost. They differ for a plan, which fetches the exact footer and
+/// so less than the import does in its first request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rest {
+    /// The chunks of the columns it reads, and this much more.
+    Columns(u64),
+    /// This much in all: the import fetches the file whole.
+    Whole(u64),
+}
+
 /// One normalised file, its footer read and checked.
 pub struct Part {
     /// How the part is named in messages: its path below the one given.
@@ -108,6 +119,7 @@ pub struct Part {
     /// Boxes that a row group must meet to be read, from the index of a
     /// release. The rows are still chosen by their own values.
     pub boxes: Vec<Rect<f64>>,
+    pub rest: Rest,
     pub file: Box<dyn ParcelFile>,
 }
 
@@ -339,6 +351,7 @@ pub(crate) fn check(
         version,
         profile,
         boxes: Vec::new(),
+        rest: Rest::Columns(0),
         file,
     })
 }
@@ -392,10 +405,14 @@ impl Source {
         let remote = self.release.as_ref().is_some_and(|r| r.files.remote());
         for part in &mut self.parts {
             let plan = part.file.data_plan().map_err(|e| named(&part.name, e))?;
-            let transfer = part
-                .file
-                .transfer_bytes()
-                .map_err(|e| named(&part.name, e))?;
+            let transfer = match part.rest {
+                Rest::Whole(bytes) => bytes,
+                Rest::Columns(more) => part
+                    .file
+                    .transfer_bytes()
+                    .map_err(|e| named(&part.name, e))?
+                    .saturating_add(more),
+            };
             cost.transfer = cost.transfer.saturating_add(transfer);
             cost.upload = cost.upload.saturating_add(part.bytes);
             cost.projected = cost.projected.saturating_add(plan.bytes());

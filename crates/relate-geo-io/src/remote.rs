@@ -134,17 +134,18 @@ const DEMAND_CACHE: u64 = 64 * 1024 * 1024;
 // Traffic accounting
 // ---------------------------------------------------------------------------
 
-/// Where a request may be redirected to.
+/// How far a request may go beyond the host of its address.
 #[cfg(feature = "remote")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Redirects {
-    /// Wherever the server says.
+pub enum Reach {
+    /// Wherever the server redirects it.
     #[default]
     Any,
-    /// Only to `https://`. The first request must be one too.
-    Https,
     /// Nowhere: a redirect is an unexpected reply.
-    Never,
+    Host,
+    /// Nowhere, and through no proxy either. For an address on this
+    /// machine, which a proxy would take for its own.
+    Machine,
 }
 
 /// Requests made and bytes received, shared by everything one source does.
@@ -162,7 +163,7 @@ pub(crate) struct Traffic {
     pub(crate) body_lock: Mutex<()>,
     pub(crate) footer_requests: AtomicU64,
     pub(crate) footer_bytes: AtomicU64,
-    pub(crate) redirects: Redirects,
+    pub(crate) reach: Reach,
 }
 
 /// What a request is for.
@@ -331,10 +332,10 @@ fn exchange(ask: &Ask<'_>, traffic: &Traffic, class: Class) -> Result<Reply, Fai
     if let Some(etag) = ask.if_range {
         req = req.header("If-Range", etag);
     }
-    if traffic.redirects == Redirects::Https {
-        req = req.config().https_only(true).build();
+    if traffic.reach == Reach::Machine {
+        req = req.config().proxy(None).build();
     }
-    if !ask.follow || traffic.redirects == Redirects::Never {
+    if !ask.follow || traffic.reach != Reach::Any {
         req = req
             .config()
             .max_redirects(0)
@@ -342,10 +343,9 @@ fn exchange(ask: &Ask<'_>, traffic: &Traffic, class: Class) -> Result<Reply, Fai
             .build();
     }
     let mut resp = req.call().map_err(|e| match e {
-        ureq::Error::BadUri(_)
-        | ureq::Error::Http(_)
-        | ureq::Error::RequireHttpsOnly(_)
-        | ureq::Error::TooManyRedirects => Failure::Permanent(e.to_string()),
+        ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::TooManyRedirects => {
+            Failure::Permanent(e.to_string())
+        }
         other => Failure::Transient(other.to_string()),
     })?;
     let status = resp.status().as_u16();
@@ -559,6 +559,10 @@ fn status_error(url: &str, reply: &Reply) -> io::Error {
             "{url}: the bucket is in region {} (HTTP {})",
             reply.bucket_region.as_deref().unwrap_or("?"),
             reply.status
+        )),
+        // The target may hold a credential, so it is not repeated.
+        s @ (301 | 302 | 303 | 307 | 308) => io::Error::other(format!(
+            "{url}: the server redirects this request (HTTP {s}), which is not followed"
         )),
         s => io::Error::other(format!("{url}: unexpected HTTP {s}{detail}")),
     }

@@ -192,7 +192,7 @@ impl Drop for Batches<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{budget::Budget, test_server::Server, Redirects};
+    use super::super::{budget::Budget, test_server::Server, Reach};
     use super::*;
 
     const PLACES: &str = concat!(
@@ -217,7 +217,7 @@ mod tests {
         let want = keys(&mut GeoparquetSource::new(PLACES, &opts));
         assert_eq!(want.len(), 50);
 
-        let mut budget = Budget::redirecting(None, Redirects::Never);
+        let mut budget = Budget::reaching(None, Reach::Machine);
         // A short guess: the footer takes a second request, and no data
         // comes with it.
         let reader = budget
@@ -252,7 +252,7 @@ mod tests {
         let server = Server::start();
         server.put("/x.json", b"{}".to_vec());
         server.forbid("/hidden.json");
-        let mut budget = Budget::redirecting(Some(1000), Redirects::Never);
+        let mut budget = Budget::reaching(Some(1000), Reach::Machine);
         let mut get = |path: &str, max| budget.whole(&server.url(path), max);
         assert_eq!(get("/x.json", 2).unwrap().unwrap(), b"{}");
         assert!(get("/none.json", 2).unwrap().is_none());
@@ -261,9 +261,6 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("larger"));
-        // http is not an https request.
-        let mut strict = Budget::redirecting(None, Redirects::Https);
-        assert!(strict.whole(&server.url("/x.json"), 2).is_err());
     }
 
     #[test]
@@ -273,10 +270,13 @@ mod tests {
         server.headers(&format!("Location: {target}\r\n"));
         server.put("/there.json", b"{}".to_vec());
         server.redirect("/moved.json");
-        let mut never = Budget::redirecting(None, Redirects::Never);
-        let e = never.whole(&server.url("/moved.json"), 9).unwrap_err();
-        assert!(e.to_string().contains("302"), "{e}");
-        let mut any = Budget::redirecting(None, Redirects::Any);
+        for reach in [Reach::Host, Reach::Machine] {
+            let mut near = Budget::reaching(None, reach);
+            let e = near.whole(&server.url("/moved.json"), 9).unwrap_err();
+            assert!(e.to_string().contains("redirects"), "{e}");
+        }
+        assert!(!server.log().iter().any(|l| l.contains("/there.json")));
+        let mut any = Budget::reaching(None, Reach::Any);
         assert!(any.whole(&server.url("/moved.json"), 9).unwrap().is_some());
     }
 }

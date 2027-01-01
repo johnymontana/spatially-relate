@@ -195,6 +195,60 @@ fn the_run_credits_table_sources_and_says_what_is_share_alike() {
     assert!(!run["warnings"].to_string().contains("share-alike"));
 }
 
+/// A credit may hold an address with a query, which the run masks anywhere
+/// else because it could be a secret.
+#[test]
+fn a_required_credit_is_kept_word_for_word() {
+    const WAS: &str = "Synthetic data, Example Land Office";
+    const NOW: &str = "Town, https://x.example/item?id=123";
+    let Some(env) = env() else { return };
+    // Of one length, so that the footer stays sound.
+    let mut body = read(&format!("2027.01/{SAMPLE}"));
+    let mut changed = 0;
+    for at in 0..body.len() - WAS.len() {
+        if body[at..].starts_with(WAS.as_bytes()) {
+            body[at..at + WAS.len()].copy_from_slice(NOW.as_bytes());
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    let file = env.store("credit-file").with_extension("parquet");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, body).unwrap();
+    let store = env.store("credit");
+    let run = env.run_checked(PKG, &store, &[file.to_str().unwrap()]);
+    let sources = run["details"]["sources"].as_array().unwrap();
+    assert!(sources.iter().any(|s| s["attribution"] == NOW), "{run}");
+    let message = run["message"].as_str().unwrap();
+    assert!(message.contains(&format!("credit: {NOW})")), "{message}");
+    let kept = env.query(&store, "MATCH (r:GeoImportRun) RETURN r.message AS m");
+    assert!(kept.to_string().contains(NOW), "{kept}");
+}
+
+#[test]
+fn a_release_on_this_machine_is_read_past_a_proxy() {
+    let Some(env) = env() else { return };
+    let (server, base) = serve();
+    let proxy = Server::start();
+    let address = proxy.url("");
+    let mut vars: Vec<(&str, &str)> = [
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "all_proxy",
+    ]
+    .map(|name| (name, address.as_str()))
+    .to_vec();
+    vars.extend([("NO_PROXY", ""), ("no_proxy", "")]);
+    let args = with(&base, &["--area", "us/county/99003"]);
+    let out = env.run_raw(PKG, &env.store("proxied"), &args, &vars);
+    assert!(out.status.success(), "{out:?}");
+    assert!(server.requests() > 0);
+    assert_eq!(proxy.log(), Vec::<String>::new());
+}
+
 #[test]
 fn a_changed_file_is_refused_before_anything_is_written() {
     let Some(env) = env() else { return };
@@ -365,10 +419,33 @@ fn plans_and_listings_of_a_release_write_nothing() {
     assert_eq!(plan["rowUpperBound"], 32);
     assert_eq!(plan["openMemoryBytes"], 32 * 2_900);
     assert_eq!(plan["fileCount"], 2);
-    // These objects are small, so each arrived whole with its footer.
-    assert_eq!(plan["transferBytes"], 0);
-    assert_eq!(plan["metadataBytes"], server.body_bytes());
-    assert_eq!(plan["networkBytes"], server.body_bytes());
+    let planned = server.body_bytes();
+    assert_eq!(plan["metadataBytes"], planned);
+    assert_eq!(plan["networkBytes"], planned);
+    // Of an object the plan fetched the footer alone: the two small
+    // requests that end the file, and not the file.
+    for file in plan["files"].as_array().unwrap() {
+        let name = file["source"].as_str().unwrap();
+        let body = read(&format!("2027.01/{name}"));
+        let end = body.len() - 8;
+        let footer = u32::from_le_bytes(body[end..end + 4].try_into().unwrap()) as usize;
+        let log: Vec<String> = server.log();
+        let log: Vec<&String> = log.iter().filter(|l| l.contains(name)).collect();
+        assert_eq!(log.len(), 2, "{log:?}");
+        assert!(log[0].ends_with("bytes=-8"), "{log:?}");
+        let front = format!("bytes={}-{}", end - footer, end - 1);
+        assert!(log[1].ends_with(&front), "{log:?}");
+        // The import fetches so small a file whole.
+        assert_eq!(file["transferBytes"], json!(end - footer));
+    }
+    // The import receives what the plan did and what it said was to come.
+    server.reset();
+    let _ = env.run_checked(PKG, &env.store("as-planned"), &with(&base, COUNTY));
+    assert_eq!(
+        json!(server.body_bytes() - planned),
+        plan["transferBytes"],
+        "{plan}"
+    );
     for absent in ["parcels", "nodes", "relationships", "writeRows"] {
         assert!(plan.get(absent).is_none(), "{absent}");
         assert!(plan["unknown"].as_array().unwrap().contains(&json!(absent)));

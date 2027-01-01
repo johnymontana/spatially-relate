@@ -342,7 +342,11 @@ pub fn import(session: &mut impl Session, envelope: Envelope) -> Result<(), Stri
         Input::Release(address) => release::open(
             address,
             &opts.selection,
-            envelope.list_areas,
+            match (envelope.list_areas, envelope.upload.plan) {
+                (true, _) => release::Purpose::List,
+                (_, true) => release::Purpose::Plan,
+                _ => release::Purpose::Import,
+            },
             opts.max_transfer,
         )?,
     };
@@ -597,8 +601,10 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
     if let Some(mixed) = share_alike_beside_others(&source, &used) {
         session.run().warn(mixed);
     }
-    let message = headline(opts, &source.label, &tally, &credits);
-    session.run().detail("sources", json!(credits));
+    let message = headline(opts, &source.label, &tally);
+    let run = session.run();
+    run.credit(credit_line(&credits));
+    run.public_detail("sources", json!(credits));
     session
         .finish(&message, &shape.starters(&opts.label)?)
         .map_err(String::from)
@@ -644,9 +650,8 @@ fn share_alike_beside_others(source: &Source, used: &BTreeSet<(usize, String)>) 
     ))
 }
 
-/// The run's one line, which the store keeps: what was written, from
-/// where, and whom to credit.
-fn headline(opts: &Opts, from: &str, tally: &Tally, credits: &[Credit]) -> String {
+/// The run's one line: what was written and from where. The credits follow.
+fn headline(opts: &Opts, from: &str, tally: &Tally) -> String {
     let mut text = format!(
         "merged {} parcels into :{} ({} created)",
         tally.parcels, opts.label, tally.created
@@ -661,26 +666,25 @@ fn headline(opts: &Opts, from: &str, tally: &Tally, credits: &[Credit]) -> Strin
         }
     }
     text.push_str(&format!(" from {from}"));
-    if !credits.is_empty() {
-        // All of them: this line is what the store keeps of the credits.
-        // One source retrieved on two days is one credit.
-        let named: BTreeSet<String> = credits
-            .iter()
-            .map(|c| match &c.attribution {
-                Some(a) => format!("{} ({}, credit: {a})", c.id, c.license_class),
-                None => format!("{} ({})", c.id, c.license_class),
-            })
-            .collect();
-        let named: Vec<String> = named.into_iter().collect();
-        text.push_str(&format!(". Sources: {}", named.join(", ")));
-    }
-    // The run hides a whole message that holds an address with a query,
-    // which could be a secret. A credit line is public and must show, so
-    // the addresses in it lose their scheme.
-    if relate_geo_child::privacy::diagnostic(&text) != text {
-        text = text.replace("https://", "").replace("http://", "");
-    }
     text
+}
+
+/// Whom to credit, as the end of the run's line. All of them: the line is
+/// what the store keeps of the credits. One source retrieved on two days is
+/// one credit.
+fn credit_line(credits: &[Credit]) -> String {
+    let named: BTreeSet<String> = credits
+        .iter()
+        .map(|c| match &c.attribution {
+            Some(a) => format!("{} ({}, credit: {a})", c.id, c.license_class),
+            None => format!("{} ({})", c.id, c.license_class),
+        })
+        .collect();
+    if named.is_empty() {
+        return String::new();
+    }
+    let named: Vec<String> = named.into_iter().collect();
+    format!(". Sources: {}", named.join(", "))
 }
 
 // ---- the read-only modes ------------------------------------------------
@@ -1100,8 +1104,8 @@ mod tests {
     }
 
     #[test]
-    fn a_credit_with_an_address_is_not_hidden() {
-        let opts = envelope(json!({})).opts().unwrap();
+    fn a_source_is_credited_once_and_word_for_word() {
+        assert_eq!(credit_line(&[]), "");
         let credit = Credit {
             id: "us-a".into(),
             license_class: "attribution".into(),
@@ -1112,9 +1116,10 @@ mod tests {
         };
         let mut later = credit.clone();
         later.retrieved = "2027-02-15".into();
-        let text = headline(&opts, "x", &Tally::default(), &[credit, later]);
-        assert!(text.ends_with("Sources: us-a (attribution, credit: Town, d.example/item?id=1)"));
-        assert_eq!(relate_geo_child::privacy::diagnostic(&text), text);
+        assert_eq!(
+            credit_line(&[credit, later]),
+            ". Sources: us-a (attribution, credit: Town, https://d.example/item?id=1)"
+        );
     }
 
     #[test]

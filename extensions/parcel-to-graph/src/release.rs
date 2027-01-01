@@ -8,10 +8,10 @@
 use crate::areas::{Index, Place};
 use crate::contract::{self, is_release_id};
 use crate::select::Selection;
-use crate::source::{self, Credit, ParcelFile, Part, Source};
+use crate::source::{self, Credit, ParcelFile, Part, Rest, Source};
 use geo::Rect;
 use relate_geo_io::geoparquet::GeoparquetSource;
-use relate_geo_io::remote::{budget::Budget, object::ObjectSource, RangeReader, Redirects};
+use relate_geo_io::remote::{budget::Budget, object::ObjectSource, RangeReader, Reach};
 use relate_geo_io::table::Table;
 use relate_geo_io::{rects_intersect, ReadOptions, ReadStats};
 use serde::Deserialize;
@@ -28,6 +28,8 @@ const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
 /// A file no larger than this is read whole with its footer, in one
 /// request, and so is held to its digest.
 const WHOLE: u64 = 256 * 1024;
+/// The length of the footer and the magic bytes, which end a Parquet file.
+const FOOTER_END: u64 = 8;
 /// Rows of a full row group, in data objects and in the index.
 const GROUP_ROWS: u64 = 20_480;
 /// Added around a box of the manifest before anything is left out for it.
@@ -177,9 +179,22 @@ pub enum Files {
     Remote(Box<Budget>),
 }
 
+/// What a release is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Import,
+    /// No column of a parcel is fetched.
+    Plan,
+    /// A listing opens the index, and no object unless a selector asks for
+    /// its parcels to be counted.
+    List,
+}
+
 /// An opened Parquet file of a release.
 struct Opened {
     bytes: u64,
+    /// What reading it costs beyond what opening it did.
+    rest: Rest,
     /// The digest, when the whole file was read.
     sha256: Option<String>,
     reader: Reader,
@@ -199,14 +214,14 @@ impl Files {
         if !address.remote() {
             return Self::Local { opened: 0, limit };
         }
-        // What was asked for over https is not taken over http instead.
-        let redirects = if address.base.starts_with("https://") {
-            Redirects::Https
+        // The user named one host, and a release does not choose another.
+        let reach = if address.base.starts_with("https://") {
+            Reach::Host
         } else {
-            Redirects::Never
+            Reach::Machine
         };
         let limit = (limit != 0).then_some(limit);
-        Self::Remote(Box::new(Budget::redirecting(limit, redirects)))
+        Self::Remote(Box::new(Budget::reaching(limit, reach)))
     }
 
     /// Count a local file that is opened, and refuse one over the budget.
@@ -247,19 +262,40 @@ impl Files {
     }
 
     /// Open Parquet files, each with its stated size and a guess at how
-    /// long its footer is.
-    fn open(&mut self, wanted: Vec<(String, u64, u64)>) -> Result<Vec<Opened>, String> {
+    /// long its footer is. With `plan` exactly the footer is fetched, which
+    /// takes a second request.
+    fn open(&mut self, wanted: Vec<(String, u64, u64)>, plan: bool) -> Result<Vec<Opened>, String> {
         match self {
             Self::Remote(budget) => {
-                let asks = wanted
-                    .into_iter()
-                    .map(|(at, bytes, footer)| (at, if bytes <= WHOLE { bytes } else { footer }))
+                // The end of each file that an import fetches first.
+                let tails: Vec<u64> = wanted
+                    .iter()
+                    .map(|(_, bytes, footer)| if *bytes <= WHOLE { *bytes } else { *footer })
                     .collect();
-                let readers = budget.objects(asks).map_err(|e| e.to_string())?;
+                let asks = |plan: bool| {
+                    let tails = tails
+                        .iter()
+                        .map(|tail| if plan { FOOTER_END } else { *tail });
+                    wanted.iter().map(|w| w.0.clone()).zip(tails).collect()
+                };
+                let readers = match budget.objects(asks(plan)) {
+                    // A server without ranges can only send small files whole.
+                    Err(e) if plan && e.kind() == io::ErrorKind::Unsupported => {
+                        budget.objects(asks(false))
+                    }
+                    readers => readers,
+                }
+                .map_err(|e| e.to_string())?;
                 Ok(readers
                     .into_iter()
-                    .map(|reader| Opened {
+                    .zip(tails)
+                    .map(|(reader, tail)| Opened {
                         bytes: reader.size(),
+                        rest: match tail.saturating_sub(reader.footer_len()) {
+                            _ if !plan || reader.whole().is_some() => Rest::Columns(0),
+                            more if tail >= reader.size() => Rest::Whole(more),
+                            more => Rest::Columns(more),
+                        },
                         sha256: reader.whole().map(|b| digest(&b)),
                         reader: Reader::Remote(reader),
                     })
@@ -280,6 +316,7 @@ impl Files {
                         }
                         Ok(Opened {
                             bytes,
+                            rest: Rest::Columns(0),
                             sha256,
                             reader: Reader::Local(at.clone()),
                         })
@@ -641,7 +678,7 @@ fn open_index(
         stated.bytes,
         footer.min(stated.bytes),
     );
-    let opened = files.open(vec![wanted])?.remove(0);
+    let opened = files.open(vec![wanted], false)?.remove(0);
     hold(name, &opened, stated.bytes, &stated.sha256)?;
     let table = match opened.reader {
         Reader::Local(at) => File::open(at).and_then(|file| Table::local(name, file)),
@@ -674,16 +711,15 @@ fn union(a: Rect<f64>, b: Rect<f64>) -> Rect<f64> {
     )
 }
 
-/// Read a release as far as its footers, and check all of it. With
-/// `list` the area index is opened too, and a listing without a selector
-/// opens no object.
+/// Read a release as far as its footers, and check all of it.
 pub fn open(
     address: &Address,
     selection: &Selection,
-    list: bool,
+    purpose: Purpose,
     max_transfer: u64,
 ) -> Result<Source, String> {
     let mut files = Files::new(address, max_transfer);
+    let list = purpose == Purpose::List;
     let (id, manifest, manifest_sha256) = manifest(&mut files, address)?;
     let index = (list || !selection.areas.is_empty())
         .then(|| open_index(&mut files, address, &id, &manifest))
@@ -736,7 +772,7 @@ pub fn open(
             (at, o.bytes, footer.min(o.bytes))
         })
         .collect();
-    let opened = files.open(asks)?;
+    let opened = files.open(asks, purpose == Purpose::Plan)?;
 
     let mut parts = Vec::with_capacity(opened.len());
     let mut unknown = BTreeSet::new();
@@ -759,6 +795,7 @@ pub fn open(
         };
         let mut part = source::check(name, object.bytes, file, &mut unknown, &mut warnings)?;
         hold_footer(&mut part, object, &manifest.parcel_schema)?;
+        part.rest = opened.rest;
         part.boxes = boxes.iter().copied().chain(area).collect();
         parts.push(part);
     }
@@ -974,7 +1011,7 @@ mod tests {
         let expected = &expected["release"];
         let address = Address::parse(BASE).unwrap();
         for (area, want) in expected["area"].as_object().unwrap() {
-            let s = open(&address, &selection(&[area], None), false, 0).unwrap();
+            let s = open(&address, &selection(&[area], None), Purpose::Import, 0).unwrap();
             assert_eq!(serde_json::json!(names(&s)), want["objects"]);
             let release = s.release.unwrap();
             assert_eq!(release.indexed, want["parcels"].as_u64());
@@ -982,15 +1019,21 @@ mod tests {
         }
         let want = &expected["bbox"];
         let bbox: [f64; 4] = serde_json::from_value(want["bbox"].clone()).unwrap();
-        let s = open(&address, &selection(&[], Some(bbox)), false, 0).unwrap();
+        let s = open(&address, &selection(&[], Some(bbox)), Purpose::Import, 0).unwrap();
         assert_eq!(serde_json::json!(names(&s)), want["objects"]);
         // With both, an index row outside the box leaves its object out.
         let both = selection(&["us/county/99001"], Some([-87.5, 43.2, -87.494, 43.204]));
-        let s = open(&address, &both, false, 0).unwrap();
+        let s = open(&address, &both, Purpose::Import, 0).unwrap();
         assert_eq!(s.parts.len(), 1);
         assert_eq!(s.release.unwrap().indexed, Some(31));
         // An area that is not there is named, and nothing is opened.
-        let s = open(&address, &selection(&["us/county/12345"], None), false, 0).unwrap();
+        let s = open(
+            &address,
+            &selection(&["us/county/12345"], None),
+            Purpose::Import,
+            0,
+        )
+        .unwrap();
         assert!(s.parts.is_empty());
         assert!(
             s.warnings[0].contains("us/county/12345"),
@@ -998,7 +1041,7 @@ mod tests {
             s.warnings
         );
         // A bare listing opens the index and no object.
-        let s = open(&address, &Selection::default(), true, 0).unwrap();
+        let s = open(&address, &Selection::default(), Purpose::List, 0).unwrap();
         assert!(s.parts.is_empty() && s.release.unwrap().index.is_some());
     }
 
@@ -1038,7 +1081,7 @@ mod tests {
         open(
             &Address::parse(&value).unwrap(),
             &selection(&["us/county/99001"], None),
-            false,
+            Purpose::Import,
             0,
         )
         .err()
@@ -1129,7 +1172,7 @@ mod tests {
             super::open(
                 &Address::parse(value).unwrap(),
                 &selection(&["us/county/99001"], None),
-                false,
+                Purpose::Import,
                 0,
             )
             .err()
@@ -1155,16 +1198,38 @@ mod tests {
     fn a_local_release_counts_the_files_it_opens() {
         let address = Address::parse(BASE).unwrap();
         let area = selection(&["us/county/99003"], None);
-        let s = open(&address, &area, false, 0).unwrap();
+        let s = open(&address, &area, Purpose::Import, 0).unwrap();
         let size = |f: &str| std::fs::metadata(format!("{BASE}/{f}")).unwrap().len();
         let all = size("latest.json")
             + size("2027.01/manifest.json")
             + size("2027.01/areas.parquet")
             + size("2027.01/country=us/region=zz/jurisdiction=99003/part-0.parquet");
         assert_eq!(s.release.unwrap().files.received(), all);
-        assert!(open(&address, &area, false, all).is_ok());
-        let e = open(&address, &area, false, all - 1).err().unwrap();
+        assert!(open(&address, &area, Purpose::Import, all).is_ok());
+        let e = open(&address, &area, Purpose::Import, all - 1)
+            .err()
+            .unwrap();
         assert!(e.contains("--max-transfer-bytes"), "{e}");
+    }
+
+    /// Python's `http.server` is one, and small files still come from it.
+    #[test]
+    fn a_plan_works_on_a_server_without_ranges() {
+        let server = crate::test_server::Server::start();
+        const PATH: &str = "2027.01/country=us/region=zz/jurisdiction=99003/part-0.parquet";
+        let mut all = 0;
+        for file in ["2027.01/manifest.json", "2027.01/areas.parquet", PATH] {
+            let body = std::fs::read(format!("{BASE}/{file}")).unwrap();
+            all += body.len() as u64;
+            server.put(&format!("/p/{file}"), body);
+        }
+        server.ignore_ranges(true);
+        let address = Address::parse(&server.url("/p/2027.01")).unwrap();
+        let area = selection(&["us/county/99003"], None);
+        let mut source = open(&address, &area, Purpose::Plan, 0).unwrap();
+        source.narrow(&["key"], &area).unwrap();
+        assert_eq!(source.cost(0, 0).unwrap().transfer, 0);
+        assert_eq!(source.release.unwrap().files.received(), all);
     }
 
     /// An object too large to be read whole: its footer and then its
@@ -1190,7 +1255,7 @@ mod tests {
         // Not compressed, so that the columns outweigh the footer.
         let properties = WriterProperties::builder()
             .set_key_value_metadata(Some(metadata))
-            .set_max_row_group_row_count(Some(batch.num_rows() * 20))
+            .set_max_row_group_row_count(Some(batch.num_rows() * 50))
             .set_dictionary_enabled(false)
             .build();
         let mut writer =
@@ -1216,7 +1281,7 @@ mod tests {
         let address = Address::parse(&server.url("/p/2027.01")).unwrap();
         // A box that only this object meets.
         let area = selection(&[], Some([-87.4999, 43.2001, -87.4998, 43.2002]));
-        let mut source = open(&address, &area, false, 0).unwrap();
+        let mut source = open(&address, &area, Purpose::Import, 0).unwrap();
         assert_eq!(names(&source), [PATH]);
         let metadata = server.body_bytes();
         assert!(metadata < WHOLE, "the footer alone: {metadata}");
@@ -1239,10 +1304,22 @@ mod tests {
         assert_eq!(release.files.received(), limit);
         assert_eq!(release.files.metadata_bytes(), metadata);
 
+        // A plan fetches the footer and nothing before it. What it gets and
+        // what it states make up what the import received.
+        server.reset();
+        let mut planned = open(&address, &area, Purpose::Plan, 0).unwrap();
+        planned.narrow(&["key"], &area).unwrap();
+        let cost = planned.cost(0, 0).unwrap();
+        let got = server.body_bytes();
+        assert!(got < metadata, "{got} {metadata}");
+        assert_eq!(got + cost.transfer, limit);
+        assert!(planned.cost(limit, 0).is_ok());
+        assert!(planned.cost(limit - 1, 0).is_err());
+
         // By ranges only the length tells that the file is another one.
         manifest["objects"][2]["bytes"] = (large.len() + 1).into();
         put(&manifest);
-        let e = open(&address, &area, false, 0).err().unwrap();
+        let e = open(&address, &area, Purpose::Import, 0).err().unwrap();
         assert!(e.contains("the manifest says"), "{e}");
     }
 }

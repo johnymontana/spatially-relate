@@ -71,6 +71,9 @@ fragment or a user name is refused. A local directory works in the same way: pas
   hold a selected parcel, and then the needed columns of the row groups that can. A file of
   at most 256 KiB is fetched whole. No directory is listed and nothing is sent but the
   requests.
+- **From where.** Only the host in the address. A redirect is not followed and ends the run,
+  so give the address that it leads to. An `http` address on this machine is read directly,
+  also when the environment names a proxy.
 - **What is checked.** Before anything is written, each file must be the one the manifest
   describes: its size, its number of rows, its profile, its schema version, its sources and
   the licence class they give. A file that is read whole must also have the manifest's
@@ -83,6 +86,9 @@ fragment or a user name is refused. A local directory works in the same way: pas
   reads no parcel. It lists the first 500 areas of each kind and the number of all.
 - **`--plan`** reads no parcel either, so it gives the most there can be: `rowUpperBound`
   parcels, `transferBytes` still to receive, and the memory to open a store of that many.
+  Of each data file it fetches the exact footer and nothing else, in two requests, and so
+  checks no digest of one. `transferBytes` counts a file of at most 256 KiB whole, without
+  its footer, because the import fetches it so.
   It leaves out `parcels`, `nodes`, `relationships` and `writeRows`, which it cannot know.
 
 `details.release` and `details.manifestSha256` of `--json` say what was read. The run record's
@@ -185,10 +191,10 @@ parcel adjacency took about twice as much.
   simplified can stop touching.
 - It refuses a label that holds features in a [local frame](../../docs/conventions.md#local-frames).
 
-The run's message, which the store keeps, names every source of each file that a written
-parcel came from, with its licence class and the credit it requires. That includes sources
-that gave only owners or values. `details.sources` of `--json` has the whole records. When
-some of the parcels are share-alike and others are not, a warning says so and names their
-sources.
+The run's message, which the store keeps, names every source of each file that a written parcel
+came from, with its licence class and the credit it requires. That includes sources that gave
+only owners or values. `details.sources` of `--json` has the whole records. Both keep the credit
+word for word, with any address in it. When some of the parcels are share-alike and others are
+not, a warning says so and names their sources.
 
 See [ADR 0083](../../docs/adr/ADR/0083.md) for the reasons behind the defaults.
