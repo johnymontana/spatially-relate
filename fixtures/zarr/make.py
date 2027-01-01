@@ -1,6 +1,6 @@
 """Write the synthetic Zarr fixtures: a packed monthly stack on a 0-360 degree grid
 with rows on the poles (version 3) and one plane of it (version 2). The codecs stores
-repeat that plane in one array for each compressor and option.
+repeat that plane in one array for each compressor and option, the last two as floats.
 
     pip install zarr==3.5.0 numcodecs==0.18.0 && python3 fixtures/zarr/make.py
 """
@@ -67,3 +67,9 @@ if __name__ == "__main__":
         "zstd": ZstdCodec(level=0), "zstd-checksum": ZstdCodec(level=19, checksum=True),
         "blosc-copy": BloscCodec(clevel=0), "blosc-lz4-byte": BloscCodec(cname="lz4", shuffle="shuffle"),
         "blosc-zstd-bit": BloscCodec(cname="zstd", shuffle="bitshuffle", blocksize=512)})
+    # The same layout in elements of 4 and 8 bytes. A seventh fills every byte of a float.
+    for width in (4, 8):
+        values = np.where(stack[0] == MISSING, MISSING, stack[0] / 7).astype(f"<f{width}")
+        write(f"codecs-f{width}.zarr", 2, values, ("lat", "lon"), (250, 270), compressors=Blosc(), arrays={
+            f"blosc-{cname}-{name}": Blosc(cname, 5, shuffles[name], blocksize=65536)
+            for cname in ("lz4", "zstd") for name in ("byte", "bit")})

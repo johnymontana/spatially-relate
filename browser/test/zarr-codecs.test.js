@@ -96,6 +96,26 @@ test("the Blosc fixtures cover each compressor, shuffle, split and block layout"
   assert.deepEqual(await decodeBlosc(copied, 1368, inflate), chunk(19, 36));
 });
 
+test("Blosc decodes elements of 4 and 8 bytes in either shuffle, split and whole", async () => {
+  const layouts = [];
+  for (const [size, Float] of [[4, Float32Array], [8, Float64Array]]) {
+    const values = list => Float.from(list, n => n === MISSING ? n : n / 7);
+    const expected = new Uint8Array(values(new Int16Array(chunk(250, 270).buffer)).buffer);
+    for (const name of ["lz4-byte", "lz4-bit", "zstd-byte", "zstd-bit"]) {
+      const path = `codecs-f${size}.zarr/blosc-${name}`, bytes = stored(path + "/0.0");
+      assert.equal(bytes[3], size);
+      assert.ok(new DataView(bytes.buffer).getUint32(8, true) < expected.length, "more than one block");
+      layouts.push([size, bytes[2] & 7, bytes[2] >> 4 & 1].join());
+      assert.equal(Buffer.compare(await decodeBlosc(bytes, expected.length, inflate), expected), 0, path);
+      const { band, pixels } = (await open(`codecs-f${size}.zarr`, `blosc-${name}`)).slab();
+      assert.equal(band.noData, MISSING);
+      assert.deepEqual([...(await pixels.readWindow(all)).data], [...values(plane)], path);
+    }
+  }
+  // Element size, shuffle flag and the flag for unsplit blocks.
+  assert.deepEqual(layouts, ["4,1,0", "4,4,0", "4,1,1", "4,4,1", "8,1,0", "8,4,0", "8,1,1", "8,4,1"]);
+});
+
 test("decoders are loaded only for a store that needs them", () => {
   // A hook outside this process's module cache records every file that the reader imports.
   const script = `
@@ -223,6 +243,29 @@ test("output stops at the expected size when a frame does not declare it", async
     /^Error: zstd\/c\/0\/0: cannot decode zstd: more than the expected 1368 bytes$/);
 });
 
+test("Blosc blocks may not share bytes, so a frame costs no more than its size", async () => {
+  // Blocks of `size` bytes whose offsets are given relative to the first byte after the table.
+  const frameOf = (format, size, offsets, body) => concat([2, 1, format << 5 | 0x10, 1], u32(size * offsets.length),
+    u32(size), u32(16 + 4 * offsets.length + body.length), ...offsets.map(at => u32(16 + 4 * offsets.length + at)), body);
+  const stream = bytes => concat(u32(bytes.length), bytes), sevens = new Uint8Array(64).fill(7);
+  const shared = /^Error: blocks share the same bytes$/;
+  for (const [format, bytes] of [[0, [0, 7, 6 << 5, 0, 7 << 5, 45, 0, 0, 7]], [1, [0x1f, 7, 1, 0, 39, 0x50, 7, 7, 7, 7, 7]],
+    [3, deflateSync(sevens)], [4, frame(sevens)], [1, sevens]]) {
+    const one = stream(Uint8Array.from(bytes)), good = frameOf(format, 64, [0, one.length], concat(one, one));
+    assert.deepEqual(await decodeBlosc(good, 128, inflate), concat(sevens, sevens), String(format));
+    await assert.rejects(decodeBlosc(frameOf(format, 64, [0, 0], one), 128, inflate), shared, String(format));
+  }
+  // Every block names one long stream of empty frames. The decoding time used to grow with the square of the size.
+  const total = 135000, blocks = total / 8, skip = concat(u32(0x184d2a50), u32(0));
+  const body = new Uint8Array(8 * Math.floor((total - 4 * blocks) / 8) - 64);
+  for (let at = 0; at < body.length; at += 8) body.set(skip, at);
+  const hostile = frameOf(4, 8, Array(blocks).fill(0), stream(concat(body, frame(new Uint8Array(8)))));
+  assert.ok(hostile.length < total, "the reader accepts an object of this size");
+  const store = await open("codecs-v2.zarr", "blosc-zstd-none", {}, { "codecs-v2.zarr/blosc-zstd-none/0.0": hostile });
+  await assert.rejects(store.slab().pixels.readWindow(all),
+    /^Error: blosc-zstd-none\/0\.0: cannot decode blosc: blocks share the same bytes$/);
+});
+
 test("what the decoders cannot read is named", async () => {
   const reject = (bytes, message) => assert.rejects(decodeBlosc(bytes, 64, inflate), message);
   await reject(blosc(2, 64, new Uint8Array(4)), /^Error: unsupported Blosc compressor snappy$/);
@@ -307,12 +350,23 @@ test("a caller's decoder still takes precedence", async () => {
 
 test("a cancelled read stops between the streams of a chunk and is not cached", async () => {
   const store = await open("codecs-v2.zarr", "blosc-zlib-byte"), { pixels } = store.slab();
-  const before = store.usage.cachedBytes, stop = new AbortController();
-  const first = pixels.readWindow({ ...all, signal: stop.signal });
-  stop.abort();
-  await assert.rejects(first, { name: "AbortError" });
-  assert.equal(store.usage.cachedBytes, before);
-  assert.deepEqual([...(await pixels.readWindow(all)).data], plane);
+  const before = store.usage.cachedBytes, Native = globalThis.DecompressionStream;
+  let started = 0, stop = new AbortController();
+  // Cancel from inside the chunk's first zlib stream, and count those that start.
+  globalThis.DecompressionStream = class extends Native {
+    constructor(format) { super(format); started++; stop?.abort(); }
+  };
+  try {
+    await assert.rejects(pixels.readWindow({ ...all, signal: stop.signal }), { name: "AbortError" });
+    await new Promise(resolve => setTimeout(resolve, 100)); // Time for a decoder that failed to stop.
+    assert.equal(started, 1);
+    assert.equal(store.usage.cachedBytes, before);
+    stop = null;
+    assert.deepEqual([...(await pixels.readWindow(all)).data], plane);
+    assert.equal(started, 1 + 3, "the chunk holds three streams");
+  } finally {
+    globalThis.DecompressionStream = Native;
+  }
   assert.equal(store.usage.cachedBytes, before + 135000);
   await assert.rejects(open("codecs-v2.zarr", "blosc-lz4-byte", { cacheBytes: 134999 }), /one chunk decodes to 135000 bytes/);
 });
