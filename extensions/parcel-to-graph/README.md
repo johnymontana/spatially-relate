@@ -30,6 +30,7 @@ From `package/extension.json`:
 | `--area` | repeatable | — | Import the parcels that lie in this area: `<country>/<kind>/<code>`, such as `us/county/55025`. Repeats are a union. The [area kinds](../../parcels/schema/parcel.md) are the schema's |
 | `--bbox` | string | — | `minLon,minLat,maxLon,maxLat`. Keeps parcels whose bounds meet the box |
 | `--polygon` | string | — | WKT, or a file of GeoJSON or WKT polygons, in WGS 84. Keeps parcels that intersect one of them |
+| `--no-share-alike` | boolean | `false` | Leave out the files with a share-alike source, whose terms bind what is derived from them. `details.shareAlikeFilesLeftOut` of `--json` counts them. Does not apply to `--list-areas` |
 | `--list-areas` | boolean | `false` | Count the selected parcels in each area and write nothing |
 | `--area-name` | string | — | With `--list-areas` and `--release`: list the areas whose name contains this text, in any case. It selects none of them |
 | `--max-rows` | integer | `0` | Parcels per run. `0` is all of them |
