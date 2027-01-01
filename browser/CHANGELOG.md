@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 - 2027-01-01
+
 - The raster module opens global WGS 84 grids: 0–360° longitudes, a full circle of columns and rows on the poles. Positions in −180..180 sample a 0–360° grid and the reverse, bilinear sampling and tile reads continue across the seam of a full circle, and zones match across either convention. `planWindows` and `registration` follow the same turns of longitude. On a −180..180 global grid, bilinear samples within half a cell of ±180° now blend the two edge columns, and a position on 180° or on a pole that the grid meets is inside it (#260).
 - Imports store the longitudes `[-180, 180]` in the `bbox` of a feature that circles the globe, where the box used to miss a sliver near longitude 0. Import affected layers again: [a query lists them](https://github.com/johnymontana/spatially-relate/blob/main/examples/site/compatibility.qmd#features-to-import-again) (#319). Described extents and relationship exports with a bounding box handle boxes that cross the antimeridian (#284).
 - `validate: true` accepts regions with sides along ±180° or a pole and regions cut in two at the antimeridian. The `hint` of an `invalid_geometry` rejection names the broken rule. A ring that only circles a pole, without sides along ±180° and the pole, passed before and is now rejected as ambiguous. Without `validate` its `bbox` now covers the longitudes `[-180, 180]` and reaches the pole (#285).
