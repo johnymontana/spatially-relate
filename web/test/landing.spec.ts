@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { mockTiles } from "./landing-tiles";
+import { LANDING_EDGES } from "../src/store/queries";
 import { overview, positions } from "../src/landing/overview";
 import type { Link, Place } from "../src/landing/model";
 
@@ -282,6 +283,7 @@ test("search and coordinate entry move the live request, and reset returns home"
   await page.locator("#location").click();
   await page.locator("#query").fill("48.8566, 2.3522");
   await page.locator("#find").click();
+  await expect(page.locator("#location-name")).toHaveText("48.8566, 2.3522");
   await expect(page.locator("#nodes")).toHaveText("9 nodes");
   expect(reads.length).toBeGreaterThan(before);
   await expect(page.locator('#markers [aria-label^="Paris Café"]')).toHaveCount(9);
@@ -358,6 +360,50 @@ test("zoom splits groups, shows their members on the map and preserves all recor
   await expect(page.locator("#nodes")).toHaveText("40 nodes");
 });
 
+async function replayCypher(page: Page, script: string) {
+  return page.evaluate(async ({ text, readEdges }) => {
+    const entry = document.querySelector("script[src*='/src/']")
+      ? "./src/landing/runtime.ts"
+      : "./demo-runtime.js";
+    const { openDemo } = await import(new URL(entry, document.baseURI).href);
+    const { db } = await openDemo();
+    try {
+      const counts = [1, 2].map(() => {
+        let result;
+        for (const query of text.trim().split(/;\n\n/)) {
+          result = JSON.parse(db.execute(query));
+          if (result.error) throw new Error(result.error);
+        }
+        return result.rows[0];
+      });
+      const { rows, error } = JSON.parse(db.execute(readEdges));
+      if (error) throw new Error(error);
+      return { counts, edges: rows };
+    } finally {
+      db.free();
+    }
+  }, { text: script, readEdges: LANDING_EDGES });
+}
+
+test("a shared key in two layers keeps its relationship endpoints on export", async ({ page }) => {
+  await demo(page);
+  await page.locator("#layers").click();
+  await page.locator("#preset").selectOption("footprints");
+  await page.locator("#done").click();
+  await expect(page.locator("#edges")).toHaveText("6 relationships");
+  await page.locator("#show-code").click();
+  await page.locator("#cypher-tab").click();
+  const { edges } = await replayCypher(page, await page.locator("#snippet").innerText());
+  expect(edges).toHaveLength(6);
+  for (const edge of edges)
+    expect(edge).toMatchObject({ fromLabel: "Address", type: "WITHIN", toLabel: "Building" });
+  expect(edges).toContainEqual(expect.objectContaining({ from: "b-Portland-0", to: "b-Portland-0" }));
+  const ids = await page.locator("#markers button").evaluateAll((markers) =>
+    markers.map((m) => (m as HTMLElement).dataset.id),
+  );
+  expect(new Set(ids).size).toBe(12);
+});
+
 test("Cypher copies every record even when grouped, and can be run twice", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 940, height: 480 });
@@ -387,25 +433,7 @@ test("Cypher copies every record even when grouped, and can be run twice", async
   expect(file.suggestedFilename()).toBe("spatial-graph.cypher");
   const { readFile } = await import("node:fs/promises");
   expect(await readFile(await file.path(), "utf8")).toEqual(script);
-  const counts = await page.evaluate(async (text) => {
-    const entry = document.querySelector("script[src*='/src/']")
-      ? "./src/landing/runtime.ts"
-      : "./demo-runtime.js";
-    const { openDemo } = await import(new URL(entry, document.baseURI).href);
-    const { db } = await openDemo();
-    try {
-      return [1, 2].map(() => {
-        let result;
-        for (const query of text.trim().split(/;\n\n/)) {
-          result = JSON.parse(db.execute(query));
-          if (result.error) throw new Error(result.error);
-        }
-        return result.rows[0];
-      });
-    } finally {
-      db.free();
-    }
-  }, script);
+  const { counts } = await replayCypher(page, script);
   const expected = { nodes: 12, relationships: 17 };
   expect(counts).toEqual([expected, expected]);
 });

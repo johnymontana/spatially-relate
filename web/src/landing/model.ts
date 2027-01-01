@@ -55,7 +55,14 @@ export interface Request {
  * category icons or clusters. Exports use stable keys, never store-local IDs. */
 export interface Snapshot {
   nodes: { id: string; label: string; props: Record<string, unknown> }[];
-  edges: { from: string; to: string; type: string; props: Record<string, unknown> }[];
+  edges: {
+    from: string;
+    fromLabel: string;
+    to: string;
+    toLabel: string;
+    type: string;
+    props: Record<string, unknown>;
+  }[];
 }
 
 export interface Result {
