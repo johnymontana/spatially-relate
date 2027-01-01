@@ -20,8 +20,8 @@ export function locations(jump: (lon: number, lat: number) => void) {
   const cache = new Map<string, Hit[]>();
   let pending: AbortController | undefined;
   let next = 0;
-  let label: string | undefined;
-  function visit(name: string, lat: number, lon: number) {
+  let label: { name: string; caption: string } | undefined;
+  function visit(name: string, lat: number, lon: number, caption = name.split(",")[0]) {
     if (
       !Number.isFinite(lat) ||
       !Number.isFinite(lon) ||
@@ -32,7 +32,7 @@ export function locations(jump: (lon: number, lat: number) => void) {
       return;
     }
     dialog.close();
-    label = name;
+    label = { name, caption };
     jump(lon, lat);
   }
   function choice(name: string, lat: number, lon: number) {
@@ -61,7 +61,7 @@ export function locations(jump: (lon: number, lat: number) => void) {
     if (!text) return;
     clear();
     const coords = text.match(/^([+-]?\d+(?:\.\d+)?)\s*[, ]\s*([+-]?\d+(?:\.\d+)?)$/);
-    if (coords) return visit(text, Number(coords[1]), Number(coords[2]));
+    if (coords) return visit(text, Number(coords[1]), Number(coords[2]), text);
     const key = text.toLowerCase();
     let results = cache.get(key);
     if (!results) {
@@ -104,9 +104,8 @@ export function locations(jump: (lon: number, lat: number) => void) {
   return {
     reset: () => visit(...destinations[0]),
     selected: () => {
-      const name = label ?? "Drawn area";
-      el("location-name").textContent = name.split(",")[0];
-      el("location").title = name + " · Search worldwide";
+      el("location-name").textContent = label?.caption ?? "Drawn area";
+      el("location").title = (label?.name ?? "Drawn area") + " · Search worldwide";
       label = undefined;
     },
   };

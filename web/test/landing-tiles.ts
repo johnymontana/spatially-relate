@@ -104,7 +104,9 @@ function fixture(theme: string) {
           y,
         ]);
       } else if (theme === "addresses" && i < 6) {
-        add("address", "a-" + id, { number: String(i + 1), street: "Test Street" }, [x, y]);
+        // The first address shares its key with a building. Keys are scoped to labels.
+        const addressId = (i === 0 ? "b-" : "a-") + id;
+        add("address", addressId, { number: String(i + 1), street: "Test Street" }, [x, y]);
       } else if (theme === "buildings" && i < 6) {
         add(
           "building",

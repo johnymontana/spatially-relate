@@ -55,18 +55,25 @@ type NodeRow = Snapshot["nodes"][number] &
     | { label: "RoutePath"; props: Located & { cost: number; unit: string } }
   );
 
-function place({ id, label, props }: NodeRow, h3?: H3): Place {
+// NVL and the map share a single ID space. Keep the original keys in the
+// snapshot and qualify only display IDs with the label of each endpoint.
+function viewId(label: string, key: string) {
+  return label + ":" + key;
+}
+
+function place({ id: key, label, props }: NodeRow, h3?: H3): Place {
+  const id = viewId(label, key);
   // geo-enrich stores H3 indexes and resolution. Reconstruct each cell
   // from its actual index, independent of which places were selected.
   if (label === "H3Cell") {
     if (!h3) throw new Error("The H3 library did not load.");
-    const [lat, lon] = h3.cellToLatLng(id);
+    const [lat, lon] = h3.cellToLatLng(key);
     return {
       id,
-      name: `H3 ${id}`,
+      name: `H3 ${key}`,
       kind: "cell",
       at: [lon, lat],
-      geometry: { type: "Polygon", coordinates: [h3.cellToBoundary(id, true)] },
+      geometry: { type: "Polygon", coordinates: [h3.cellToBoundary(key, true)] },
     };
   }
 
@@ -106,14 +113,11 @@ function place({ id, label, props }: NodeRow, h3?: H3): Place {
     if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
       properties[key] = value;
   }
-  return { id, kind: props.kind, name: props.name || id, at, geometry, properties };
+  return { id, kind: props.kind, name: props.name || key, at, geometry, properties };
 }
 
-interface EdgeRow {
+type EdgeRow = Snapshot["edges"][number] & {
   id: number;
-  from: string;
-  to: string;
-  type: string;
   props: {
     name?: string;
     geom?: string;
@@ -126,13 +130,13 @@ interface EdgeRow {
     sharedBoundaryM?: number;
     seq?: number;
   };
-}
+};
 
-function link({ id, from, to, type, props }: EdgeRow): Link {
+function link({ id, from, fromLabel, to, toLabel, type, props }: EdgeRow): Link {
   return {
     id: `edge:${id}`,
-    from,
-    to,
+    from: viewId(fromLabel, from),
+    to: viewId(toLabel, to),
     type,
     name: props.name ?? (props.seq == null ? undefined : `Step ${props.seq + 1}`),
     metres: props.distanceM ?? props.lengthM,
