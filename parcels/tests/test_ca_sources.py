@@ -46,3 +46,19 @@ def test_nova_scotia_joins_on_the_account_and_has_no_sale_fields():
     for table in tables:
         assert table.join_fields("table") == table.join_fields("geometry") == ["aan"]
         assert not any(column.startswith("last_sale") for column in table.conform)
+
+
+def test_registry_map_alone_cannot_replace_assessment_keys():
+    import pytest
+
+    from parcels.pipeline.release import _terms
+    from parcels.pipeline.work import PipelineError
+
+    registry = load(CA / "nb/parcels.json")
+    with pytest.raises(PipelineError, match="collide with assessment accounts"):
+        _terms(registry, registry.source_entry("2027-01-01", None))
+    assessment = load(CA / "nb/assessment.json")
+    assert {"address", "number", "street", "unit", "postcode"}.isdisjoint(assessment.conform)
+    assert not any(c.startswith("last_sale_") for c in assessment.conform)
+    assert assessment.conform["locality"]["field"] == "TA_Desc"
+    assert not any("location" in str(value).lower() for value in assessment.conform.values())

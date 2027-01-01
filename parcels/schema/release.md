@@ -60,6 +60,12 @@ reader never needs a directory listing.
 - `PATH_OR_URL` can still name the directory of a downloaded release. Its data files are
   then read without the manifest, and no release id is known.
 
+For New Brunswick use only the assessment map. The registry map is a
+local recipe even when offered on its own. Its numbers can refer to
+different land under the same key in jurisdiction 13. See
+[ADR 0099](../../docs/adr/ADR/0099.md). No Canadian source is currently
+cleared for publication.
+
 ## `latest.json`
 
 | Member | Type | Meaning | Example |
