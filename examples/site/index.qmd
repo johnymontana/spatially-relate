@@ -12,13 +12,13 @@ resources:
 ```{=html}
 <main id="quarto-document-content" class="content">
 <div class="home-wrap">
-  <section class="intro">
+  <header class="intro quarto-title-block" id="title-block-header">
     <div>
       <h1>Turn maps into <span>graphs.</span></h1>
       <p>Search anywhere and draw a box or polygon. <strong>spatially-relate</strong> fetches live Overture Maps data and connects nearby places in your browser.</p>
     </div>
     <img src="art/places.svg" alt="" width="488" height="220">
-  </section>
+  </header>
   <iframe class="showcase" src="app/demo.html" title="Find a location, draw an area and explore its spatial graph" allow="clipboard-write" allowfullscreen></iframe>
   <section class="learn" aria-labelledby="how">
     <h2 id="how">How it works</h2>

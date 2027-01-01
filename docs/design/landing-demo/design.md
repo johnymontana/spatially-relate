@@ -10,6 +10,12 @@ Show the answer to one question immediately. Which places in this neighbourhood 
 
 These early layout studies precede the worldwide search and layer controls. The data, timings and street patterns in the drawings are illustrative.
 
+## Rendered examples
+
+The [landing page](screenshots/home.png) and [Cypher export with Aura instructions](screenshots/aura.png) show the default 40 places in downtown Portland. Compare [Spatial](screenshots/spatial.png), [Network](screenshots/network.png) and [By type](screenshots/types.png) with the same polygon, a limit of 120 places and a 125 m distance threshold. Switching layouts leaves all 1,469 relationships in the database.
+
+These captures use Overture Maps release `2026-12-16.0` and Protomaps basemaps with © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). See [data sources and licensing](sources.md).
+
 ## Research and choices
 
 - The [Quarto home](../../../examples/site/index.qmd) already ships the [Vite build](../../../web/README.md) at a relative URL. Give the demo a separate entry in the same build. Keep the full explorer, notebooks, gallery and Live Cypher accessible. Avoid starting the explorer's OPFS session or loading its story packs on the home page.
