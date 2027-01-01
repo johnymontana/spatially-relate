@@ -6,12 +6,15 @@ as a land or tax office records it. A **normalised** file is a GeoParquet file i
 [the parcel schema](../../parcels/schema/parcel.md), which gives every source the same
 columns, keys and units.
 
-No public parcel release exists yet. The files in this repository are
+A **release** is a published set of such files with a
+[manifest](../../parcels/schema/release.md), a list of them with their sizes and digests.
+No public parcel release exists yet. The files and the release in this repository are
 [synthetic](../../fixtures/parcels/README.md). For parcels in any other format, use
 [`geo-import`](../geo-import/README.md).
 
 ```
 relate run parcel-to-graph <PATH> [flags] -d <store>
+relate run parcel-to-graph --release <ADDRESS> --area <AREA> [flags] -d <store>
 ```
 
 The [guide](../../docs/parcels.md) goes through an import and three queries.
@@ -22,28 +25,75 @@ From `package/extension.json`:
 
 | Flag | Kind | Default | Meaning |
 | --- | --- | --- | --- |
-| `PATH_OR_URL` | positional | — | One normalised GeoParquet file, or a directory laid out as `country=/region=/jurisdiction=/part-<n>.parquet`. A URL is refused for now |
+| `PATH_OR_URL` | positional | — | One normalised GeoParquet file, or a directory laid out as `country=/region=/jurisdiction=/part-<n>.parquet`. A URL is refused: use `--release` |
+| `--release` | string | — | Read a [published release](#reading-a-release) by its `https` address, or from a local directory. Needs `--area`, `--bbox` or `--polygon`, except with `--list-areas` |
 | `--area` | repeatable | — | Import the parcels that lie in this area: `<country>/<kind>/<code>`, such as `us/county/55025`. Repeats are a union. The [area kinds](../../parcels/schema/parcel.md) are the schema's |
 | `--bbox` | string | — | `minLon,minLat,maxLon,maxLat`. Keeps parcels whose bounds meet the box |
 | `--polygon` | string | — | WKT, or a file of GeoJSON or WKT polygons, in WGS 84. Keeps parcels that intersect one of them |
 | `--list-areas` | boolean | `false` | Count the selected parcels in each area and write nothing |
+| `--area-name` | string | — | With `--list-areas` and `--release`: list the areas whose name contains this text, in any case. It selects none of them |
 | `--max-rows` | integer | `0` | Parcels per run. `0` is all of them |
-| `--offset` | integer | `0` | The first parcel of this run, counted after the selection |
+| `--offset` | integer | `0` | The first parcel of this run, counted after the selection. Above 0 with `--release`, the address must name the release |
 | `--label` | string | `Parcel` | The node label |
 | `--field` | repeatable | — | Keep only these [property groups or columns](#choosing-properties) |
 | `--owners` | boolean | `false` | Also write owners, where the file holds a name |
 | `--history` | boolean | `false` | Also write the assessment of the roll year |
 | `--sales` | boolean | `false` | Also write the last sale |
 | `--raw-props` | boolean | `false` | Keep the unmapped source columns as the JSON text `raw`. Only full-profile files hold them |
-| `--provenance` | boolean | `false` | Keep the day the source was retrieved, as `retrieved` |
+| `--provenance` | boolean | `false` | Keep the day the source was retrieved, as `retrieved`, and the id of the release, as `releaseId`. Without a release, a stored `releaseId` is removed |
 | `--simplify-m` | integer | `0` | Simplify boundaries with this tolerance in metres |
 | `--max-vertices` | integer | `50000` | Skip and name a parcel with more vertices than this. `0` is no cap |
 | `--plan` | boolean | `false` | Estimate the import and write nothing |
-| `--max-transfer-bytes` | integer | `0` | Refuse files that are larger than this together |
+| `--max-transfer-bytes` | integer | `0` | Refuse files that are larger than this together. With `--release`, every byte received counts, retries included |
 | `--max-decoded-bytes` | integer | `0` | Refuse to decode more column bytes, or send more row bytes, than this |
-| `--max-features` | integer | `0` | Refuse to send more rows than this. Owners, assessments and sales are rows too, and so is the check of a parcel's stored owner links |
+| `--max-features` | integer | `0` | Refuse to send more rows than this. Owners, assessments and sales are rows too, and so is the check of a parcel's stored owner links. Refused with `--plan` on a release |
 | `--strict` | boolean | `false` | Fail on the first parcel that cannot be read or stored |
 | `--json` | boolean | `false` | Print the run summary as one JSON object |
+
+## Reading a release
+
+`--release` takes the address of the directory that holds `latest.json`, or that and a
+release id. The first reads the current release. The second **pins** it: the run reads that
+release or fails.
+
+```console
+$ relate run parcel-to-graph --release https://data.example.org/parcels --list-areas --area-name madison -d ./parcels
+$ relate run parcel-to-graph --release https://data.example.org/parcels/2027.01 --area us/county/55025 -d ./parcels
+```
+
+`data.example.org` stands for a host. No host is built in, so `--release latest` and a bare
+id are refused. `http` is accepted for this machine only, and an address with a query, a
+fragment or a user name is refused. A local directory works in the same way: pass
+`./mirror`, or `./2027.01` for one release.
+
+- **What is fetched.** `latest.json` unless the release is pinned, `manifest.json`, the area
+  index `areas.parquet` for `--area` and `--list-areas`, the footer of each file that can
+  hold a selected parcel, and then the needed columns of the row groups that can. A file of
+  at most 256 KiB is fetched whole. No directory is listed and nothing is sent but the
+  requests.
+- **From where.** Only the host in the address. A redirect is not followed and ends the run,
+  so give the address that it leads to. An `http` address on this machine is read directly,
+  also when the environment names a proxy.
+- **What is checked.** Before anything is written, each file must be the one the manifest
+  describes: its size, its number of rows, its profile, its schema version, its sources and
+  the licence class they give. A file that is read whole must also have the manifest's
+  SHA-256 digest. A difference ends the run.
+- **Windows.** A run of the current release that ends early prints a command that names the
+  release, so the next window reads the same one.
+- **A release that is gone.** The run says that it was withdrawn, or that there never was
+  one, and which is current. It does not read another in its place.
+- **`--list-areas`** without a selector answers from the index, with the areas' names, and
+  reads no parcel. It lists the first 500 areas of each kind and the number of all.
+- **`--plan`** reads no parcel either, so it gives the most there can be: `rowUpperBound`
+  parcels, `transferBytes` still to receive, and the memory to open a store of that many.
+  Of each data file it fetches the exact footer and nothing else, in two requests, and so
+  checks no digest of one. `transferBytes` counts a file of at most 256 KiB whole, without
+  its footer, because the import fetches it so.
+  It leaves out `parcels`, `nodes`, `relationships` and `writeRows`, which it cannot know.
+
+`details.release` and `details.manifestSha256` of `--json` say what was read. The run record's
+`source` is the address of the release. The layout and the checks are in
+[the release contract](../../parcels/schema/release.md).
 
 ## What it writes
 
@@ -99,7 +149,8 @@ one wrote. Properties that a run leaves out of its selection stay as they are.
   `--polygon` combine: a parcel has to pass each one given.
 - `--bbox` and `--polygon` skip the row groups whose box statistics lie outside. A **row
   group** is the part of a Parquet file that can be read on its own. `--area` alone reads
-  every row group; add a box to read less.
+  every row group of a local file; add a box to read less. With `--release` the area index
+  narrows it.
 - Files are read by path in byte order, parts by number, rows as stored. `--max-rows` and
   `--offset` count the parcels that pass the selection in that order. The run prints the
   command that continues, and the windows together equal one full run.
@@ -117,7 +168,7 @@ $ relate run parcel-to-graph fixtures/parcels/normalised --area us/county/99003 
 estimate: 12 parcels from fixtures/parcels/normalised would be 12 nodes and 0 relationships, …
 ```
 
-`--plan` counts the parcels, nodes and relationships a first import would write. It reads
+For local files, `--plan` counts the parcels, nodes and relationships a first import would write. It reads
 what the import reads and leaves out the same parcels.
 
 `details.plan.writeRows` of `--json` is the number of rows the import would send to this
@@ -140,7 +191,10 @@ parcel adjacency took about twice as much.
   simplified can stop touching.
 - It refuses a label that holds features in a [local frame](../../docs/conventions.md#local-frames).
 
-The run's message, which the store keeps, names each source with its licence class and the
-credit it requires. `details.sources` of `--json` has the whole records.
+The run's message, which the store keeps, names every source of each file that a written parcel
+came from, with its licence class and the credit it requires. That includes sources that gave
+only owners or values. `details.sources` of `--json` has the whole records. Both keep the credit
+word for word, with any address in it. When some of the parcels are share-alike and others are
+not, a warning says so and names their sources.
 
 See [ADR 0083](../../docs/adr/ADR/0083.md) for the reasons behind the defaults.

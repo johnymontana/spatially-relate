@@ -13,6 +13,8 @@ license.workspace = true
 relate-geo = { path = "../../crates/relate-geo" }
 relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false, features = [
     "geoparquet",
+    # --release reads a published release over http.
+    "remote",
 ] }
 relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }

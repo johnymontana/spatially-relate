@@ -56,6 +56,11 @@ retries or [disk cache hits](native-cache.md). The 192 MiB combined
 projected-column safeguard applies to the planned transportation and
 divisions inputs, including both directories.
 
+A plan of a parcel release, `parcel-to-graph --release … --plan`, has these
+fields and also `release`, `manifestSha256` and `openMemoryBytes`. It reads no
+column, and its `rowUpperBound` already takes the area index and `--max-rows`
+into account. It refuses `--max-features`, which it cannot check.
+
 ## Limits and retries
 
 Each flag takes a nonnegative integer. Zero leaves that limit unset.
