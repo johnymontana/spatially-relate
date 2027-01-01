@@ -175,7 +175,8 @@ the releases.
 | Stage | What it does |
 | --- | --- |
 | `release <work>... --base <dir>` | Writes the next release from the `normalised/` of one or more work directories, and points `latest.json` at it. It reads the result back and compares every number and digest with the data before it gives the directory its name |
-| `stores <dir> --base <dir>` | Checks prebuilt stores and writes their catalogue, `stores.json`. It builds none |
+| `store --release <dir or URL> --area <selector> --out <dir>` | Builds one prebuilt store with the installed extensions |
+| `stores <dir> --base <dir>` | Checks archives and updates the catalogue, `stores.json`. Keeps stores for other areas |
 | `publish --base <dir>` | Copies the release that `latest.json` names to a bucket, with its stores |
 | `withdraw --base <dir> --list <file>` | Replaces the published release by one without the listed parcels and deletes those that hold one |
 
@@ -262,6 +263,57 @@ Run it again after a stop. It fails when a variable is missing, so that a takedo
 nothing does not look done. It cannot clear the host's cache, reach a mirror or build the stores
 anew, and its report says so. Put the entry on the list that `suppress` reads as well, or the next
 harvest brings the parcel back.
+
+### Build a county store
+
+Use the same Relate version that will open the database. The commands below
+build a store locally from the synthetic release. On Linux or macOS, run them
+from the repository root with Relate 1.7.0 on `PATH` or in `RELATE_BIN`.
+
+```sh
+cargo build --release -p parcel-to-graph -p geo-enrich
+python3 -m parcels.pipeline store --work /tmp/build-county \
+  --release fixtures/parcels/release --area us/county/99001 \
+  --binaries target/release --out /tmp/archives
+```
+
+With `--binaries`, the builder installs only the extensions it needs in a temporary
+configuration. Without it, install those extensions first. The stage writes
+`us-county-99001.tar.gz` with the database and `ATTRIBUTION.md`, plus a separate
+`us-county-99001.json` for [the catalogue](#describe-the-stores). The archive
+contains the 31 eligible parcels. One parcel of the county has share-alike
+terms and stays out. An area with only share-alike parcels gets no archive.
+
+- **Release address.** Pass a local directory or HTTPS base, with or without a
+  release id. The builder resolves the id once and checks the same manifest
+  digest at planning and import. It reads the manifest, area index and source
+  table, then lets the importer read the selected objects. As for the manifest,
+  the limit for the source table is 64 MiB. A store records the
+  release address. Keep stores built from local paths private. Use a public
+  HTTPS release address for a distributable archive.
+- **Area.** Select a US county or place, a Canadian census subdivision, or a
+  British local authority district or ward. The area column determines membership.
+  A place spanning counties includes the whole place.
+- **Size.** The builder refuses a plan exceeding 75% of machine memory or 12 GB,
+  whichever is smaller. Use `--max-memory` in decimal GB for a smaller budget.
+  The estimate uses 5,700 bytes per parcel with adjacency and 2,900 without.
+  For a large county, try a suggested place code. Suggestions use shared files
+  and do not guarantee that the place lies inside the county.
+- **Adjacency.** By default `geo-enrich` writes `TOUCHES` with `sharedBoundaryM`.
+  Both ends must be polygon stack leads. Look up a unit's `stackId` to find its
+  lead. Pass `--no-adjacency` to omit these links.
+- **Optional layers.** For local study only, also build `overture-to-graph`.
+  Add `--buildings`, `--addresses` or both. Each layer covers the eligible
+  parcels' bounding box and links features within a parcel to its stack lead.
+  Use `--overture-release` to pin the Overture version. Both layers use the same
+  version even with `latest`. Both cost extra memory beyond the estimate.
+  Their credits travel in the report and archive. Check the underlying source
+  licences before any further use. Publication awaits the legal review.
+- **Measurements.** `reports/store.json` records the elapsed milliseconds,
+  host counts, omitted parcels, store and archive sizes, and peak resident bytes
+  of a fresh process reopening the database. It compares the stored parcel and
+  relationship counts with the host summaries before making an archive.
+  It also reports each extension's elapsed time and peak process memory.
 
 ### Describe the stores
 

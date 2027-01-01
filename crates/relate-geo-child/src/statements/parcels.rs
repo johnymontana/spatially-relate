@@ -70,6 +70,15 @@ fn merge_record(label: &str, record: &str, rel: &str) -> Result<String, relate_g
 mod tests {
     use super::*;
 
+    // The Python builder reads the fixed templates of this module directly
+    // and passes the predicate through geo-enrich's fragment guard.
+    #[test]
+    fn store_lead_is_a_valid_read_fragment() {
+        let statements: serde_json::Value =
+            serde_json::from_str(include_str!("parcels/store.json")).unwrap();
+        crate::check_fragment("from-where", statements["lead"].as_str().unwrap()).unwrap();
+    }
+
     #[test]
     fn records_merge_on_their_key_and_the_label_is_quoted() {
         let s = merge_owner("Parcel").unwrap();
