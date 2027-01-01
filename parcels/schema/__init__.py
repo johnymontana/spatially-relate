@@ -1,9 +1,9 @@
 """The parcel contract, loaded from the JSON files beside this module.
 
-`columns.json`, `areas.json`, `owner_names.json` and `source.schema.json` are the source of
-truth. This module reads them and holds the few rules that are algorithms: the key, the
-stack id, the owner key, the owner kind, the text of a number and the stored form of a
-geometry. `parcel.md` states the same rules in prose.
+`columns.json`, `areas.json`, `owner_names.json`, `public_text.json` and
+`source.schema.json` are the source of truth. This module reads them and holds the few rules
+that are algorithms: the key, the stack id, the owner key, the owner kind, what a public
+text column may not hold, the text of a number and the stored form of a geometry. `parcel.md` states the same rules in prose.
 
 Only the standard library is imported at load time. `arrow_schema` needs pyarrow;
 `canonical_geometry` and `stack_id` need shapely 2.1 or newer.
@@ -14,8 +14,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
-from functools import cache
+from functools import cache, lru_cache
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +30,11 @@ LICENSE_CLASSES = ("open", "attribution", "share-alike", "presumed", "restricted
 MAX_ROW_GROUP_ROWS = 20_480
 #: The owner kinds whose names may be published.
 ORGANISATIONS = ("government", "company")
+#: The address columns that are withheld together: each repeats a part of the others.
+ADDRESS_LINE = ("address", "number", "street", "unit")
+#: The columns of the public profile that copy a source's own text, apart from parcel_id and
+#: owner_name.
+PUBLIC_TEXT = (*ADDRESS_LINE, "locality", "postcode", "use_code", "use_desc")
 
 
 @cache
@@ -227,6 +235,254 @@ def classify_owner(name: str) -> str:
 def may_publish_owner(name: str, kind: str | None) -> bool:
     """Whether the public profile may carry `name`, whatever `kind` was mapped from."""
     return kind in ORGANISATIONS and classify_owner(name) in ORGANISATIONS
+
+
+# --- what a public text column may not hold --------------------------------------------------
+
+
+@cache
+def _public_words() -> dict[str, Any]:
+    """`public_text.json`, its word lists as sets and its patterns compiled."""
+    words = _load("public_text.json")
+    states = (
+        "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE "
+        "NV NH NJ NM NY NC ND OH OK OR PA PR RI SC SD TN TX UT VT VA WA WV WI WY"
+    )
+    return {
+        "ignored": frozenset(words["not_names"]),
+        "phrases": tuple(f" {p} " for p in words["not_names_phrases"]),
+        "street": frozenset(words["street_words"]),
+        "unit": frozenset(words["unit_words"]),
+        "role": re.compile(
+            rf"(?<= )(?:(?:{'|'.join(words['role_words'])}) |(?:{'|'.join(words['role_endings'])}) $)"
+        ),
+        "place": re.compile(
+            rf"(?:^|[\s,])(?:{states.replace(' ', '|')})[\s,.]*\d{{5}}(?:-?\d{{4}})?$"
+        ),
+        "uses": re.compile("|".join(f"(?:{p})" for p in words["protected_uses"])),
+    }
+
+
+@lru_cache(maxsize=200_000)
+def _kind(name: str) -> str:
+    return classify_owner(name)
+
+
+@lru_cache(maxsize=200_000)
+def _folded(text: str) -> str:
+    """The normalised form of a name, without accents."""
+    if not text.isascii():
+        # Handle decomposed accents, smart punctuation and invisible format characters
+        # without changing the stable owner key algorithm.
+        text = "".join(
+            c if c.isalnum() or c.isascii() else " "
+            for c in unicodedata.normalize("NFKD", text.replace("’", "'"))
+            if not unicodedata.combining(c) and unicodedata.category(c) != "Cf"
+        )
+    return normalise_owner_name(text)
+
+
+@lru_cache(maxsize=200_000)
+def name_words(name: str) -> tuple[str, ...]:
+    """Keep repeated tokens and initials. Exclude generic corporate and civic wording."""
+    words = _public_words()
+    kind = _kind(name)
+    text = f" {_folded(name)} "
+    skip = frozenset()
+    if kind in ORGANISATIONS:
+        skip = words["ignored"] | words["street"]
+        for phrase in words["phrases"]:
+            text = text.replace(phrase, " ")
+    return tuple(
+        sorted(
+            (w for w in text.split() if w not in skip and not w.isdigit()),
+            key=len,
+            reverse=True,
+        )
+    )
+
+
+def holds_name(text: str, name: str) -> bool:
+    """Two owner tokens in either order. Consume each span only once, so two overlapping
+    words in a single surname are one hit. Check joined words as well."""
+    folded = _folded(text)
+    words = name_words(name)
+    left = folded.split()
+    if len(words) < 2:
+        # A shape like two adjacent words may have lost its separator in the roll.
+        return bool(
+            words
+            and len(words[0]) >= 5
+            and any(a + b == words[0] for a, b in pairwise(left))
+        )
+    if any(len(w) < 4 for w in words):
+        for token in left:
+            if any(
+                token.startswith(w) and token[len(w) :] in words[:i] + words[i + 1 :]
+                for i, w in enumerate(words)
+            ):
+                return True
+    hits = 0
+    for word in words:
+        if word not in folded:
+            continue
+        for i, other in enumerate(left):
+            if other == word or (
+                len(word) >= 2
+                and word in other
+                and (len(word) >= 4 or hits or len(word) == len(other))
+            ):
+                left[i] = other.replace(word, " ", 1).strip()
+                hits += 1
+                if hits == 2:
+                    return True
+                break
+    return False
+
+
+def is_named_after(text: str, name: str) -> bool:
+    """Whether a label without a digit, such as the id of an unnumbered tract, holds even one
+    word of an owner's name."""
+    if any(c.isdigit() for c in text):
+        return False
+    return any(len(w) >= 3 and w in name_words(name) for w in _folded(text).split())
+
+
+def names_a_role(text: str) -> bool:
+    """Whether a text says what somebody is to a parcel: OWNER, TRUST, HEIRS, C/O, or PRES at
+    its end."""
+    if "%" in text or "C/O" in text.upper():
+        return True
+    return _public_words()["role"].search(f" {_folded(text)} ") is not None
+
+
+def address_fault(text: str, has_place: bool = False) -> str | None:
+    """Why a text does not look like the address of a property, or None when it does.
+    `has_place`: the row has a locality or a postcode of its own."""
+    words = _public_words()
+    if _BREAK.search(text):
+        return "line break"
+    if names_a_role(text):
+        return "role"
+    if has_place and words["place"].search(text.upper().strip()):
+        return "place"
+    folded = _folded(text)
+    if re.fullmatch(r"(?:RR \d+ (?:BOX|SITE) \d+[A-Z]?|BOX \d+ RR \d+)", folded):
+        return None
+    parts = folded.split()
+    street = [i for i, p in enumerate(parts) if p in words["street"]]
+    if len(parts) < 2 or not any(c.isalpha() for c in folded):
+        return "no street"
+    if street:
+        # A source can append a second party to an otherwise good address.
+        i = street[-1]
+        tail = parts[i + 1 :]
+        if (
+            i
+            and len(tail) >= 2
+            and parts[i] not in _PREFIX
+            and tail[0] not in words["unit"] | _SUFFIX
+            and all(x.isalpha() for x in tail)
+        ):
+            return "trailing text"
+        return None
+    if any(c.isdigit() for c in parts[0]) and (
+        len(parts) == 2 or any(c.isdigit() for c in " ".join(parts[1:])) or parts[1] == "THE"
+    ):
+        return None
+    return "no street"
+
+
+_BREAK = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_PREFIX = frozenset(
+    ["RUE", "CHEMIN", "RANG", "MONTEE", "AVENUE", "BOULEVARD", "ROUTE", "HWY", "HIGHWAY"]
+)
+_SUFFIX = frozenset(["BLDG", "FLOOR", "REAR", "NORTH", "SOUTH", "EAST", "WEST"])
+_POSTCODE = re.compile(
+    r"\d{5}(?:[- ]?\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d|[A-Z]{1,2}\d[A-Z0-9]? ?\d[A-Z]{2}",
+    re.IGNORECASE,
+)
+_HOUSE = re.compile(r"(?=.*\d)[NSEW]{0,2}[0-9A-Z½¼¾./ -]+", re.IGNORECASE)
+_UNIT = re.compile(
+    r"(?:(?:UNIT|FLAT|APT|APARTMENT|STE|SUITE|LOT|BLDG|ROOM|RM|NO|#) *)?"
+    r"(?:[A-Z]{1,2}|(?=[\w./-]*\d)[\w./-]+)",
+    re.IGNORECASE,
+)
+
+
+def names_protected_status(text: str) -> bool:
+    """Whether the words of a land use tell that somebody is a veteran, disabled, blind, a
+    surviving spouse, or has a tax relief for age, need or a homestead."""
+    return _public_words()["uses"].search(_folded(text)) is not None
+
+
+def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str, str]:
+    """The public text columns of a row whose value must not be published, each with the
+    reason: `owner name`, `role`, `line break`, `place`, `no street` or `protected status`.
+    `names` are the owner names that any source gives for the row. A fault of `parcel_id`
+    means that the whole row is not published: the id cannot be withheld."""
+    names = tuple(dict.fromkeys(names))
+    faults: dict[str, str] = {}
+    number = row["parcel_id"] or ""
+    if any(holds_name(number, n) or is_named_after(number, n) for n in names):
+        faults["parcel_id"] = "owner name"
+    elif not number.isdigit() and names_a_role(number):
+        faults["parcel_id"] = "role"
+
+    elif not number.isdigit() and (
+        _BREAK.search(number)
+        or re.search(r"[^\W\d_]{4,}", number)
+        or (not any(c.isdigit() for c in number) and len(number) > 2)
+    ):
+        faults["parcel_id"] = "free text"
+
+    parts = " ".join(row[c] for c in ADDRESS_LINE[1:] if row[c] is not None)
+    lines = [t for t in dict.fromkeys((row["address"], parts)) if t]
+    place = row["locality"] is not None or row["postcode"] is not None
+    reason = None
+    if any(holds_name(t, n) for t in lines for n in names) or any(
+        row[c] is not None and is_named_after(row[c], n) for c in ("number", "unit") for n in names
+    ):
+        reason = "owner name"
+    else:
+        reason = next(filter(None, (address_fault(t, place) for t in lines)), None)
+    if (row["number"] and not _HOUSE.fullmatch(row["number"])) or (
+        row["unit"] and not _UNIT.fullmatch(row["unit"])
+    ):
+        reason = reason or "malformed part"
+    if reason:
+        faults |= {c: reason for c in ADDRESS_LINE if row[c] is not None}
+
+    for c in ("locality", "postcode", "use_code", "use_desc"):
+        if row[c] is not None and any(holds_name(row[c], n) for n in names):
+            faults[c] = "owner name"
+        elif row[c] and (names_a_role(row[c]) or _BREAK.search(row[c])):
+            faults[c] = "role"
+    if row["postcode"] and not _POSTCODE.fullmatch(row["postcode"]):
+        faults.setdefault("postcode", "malformed part")
+    if row["use_code"] and re.search(r"[^\W\d_]{4,}", row["use_code"]):
+        faults.setdefault("use_code", "free text")
+    uses = [c for c in ("use_code", "use_desc") if row[c] is not None]
+    if any(names_protected_status(row[c]) for c in uses):
+        faults |= dict.fromkeys(uses, "protected status")
+
+    # Two parts of a name can also be split across distinct source columns.
+    if names:
+        visible = [c for c in PUBLIC_TEXT if c not in faults and row.get(c)]
+        for name in names:
+            tokens = set(name_words(name))
+            found = {c: tokens.intersection(_folded(row[c]).split()) for c in visible}
+            if len(set().union(*found.values())) >= 2:
+                faults.update({c: "owner name" for c, match in found.items() if match})
+    first = row.get("owner_name")
+    if (
+        len(names) > 1
+        and first is not None
+        and _kind(first) in ORGANISATIONS
+        and any(n != first and _kind(n) == "individual" and holds_name(first, n) for n in names)
+    ):
+        faults["owner_name"] = "owner name"
+    return faults
 
 
 def column_table() -> str:

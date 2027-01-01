@@ -52,6 +52,21 @@ Each stage also runs alone: `python3 -m parcels.pipeline <stage> ... --work <dir
 `probe` and `fetch` take one record. Run them for each table record too, or use `run`, which
 does.
 
+## Check for sensitive text
+
+Run `check --work <dir>` with both profiles. For a separate public tree
+use `check <public-tree> --full <full-tree> --work <dir>`. The checker
+compares public text with the private names and checks that each value
+was present in the matching full row. It also reads the private decisions
+in `privacy/` beside `full/`. These retain a fingerprint of each affected
+key and the fields to withhold, so a losing join row still protects a
+parcel after suppression. Keep this directory private too.
+
+`withoutFullProfile`, `withoutPrivacyDecisions` and `notChecked` describe
+missing evidence. A standalone file still gets the shape, role, use and
+owner checks that its own columns allow. Reports count faults without
+printing keys. Re-run conform on older work directories before writing.
+
 ## Files that cannot be read
 
 GDAL opens a download only as the `access.format` of its record, and a GeoPackage with a

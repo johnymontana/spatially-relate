@@ -456,6 +456,67 @@
         }
       ]
     },
+    "withheld": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "What the source withholds, or what must not be published from it.",
+      "properties": {
+        "address": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "markers": {
+              "$ref": "#/$defs/markers",
+              "description": "Texts that stand in place of a withheld address."
+            },
+            "fields": {
+              "$ref": "#/$defs/markers",
+              "description": "Source fields that are all blank when the source withholds an address."
+            }
+          }
+        },
+        "use": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "pattern": {
+              "type": "string",
+              "minLength": 1
+            },
+            "scope": {
+              "enum": [
+                "row",
+                "jurisdiction"
+              ],
+              "description": "jurisdiction: one such row withholds the use columns of the whole jurisdiction."
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "values"
+              ]
+            },
+            {
+              "required": [
+                "pattern"
+              ]
+            }
+          ]
+        }
+      }
+    },
     "joins": {
       "type": "string",
       "minLength": 1,

@@ -28,6 +28,7 @@ from . import (
     columns,
     make_key,
     may_publish_owner,
+    public_faults,
     stack_id,
     version,
 )
@@ -119,11 +120,11 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
     seen: set[str] = set()
     stacks: dict[tuple, list[dict]] = defaultdict(list)
 
-    for row in rows:
+    for index, row in enumerate(rows, 1):
         key = row["key"]
 
-        def bad(message: str, key=key) -> None:
-            problems.append(f"{key}: {message}")
+        def bad(message: str, index=index) -> None:
+            problems.append(f"row {index}: {message}")
 
         for c in columns(profile):
             value = row[c["name"]]
@@ -150,14 +151,14 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
             continue
 
         if row["id"] != key:
-            bad(f"id is {row['id']!r}")
+            bad("id is different from key")
         if key in seen:
             bad("key is not unique")
         seen.add(key)
         base = make_key(row["country"], row["jurisdiction"], row["parcel_id"])
         # Suppression leaves gaps in the repeats, so a missing number is no fault.
         if not re.fullmatch(re.escape(base) + r"(?:#([2-9]|[1-9]\d+))?", key, re.DOTALL):
-            bad(f"key is not {base!r}, with or without a repeat suffix")
+            bad("key is not made of its parts with or without a repeat suffix")
 
         if any(row[m] is not None for m in MONEY) and row["currency"] is None:
             bad("money without a currency")
@@ -173,6 +174,10 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
             bad("an owner name without an owner_kind")
         elif name is not None and profile == "public" and not may_publish_owner(name, kind):
             bad(f"an owner name that must be withheld, with owner_kind {kind}")
+        if profile == "public":
+            # Without the full profile the only names to compare are the published ones.
+            for column, reason in public_faults(row, [name] if name else []).items():
+                bad(f"{column} must be withheld: {reason}")
         if row.get("raw") is not None:
             try:
                 is_object = isinstance(json.loads(row["raw"]), dict)
@@ -233,7 +238,7 @@ def _check_stack(country: str, jurisdiction: str, members: list[dict]) -> list[s
             ("stack_lead", m["key"] == lead),
         ):
             if m[name] != expected:
-                problems.append(f"{m['key']}: {name} is {m[name]!r}, not {expected!r}")
+                problems.append(f"incorrect {name} for stack")
     return problems
 
 

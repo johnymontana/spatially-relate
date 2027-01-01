@@ -106,6 +106,7 @@ release tag before relying on a feature in an installed package.
 | [0087](ADR/0087.md) | Interoperability | Host parcel releases on Cloudflare R2 with a Source Cooperative mirror | proposed · maintainer review pending | planned | [Source](../../parcels/schema/release.md) · [Evidence](ADR/0087.md#evidence) |
 | [0088](ADR/0088.md) | Import | Publish parcel releases from the pipeline, with the pointer last | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/release.py) · [Evidence](ADR/0088.md#evidence) |
 | [0089](ADR/0089.md) | Browser | Decode Zstandard and Blosc in JavaScript files loaded on demand | proposed · maintainer review pending | implemented | [Source](../../browser/zstd.js) · [Evidence](ADR/0089.md#evidence) |
+| [0090](ADR/0090.md) | Import | Withhold sensitive text before writing public parcel files | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/conform.py) · [Evidence](ADR/0090.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

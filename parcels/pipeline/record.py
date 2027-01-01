@@ -72,6 +72,21 @@ class Record:
         fields = self.data["join_key"][side]
         return [fields] if isinstance(fields, str) else fields
 
+    def address_markers(self) -> frozenset[str]:
+        """The texts that stand for a withheld address. The text for a withheld name may
+        stand there too."""
+        given = self.data.get("withheld", {}).get("address", {}).get("markers", [])
+        return self.markers() | frozenset(given)
+
+    @property
+    def address_fields(self) -> list[str]:
+        """The fields that are blank together when the source withholds an address."""
+        return self.data.get("withheld", {}).get("address", {}).get("fields", [])
+
+    @property
+    def withheld_use(self) -> dict[str, Any]:
+        return self.data.get("withheld", {}).get("use", {})
+
     def markers(self) -> frozenset[str]:
         markers = self.data["owners"].get("upstream_redaction", [])
         return frozenset([markers] if isinstance(markers, str) else markers)
@@ -182,6 +197,12 @@ def _faults(data: dict[str, Any]):
         sides = [data["join_key"][s] for s in ("table", "geometry")]
         if len({1 if isinstance(s, str) else len(s) for s in sides}) > 1:
             yield "the two sides of join_key differ in length"
+    use = data.get("withheld", {}).get("use", {})
+    if "pattern" in use:
+        try:
+            re.compile(use["pattern"])
+        except re.error as e:
+            yield f"withheld.use.pattern: {e}"
     if "non_parcel" in data and "pattern" in data["non_parcel"]:
         try:
             re.compile(data["non_parcel"]["pattern"])

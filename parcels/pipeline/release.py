@@ -156,8 +156,25 @@ def release(
                     target.parent.mkdir(parents=True, exist_ok=True)
                     withheld += _copy(con, file, target, gate.organisation_names)
 
+        full = {p.root / TREES["full"]: p for p in places}
+        for tree, place in full.items():
+            if not tree.is_dir():
+                report.warn(
+                    f"{place.root.name} has no full profile: a text that repeats the name of an "
+                    "owner would not show"
+                )
         manifest = assemble(
-            work, con, base, id, created, fill, terms, names, replaced["withdrawn"], row_group
+            work,
+            con,
+            base,
+            id,
+            created,
+            fill,
+            terms,
+            names,
+            replaced["withdrawn"],
+            row_group,
+            full,
         )
     if names is None:
         report.warn("no area has a name: give --area-names")
@@ -380,10 +397,12 @@ def assemble(
     names: pa.Table | None,
     withdrawn: Iterable[str],
     row_group: int = schema.MAX_ROW_GROUP_ROWS,
+    full: Iterable[Path] = (),
 ) -> dict[str, Any]:
     """Write `<base>/<id>/` and then `<base>/latest.json`; returns the manifest.
 
-    `fill` puts the data objects into the directory it is given. Everything is built and
+    `fill` puts the data objects into the directory it is given. `full` lists the trees with
+    the full profile of the same parcels, whose owner names the check looks for. Everything is built and
     checked under another name, so a stage that stops leaves no half release behind.
     """
     final = base / id
@@ -397,7 +416,7 @@ def assemble(
         manifest = _index(con, directory, id, created, terms, names, row_group)
         entry = digest(directory / MANIFEST)
         roots = [*directory.glob("country=*"), *directory.glob("share-alike/*")]
-        problems = check(work, roots).detail["problems"]
+        problems = check(work, roots, list(full)).detail["problems"]
         if problems:
             rules = sorted({p["rule"] for p in problems})
             raise PipelineError(f"the release breaks the contract: {'; '.join(rules)}")

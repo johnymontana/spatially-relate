@@ -297,6 +297,35 @@ The owner rule of the public profile:
   [joins](source.md#joins).
 - `owner_kind` describes the first owner only.
 
+### Public text
+
+[The word lists](public_text.json) and [public_faults](<__init__.py>) apply to
+both the joined line and its parts. Conform compares with both owner names
+of every contributing record, including earlier and ambiguous table rows
+and duplicate numbers. It uses the owner normalisation above, folds accents
+and typographic punctuation for comparison only, and counts initials and
+repeated words. Two matching tokens in either order are enough. Generic
+company, civic and street terms alone do not identify a company. The test
+also checks for names split across fields or written without separators.
+
+- Drop the **public row** if the parcel number repeats a name, gives a role
+  or looks like prose (a run of four letters, a line break, or over two
+  characters with no digit). A name on an unnumbered tract is unsafe even
+  without an owner field. Keep the keys of survivors and recompute stacks.
+- Withhold the line, number, street and unit together for a name, malformed
+  component, role, line break, missing street or trailing state and ZIP
+  where a locality or postal code exists. Check the locality and postal
+  code separately. A [source redaction](source.md#joins) withholds all six.
+- Withhold a use code or description containing a name or role. A protected
+  status such as a disability or veterans' exemption withholds both, as does
+  a source's own rule. Retain the broad use class.
+- Withhold even a recognised organisation name when it repeats a separate
+  individual owner. Stage one removes every owner name at release.
+
+A street can be named after someone who appears nowhere in the roll. Text
+shape alone cannot distinguish that street from a private name. Review a
+sample before release. Use the private reporting route for a suspected leak.
+
 ### Owner kind
 
 `owner_kind` is classified from `owner_name` after joins, unless the record maps it. The word

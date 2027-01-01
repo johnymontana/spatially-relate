@@ -23,11 +23,14 @@ from .work import PipelineError, Report
 
 NAMES = ("owner_name", "owner_name_2", "owner_mailing")
 ADDRESS_PARTS = ("number", "street", "unit")
+#: The columns that a source withholds together when it withholds an address.
+ADDRESS = (*schema.ADDRESS_LINE, "locality", "postcode")
 IDENTITY = ("parcel_id", "jurisdiction")
 #: The columns two sources can both supply, in the order of columns.json.
 MERGED = [c for c in schema.columns() if c["mapped"] and c["name"] not in IDENTITY]
 #: What the presence of a group is not judged by (source.md, Joins).
 NOT_COUNTED = ("value_kind", "value_year", "tax_year")
+NAME_LIST = pa.list_(pa.string())
 NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
 ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d", re.ASCII)
 FAILED = object()
@@ -105,6 +108,8 @@ class Mapper:
         self.record, self.report, self.fields = record, report, fields
         self.nulls = frozenset(record.data.get("nulls", ()))
         self.markers = record.markers()
+        self.address_fields = record.address_fields
+        self.address_markers = record.address_markers()
         self.conform = {k: _normal(v) for k, v in record.conform.items() if k != "srs"}
         self.lookups = {k: record.lookup(m) for k, m in self.conform.items()}
         self.kind = next((m["kind"] for m in self.conform.values() if "kind" in m), None)
@@ -117,7 +122,7 @@ class Mapper:
             needed.add(record.data["non_parcel"]["field"])
         if record.joins:
             needed.update(record.join_fields("table"))
-        self.require(needed)
+        self.require(needed | set(self.address_fields))
 
     def require(self, names) -> None:
         missing = sorted(set(names) - set(self.fields))
@@ -182,11 +187,44 @@ class Mapper:
         else:
             out["name_kind"] = pa.nulls(n, pa.string())
         out["withheld"] = pa.array(hit)
+        out["address_withheld"] = pa.array(self._address_withheld(batch, out))
+        test = _tester(self.record.withheld_use)
+        use = np.zeros(n, dtype=bool)
+        for name in ("use_code", "use_desc"):
+            use |= Encoded.of(out[name]).where(
+                lambda v: v is not None and (test(v) or schema.names_protected_status(v))
+            )
+        out["use_withheld"] = pa.array(use)
+        names = zip(*(out[c].to_pylist() for c in NAMES[:2]), strict=True)
+        out["names"] = pa.array([[x for x in row if x] for row in names], NAME_LIST)
         years = [v for v in out["roll_year"].unique().to_pylist() if v is not None]
         self.roll_year = max([*years, self.roll_year or -math.inf], default=None)
         if self.roll_year == -math.inf:
             self.roll_year = None
         return out
+
+    def _address_withheld(self, batch: pa.RecordBatch, out) -> np.ndarray:
+        """The rows in which the source withholds the address: a marker stands in one of its
+        fields, or the fields that the record lists are all blank."""
+        hit = np.zeros(batch.num_rows, dtype=bool)
+        mapped = {f for c in ADDRESS for f in self.conform.get(c, {}).get("field", ())}
+        for field in sorted(mapped | set(self.address_fields)):
+            hit |= Encoded.of(batch[field]).where(
+                lambda v: v is UNREADABLE or text_of(v) in self.address_markers
+            )
+        # A mapped line or street left blank is itself a withholding signal, even
+        # when the other source supplies a complete line or the locality is present.
+        for c in ("address", "street"):
+            if c in self.conform:
+                hit |= out[c].is_null().to_numpy(zero_copy_only=False)
+                break
+        if self.address_fields:
+            blank = np.ones(batch.num_rows, dtype=bool)
+            for field in self.address_fields:
+                blank &= Encoded.of(batch[field]).where(lambda v: self._blank(v) is None)
+            hit |= blank
+        self.report.add("redactedAddresses", hit.sum())
+        return hit
 
     def raw(self, batch: pa.RecordBatch) -> pa.Array:
         """A JSON object of the unmapped columns of each row; null when all are empty."""
@@ -227,7 +265,11 @@ class Mapper:
             return pa.repeat(pa.scalar(value, kind), batch.num_rows)
 
         nulls = self.nulls.union(mapping.get("nulls", ()))
-        markers = self.markers if name in NAMES else frozenset()
+        markers = frozenset()
+        if name in NAMES:
+            markers = self.markers
+        elif name in ADDRESS:
+            markers = self.address_markers
         table = self.lookups[name]
         fields = mapping["field"]
         native = len(fields) == 1 and table is None and column["type"] == "date"
@@ -254,7 +296,7 @@ class Mapper:
                     return None
             if "format" in mapping:
                 try:
-                    parsed = datetime.datetime.strptime(text, mapping["format"])  # noqa: DTZ007
+                    parsed = datetime.datetime.strptime(text, mapping["format"])
                     return parsed.date()
                 except ValueError:
                     return None, "unconverted"
@@ -370,6 +412,16 @@ def _normal(mapping) -> dict[str, Any]:
     if "field" in mapping and isinstance(mapping["field"], str):
         return mapping | {"field": [mapping["field"]]}
     return mapping
+
+
+def _tester(rule: dict[str, Any]) -> Callable[[str | None], bool]:
+    """Whether a text is one of the `values` of a rule or fits its `pattern`."""
+    values = frozenset(rule.get("values", ()))
+    pattern = re.compile(rule["pattern"]) if "pattern" in rule else None
+    return lambda t: (
+        t is not None
+        and (t in values or (pattern is not None and pattern.fullmatch(t) is not None))
+    )
 
 
 def _is_binary(type: pa.DataType) -> bool:

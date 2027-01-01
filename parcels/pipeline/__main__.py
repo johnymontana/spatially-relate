@@ -108,6 +108,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument(
         "trees", type=Path, nargs="*", help="other trees than those of the work directory"
     )
+    p.add_argument(
+        "--full",
+        type=Path,
+        action="append",
+        help="a full/ tree with the owner names of the trees given, to look for in them",
+    )
     p = stage("run", "every stage in order")
     for add in (polite, joined, profile, suppression):
         add(p)
@@ -191,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         "stamp": lambda: stamp(a.record, work, a.blocks, **layers),
         "write": lambda: write(a.record, work, profiles),
         "suppress": lambda: suppress(work, a.list),
-        "check": lambda: check(work, a.trees),
+        "check": lambda: check(work, a.trees, a.full),
         "release": lambda: release(
             work,
             a.inputs,
