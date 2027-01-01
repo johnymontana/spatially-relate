@@ -586,9 +586,9 @@ fn latest(files: &mut Files, address: &Address) -> Result<Latest, String> {
     } else {
         let now: Current = serde_json::from_value(pointer)
             .map_err(|e| format!("{at}: not as a release states it: {e}"))?;
-        if !is_release_id(&now.release) || withdrawn.last().is_some_and(|id| id >= &now.release) {
+        if !is_release_id(&now.release) || withdrawn.contains(&now.release) {
             return Err(format!(
-                "{at}: expected a valid release id after all withdrawn ids"
+                "{at}: expected a valid release id absent from withdrawn"
             ));
         }
         if now.manifest != format!("{}/manifest.json", now.release) {
@@ -1382,7 +1382,16 @@ mod tests {
         let error = refusal(false, "latest.json", |l| {
             l["withdrawn"] = json!(["2027.01"])
         });
-        assert!(error.contains("after all withdrawn ids"), "{error}");
+        assert!(error.contains("absent from withdrawn"), "{error}");
+    }
+
+    #[test]
+    fn the_current_release_can_predate_a_withdrawn_one() {
+        // Only a newly allocated id must come after every retired id.
+        let error = refusal(false, "latest.json", |l| {
+            l["withdrawn"] = serde_json::json!(["2026.12", "2027.01.1"])
+        });
+        assert_eq!(error, "");
     }
 
     #[test]
