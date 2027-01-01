@@ -266,6 +266,17 @@ test("Blosc blocks may not share bytes, so a frame costs no more than its size",
     /^Error: blosc-zstd-none\/0\.0: cannot decode blosc: blocks share the same bytes$/);
 });
 
+/** Data as c-blosc stores it for snappy when it does not shrink: a plain copy after the header. */
+const copied = data => concat([2, 1, 0x53, 2], u32(data.length), u32(data.length), u32(16 + data.length), data);
+
+test("a plain copy is read whatever compressor its header names", async () => {
+  const data = Uint8Array.from({ length: 24 }, (_, i) => 7 * i);
+  assert.deepEqual([...await decodeBlosc(copied(data), 24, inflate)], [...data]);
+  // The metadata names lz4. Under snappy the array would not open, which zarr.test.js checks.
+  const store = await open("codecs-v2.zarr", "blosc-lz4-byte", {}, { "codecs-v2.zarr/blosc-lz4-byte/0.0": copied(chunk(250, 270)) });
+  assert.deepEqual([...(await store.slab().pixels.readWindow(all)).data], plane);
+});
+
 test("what the decoders cannot read is named", async () => {
   const reject = (bytes, message) => assert.rejects(decodeBlosc(bytes, 64, inflate), message);
   await reject(blosc(2, 64, new Uint8Array(4)), /^Error: unsupported Blosc compressor snappy$/);

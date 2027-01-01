@@ -272,6 +272,14 @@ test("Blosc snappy is refused at open, unless the caller decodes blosc", async (
     await assert.rejects(openZarr(STORE, { array: "f", fetch: axis.fetch }),
       /^Error: lon: unsupported Blosc compressor "snappy"/);
     assert.deepEqual(axis.hits.filter(key => key.startsWith("lon/") && isChunk(key)), []);
+    // So is an array whose chunk Blosc stored as a plain copy, which needs no snappy to read.
+    const values = bytes(Float32Array.of(1,2,3,4,5,6)), key = version === 3 ? "f/c/0/0" : "f/0.0";
+    const copy = new Uint8Array([2,1,0x53,4, 24,0,0,0, 24,0,0,0, 40,0,0,0, ...values]);
+    const copied = memory({ ...described(version, "f", "snappy"), [key]: copy });
+    await assert.rejects(openZarr(STORE, { array: "f", fetch: copied.fetch, affine }),
+      /^Error: f: unsupported Blosc compressor "snappy"/);
+    assert.deepEqual(copied.hits.filter(isChunk), []);
+    assert.deepEqual(await read({ ...described(version, "f", "lz4"), [key]: copy }), [1,2,3,4,5,6]);
     // Other compressors still open, and a caller's decoder may know this one.
     assert.equal((await open(described(version, "f", "lz4"), { affine })).version, version);
     const calls = [];
