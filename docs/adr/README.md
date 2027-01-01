@@ -95,6 +95,7 @@ release tag before relying on a feature in an installed package.
 | [0075](ADR/0075.md) | Extensions | Release the ten extensions under one tag with a commit-pinned installer | proposed · maintainer review pending | implemented | [Source](../../.github/workflows/release.yml) · [Evidence](ADR/0075.md#evidence) |
 | [0076](ADR/0076.md) | Interoperability | Package the MCP adapter, Python helper and agent skill for their own installers | proposed · maintainer review pending | implemented | [Source](../../mcp/pyproject.toml) · [Evidence](ADR/0076.md#evidence) |
 | [0077](ADR/0077.md) | Geometry | Treat raster longitude as periodic and accept global grids | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/lib.rs) · [Evidence](ADR/0077.md#evidence) |
+| [0081](ADR/0081.md) | Browser | Read Zarr grids with a small dependency-free browser module | proposed · maintainer review pending | implemented | [Source](../../browser/zarr.js) · [Evidence](ADR/0081.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
