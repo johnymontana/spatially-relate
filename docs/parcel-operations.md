@@ -83,10 +83,12 @@ host caches, confirm deletion with mirrors, and rebuild stores from the
 replacement release. Verify that a fresh download omits every affected
 parcel before closing the private report. Never publish an advisory.
 
-If removal covers every remaining parcel, the stage refuses before writing.
-Stop other releases, restrict public access at the origin immediately and
-follow the [private procedure](parcel-removal.md) to remove affected objects,
-stores and stale pointers manually. Preserve the list of used release IDs
-privately. Do not reuse one or repoint to a withdrawn release. Resolve the
-empty catalogue with the maintainer before reopening access. A request that
-matches an older release alone can delete it without replacing the current one.
+When every remaining parcel is removed, verify that the pointer has a null
+release, no manifest fields and the complete list of withdrawn IDs. Check
+that readers stop there, refresh the catalogue and keep the pointer in place.
+A replacement retires previous releases and their stores at the origin.
+Verify their removal and purge caches and mirrors after routine replacements
+too. If a deletion fails, repeat the same operation to finish it. A retry
+with nothing left to delete correctly fails the workflow's removal check.
+Do not interpret that failure as proof that a previous attempt succeeded.
+Check the origin and the private request.

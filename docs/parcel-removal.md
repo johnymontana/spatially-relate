@@ -62,9 +62,10 @@ Do not send any of these, even in the private report:
 1. A maintainer reads the report and answers in it. If the parcel cannot be found, they ask.
 2. The parcel goes on a private list. Every parcel with the same number goes with it. Several
    flats can share one number. Later releases leave that number out.
-3. We build a new release without the parcel and do not wait for the next planned one.
-4. We delete the earlier releases that hold the parcel, their ready-made databases, and the
-   copies on mirrors that we control.
+3. We replace the release without waiting for the next planned one. If no parcels
+   remain, the catalogue says there is no current release.
+4. We retire previous releases and their ready-made databases after the change.
+   We remove any copies on mirrors that we control.
 5. A maintainer tells you in the report that this is done and closes it. They never publish it.
 
 The closed report stays on GitHub, where you and the maintainers can still read it.
@@ -117,8 +118,8 @@ What we do depends on the terms we recorded for your source:
 | We misread the terms | We correct the class, and remove the data when the terms do not allow it |
 | An explicit licence | The maintainer looks at the request and answers it |
 
-A removed source leaves in the same way as a parcel: a new release without it, and the older ones
-that hold it are deleted. The [response time](#how-long-it-takes) is the same.
+The same process applies when a source leaves. We retire the old releases and
+remove the source from the current one. The [response time](#how-long-it-takes) is the same.
 
 If you only want to correct a credit line or a link, and no person is involved, a
 [public issue](https://github.com/johnymontana/spatially-relate/issues/new) is fine.
