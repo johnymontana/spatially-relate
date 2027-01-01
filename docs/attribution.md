@@ -67,10 +67,19 @@ All previews are held for reuse review, including derived maps and identifiable 
 
 | File | Origin and review |
 |---|---|
+| `docs/design/landing-demo/desktop.svg` | Project illustration. Retain software notices and confirm artwork terms. |
+| `docs/design/landing-demo/mobile.svg` | Project illustration. Retain software notices and confirm artwork terms. |
+| `docs/design/landing-demo/screenshots/aura.png` | Portland demo, Overture Maps Places 2026-12-16.0, NVL and Protomaps © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Review [data and map terms](design/landing-demo/sources.md) and NVL permissions. |
+| `docs/design/landing-demo/screenshots/home.png` | Portland demo, Overture Maps Places 2026-12-16.0, NVL and Protomaps © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Review [data and map terms](design/landing-demo/sources.md) and NVL permissions. |
+| `docs/design/landing-demo/screenshots/network.png` | Portland demo, Overture Maps Places 2026-12-16.0, NVL and Protomaps © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Review [data and map terms](design/landing-demo/sources.md) and NVL permissions. |
+| `docs/design/landing-demo/screenshots/spatial.png` | Portland demo, Overture Maps Places 2026-12-16.0, NVL and Protomaps © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Review [data and map terms](design/landing-demo/sources.md) and NVL permissions. |
+| `docs/design/landing-demo/screenshots/types.png` | Portland demo, Overture Maps Places 2026-12-16.0, NVL and Protomaps © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Review [data and map terms](design/landing-demo/sources.md) and NVL permissions. |
 | `docs/diagrams/architecture.nifdi.svg` | Project illustration. Retain software notices and confirm artwork terms. |
 | `docs/diagrams/walkshed.nifdi.svg` | Project illustration. Retain software notices and confirm artwork terms. |
 | `docs/diagrams/zones.nifdi.svg` | Project illustration. Retain software notices and confirm artwork terms. |
 | `examples/field/app/icon.svg` | Project illustration. Retain software notices and confirm artwork terms. |
+| `examples/site/art/mark.svg` | Project illustration. Retain software notices and confirm artwork terms. |
+| `examples/site/art/places.svg` | Project illustration. Retain software notices and confirm artwork terms. |
 | `examples/site/images/architecture.nifdi.svg` | Project illustration. Retain software notices and confirm artwork terms. |
 | `examples/site/images/banner.svg` | Project illustration. Retain software notices and confirm artwork terms. |
 | `examples/site/images/proximity.nifdi.svg` | Project illustration. Retain software notices and confirm artwork terms. |
@@ -112,3 +121,4 @@ All previews are held for reuse review, including derived maps and identifiable 
 | `web/public/gallery/pdx-walkshed.jpg` | Story preview for pdx. Review underlying layers, map and font rights. |
 | `web/public/gallery/trace.jpg` | Story preview for trace. Review underlying layers, map and font rights. |
 | `web/public/gallery/warehouse.jpg` | Story preview for warehouse. Review underlying layers, map and font rights. |
+| `web/public/inter.woff2` | Inter Latin variable font © The Inter Project Authors. Retain the [SIL Open Font License 1.1](../web/public/inter-LICENSE.txt). |

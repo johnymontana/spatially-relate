@@ -22,6 +22,7 @@ execute:
 
 website:
   title: "spatially-relate"
+  favicon: art/mark.svg
   description: "Spatial extensions, browser tools and examples for the Relate embedded graph database."
   # Enables sitemap.xml and absolute links in llms.txt.
   site-url: https://johnymontana.github.io/spatially-relate/
@@ -31,6 +32,7 @@ website:
     type: overlay
     show-item-context: true
   navbar:
+    logo: art/mark.svg
     left:
       - text: Tutorials
         menu:

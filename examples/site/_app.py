@@ -6,7 +6,7 @@ The Vite app (`web/`) is built to `dist/` and embedded as `_site/app/`
 static assets — after render, because Quarto's site processing drops most of a
 foreign asset tree that is present in the project directory before render. The
 Vite build uses relative asset URLs, so the app serves from the site's
-sub-path. Builds the app first if `dist/` does not exist yet.
+sub-path. Builds the app first if an entry point is missing.
 """
 
 import os
@@ -18,7 +18,8 @@ SITE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(os.path.dirname(os.path.dirname(SITE)), "web")
 dist = os.path.join(APP, "dist")
 
-if not all(os.path.isfile(os.path.join(dist, name)) for name in ("guide.js", "fieldwork.js")):
+entries = ("index.html", "guide.js", "fieldwork.js", "demo.html", "demo-runtime.js")
+if not all(os.path.isfile(os.path.join(dist, name)) for name in entries):
     subprocess.run(["npm", "run", "build"], cwd=APP, check=True)
 
 out = os.path.join(SITE, "_site", "app")

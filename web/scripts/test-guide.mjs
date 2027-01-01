@@ -137,8 +137,13 @@ try {
   }
 
   // Run the same experiments as notebooks 21–23 from the real Pages subpath.
+  // Isolate the fieldwork binary budget from the independent live map
+  // worker and external tile requests. landing.spec.ts covers the iframe.
+  await page.route("**/app/demo.html", route => route.fulfill({contentType:"text/html", body:""}));
   binaries.clear();
   await page.goto(base + "index.html");
+  await expect(page.locator('iframe[src="app/demo.html"]')).toHaveCount(1);
+  await expect(page.locator(".home-wrap .intro h1")).toHaveText("Turn maps into graphs.");
   const field = page.locator("#fieldwork");
   const outcome = text => expect(field.locator(".fw-result")).toHaveText(text, { timeout: 30000 });
   const choose = async name => {

@@ -1,0 +1,98 @@
+/* Markers grow into category icons only when there is room between them.
+   Keep the marker itself at its imported coordinate at every scale. */
+#map #markers button {
+  color: white;
+  border-width: 2px;
+  box-shadow:
+    0 1px 3px #14285d4d,
+    0 3px 6px #24366424;
+}
+#map #markers button:has(svg) {
+  width: 14px;
+  height: 14px;
+}
+#map #markers button[data-kind="junction"] {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+}
+#map #markers button[data-kind="building"] {
+  border-width: 1.5px;
+  border-radius: 3px;
+}
+#map #markers button.compact {
+  width: 8px;
+  height: 8px;
+  border-width: 1px;
+  box-shadow: 0 1px 2px #14285d33;
+}
+#map #markers button svg {
+  pointer-events: none;
+  display: none;
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.25;
+}
+#map #markers button.symbol:has(svg),
+#map #markers button:is([data-kind="route"], [data-kind="reach"]) {
+  width: 22px;
+  height: 22px;
+}
+#map #markers button:is(.symbol, [data-kind="route"], [data-kind="reach"]) svg {
+  display: block;
+}
+#map #markers button:is(.active, :focus-visible) {
+  box-shadow:
+    0 0 0 2px #392574,
+    0 0 0 7px #7b5af342;
+}
+#map #features path.active {
+  stroke-width: 4;
+  stroke-opacity: 1;
+  fill-opacity: 0.38;
+}
+#map.group #markers button:not(.active) {
+  filter: opacity(28%);
+}
+#map.group #markers button.active {
+  transform: translate(-50%, -50%);
+}
+#map.group #features path:not(.active) {
+  opacity: 0.24;
+}
+#map.group #features path.active {
+  stroke-width: 2.5;
+}
+
+/* The map may fall back to visible raster tiles without WebGL. Apply these
+   tonal changes only to that background, leaving the overlays unchanged. */
+#map[data-style="paper"] .basemap:has(img) {
+  filter: saturate(0.45) contrast(0.8) brightness(1.1);
+  opacity: 0.8;
+}
+#map[data-style="minimal"] .basemap:has(img) {
+  filter: grayscale(1) contrast(0.6) brightness(1.2);
+  opacity: 0.5;
+}
+#map[data-style="night"] .basemap:has(img) {
+  filter: grayscale(0.6) invert(1) hue-rotate(180deg) brightness(1.2) contrast(0.78);
+  opacity: 0.7;
+}
+#map[data-style="night"] {
+  background: #1b2541;
+}
+#map[data-style="night"] #drawing :is(polygon, circle, line) {
+  stroke: #c4adff;
+}
+#map[data-style="night"] #drawing polygon {
+  fill: #a477ff;
+  fill-opacity: 0.1;
+}
+#map[data-style="night"] #features {
+  filter: brightness(1.5);
+}
+#map[data-style="night"] #markers button:is(.active, :focus-visible) {
+  box-shadow:
+    0 0 0 2px #ba9aff,
+    0 0 0 7px #d9c9ff55;
+}

@@ -67,6 +67,62 @@ The browser loads 34 synthetic parcels and 84 neighbour links. The query
 checks run in the same WebAssembly engine with no map or external services.
 The usual build leaves the story out of the registry.
 
+## Documentation landing page
+
+Open `/demo.html` on the dev server or `app/demo.html` under the [docs site](../examples/site/index.qmd).
+Search by name or enter coordinates as `latitude, longitude`. Draw a box or polygon, then change
+**Layers** or **Processing**. The opening Portland polygon uses the same live
+[Overture loader](src/landing/ingest.ts) as every other selection. It reuses
+features for the current drawing when you change an operation. Name searches go
+to Nominatim. Coordinate entry skips geocoding.
+
+Select up to 2 km per axis within Web Mercator, on one side of the date line.
+A nine-tile limit per theme can require smaller areas at high latitudes.
+The default is 40 features per layer, adjustable to 200. Compare loaded and
+matching counts in **Layers**. Coverage, tile clipping and sampling affect
+results. Routes are illustrative. See [sources and licences](../docs/design/landing-demo/sources.md).
+
+The [worker](src/landing/worker.ts) builds a fresh in-memory Relate WASM graph,
+reads back the full result and releases the database. It leaves the explorer’s
+persistent stores untouched. The timer measures database work.
+
+### Explore the graph
+
+Switch among **Paper**, **Night** and **Minimal** basemaps. Compare geography
+in **Spatial** with connectivity in **Network** or grouped categories in
+**By type**. Hover a numbered group to locate its members on the map. Click
+it or zoom in to split it. The ring shows category proportions. Thicker links
+can represent multiple relationships or emphasise a route. **Expand nodes**
+shows individual nodes. Dense views still simplify links. **Results** and
+**Show code** always use the full graph for the selected limits.
+
+### Reproduce a selection
+
+Under **Show code**, **Fetch live data** reruns the selection and spatial
+operations against the same Overture release. Choose **Embed records** to
+keep the exact inputs if the release becomes unavailable.
+
+- **JavaScript** runs in the docs browser console. For Node.js 22+, download
+  the live `spatial-graph.mjs` with its WASM runtime included. Run
+  `node spatial-graph.mjs` or use
+  `const { db } = await import("./spatial-graph.mjs")` in a module.
+  Call `db.free()` when finished. Embedded-data JavaScript uses the docs runtime.
+- **Relate CLI** uses Bash or zsh. We recommend Relate 1.7.0 with the
+  [spatial extensions](https://github.com/johnymontana/spatially-relate#install-all-eleven-extensions).
+  Live scripts also require Node.js 22+ for the tile reader. Run
+  `bash spatial-graph.sh` to create a database in a new temporary directory.
+  The script prints the path.
+- **Cypher** writes the processed graph directly. Use an empty database.
+  `MERGE` can update records with matching keys. For Relate 1.7.0, select
+  **Download all** and run `relate query -d ./my-graph < spatial-graph.cypher`.
+  This import needs no extensions.
+
+For **Neo4j Aura**, open your instance in [Aura Console](https://console.neo4j.io/),
+launch **Query** and connect to the target database. Follow the in-app guide
+to paste and run the numbered statements in order. Compare **Verify counts**
+with the demo, then run **Preview the graph**. The app never requests database
+credentials or uploads the graph. Retain the source notices when sharing data.
+
 ## How a store loads
 
 The store registry is `src/registry.ts`.
@@ -324,6 +380,11 @@ with the committed packs.
 `npx playwright install chromium` and drop `channel: "chrome"` from
 `playwright.config.ts`):
 
+- `test/landing.spec.ts` — the embedded worldwide demo with mouse and
+  touch, including a concave polygon, an empty area, measuring distances,
+  following a relationship, combining layers, routing, changing the threshold,
+  progressive grouping, layout and map switches, live JavaScript replay,
+  copying and downloading scripts, and repeated Cypher imports in a fresh database.
 - `test/stories.spec.ts` — the fixtures pack loads, the switcher lists
   the registry, one query per tour runs, the console counts, the store
   persists across a reload, a relationship layer loads when switched on,

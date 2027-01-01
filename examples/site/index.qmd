@@ -1,16 +1,49 @@
 ---
-pagetitle: "Build spatial knowledge graphs"
-toc: false
-page-layout: full
+pagetitle: "Turn maps into graphs"
+page-layout: custom
 body-classes: showcase
+title-block-banner: false
+toc: false
+css: home.css
+resources:
+  - art/
 ---
+
+```{=html}
+<main id="quarto-document-content" class="content">
+<div class="home-wrap">
+  <header class="intro quarto-title-block" id="title-block-header">
+    <div>
+      <h1>Turn maps into <span>graphs.</span></h1>
+      <p>Search anywhere and draw a box or polygon. <strong>spatially-relate</strong> fetches live Overture Maps data and connects nearby places in your browser.</p>
+    </div>
+    <img src="art/places.svg" alt="" width="488" height="220">
+  </header>
+  <iframe class="showcase" src="app/demo.html" title="Find a location, draw an area and explore its spatial graph" allow="clipboard-write" allowfullscreen></iframe>
+  <section class="learn" aria-labelledby="how">
+    <h2 id="how">How it works</h2>
+    <div class="steps">
+      <div>
+        <h3><span>01</span> Select an area</h3>
+        <p>Search for a place or enter coordinates. Draw around a few blocks, up to 2 km across. Open <strong>Layers</strong> to add buildings, addresses, transit stops, green spaces or streets.</p>
+      </div>
+      <div>
+        <h3><span>02</span> Build the graph</h3>
+        <p>Each place becomes a node in <a href="https://relatedb.ai/">Relate</a>. <strong>Processing</strong> connects nearby places by default. Try an example to find addresses inside buildings or trace a five-minute walk.</p>
+      </div>
+      <div>
+        <h3><span>03</span> Explore and export</h3>
+        <p>Zoom into a numbered group or pick a feature to see its connections. <strong>Show code</strong> lets you fetch the data again with JavaScript or the Relate CLI, or copy the full graph into Neo4j Aura with Cypher.</p>
+      </div>
+    </div>
+  </section>
+</div>
+```
 
 ::::: {.spatial-home}
 
-# ![spatially-relate](images/banner.svg) {.spatial-banner .unnumbered .unlisted}
-
 ::: {.spatial-lead}
-**Turn spatial data into a graph you can traverse.** spatially-relate adds spatial
+**spatially-relate** adds spatial
 imports, joins, routing and analysis to [Relate](https://relatedb.ai/), an embedded
 graph database. It runs from the Relate CLI or in a browser tab, with no database server.
 
@@ -148,7 +181,7 @@ list and test a road closure. [How it works](explanation/how-it-works.qmd)
 explains the two runtimes, and [why relationships are stored](explanation/why-relationships.qmd)
 says when another tool fits better.
 
-## Try an interactive example
+## Compare fieldwork scenarios
 
 ::: {.showcase-intro}
 On this synthetic crossing the first visible sign sample is at **36 m**
@@ -196,7 +229,7 @@ Change one assumption and watch the result, then follow the analysis in
 <script type="module" src="./app/fieldwork.js"></script>
 ```
 
-The examples run in your browser on synthetic data. The first scene loads just the
+These fieldwork examples run in your browser on synthetic data. The first scene loads just the
 terrain module. Preparing the visit CSV or selecting either of the other
 scenes loads the graph engine.
 
@@ -275,6 +308,10 @@ The example scripts also build four [guided story stores](https://github.com/joh
 To run the notebooks or build this site from a checkout, follow the
 [examples guide](https://github.com/johnymontana/spatially-relate/tree/main/examples#the-site).
 
+Before sharing a project, check the [software notices, map credits and example data terms](https://github.com/johnymontana/spatially-relate/blob/main/docs/attribution.md).
+
 :::::
 
-Before sharing a project, check the [software notices, map credits and example data terms](https://github.com/johnymontana/spatially-relate/blob/main/docs/attribution.md).
+```{=html}
+</main>
+```

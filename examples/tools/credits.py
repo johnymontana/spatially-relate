@@ -173,6 +173,8 @@ def credits(store, layers):
 def artwork():
     names = (
         {"docs/diagrams/" + n + ".nifdi.svg" for n in ("architecture", "walkshed", "zones")}
+        | {"docs/design/landing-demo/" + n + ".svg" for n in ("desktop", "mobile")}
+        | {"examples/site/art/" + n + ".svg" for n in ("mark", "places")}
         | {
             "examples/site/images/" + n + ".svg"
             for n in ("architecture.nifdi", "banner", "proximity.nifdi", "yard")
@@ -182,6 +184,16 @@ def artwork():
     images = {
         p: "Project illustration. Retain software notices and confirm artwork terms." for p in names
     }
+    images["web/public/inter.woff2"] = (
+        "Inter Latin variable font © The Inter Project Authors. "
+        "Retain the [SIL Open Font License 1.1](../web/public/inter-LICENSE.txt)."
+    )
+    for view in ("home", "spatial", "network", "types", "aura"):
+        images[f"docs/design/landing-demo/screenshots/{view}.png"] = (
+            "Portland demo, Overture Maps Places 2026-12-16.0, NVL and Protomaps "
+            "© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). "
+            "Review [data and map terms](design/landing-demo/sources.md) and NVL permissions."
+        )
     for n in range(1, 24):
         images[f"examples/site/thumbs/{n:02d}.jpg"] = (
             f"Notebook {n:02d} preview. Review plotted input, map and font rights."

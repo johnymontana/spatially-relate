@@ -21,13 +21,16 @@
     "@deck.gl/layers": "~9.4",
     "@deck.gl/maplibre": "~9.4",
     "@luma.gl/core": "~9.4",
+    "@mapbox/vector-tile": "^3.0.0",
     "@mlc-ai/web-llm": "^0.2.89",
     "@neo4j-nvl/base": "^2.1.0",
     "@neo4j-nvl/interaction-handlers": "^2.1.0",
     "@protomaps/basemaps": "^5.7.2",
     "@relate/relate-wasm": "1.7.0",
     "d3-force": "^3.0.1",
+    "h3-js": "^4.4.0",
     "maplibre-gl": "^6.19.0",
+    "pbf": "^5.2.1",
     "pmtiles": "^4.5.0"
   },
   "devDependencies": {
@@ -37,6 +40,7 @@
     "@types/geojson": "^7946.0.16",
     "parquet-wasm": "0.9.0",
     "requirejs": "2.3.8",
+    "esbuild": "0.25.12",
     "typescript": "^5.6.3",
     "vite": "^6.0.7"
   }

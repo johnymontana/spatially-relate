@@ -157,10 +157,14 @@ enabled only for a second scratch database.
 
 [`site/`](site/) is the Quarto project behind the deployed site: it renders
 `site/index.qmd` plus the notebooks, and post-render copies the built app
-bundle in as static assets. Render it locally with:
+bundle in as static assets. The [landing page demo](../web/README.md#documentation-landing-page)
+fetches live Overture Maps data directly in the browser. It requires an
+internet connection and runs independently of the explorer's example stores.
+
+To build the site and the explorer locally, run
 
 ```console
-$ sh examples/tools/build_data.sh fixtures          # the app needs a store to load
+$ sh examples/tools/build_data.sh fixtures          # the explorer needs a store to load
 $ npm ci --prefix browser
 $ (cd web && npm ci && npm run build)
 $ quarto render examples/site                       # into examples/site/_site/
