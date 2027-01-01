@@ -41,8 +41,9 @@ None of it is legal advice. §9 lists what a person must confirm before anything
    and government names are published once a legal review has passed (D10); the first
    release carries no owner names. Full ownership stays available through the user-run
    path.
-7. **GitHub Actions can build it for free**, but not host it. Normalising a state takes
-   minutes and little memory. Artefacts go to Cloudflare R2.
+7. **Budget an hour or more to prepare a state.** Wisconsin took 59 minutes through
+   writing both profiles, excluding fetch, area preparation and checks (§11).
+   Build one source per job. Cloudflare R2 is the planned release host.
 8. **Memory decides the size of a prebuilt store, not disk.** A store is about 300 bytes a
    parcel on disk, but Relate holds the graph in memory: about 3 GB per million parcels to
    open, and nearly 6 GB with adjacency. A county is the right unit and a state is not.
@@ -564,7 +565,7 @@ What fits a hosted runner, from the measurements in §10:
 
 | Job | Fits a hosted runner? |
 | --- | --- |
-| Normalising a whole state | Yes. Wisconsin took about three minutes and under 7 GB. The sort is the only memory-heavy step and can run per county |
+| Normalising a whole state | Wisconsin fits in a four-core, 16 GiB environment. The audited pipeline takes about an hour before validation (§11). The three-minute trial used a draft schema |
 | A county store without adjacency | Yes up to about 3.5 M parcels, which is every US county |
 | A county store with adjacency | Yes up to about 2 M parcels. Los Angeles County (about 2.4 M) must be cut into cities |
 | Adjacency for a county | About half an hour per 200,000 parcels. A million-parcel county is hours, inside the 6-hour limit only with stacks removed |
@@ -771,7 +772,8 @@ jobs, so both would be somewhat faster alone.
   parcels with adjacency.
 - **Import rate falls with store size**: 1,640 parcels a second for a county and 1,070 for
   the state.
-- **Normalising is cheap.** A state takes minutes. Area stamping is negligible.
+- **The draft timings apply only to this trial.** See §11 for the cost of privacy
+  checks, two profiles and complete area assignments.
 - **A box import from a state-wide file prunes well**: one seventh of the row groups for
   central Madison.
 - **Adjacency is the expensive step**, about 120 to 250 parcels a second, and stacked
@@ -796,3 +798,143 @@ jobs, so both would be somewhat faster alone.
 - Adjacency with stacks collapsed.
 - A second source. Every figure here is Wisconsin's.
 
+
+## 11. Wisconsin through the parcel pipeline
+
+On 2027-01-01 the pipeline fetched the statewide V12 geodatabase from the
+Wisconsin source record. The download was 759,926,092 bytes. Fetch time was not recorded.
+The input matched §10 at 3,574,646 features in EPSG:3071. This run used a four-core,
+16 GiB limit, GDAL 3.10.3, DuckDB 2.0.1 and Relate 1.7.0. Other builds and
+tests shared the machine. Times are wall times for a single run. Peak RSS
+is the largest individual process reported by the operating system, so it
+can understate concurrent memory use.
+
+### Time and coverage
+
+| Stage | Seconds | Peak RSS (KiB) | Result |
+| --- | ---: | ---: | --- |
+| Prepare areas from cached Census inputs | 113.49 | 1,326,652 | 203,059 blocks, 72 counties, 804 places, 1,542 tracts, 783 ZCTAs |
+| Conform, including linearisation through GeoPackage | 3,264.38 | 1,911,120 | 3,514,190 parcels in 72 jurisdictions |
+| Stamp by representative point | 108.73 | 873,088 | 19 outside every block, 1,761,594 without place, 1,468 without ZCTA |
+| Write both profiles | 181.70 | 1,231,872 | 144 files, 1,690,788,352 bytes |
+
+The draft took 139 s to linearise and 33 s to map and sort. The production
+run includes geometry repair, privacy decisions, duplicate handling and
+stack assignment. Linearisation was not timed separately. The earlier
+10 s block-only trial left 89 unmatched on a different population.
+100,060 blocks have a place assignment and 202,224 have a ZCTA. Of the
+conformed parcels, 1,752,596 (49.87%) have a place, compared with 1,653,780
+(48.86%) after public filtering.
+
+The pipeline excluded 51,645 non-parcels, 7,451 missing identifiers, two
+empty geometries and 1,358 exact duplicates. There were zero unreadable
+features, missing jurisdictions or geometries lost in repair. It repaired
+1,528 geometries, counted 1,862 suffixed keys and recorded 1,689 lookup
+misses (1,688 use classes and one jurisdiction). The 63,498 placeholder
+rows in §10 came from a separate inventory. The explicit non-parcel and
+missing-number rules together excluded 59,096 rows.
+
+Keep the 2020 county jurisdiction for Milwaukee. Both profiles had 349
+repeated parcel numbers over 698 rows. Giving the suppression matcher
+one key per repeated number matched all 698 rows in each profile.
+Changing a jurisdiction would require migrating existing removal keys.
+
+| Measure | Full, local only | Public before release |
+| --- | ---: | ---: |
+| Parcels | 3,514,190 | 3,384,941 |
+| GeoParquet bytes | 974,015,126 | 716,773,226 |
+| Stacks | 10,830 | 9,347 |
+| Parcels in stacks | 131,509 | 115,008 |
+| Tallest stack | 642 | 642 |
+| Company | 378,560 | 366,940 |
+| Government | 99,720 | 97,508 |
+| Individual | 2,941,193 | 2,825,834 |
+| Unknown | 94,717 | 94,659 |
+| Site address | 70.92% | 68.60% |
+| Street number / street / unit | 69.49% / 70.93% / 2.28% | 67.21% / 68.61% / 1.64% |
+| Locality / postcode | 99.94% / 66.71% | 69.14% / 63.22% |
+| Use code / use class | 99.22% / 100% | 99.23% / 100% |
+| Land / improvement / total value | 89.28% / 92.09% / 89.45% | 89.08% / 91.96% / 89.25% |
+| Market value / tax amount | 68.53% / 94.02% | 67.67% / 93.97% |
+| Roll, valuation and tax year | 99.25% | 99.27% |
+| Lot area | 76.16% | 77.62% |
+
+The draft held 3,574,644 rows in 777 MB (217 bytes a parcel, compared
+with 212 public and 277 full here), with 70% address, 91% assessed
+value, 93% tax and 67% estimated market value coverage. Zero land and total
+values map to null. Sale and building attributes are empty in this mapping.
+
+### Privacy and removal
+
+The conform report counted 90,753 owner and 1,078,894 address redactions.
+Its counters overlap. The source withheld 1,007,991 addresses. Owner matches
+withheld 34,421 localities, 8,221 addresses, 594 owner names and eight uses.
+Address shape withheld 44,506 lines (24,163 without a street cue, 16,149
+malformed parts, 4,137 trailing text, 55 roles and two place values).
+
+Identity checks excluded 129,249 whole rows from public output, including
+129,234 for free text, 12 for owner matches and three for roles. Of those
+excluded, 116,007 began with at least four letters followed by an optional separator
+and digits. This concentrates the loss in a few counties. In county 55133
+alone 104,738 of 162,818 rows were omitted. Review the identifier formats
+before publishing. Do not treat every omitted identifier as a confirmed leak.
+
+An independent pattern screen found 562,692 ordinary addresses agreeing
+with their source components. Of these, 9,929 lost the entire parcel.
+Of the remaining 552,763, the guard withheld 4,998 addresses (0.904%,
+an upper bound on false withholding for this subset). Including the lost
+rows gives 2.65% unavailable. A broader screen found 18,162 withheld lines
+among 2,238,853 surviving addresses. Subtracting 7,013 deliberate owner
+matches from the withheld count leaves at most 11,149 apparent false
+positives among those 2,238,853 (0.498%), including
+460 of 40,763 unit addresses (1.13%). Pattern screens cannot prove anonymity.
+
+Before the release gate, 366,437 company and 97,417 government names
+remained. Of the surviving rows 503 company and 91 government names were
+withheld. No individual or unknown name remained. Separate deterministic
+samples ordered by salted key digest covered 300 named rows (241 corporate
+suffixes and 59 government forms) and 300 distinct addresses. Automated
+review found no confirmed personal name. Some corporate strings were
+ambiguous. The first release must still strip every owner name.
+
+A local exercise of the release copy routine with the default gate removed
+all 463,854 names from 3,384,941 rows in 53.46 s, including rereading the
+counts. This measured only that routine. In a separate synthetic rehearsal
+five listed keys suppressed six rows, including a repeat. In-memory withdrawal
+replaced a 49-row release with 43 rows and verified its pointer. No real
+suppression list, publication or withdrawal was used.
+
+### Dane County
+
+Selection by stamped area included 218,861 parcels in 19 row groups.
+Of 218,857 rows numbered in Dane, four fall outside and eight numbered
+elsewhere fall inside. Of the selected rows, 31,461 belong to 1,739 stacks.
+Using only leads excludes 29,722 units from adjacency and leaves 189,139
+eligible parcels, with all units still available through their stack IDs.
+
+The local public files were read directly. The plan reported 218,861
+nodes in 108.45 s with a peak of 44,720,128 bytes. The extensions used a development build with level 2
+optimisation for the geospatial crates and two cores for the host run.
+Import wrote exactly 218,861 nodes with zero warnings in 810.24 s, peaking
+at 1,218,670,592 bytes. An independent read-only count confirmed the node
+count and zero links. The store used 65,341,458 bytes, about 299 per row.
+The §10 release build took 134 s for 218,857 parcels in 73 MB. The build,
+workload and selection changed, so these times do not isolate importer cost.
+
+Opening and counting parcels took 13.23 s and peaked at 883,712,000 bytes
+before adjacency. This was 39% above the linear estimate of 634,696,900
+bytes. Allow extra headroom for small
+stores and check actual memory before distributing each cut.
+
+### Synthetic transfer control
+
+A separate, local test used the fixture generator and production partition
+sorter for 393,216 synthetic rows. With one CPU and a 300 MB DuckDB budget,
+the default release took 43.01 s and peaked at 762,212 KiB. It removed
+157,288 names and retained zero. The object held 20 row groups in 60,846,720
+bytes. A bounding box plan selected one group. Over loopback HTTP the debug
+importer created 8,192 nodes in 34.15 s with none skipped. Four requests,
+including two partial responses, transferred 162,940 metadata bytes and
+3,229,123 planned data bytes. No request fetched the whole object. This
+exercises range selection locally. Production HTTPS, caching and real
+release performance still need a separate test.
