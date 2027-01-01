@@ -1137,3 +1137,25 @@ def test_batch_rejects_stale_local_stores_and_files_outside_the_selection(
     path.symlink_to(tmp_path / "elsewhere")
     with pytest.raises(PipelineError, match="incomplete"):
         check_archives(archives, "us/place/9900100")
+
+
+def test_store_archive_rejects_another_release_with_the_same_prefix(made, tmp_path, work):
+    text = (
+        f"2027.01.1 us/county/99001 {THEIRS['parcels_left_out']} "
+        f"parcels 2027.01.1 {json.dumps(credits_of(made), ensure_ascii=False)}"
+    )
+    with pytest.raises(PipelineError, match="different parcel release"):
+        stores(work, made, archive(tmp_path / "wrong", made, layers=[], text=text))
+
+
+def test_ambiguous_store_catalogue_or_report_cannot_drop_an_area(batch_origin, tmp_path):
+    from parcels.pipeline.release import parse
+
+    previous = (batch_origin / "2027.01/stores.json").read_bytes()
+    duplicate = previous.rstrip()[:-1] + b', "stores": []}'
+    with pytest.raises(PipelineError, match="duplicate JSON member"):
+        parse("stores.json", duplicate)
+    report = tmp_path / "report.json"
+    report.write_bytes(b'{"release":"2027.01.1","release":"2027.01"}')
+    with pytest.raises(PipelineError, match="duplicate JSON member"):
+        read_json(report)

@@ -38,6 +38,7 @@ from .work import (
     sql_name,
     sql_text,
     today,
+    unique_members,
     unreadable_as_error,
     write_json,
 )
@@ -693,7 +694,7 @@ def parse(name: str, data: bytes) -> dict[str, Any]:
     if len(data) > LIMITS.get(name, len(data)):
         raise PipelineError(f"{name} is larger than a reader takes")
     try:
-        document = json.loads(data)
+        document = json.loads(data, object_pairs_hook=unique_members)
     except ValueError:
         raise PipelineError(f"{name} is not JSON") from None
     validate(name, document)

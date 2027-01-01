@@ -7,6 +7,7 @@ the names that the catalogue gives them.
 
 from __future__ import annotations
 
+import re
 import shutil
 import tarfile
 from pathlib import Path, PurePosixPath
@@ -296,3 +297,9 @@ def _check_archive(archive: Path, entry: dict[str, Any], release: str) -> None:
     for value in said:
         if str(value) not in text:
             raise PipelineError(f"{archive.name}: its {ATTRIBUTION} does not say {value!r}")
+
+    # The release month is a prefix of every replacement in that month.
+    # Accept a sentence-ending period but never a longer release identifier.
+    origin = re.escape(f"parcels {release}")
+    if not re.search(rf"(?<!\w){origin}\.?(?=\s|$)", text):
+        raise PipelineError("the archive names a different parcel release")

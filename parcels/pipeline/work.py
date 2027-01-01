@@ -134,10 +134,18 @@ def write_json(path: Path, value: Any) -> None:
     os.replace(temporary, path)
 
 
+def unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous metadata without repeating the member or its value."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise PipelineError("duplicate JSON member")
+    return obj
+
+
 def read_json(path: Path) -> Any:
     """The JSON at `path`, or None when there is no such file."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_members)
     except FileNotFoundError:
         return None
 
