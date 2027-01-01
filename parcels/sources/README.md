@@ -75,6 +75,14 @@ a fault. No record has been run on a whole state except `us-hi-parcels`, and no 
 through `stamp`. Several mappings were corrected after the sample runs. The notes of a record
 say what was inferred and not read.
 
+## Parts and continuity
+
+New records may give each part its [coordinate system or join keys](../schema/source.md#joins).
+Keep the existing Florida zones and Utah county exceptions under their own IDs.
+Combining them would change source credits, cache keys and selection by record
+for existing builds. First compare county coverage, redactions and joins on a
+fresh collection. The Virginia tables now share a download for identical URLs.
+
 ## Points that hold a release back
 
 - **Florida** is `restricted`. The Department of Revenue's page on this data says that there

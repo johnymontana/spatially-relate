@@ -18,7 +18,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from .. import schema
-from .record import VALUES, Record, matches
+from .record import VALUES, YEARS, Record, matches
 from .work import PipelineError, Report
 
 NAMES = ("owner_name", "owner_name_2", "owner_mailing")
@@ -32,6 +32,7 @@ MERGED = [c for c in schema.columns() if c["mapped"] and c["name"] not in IDENTI
 NOT_COUNTED = ("value_kind", "value_year", "tax_year")
 NAME_LIST = pa.list_(pa.string())
 NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
+SHORT_YEAR = re.compile(r"\d{1,2}", re.ASCII)
 ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d", re.ASCII)
 FAILED = object()
 #: A value with no text: bytes that are not UTF-8, or a list or object of a JSON source.
@@ -108,30 +109,55 @@ class Mapper:
         self.record, self.report, self.fields = record, report, fields
         self.nulls = frozenset(record.data.get("nulls", ()))
         self.markers = record.markers()
-        self.address_fields = record.address_fields
         self.address_markers = record.address_markers()
-        self.conform = {k: _normal(v) for k, v in record.conform.items() if k != "srs"}
+        self.actual: dict[str, str] = {}
+        self.conform = {
+            k: self._resolved(_normal(v)) for k, v in record.conform.items() if k != "srs"
+        }
         self.lookups = {k: record.lookup(m) for k, m in self.conform.items()}
         self.kind = next((m["kind"] for m in self.conform.values() if "kind" in m), None)
         self.types = {f.name: f.type for f in schema.arrow_schema()}
         self.roll_year: int | None = None
+        self.other = [self._resolved(rule) for rule in record.non_parcel]
+        self.address_fields = self._resolved({"field": record.address_fields})["field"]
         used = {f for m in self.conform.values() for f in m.get("field", ())}
         self.unmapped = [f for f in fields if f not in used]
-        needed = set(used)
-        if "non_parcel" in record.data:
-            needed.add(record.data["non_parcel"]["field"])
-        if record.joins:
-            needed.update(record.join_fields("table"))
-        self.require(needed | set(self.address_fields))
+        needed = {f for rule in self.other for f in rule["field"]}
+        self.require(used | needed | set(self.address_fields))
+
+    def _resolved(self, mapping: dict[str, Any]) -> dict[str, Any]:
+        """A mapping with the field names of this file in place of those of the record."""
+        if "field" not in mapping:
+            return mapping
+        return mapping | {"field": [self.name(f) for f in mapping["field"]]}
+
+    def name(self, field: str) -> str:
+        """The name of a field in this file: the record's own, or the only one that differs
+        from it in case alone."""
+        if field in self.actual:
+            return self.actual[field]
+        found = field
+        if self.record.access.get("ignore_case"):
+            same = [f for f in self.fields if f.lower() == field.lower()]
+            if len(same) > 1:
+                raise PipelineError(
+                    f"{self.record.id}: {field} differs from {' and '.join(same)} in case: "
+                    "name one of them"
+                )
+            if same:
+                found = same[0]
+
+        self.actual[field] = found
+        return found
 
     def require(self, names) -> None:
-        missing = sorted(set(names) - set(self.fields))
+        missing = sorted(n for n in set(names) if self.name(n) not in self.fields)
         if missing:
             raise PipelineError(f"{self.record.id}: the source has no field {', '.join(missing)}")
 
     def key(self, batch: pa.RecordBatch, fields: list[str]) -> list[str | None]:
         """The join key of each row as text, or None when a part of it has no value."""
-        columns = [Encoded.of(batch[f]) for f in fields]
+        columns = [Encoded.of(batch[self.name(f)]) for f in fields]
         for field, column in zip(fields, columns, strict=True):
             if UNREADABLE in column.values:
                 # The row might withhold an owner, and nothing says whose.
@@ -145,21 +171,18 @@ class Mapper:
         return [None if None in row else json.dumps(row) for row in zip(*parts, strict=True)]
 
     def non_parcels(self, batch: pa.RecordBatch) -> np.ndarray:
-        rule = self.record.data.get("non_parcel")
-        if rule is None:
-            return np.zeros(batch.num_rows, dtype=bool)
-        if "values" in rule:
-            values = frozenset(rule["values"])
-            return Encoded.of(batch[rule["field"]]).where(lambda v: text_of(v) in values)
-        pattern = re.compile(rule["pattern"])
-        return Encoded.of(batch[rule["field"]]).where(
-            lambda v: (t := text_of(v)) is not None and pattern.fullmatch(t) is not None
-        )
+        found = np.zeros(batch.num_rows, dtype=bool)
+        for rule in self.other:
+            test = _tester(rule)
+            for field in rule["field"]:
+                found |= Encoded.of(batch[field]).where(lambda v, test=test: test(text_of(v)))
+        return found
 
     def columns(self, batch: pa.RecordBatch, scope: str | None) -> dict[str, pa.Array]:
         """Every column of MERGED, `parcel_id` and `jurisdiction` for a geometry source,
-        and two the merge needs: `name_kind`, what the first owner's name shows by itself,
-        and `withheld`, whether this row withholds the owner."""
+        and those the merge needs: `name_kind`, what the first owner's name shows by itself;
+        `withheld`, `address_withheld` and `use_withheld`, whether this row withholds the
+        owner, the address or the use; and `names`, the owner names it gives."""
         n = batch.num_rows
         out = {name: self._column(name, m, batch) for name, m in self.conform.items()}
         for c in MERGED:
@@ -273,6 +296,8 @@ class Mapper:
         table = self.lookups[name]
         fields = mapping["field"]
         native = len(fields) == 1 and table is None and column["type"] == "date"
+        formats = mapping.get("formats") or [f for f in [mapping.get("format")] if f]
+        pivot, no_date = mapping.get("pivot"), mapping.get("null_years", ())
         faults: dict[int, str] = {}
 
         def clean(value):
@@ -283,7 +308,8 @@ class Mapper:
             if value is UNREADABLE:
                 return None, "unreadableValues"
             if native and isinstance(value, datetime.date):  # a datetime is one as well
-                return value.date() if isinstance(value, datetime.datetime) else value
+                day = value.date() if isinstance(value, datetime.datetime) else value
+                return None if day.year in no_date else day
             text = clean(value)
             if text is None:
                 lost = isinstance(value, float) and text_of(value) is None
@@ -294,16 +320,28 @@ class Mapper:
                 text = schema.source_text(table[text])
                 if text is None:
                     return None
-            if "format" in mapping:
-                try:
-                    parsed = datetime.datetime.strptime(text, mapping["format"])
-                    return parsed.date()
-                except ValueError:
-                    return None, "unconverted"
+            if formats:
+                return _dated(text, formats, pivot, no_date)
+            if name in YEARS and SHORT_YEAR.fullmatch(text) and (int(text) or text == "00"):
+                if pivot is None:
+                    return None, "twoDigitYears"
+                text = str(_whole_year(int(text), pivot))
             converted = self._convert(name, column, text, mapping.get("scale"))
+            if isinstance(converted, datetime.date) and converted.year in no_date:
+                return None
             return (None, "unconverted") if converted is FAILED else converted
 
-        if len(fields) == 1:
+        if "fallback" in mapping:
+            # Preserve leading zeros. Treat declared nulls as missing before selecting.
+            values = pa.nulls(batch.num_rows, type=pa.string())
+            for field in fields:
+                part = Encoded.of(batch[field])
+                self._unreadable(name, part.where(lambda v: v is UNREADABLE).sum())
+                values = pc.coalesce(values, part.map(clean).array(pa.string()))
+            source = Encoded.of(values)
+        elif "sum" in mapping:
+            source = self._sum(name, [batch[f] for f in fields], clean)
+        elif len(fields) == 1:
             source = Encoded.of(batch[fields[0]])
         else:
             columns = [Encoded.of(batch[f]) for f in fields]
@@ -329,6 +367,35 @@ class Mapper:
                 if occurrences[i]:
                     self._fault(reason, name, occurrences[i])
         return Encoded(values, source.index).array(kind)
+
+    def _sum(self, name: str, columns: list, clean: Callable[[Any], str | None]) -> Encoded:
+        """The sum of several fields as text. A blank is left out; a row in which one of them
+        is no number has no sum."""
+        n = len(columns[0])
+        total, some, bad = np.zeros(n), np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+        for array in columns:
+            column = Encoded.of(array)
+            self._unreadable(name, column.where(lambda v: v is UNREADABLE).sum())
+            texts = column.map(clean)
+            # A number too large to be exact has no text, and is not a blank either.
+            bad |= column.where(
+                lambda v: (
+                    v is UNREADABLE
+                    or (isinstance(v, float) and not math.isnan(v) and text_of(v) is None)
+                )
+            )
+            bad |= texts.where(lambda t: t is not None and not NUMBER.fullmatch(t))
+            numbers = texts.map(lambda t: float(t) if t and NUMBER.fullmatch(t) else None)
+            some |= numbers.where(lambda v: v is not None)
+            total += np.array([v or 0.0 for v in numbers.values])[numbers.index]
+        if bad.any():
+            self._fault("unconverted", name, bad.sum())
+        # Cents that do not add up in binary: no agency publishes more than six decimals.
+        rows = [
+            schema.source_text(round(float(t), 6)) if ok else None
+            for t, ok in zip(total, some & ~bad, strict=True)
+        ]
+        return Encoded.of(pa.array(rows, pa.string()))
 
     def _fault(self, reason: str, name: str, n: int) -> None:
         self.report.add(reason, n)
@@ -409,6 +476,10 @@ def _normal(mapping) -> dict[str, Any]:
         return {"field": [mapping]}
     if isinstance(mapping, list):
         return {"field": mapping}
+    if "fallback" in mapping:
+        return mapping | {"field": mapping["fallback"]}
+    if "sum" in mapping:
+        return mapping | {"field": mapping["sum"]}
     if "field" in mapping and isinstance(mapping["field"], str):
         return mapping | {"field": [mapping["field"]]}
     return mapping
@@ -422,6 +493,28 @@ def _tester(rule: dict[str, Any]) -> Callable[[str | None], bool]:
         t is not None
         and (t in values or (pattern is not None and pattern.fullmatch(t) is not None))
     )
+
+
+def _whole_year(year: int, pivot: int) -> int:
+    return year + (2000 if year <= pivot else 1900)
+
+
+def _dated(text: str, formats: list[str], pivot: int | None, no_date):
+    """The date of a text by the first format that fits it."""
+    for format in formats:
+        try:
+            day = datetime.datetime.strptime(text, format).date()
+        except ValueError:
+            continue
+        if "%y" in format:
+            if pivot is None:
+                return None, "twoDigitYears"
+            try:
+                day = day.replace(year=_whole_year(day.year % 100, pivot))
+            except ValueError:  # 29 February of 1900
+                return None, "unconverted"
+        return None if day.year in no_date else day
+    return None, "unconverted"
 
 
 def _is_binary(type: pa.DataType) -> bool:

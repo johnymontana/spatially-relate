@@ -298,7 +298,7 @@ def _terms(record: Record, credit: dict[str, Any]) -> Terms:
     if record.data["status"] == "candidate" or "reviewed" not in record.data["license"]:
         raise PipelineError(f"{record.id}: nobody has reviewed its licence")
     text = "\n".join(record.data["license"]["text"].splitlines())
-    return Terms(record.country, record.region, record.access["url"], text)
+    return Terms(record.country, record.region, record.access["url"].replace("{year}", str(record.access.get("year"))), text)
 
 
 def _directory(place: Place) -> str:
