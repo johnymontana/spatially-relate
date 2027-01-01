@@ -282,7 +282,7 @@ def check_public_text(con, place: Path, parts, named: list[Path], bad, report) -
         # A public field can only be the corresponding full value or null.
         changed = " OR ".join(
             f"(f.{sql_name(c)} IS NOT NULL AND f.{sql_name(c)} IS DISTINCT FROM w.{sql_name(c)})"
-            for c in (*schema.PUBLIC_TEXT, "owner_name", "parcel_id")
+            for c in (*schema.PUBLIC_TEXT, "owner_name", *schema.PUBLIC_NUMBER)
         )
         differences = con.execute(f"SELECT count(*) FROM f {join} WHERE {changed}").fetchall()[0][0]
         if differences:
@@ -307,7 +307,7 @@ def check_public_text(con, place: Path, parts, named: list[Path], bad, report) -
             bad("a public row restores withheld data", count)
     else:
         report.detail.setdefault("withoutPrivacyDecisions", []).append(label.as_posix())
-    columns = ", ".join(f"f.{sql_name(c)}" for c in (*schema.PUBLIC_TEXT, "parcel_id"))
+    columns = ", ".join(f"f.{sql_name(c)}" for c in (*schema.PUBLIC_TEXT, *schema.PUBLIC_NUMBER))
     reader = con.sql(
         f"SELECT f.key, {columns}, f.owner_name, {names} FROM f {join}"
     ).to_arrow_reader(65_536)

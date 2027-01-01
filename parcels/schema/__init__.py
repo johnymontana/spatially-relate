@@ -15,6 +15,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from functools import cache, lru_cache
@@ -35,6 +36,8 @@ ADDRESS_LINE = ("address", "number", "street", "unit")
 #: The columns of the public profile that copy a source's own text, apart from parcel_id and
 #: owner_name.
 PUBLIC_TEXT = (*ADDRESS_LINE, "locality", "postcode", "use_code", "use_desc")
+#: The number and its provenance, needed by both conform and check.
+PUBLIC_NUMBER = ("parcel_id", "source_id", "country", "region", "jurisdiction")
 
 
 @cache
@@ -302,13 +305,33 @@ def name_words(name: str) -> tuple[str, ...]:
     )
 
 
+def _distinctive_word(word: str) -> bool:
+    """An alphabetic token other than a generic role, civic term or street type."""
+    words = _public_words()
+    return (
+        len(word) >= 3
+        and word.isalpha()
+        and word not in words["ignored"]
+        and word not in words["street"]
+    )
+
+
 def holds_name(text: str, name: str) -> bool:
-    """Two owner tokens in either order. Consume each span only once, so two overlapping
+    """One distinctive mononym or two owner tokens in either order.
+    Consume each span only once, so two overlapping
     words in a single surname are one hit. Check joined words as well."""
     folded = _folded(text)
     words = name_words(name)
     left = folded.split()
     if len(words) < 2:
+        # A distinctive single-token personal name stands on its own.
+        if (
+            words
+            and _kind(name) == "individual"
+            and _distinctive_word(_folded(name))
+            and words[0] in re.findall(r"[A-Z]+", folded)
+        ):
+            return True
         # A shape like two adjacent words may have lost its separator in the roll.
         return bool(
             words
@@ -416,7 +439,57 @@ def names_protected_status(text: str) -> bool:
     return _public_words()["uses"].search(_folded(text)) is not None
 
 
-def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str, str]:
+@cache
+def _municipal_codes() -> re.Pattern:
+    groups = _load("public_text.json")["wisconsin_municipalities"]
+    return re.compile("|".join(re.escape(code) for group in groups.values() for code in group))
+
+
+@lru_cache(maxsize=32)
+def _prefix_parts(code: str) -> tuple[Counter, ...]:
+    """The eight ways to split a four-letter prefix, preserving repeated initials."""
+    splits = []
+    for mask in range(8):
+        cuts = [0, *(i + 1 for i in range(3) if mask & (1 << i)), 4]
+        splits.append(Counter(code[i:j] for i, j in pairwise(cuts)))
+    return tuple(splits)
+
+
+def _prefix_owner(code: str, name: str) -> bool:
+    """Match one to four owner tokens in any order, or a code embedded in a name."""
+    folded = _folded(name)
+    if code in re.sub(r"[^A-Z]", "", folded):
+        return True
+    # Owner normalisation joins dotted initials. Also try each initial separately.
+    for text in (folded, unicodedata.normalize("NFKD", name).upper()):
+        parts = Counter(w for w in re.findall(r"[A-Z]+", text) if w in code)
+        if parts and any(split <= parts for split in _prefix_parts(code)):
+            return True
+    return False
+
+
+def _wisconsin_number(row: Mapping[str, Any], number: str) -> bool:
+    """Only the municipal codes and exact numeric layouts reviewed in ADR 0097."""
+    if (
+        row.get("source_id") != "us-wi-statewide"
+        or row.get("country") != "us"
+        or row.get("region") != "wi"
+    ):
+        return False
+    county = row.get("jurisdiction")
+    codes = _load("public_text.json")["wisconsin_municipalities"].get(county, {})
+    prefix = number[:4]
+    if prefix not in codes or row["locality"] != codes[prefix] or names_a_role(prefix):
+        return False
+    suffix = number[4:]
+    if county == "55131":
+        return re.fullmatch(r" [0-9]{6}(?:[0-9]{3})?", suffix) is not None
+    return county == "55133" and re.fullmatch(r"[0-9]{7}(?:[0-9]{3})?", suffix) is not None
+
+
+def public_faults(
+    row: Mapping[str, Any], names: Iterable[str] = (), *, address_withheld: bool = False
+) -> dict[str, str]:
     """The public text columns of a row whose value must not be published, each with the
     reason: `owner name`, `role`, `line break`, `place`, `no street` or `protected status`.
     `names` are the owner names that any source gives for the row. A fault of `parcel_id`
@@ -424,17 +497,29 @@ def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str
     names = tuple(dict.fromkeys(names))
     faults: dict[str, str] = {}
     number = row["parcel_id"] or ""
+    municipal = False
     if any(holds_name(number, n) or is_named_after(number, n) for n in names):
         faults["parcel_id"] = "owner name"
     elif not number.isdigit() and names_a_role(number):
         faults["parcel_id"] = "role"
-
     elif not number.isdigit() and (
-        _BREAK.search(number)
-        or re.search(r"[^\W\d_]{4,}", number)
-        or (not any(c.isdigit() for c in number) and len(number) > 2)
+        _BREAK.search(number) or (not any(c.isdigit() for c in number) and len(number) > 2)
     ):
         faults["parcel_id"] = "free text"
+    elif not number.isdigit() and (
+        re.search(r"[^\W\d_]{4,}", number)
+        or (
+            row.get("source_id") == "us-wi-statewide"
+            and _municipal_codes().search(re.sub(r"[^A-Z]", "", _folded(number)))
+        )
+    ):
+        municipal = not address_withheld and _wisconsin_number(row, number)
+        if not municipal:
+            faults["parcel_id"] = "free text"
+        elif any(
+            holds_name(number[:4], n) or _prefix_owner(number[:4], n) for n in names
+        ):
+            faults["parcel_id"] = "owner name"
 
     parts = " ".join(row[c] for c in ADDRESS_LINE[1:] if row[c] is not None)
     lines = [t for t in dict.fromkeys((row["address"], parts)) if t]
@@ -468,16 +553,29 @@ def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str
 
     # Two parts of a name can also be split across distinct source columns.
     if names:
-        visible = [c for c in PUBLIC_TEXT if c not in faults and row.get(c)]
+        # An already masked token can still be half of another owner's name.
+        visible = [c for c in PUBLIC_TEXT if row.get(c)]
         for name in names:
             tokens = set(name_words(name))
             found = {c: tokens.intersection(_folded(row[c]).split()) for c in visible}
             if len(set().union(*found.values())) >= 2:
-                faults.update({c: "owner name" for c, match in found.items() if match})
+                for c, match in found.items():
+                    if match:
+                        faults.setdefault(c, "owner name")
+    # A use label may be just one surname from a longer owner name.
+    for c in uses:
+        word = _folded(row[c])
+        if _distinctive_word(word) and any(
+            _kind(n) == "individual" and word in name_words(n) for n in names
+        ):
+            faults.setdefault(c, "owner name")
     # A match across columns can remove just the street after the initial
     # shape check. The line and its parts still form one disclosure decision.
     if any(faults.get(c) == "owner name" for c in ADDRESS_LINE):
         faults.update({c: "owner name" for c in ADDRESS_LINE if row[c] is not None})
+    # A municipal code is safe only with its corroborating public locality.
+    if municipal and "locality" in faults:
+        faults.setdefault("parcel_id", "free text")
     first = row.get("owner_name")
     if (
         len(names) > 1

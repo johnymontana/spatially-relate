@@ -756,7 +756,7 @@ def public_view(batch: pa.RecordBatch, report: Report) -> tuple[list, list, list
     The names of every source decide, also those that the merge dropped or the full profile
     withholds: an address can repeat a name that only another source prints."""
     names, withheld, drop = [], [], []
-    columns = [*schema.PUBLIC_TEXT, "parcel_id", PUBLIC_NAME, "names"]
+    columns = [*schema.PUBLIC_TEXT, *schema.PUBLIC_NUMBER, PUBLIC_NAME, "names"]
     for row, no_address, no_use in zip(
         batch.select(columns).to_pylist(),
         batch["address_withheld"].to_pylist(),
@@ -764,7 +764,7 @@ def public_view(batch: pa.RecordBatch, report: Report) -> tuple[list, list, list
         strict=True,
     ):
         row["owner_name"] = name = row.pop(PUBLIC_NAME)
-        faults = schema.public_faults(row, row["names"])
+        faults = schema.public_faults(row, row["names"], address_withheld=no_address)
         drop.append("parcel_id" in faults)
         if "parcel_id" in faults:
             reason = REASONS.get(
