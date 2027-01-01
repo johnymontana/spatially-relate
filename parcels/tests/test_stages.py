@@ -242,6 +242,24 @@ def test_a_licence_keeps_a_source_out_of_the_public_profile(work, tmp_path):
     assert report.detail["withheldFromPublic"] == {"99001": "a share-alike source beside others"}
 
 
+def test_two_share_alike_licences_do_not_share_a_public_file(work, tmp_path):
+    path = source(tmp_path, [({"ID": "1"}, lot(0)), ({"ID": "2"}, lot(1))])
+    joined = table(tmp_path, "t", "ID,USE\n1,a\n", {"use_code": "USE"})
+    for file, url in ((path, "https://example.org/odbl"), (joined, "https://example.org/by-sa")):
+        data = json.loads(file.read_text())
+        data["license"] |= {"class": "share-alike", "share-alike": True, "url": url}
+        file.write_text(json.dumps(data))
+    conform(path, work)
+    report = write(path, work)
+    assert (report.counts["parcels"], report.counts["publicParcels"]) == (2, 0)
+    reason = "share-alike sources with different licences"
+    assert report.detail["withheldFromPublic"] == {"99001": reason}
+    data["license"]["url"] = "https://example.org/odbl"
+    joined.write_text(json.dumps(data))
+    conform(path, work)
+    assert write(path, work).counts["publicParcels"] == 2
+
+
 # --- suppress --------------------------------------------------------------------------------
 
 
@@ -263,12 +281,12 @@ def test_keys_leave_both_profiles_and_stacks_shrink(copy, tmp_path, monkeypatch)
     monkeypatch.setenv("PARCELS_SUPPRESSION_LIST", str(path))
     before = tree(copy, "full")
     report = suppress(copy)
-    assert (report.counts["suppressed"], report.counts["unmatchedKeys"]) == (2, 1)
-    assert report.counts["repeatsLeft"] == 1
+    assert (report.counts["suppressed"], report.counts["unmatchedKeys"]) == (3, 1)
     assert "05-" not in json.dumps(report.as_dict())
     for name in ("normalised", "full"):
         rows = tree(copy, name)
-        assert before.keys() - rows.keys() == {"us/99005/05-0104-1", "us/99005/05-0201"}
+        gone = {"us/99005/05-0104-1", "us/99005/05-0201", "us/99005/05-0201#2"}
+        assert before.keys() - rows.keys() == gone
         two, three = rows["us/99005/05-0104-2"], rows["us/99005/05-0104-3"]
         assert (two["stack_size"], two["stack_lead"], three["stack_lead"]) == (2, True, False)
         assert two["stack_id"] == three["stack_id"] == before[two["key"]]["stack_id"]
@@ -280,6 +298,30 @@ def test_keys_leave_both_profiles_and_stacks_shrink(copy, tmp_path, monkeypatch)
     suppress(copy, listed(tmp_path, "key\nus/99005/05-0104-3\n"))
     alone = tree(copy, "normalised")["us/99005/05-0104-2"]
     assert (alone["stack_id"], alone["stack_size"], alone["stack_lead"]) == (None, 1, True)
+
+
+@pytest.mark.parametrize("key", ["05-0303", "05-0303#2", "05-0303#7"])
+def test_a_listed_key_suppresses_every_row_of_its_number(copy, tmp_path, key):
+    report = suppress(copy, listed(tmp_path, f"key\nus/99005/{key}\n"))
+    assert report.counts == {
+        "listedKeys": 1,
+        "listedOwners": 0,
+        "suppressed": 2,
+        "unmatchedKeys": 0,
+        "unmatchedOwners": 0,
+    }
+    for name in ("normalised", "full"):
+        rows = tree(copy, name)
+        assert len(rows) == 10 and not [k for k in rows if "05-0303" in k]
+
+
+def test_a_number_that_looks_like_a_suffix(work, tmp_path):
+    rows = [({"ID": i}, lot(n)) for n, i in enumerate(("A", "A#2", "A#1", "B"))]
+    path = source(tmp_path, rows)
+    conform(path, work)
+    write(path, work)
+    suppress(work, listed(tmp_path, "key\nus/99001/A#2\n"))
+    assert set(tree(work, "normalised")) == {"us/99001/A#1", "us/99001/B"}
 
 
 def test_an_owner_hash_finds_a_person_through_the_full_profile(copy, tmp_path):
@@ -431,10 +473,10 @@ def test_a_full_file_among_the_public_ones_is_found(copy):
 
 def test_check_fails_the_command(copy):
     command = [sys.executable, "-m", "parcels.pipeline", "check", "--work", str(copy.root)]
-    assert subprocess.run(command, cwd=ROOT, capture_output=True).returncode == 0
+    assert subprocess.run(command, cwd=ROOT, capture_output=True, check=False).returncode == 0
     (path,) = copy.path("normalised").rglob("*.parquet")
     tamper(path, first(owner_name="JORDAN EXAMPLE", owner_kind="government"))
-    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     assert done.returncode == 1 and "must be withheld" in done.stdout
 
 
@@ -461,6 +503,7 @@ def test_run_from_the_command_line(tmp_path):
         capture_output=True,
         text=True,
         env={**os.environ, "PARCELS_SUPPRESSION_LIST": str(path)},
+        check=False,
     )
     assert done.returncode == 0, done.stderr
     report = json.loads(done.stdout)

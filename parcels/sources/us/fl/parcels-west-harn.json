@@ -1,0 +1,65 @@
+{
+  "id": "us-fl-parcels-west-harn",
+  "coverage": {
+    "country": "us",
+    "region": "fl"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Map%20Data/2026F/2026F%20PIN/{part}.zip",
+    "format": "shapefile",
+    "parts": {
+      "12057": "hillsborough_2026pin",
+      "12071": "lee_2026pin",
+      "12083": "marion_2026pin",
+      "12101": "pasco_2026pin",
+      "12103": "pinellas_2026pin",
+      "12115": "sarasota_2026pin.shp",
+      "12119": "sumter_2026pin"
+    }
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "restricted",
+    "url": "https://floridarevenue.com/Pages/conditions.aspx",
+    "text": "No material from MyFlorida.com or any Web site owned, operated, licensed or controlled by THE STATE OF FLORIDA or DMS may be copied, reproduced, republished, uploaded, posted, transmitted, or distributed in any way. Materials may be downloaded on any single personal computer, for non-commercial use only providing all copyright and other proprietary notices are kept intact.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "non_parcel": {
+    "field": "PARCELNO",
+    "pattern": "(?!(?:CONFIDENTIAL|NO PID|NO PIN IN TAX ROLL|TBD|UNK|Bad Parcel|X+|<Null>|[?* -]+)$)\\D+|([1-9])\\1{5,}|6666-666|44444400\\d\\d|0+(?:RIVER|LAKE)|00-00-00-(?:0000-0RDS|RAIL-ROAD)-0000|ROW-\\d+/\\d+"
+  },
+  "conform": {
+    "srs": "EPSG:2882",
+    "parcel_id": {
+      "field": "PARCELNO",
+      "nulls": [
+        "-- ---",
+        "-9999-",
+        "0",
+        "0000000000000",
+        "00000000000000",
+        "0000000000000000",
+        "9999",
+        "?",
+        "??",
+        "???",
+        "????",
+        "<Null>",
+        "Bad Parcel",
+        "CONFIDENTIAL",
+        "NO PID",
+        "NO PIN IN TAX ROLL",
+        "TBD",
+        "UNK",
+        "XXXXXXXXXXXXXXXXXX"
+      ]
+    }
+  },
+  "notes": "Counties whose 2026 shapefile is in NAD_1983_HARN_StatePlane_Florida_West_FIPS_0902_Feet: Hillsborough, Lee, Marion, Pasco, Pinellas, Sarasota, Sumter. 2,563,866 features.\n\nThe rest is in the notes of us-fl-parcels-east-harn. The class is restricted until a person decides between two conflicting texts of the Department: see Terms in the notes of us-fl-parcels-east-harn."
+}

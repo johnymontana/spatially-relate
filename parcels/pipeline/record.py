@@ -107,12 +107,44 @@ def load(path: str | Path) -> Record:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise PipelineError(f"{path}: {e}") from None
-    faults = [f"{e.json_path}: {e.message}" for e in _validator().iter_errors(data)]
+    # First and alone: the other messages quote the record, and so the credential.
+    faults = list(_url_faults(data))
+    if not faults:
+        faults = [f"{e.json_path}: {e.message}" for e in _validator().iter_errors(data)]
     if not faults:
         faults = list(_faults(data))
     if faults:
         raise PipelineError(f"{path.name}: " + "; ".join(sorted(faults)))
     return Record(path, data)
+
+
+def _url_faults(data: Any):
+    """What is wrong with the URLs that a release publishes, without repeating them."""
+    if not isinstance(data, dict):
+        return
+    access, license = (
+        v if isinstance(v := data.get(k), dict) else {} for k in ("access", "license")
+    )
+    urls = {"license.url": license.get("url")}
+    if access.get("protocol") != "file":
+        urls["access.url"] = url = access.get("url")
+        parts = access.get("parts")
+        if isinstance(url, str) and isinstance(parts, dict):
+            for code, text in parts.items():
+                urls[f"access.url for the part {code}"] = url.replace("{part}", str(text))
+    rule = schema.source_schema()["$defs"]["url"]
+    for name, url in urls.items():
+        if not isinstance(url, str):
+            continue  # the schema says what is missing
+        if re.search(rule["not"]["pattern"], url):
+            yield (
+                f"{name} has a parameter that is named like a credential. A release publishes "
+                "this URL, so a source that needs one cannot be described"
+            )
+        elif re.search(r"^[a-zA-Z]+://[^/?#]*@", url):
+            yield f"{name} has user information before the host. A release publishes this URL"
+        elif not re.search(rule["pattern"], url):
+            yield f"{name} is not an http or https URL without white space"
 
 
 def _faults(data: dict[str, Any]):

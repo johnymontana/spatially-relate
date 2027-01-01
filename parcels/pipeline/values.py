@@ -254,7 +254,8 @@ class Mapper:
                     return None
             if "format" in mapping:
                 try:
-                    return datetime.datetime.strptime(text, mapping["format"]).date()
+                    parsed = datetime.datetime.strptime(text, mapping["format"])  # noqa: DTZ007
+                    return parsed.date()
                 except ValueError:
                     return None, "unconverted"
             converted = self._convert(name, column, text, mapping.get("scale"))

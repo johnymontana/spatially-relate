@@ -1,0 +1,105 @@
+{
+  "id": "us-ut-lir",
+  "coverage": {
+    "country": "us",
+    "region": "ut"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/ArcGIS/rest/services/Parcels_{part}_LIR/FeatureServer/0",
+    "format": "esri-json",
+    "parts": {
+      "49001": "Beaver",
+      "49003": "BoxElder",
+      "49005": "Cache",
+      "49007": "Carbon",
+      "49011": "Davis",
+      "49013": "Duchesne",
+      "49015": "Emery",
+      "49017": "Garfield",
+      "49019": "Grand",
+      "49021": "Iron",
+      "49023": "Juab",
+      "49025": "Kane",
+      "49027": "Millard",
+      "49029": "Morgan",
+      "49031": "Piute",
+      "49033": "Rich",
+      "49035": "SaltLake",
+      "49037": "SanJuan",
+      "49039": "Sanpete",
+      "49041": "Sevier",
+      "49043": "Summit",
+      "49045": "Tooele",
+      "49047": "Uintah",
+      "49049": "Utah",
+      "49051": "Wasatch",
+      "49053": "Washington",
+      "49055": "Wayne",
+      "49057": "Weber"
+    }
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "attribution",
+    "url": "https://gis.utah.gov/documentation/policy/license/",
+    "text": "Unless otherwise stated in a dataset's metadata, UGRC licenses our data and services under a Creative Commons Attribution 4.0 International License. [...] You should include appropriate attribution when using data or services provided by UGRC in your maps, web applications, or other content. This includes providing credit to UGRC and indicating if you made any changes to the data. [...] Any data distributions (databases, web services, etc.) that contain SGID data must include credit to UGRC, a link to the CC BY 4.0 license, and a note of any changes made to the data. They should also include the disclaimer below and relevant metadata as outlined in our metadata policy. [...] The data, including but not limited to geographic data, tabular data, and analytical data, are provided “as is” and “as available”, with no guarantees relating to the availability, completeness, or accuracy of data, and without any express or implied warranties. These data are provided as a public service for informational purposes only. You are solely responsible for obtaining the proper evaluation of a location and associated data by a qualified professional. UGRC reserves the right to change, revise, suspend or discontinue published data and services without notice at any time. Neither UGRC nor the State of Utah are responsible for any misuse or misrepresentation of the data. UGRC and the State of Utah are not obligated to provide you with any maintenance or support. The user assumes the entire risk as to the quality and performance of the data. You agree to hold the State of Utah harmless for any claims, liability, costs, and damages relating to your use of the data. You agree that your sole remedy for any dissatisfaction or claims is to discontinue use of the data. [...] Any republished UGRC data should include this disclaimer in it's unmodified form.",
+    "attribution": true,
+    "attribution_text": "Parcel data derived from the UGRC SGID under the CC BY 4.0 license (https://creativecommons.org/licenses/by/4.0/). The data has been modified.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "nulls": [
+    "Unknown"
+  ],
+  "joins": "us-ut-parcels",
+  "join_key": {
+    "table": "PARCEL_ID",
+    "geometry": "PARCEL_ID"
+  },
+  "conform": {
+    "total_value": {
+      "field": "TOTAL_MKT_VALUE",
+      "kind": "market"
+    },
+    "land_value": {
+      "field": "LAND_MKT_VALUE",
+      "kind": "market"
+    },
+    "use_desc": "PROP_CLASS",
+    "use_class": {
+      "field": "PROP_CLASS",
+      "lookup": {
+        "Residential": "residential",
+        "Commercial - Apartment & Condo": "residential",
+        "Commercial": "commercial",
+        "Commercial - Office Space": "commercial",
+        "Commercial - Retail": "commercial",
+        "Commercial - Industrial": "industrial",
+        "Industrial": "industrial",
+        "Agricultural": "agricultural",
+        "Greenbelt": "agricultural",
+        "Vacant": "vacant",
+        "Vacant - Agricultural": "vacant",
+        "Vacant - Commercial": "vacant",
+        "Undeveloped": "vacant",
+        "Mixed Use": "mixed",
+        "Tax Exempt - Government": "public",
+        "Tax Exempt": "other",
+        "Tax Exempt - Other": "other",
+        "Tax Exempt - Charitable Organization or Religious": "other",
+        "Recreational": "other",
+        "Centrally Assessed": "other",
+        "Personal Property": "other"
+      }
+    },
+    "lot_area_m2": {
+      "field": "PARCEL_ACRES",
+      "scale": 4046.8564224
+    }
+  },
+  "notes": "Land information records (LIR): the boundaries of a county with its tax roll, published by UGRC. Landing page: https://gis.utah.gov/products/sgid/cadastre/parcels/. Checked live on 2027-01-01. One layer per county. The landing page dates the rolls 2020 (Box Elder), 2024 (Daggett, Emery, Iron, San Juan, Wasatch), 2025 or 2026. CURRENT_ASOF is later than that date in several counties, so it is not taken for a roll year, and roll_year and value_year are not mapped. A parcel has one row for each of its building records, and more when it has several polygons, so the building fields differ between rows while values, class and acres repeat. That is why the values and the building fields are two records: in one record a parcel with two buildings would get neither. Values are market values. No improvement value is published. Rich publishes one row per assessed component and no land value, so 31 of 69 sampled Rich parcels have rows that disagree and get nothing. Grand gives every parcel that has a class the class Unknown. Garfield, Juab, Sanpete and Uintah have no class for a third or more of their rows. Greenbelt is farmland assessed at its agricultural value. Tax Exempt without a reason maps to other. Commercial - Apartment & Condo maps to residential. HOUSE_CNT is documented as housing units but follows the number of building records, so units is not mapped. The PARCEL_ADD of this layer is not mapped, because it differs between rows of one parcel. Daggett has a record of its own because its PARCEL_ID holds the number that the geometry source has in ACCOUNT_NUM. In the other counties PARCEL_ID matches PARCEL_ID. A parcel in several polygons is several features with one number, and each gets the whole account's values and acres. The Kane id X-1 is on 4,059 features, each with 419,008 dollars and 524.57 acres. So do not add total_value, land_value or lot_area_m2 over parcels whose keys differ only in the suffix: count each number once."
+}

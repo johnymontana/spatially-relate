@@ -150,6 +150,25 @@ mod tests {
     }
 
     #[test]
+    fn a_public_credit_is_kept_word_for_word_and_nothing_else_is() {
+        let credit = "Town, https://d.example/item?id=1";
+        let args = json!({"FILE": "/tmp/CANARY/a.parquet"});
+        let mut run = Run::new_at("parcel-to-graph", "0", "1", args.clone(), 1, 2);
+        run.source = "/tmp/CANARY/a.parquet".into();
+        run.public_detail("sources", json!([{"attribution": credit}]));
+        run.detail("reader", json!({"attribution": credit}));
+        run.credit(format!(". Credit: {credit}"));
+        let summary = run.summary(Status::Complete, None, "read /tmp/CANARY/a.parquet");
+        assert_eq!(summary.details["sources"][0]["attribution"], credit);
+        assert_ne!(summary.details["reader"]["attribution"], credit);
+        assert!(summary.message.starts_with("read private-"));
+        assert!(summary.message.ends_with(&format!(". Credit: {credit}")));
+        let row = summary.row(&args, 1);
+        assert_eq!(row["message"], json!(summary.message));
+        assert!(!row.to_string().contains("CANARY"));
+    }
+
+    #[test]
     fn escaped_scope_metadata_is_not_a_windows_path() {
         let scope = json!({"dependencies": ["[\"yard\",\"join\"]"]}).to_string();
         let args = json!({"scope":scope, "path":r"C:\CANARY\private.csv"});

@@ -26,6 +26,9 @@ pub struct Shape {
     pub sales: bool,
     pub simplify_m: f64,
     pub max_vertices: usize,
+    /// With `--provenance`, the id of the release that is read. Null when
+    /// the input is not a release, which removes a stored id.
+    pub release: Option<Value>,
 }
 
 /// Columns every parcel needs, whatever the run selects.
@@ -199,7 +202,7 @@ impl Shape {
         let country = text(f, "country").unwrap_or_default();
         // A null is sent as a null, which removes what an earlier import
         // stored there. Nothing is said about another country's areas.
-        let props: Map<String, Value> = self
+        let mut props: Map<String, Value> = self
             .columns
             .iter()
             .filter(|c| !elsewhere(c, country))
@@ -208,6 +211,9 @@ impl Shape {
                 (property != "key").then(|| (property.to_string(), value(f, c.name)))
             })
             .collect();
+        if let Some(id) = &self.release {
+            props.insert(contract::RELEASE_PROPERTY.into(), id.clone());
+        }
         let row = stored.row(key, None, props, Map::new());
         let bytes = relate_geo::budget::row_bytes(&row);
         if bytes > MAX_ROW_BYTES {
@@ -327,6 +333,7 @@ mod tests {
             sales: true,
             simplify_m: 0.0,
             max_vertices: 50_000,
+            release: None,
         }
     }
 
@@ -374,6 +381,15 @@ mod tests {
             assert!(!props.contains_key(absent), "{absent}");
         }
         assert!(props.keys().all(|k| !k.starts_with("src_")), "{props:?}");
+
+        // Only --provenance says which release, or that there is none.
+        assert!(!props.contains_key("releaseId"));
+        for id in [json!("2027.01"), Value::Null] {
+            let mut s = shape(&[]);
+            s.release = Some(id.clone());
+            let row = s.parcel(&parcel(json!({}))).unwrap();
+            assert_eq!(row["props"].get("releaseId"), Some(&id));
+        }
     }
 
     #[test]

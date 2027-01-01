@@ -17,6 +17,7 @@ struct State {
     /// Path (with its query string) → body.
     objects: Mutex<HashMap<String, Arc<Vec<u8>>>>,
     forbidden: Mutex<HashSet<String>>,
+    redirected: Mutex<HashSet<String>>,
     /// `"GET /path bytes=0-99"`, one line per request answered.
     log: Mutex<Vec<String>>,
     requests: AtomicU64,
@@ -77,6 +78,20 @@ impl Server {
             .lock()
             .unwrap()
             .insert(path.to_string());
+    }
+
+    /// Answer `302` for `path`. The `Location` comes from [`Self::headers`].
+    pub fn redirect(&self, path: &str) {
+        self.state
+            .redirected
+            .lock()
+            .unwrap()
+            .insert(path.to_string());
+    }
+
+    /// Forget the object at `path`, so that it answers `404`.
+    pub fn remove(&self, path: &str) {
+        self.state.objects.lock().unwrap().remove(path);
     }
 
     /// Close the next `n` connections without answering.
@@ -230,6 +245,9 @@ fn serve(stream: TcpStream, state: &State) {
     if state.forbidden.lock().unwrap().contains(path) {
         let body = b"<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
         return respond("403 Forbidden", "", body, body.len());
+    }
+    if state.redirected.lock().unwrap().contains(path) {
+        return respond("302 Found", "", b"", 0);
     }
     // An object registered with its query string wins (listing pages).
     let object = {

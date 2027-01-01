@@ -105,6 +105,8 @@ pub mod linear;
 pub mod remote;
 #[cfg(feature = "shapefile")]
 pub mod shapefile;
+#[cfg(feature = "geoparquet")]
+pub mod table;
 #[cfg(any(feature = "geopackage", feature = "geoparquet"))]
 pub mod wkb;
 

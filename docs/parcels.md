@@ -121,6 +121,56 @@ Compare like with like. `valueKind` says what `totalValue` means in each place: 
 value in one, a fraction of it in another. `marketValue` is the source's own estimate of
 market value beside another kind of value, and many places do not publish one.
 
+## Read a release
+
+A **release** is a published set of parcel files with a manifest, which lists them with
+their sizes and digests, and an index of the areas in them. `--release` takes its address and
+fetches only what the selection needs. The repository has a synthetic release, and a local
+web server can stand in for its host:
+
+```sh
+python3 -m http.server 8123 --bind 127.0.0.1 -d fixtures/parcels/release
+```
+
+In another terminal, search the areas by name. The index has names, which the files do not.
+
+```console
+$ relate run parcel-to-graph --release http://127.0.0.1:8123 --list-areas \
+    --area-name sample -d ./parcels
+1 area with 'sample' in the name in release 2027.01 (http://127.0.0.1:8123/2027.01):
+us/county/99003 Sample County (12)
+```
+
+Plan the import. The plan of a release reads no parcel, so it gives an upper bound.
+
+```console
+$ relate run parcel-to-graph --release http://127.0.0.1:8123 --area us/county/99001 \
+    --plan -d ./parcels
+estimate: at most 32 parcels from release 2027.01 (http://127.0.0.1:8123/2027.01). …
+Nothing was written
+```
+
+Import it. Add the release id to the address when the same command must read the same
+parcels later. `--provenance` stores the id on each parcel, as `releaseId`.
+
+```console
+$ relate run parcel-to-graph --release http://127.0.0.1:8123/2027.01 \
+    --area us/county/99001 --provenance -d ./from-release
+merged 32 parcels into :Parcel (32 created) from release 2027.01
+(http://127.0.0.1:8123/2027.01). Sources: us-zz-commons (share-alike, credit: Synthetic data,
+Example Land Office), us-zz-commons-roll (share-alike, credit: Synthetic data, Example Land
+Office), us-zz-example (open); warning: some of the parcels are share-alike, …
+```
+
+One of the 32 parcels is numbered by another county, whose data is share-alike: what you
+derive from it takes the same terms. The run credits `us-zz-commons-roll` too, which gave that
+county's values and no boundary.
+
+An address other than this machine's must be `https`. A release you downloaded works
+without a server: `--release fixtures/parcels/release`. A withdrawn release cannot be read,
+and a store made from it keeps the parcels that were taken down, so build it again from the
+current one.
+
 ## Next
 
 - Select by shape: `--bbox`, or `--polygon` with WKT or a GeoJSON file.
@@ -130,3 +180,5 @@ market value beside another kind of value, and many places do not publish one.
   neighbour is linked to every unit of a building.
 - Every flag and the rules for re-runs are in the
   [command reference](../extensions/parcel-to-graph/README.md).
+- Read [what the project publishes about parcels](parcel-data-policy.md) and [how to ask for a
+  removal](parcel-removal.md).
