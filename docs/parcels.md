@@ -180,3 +180,5 @@ current one.
   neighbour is linked to every unit of a building.
 - Every flag and the rules for re-runs are in the
   [command reference](../extensions/parcel-to-graph/README.md).
+- Read [what the project publishes about parcels](parcel-data-policy.md) and [how to ask for a
+  removal](parcel-removal.md).

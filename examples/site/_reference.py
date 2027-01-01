@@ -25,6 +25,7 @@ CONCEPTS = (
     "native-releases", "npm-releases", "browser-imports", "derivatives", "native-geometry",
     "native-routing", "native-imports", "native-planning", "native-terrain", "terrain", "zarr-grids",
     "native-cache", "benchmarks", "column-benchmark", "parcels",
+    "parcel-data-policy", "parcel-removal",
 )
 # Pages written for coding agents, published so a crawler finds them on the site.
 AGENT = {"skills/spatially-relate/SKILL.md": "agent-skill", "skills/spatially-relate/flags.md": "flags",
