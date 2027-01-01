@@ -1,0 +1,808 @@
+//! `parcel-to-graph`: normalised parcel files into the `Parcel` shape of
+//! `docs/conventions.md`.
+//!
+//! - [`contract`]: the parcel schema, the area kinds, the owner key.
+//! - [`source`]: the ordered parts of a source, each checked against the
+//!   contract before anything is written.
+//! - [`select`]: the areas, the box, the polygon and the window.
+//! - [`shape`]: what one parcel becomes.
+//! - this module: the envelope, the run, `--list-areas` and `--plan`.
+//!
+//! A run reads up to [`CHUNK`] parcels, writes them, then writes their
+//! owners, assessments and sales, and only then moves its cursor. A run
+//! the store stops part way continues from the start of the chunk that
+//! did not land, and `MERGE` makes the overlap harmless.
+
+#![deny(unused_must_use)]
+
+pub mod contract;
+pub mod select;
+pub mod shape;
+pub mod source;
+
+use relate_geo_child::statements::{self, parcels};
+use relate_geo_child::upload::Upload;
+use relate_geo_child::Session;
+use relate_geo_io::Window;
+use select::{Selection, Windowed};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use shape::{Shape, DEFAULT_LABEL};
+use source::{Credit, Source};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Parcels per round of writes, which is also the host's rows per call.
+const CHUNK: usize = 1000;
+/// … and their row bytes, under the host's 8 MiB per call with the
+/// largest row still to come.
+const CHUNK_BYTES: u64 = 6 * 1024 * 1024;
+/// Memory to open a store, per parcel: 2.9 GB per million parcels,
+/// measured on one US state.
+const OPEN_BYTES_PER_PARCEL: u64 = 2_900;
+/// Codes listed per area kind in the `--json` summary of `--list-areas`.
+const LISTED_CODES: usize = 500;
+/// Selectors named in its one-line report.
+const NAMED_SELECTORS: usize = 40;
+/// Sources credited in the run's one-line report. `details.sources` has
+/// them all.
+const NAMED_SOURCES: usize = 20;
+
+/// The request envelope: the manifest's flags verbatim (kebab-case).
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Envelope {
+    /// One normalised GeoParquet file, or a directory of them in the
+    /// contract's layout.
+    #[serde(
+        rename = "PATH_OR_URL",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub path_or_url: Option<String>,
+    /// `<country>/<kind>/<code>`; a parcel in any of them passes.
+    #[serde(default)]
+    pub area: Vec<String>,
+    /// `minLon,minLat,maxLon,maxLat`.
+    #[serde(default)]
+    pub bbox: String,
+    /// WKT or GeoJSON text, or a file that holds either.
+    #[serde(default)]
+    pub polygon: String,
+    /// List the area codes of the selected parcels, and write nothing.
+    #[serde(default)]
+    pub list_areas: bool,
+    /// Parcels per run (0 = all).
+    #[serde(default)]
+    pub max_rows: i64,
+    /// The first parcel of this run, counted after the selection.
+    #[serde(default)]
+    pub offset: i64,
+    #[serde(default = "default_label")]
+    pub label: String,
+    /// The property groups or columns to keep (empty = all).
+    #[serde(default)]
+    pub field: Vec<String>,
+    /// Also write `(:Owner)` nodes, where the file holds names.
+    #[serde(default)]
+    pub owners: bool,
+    /// Also write `(:Assessment)` nodes.
+    #[serde(default)]
+    pub history: bool,
+    /// Also write `(:Sale)` nodes.
+    #[serde(default)]
+    pub sales: bool,
+    /// Keep the unmapped source columns as `raw`.
+    #[serde(default)]
+    pub raw_props: bool,
+    /// Keep the day the source was retrieved.
+    #[serde(default)]
+    pub provenance: bool,
+    /// Simplification tolerance in metres (0 = none).
+    #[serde(default)]
+    pub simplify_m: i64,
+    /// Skip a parcel with more vertices than this (0 = no cap).
+    #[serde(default = "default_max_vertices")]
+    pub max_vertices: i64,
+    /// `--plan` and the execution ceilings.
+    #[serde(flatten)]
+    pub upload: Upload,
+    /// Fail on the first record that cannot be read or stored.
+    #[serde(default)]
+    pub strict: bool,
+    /// Print the run summary as one JSON object (handled by the session).
+    #[serde(default)]
+    pub json: bool,
+}
+
+fn default_label() -> String {
+    DEFAULT_LABEL.into()
+}
+
+fn default_max_vertices() -> i64 {
+    50_000
+}
+
+/// The validated invocation.
+#[derive(Debug)]
+pub struct Opts {
+    pub path: PathBuf,
+    pub selection: Selection,
+    pub offset: u64,
+    pub limit: Option<u64>,
+    pub label: String,
+    pub shape: Shape,
+    pub max_transfer: u64,
+    pub max_decoded: u64,
+    pub max_features: u64,
+    pub strict: bool,
+}
+
+impl Envelope {
+    /// Validate the flags. A flag a mode does not read is an error, not a
+    /// no-op.
+    pub fn opts(&self) -> Result<Opts, String> {
+        let path = self.path_or_url.as_deref().unwrap_or_default().trim();
+        if path.is_empty() {
+            return Err(
+                "the PATH_OR_URL positional is required: a normalised parcel file, or a \
+                 directory laid out as country=/region=/jurisdiction=/part-<n>.parquet"
+                    .into(),
+            );
+        }
+        if self.list_areas {
+            let unread = [
+                ("plan", self.upload.plan),
+                ("max-rows", self.max_rows != 0),
+                ("offset", self.offset != 0),
+                ("label", self.label != DEFAULT_LABEL),
+                ("field", !self.field.is_empty()),
+                ("owners", self.owners),
+                ("history", self.history),
+                ("sales", self.sales),
+                ("raw-props", self.raw_props),
+                ("provenance", self.provenance),
+                ("simplify-m", self.simplify_m != 0),
+                ("max-vertices", self.max_vertices != default_max_vertices()),
+                ("max-features", self.upload.max_features != 0),
+            ];
+            if let Some((flag, _)) = unread.iter().find(|(_, given)| *given) {
+                return Err(format!(
+                    "--list-areas writes nothing, so --{flag} does not apply to it"
+                ));
+            }
+        }
+        for (flag, value) in [
+            ("max-rows", self.max_rows),
+            ("offset", self.offset),
+            ("simplify-m", self.simplify_m),
+            ("max-vertices", self.max_vertices),
+            ("max-transfer-bytes", self.upload.max_transfer_bytes),
+            ("max-decoded-bytes", self.upload.max_decoded_bytes),
+            ("max-features", self.upload.max_features),
+        ] {
+            if value < 0 {
+                return Err(format!("--{flag} must not be negative"));
+            }
+        }
+        let label = self.label.trim();
+        relate_geo_child::ident(label).map_err(|e| format!("--label: {e}"))?;
+        if parcels::RECORD_LABELS.contains(&label) || label == "GeoImportRun" {
+            return Err(format!(
+                "--label {label}: that label holds other records, so parcels need another"
+            ));
+        }
+        let areas = self
+            .area
+            .iter()
+            .map(|a| contract::parse_area(a.trim()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let given = |s: &str| !s.trim().is_empty();
+        let bbox = given(&self.bbox)
+            .then(|| Window::parse_bbox(self.bbox.trim()))
+            .transpose()?;
+        let polygons = if given(&self.polygon) {
+            select::polygons(&self.polygon)?
+        } else {
+            Vec::new()
+        };
+        Ok(Opts {
+            path: PathBuf::from(path),
+            selection: Selection::new(areas, bbox, polygons)?,
+            offset: self.offset as u64,
+            limit: (self.max_rows > 0).then_some(self.max_rows as u64),
+            label: label.to_string(),
+            shape: Shape {
+                columns: shape::choose(&self.field, self.provenance, self.raw_props)?,
+                owners: self.owners,
+                history: self.history,
+                sales: self.sales,
+                simplify_m: self.simplify_m as f64,
+                max_vertices: self.max_vertices as usize,
+            },
+            max_transfer: self.upload.max_transfer_bytes as u64,
+            max_decoded: self.upload.max_decoded_bytes as u64,
+            max_features: self.upload.max_features as u64,
+            strict: self.strict,
+        })
+    }
+
+    /// The selection and the window, as the run record's `window`.
+    pub fn window_label(&self) -> String {
+        let mut label = format!("offset={}", self.offset);
+        if self.max_rows > 0 {
+            label.push_str(&format!(" max-rows={}", self.max_rows));
+        }
+        for area in &self.area {
+            label.push_str(&format!(" area={}", area.trim()));
+        }
+        if !self.bbox.trim().is_empty() {
+            label.push_str(&format!(" bbox={}", self.bbox.trim()));
+        }
+        if !self.polygon.trim().is_empty() {
+            // The text may be long, and the run's `args` hold it.
+            label.push_str(" polygon");
+        }
+        label
+    }
+}
+
+/// One import, listing or plan over the session.
+pub fn import(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    // Before validation, so a refused request stores nothing either.
+    session.run().read_only = envelope.list_areas || envelope.upload.plan;
+    let opts = envelope.opts()?;
+    session.run().window = envelope.window_label();
+    session.run().source = opts.path.display().to_string();
+    let mut source = source::open(Path::new(&opts.path))?;
+    for warning in std::mem::take(&mut source.warnings) {
+        session.run().warn(warning);
+    }
+    let versions: BTreeSet<&str> = source.parts.iter().map(|p| p.version.as_str()).collect();
+    let profiles: BTreeSet<&str> = source.parts.iter().map(|p| p.profile.as_str()).collect();
+    session.run().detail("schemaVersions", json!(versions));
+    session.run().detail("profiles", json!(profiles));
+    session.run().detail("files", source.parts.len());
+    if envelope.list_areas {
+        list_areas(session, &opts, source)
+    } else if envelope.upload.plan {
+        plan(session, &opts, source)
+    } else {
+        load(session, &opts, source)
+    }
+}
+
+// ---- the import ---------------------------------------------------------
+
+/// Warn about what the run asks for and no file has.
+fn note_absent(session: &mut impl Session, opts: &Opts, source: &Source, fields: bool) {
+    let has = |name: &str| source.has_column(name);
+    let mut absent: Vec<String> = Vec::new();
+    if opts.shape.owners && !has("owner_name") && !has("owner_name_2") {
+        absent.push("--owners: no file has an owner name column".into());
+    }
+    for c in &opts.shape.columns {
+        if c.name == "raw" && !has("raw") {
+            absent.push(
+                "--raw-props: no file has the column 'raw', which only the full profile holds"
+                    .into(),
+            );
+        } else if fields && !has(c.name) {
+            absent.push(format!("no file has the column '{}'", c.name));
+        }
+    }
+    for warning in absent {
+        session.run().warn(warning);
+    }
+}
+
+/// The run's totals, for the headline.
+#[derive(Default)]
+struct Tally {
+    parcels: u64,
+    created: u64,
+    owners: u64,
+    assessments: u64,
+    sales: u64,
+}
+
+fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
+    let shape = &opts.shape;
+    let geo = |e: relate_geo::Error| e.to_string();
+    session.run().detail("label", opts.label.clone());
+    let all = contract::columns()
+        .iter()
+        .filter(|c| c.property.is_some() && source::on_request(c.name).is_none())
+        .count();
+    let selected = shape
+        .columns
+        .iter()
+        .filter(|c| source::on_request(c.name).is_none())
+        .count();
+    note_absent(session, opts, &source, selected < all);
+
+    // A label is in one space throughout, and these files are in WGS 84.
+    let stored = session
+        .read_rows(
+            &statements::label_frame(&opts.label).map_err(geo)?,
+            json!({}),
+        )
+        .map_err(String::from)?;
+    if let Some(frame) = stored
+        .first()
+        .and_then(|r| r.get("frame"))
+        .and_then(Value::as_str)
+    {
+        return Err(format!(
+            ":{} already holds features in the local frame '{frame}', and parcels are in WGS 84: \
+             a label is in one space throughout (use another --label)",
+            opts.label
+        ));
+    }
+
+    let mut columns = shape.read();
+    columns.extend(opts.selection.columns());
+    source.narrow(&columns, &opts.selection);
+    let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
+    session.run().detail("uploadBytes", cost.upload);
+
+    let mut ddl = vec![
+        statements::range_index(&opts.label).map_err(geo)?,
+        statements::point_index(&opts.label).map_err(geo)?,
+    ];
+    for (wanted, label) in [
+        (shape.owners, "Owner"),
+        (shape.history, "Assessment"),
+        (shape.sales, "Sale"),
+    ] {
+        if wanted {
+            ddl.push(statements::range_index(label).map_err(geo)?);
+        }
+    }
+    session.ensure_schema(&ddl).map_err(String::from)?;
+    // A store with no owner yet has no link to take away.
+    let owned = shape.owners
+        && !session
+            .read_rows(&parcels::any_owner(&opts.label).map_err(geo)?, json!({}))
+            .map_err(String::from)?
+            .is_empty();
+
+    let merge_parcel = statements::merge_feature(&opts.label, false).map_err(geo)?;
+    let unlink = parcels::unlink_former_owners(&opts.label).map_err(geo)?;
+    let merge_owner = parcels::merge_owner(&opts.label).map_err(geo)?;
+    let merge_assessment = parcels::merge_assessment(&opts.label).map_err(geo)?;
+    let merge_sale = parcels::merge_sale(&opts.label).map_err(geo)?;
+
+    let mut tally = Tally::default();
+    // The sources the written parcels name, by the file that held them.
+    let mut used: BTreeSet<(usize, String)> = BTreeSet::new();
+    let next = {
+        let mut window = Windowed::new(
+            &mut source.parts,
+            &opts.selection,
+            opts.offset,
+            opts.limit,
+            opts.strict,
+        );
+        loop {
+            let start = window.cursor();
+            let (mut rows, mut bytes, mut ended) = (Vec::with_capacity(CHUNK), 0, false);
+            let (mut former, mut owners) = (Vec::new(), Vec::new());
+            let (mut assessments, mut sales) = (Vec::new(), Vec::new());
+            let mut named = BTreeSet::new();
+            while rows.len() < CHUNK && bytes < CHUNK_BYTES {
+                let Some((part, f)) = window.next() else {
+                    ended = true;
+                    break;
+                };
+                let row = match shape.parcel(&f) {
+                    Ok(row) => row,
+                    Err(reason) => {
+                        window.reject(reason);
+                        continue;
+                    }
+                };
+                bytes += relate_geo::budget::row_bytes(&row);
+                let theirs = shape.owners(&f);
+                if owned {
+                    let keys: Vec<&Value> = theirs.iter().map(|o| &o["key"]).collect();
+                    former.push(json!({"key": row["key"], "owners": keys}));
+                }
+                owners.extend(theirs);
+                assessments.extend(shape.assessment(&f));
+                sales.extend(shape.sale(&f));
+                if let Some(id) = f.props.get("source_id").and_then(Value::as_str) {
+                    if !named.contains(&(part, id.to_string())) {
+                        named.insert((part, id.to_string()));
+                    }
+                }
+                rows.push(row);
+            }
+            if let Some(e) = window.fatal.take() {
+                return Err(e);
+            }
+            let mut landed = true;
+            for (phase, statement, rows) in [
+                ("parcels", &merge_parcel, rows),
+                ("former-owner-links", &unlink, former),
+                ("owners", &merge_owner, owners),
+                ("assessments", &merge_assessment, assessments),
+                ("sales", &merge_sale, sales),
+            ] {
+                if rows.is_empty() {
+                    continue;
+                }
+                let report = session
+                    .write(phase, statement, rows.into_iter())
+                    .map_err(String::from)?;
+                match phase {
+                    "parcels" => {
+                        tally.parcels += report.rows_sent;
+                        tally.created += report.counts.nodes_created;
+                        if report.rows_sent > 0 {
+                            used.append(&mut named);
+                        }
+                    }
+                    "owners" => tally.owners += report.rows_sent,
+                    "assessments" => tally.assessments += report.rows_sent,
+                    "sales" => tally.sales += report.rows_sent,
+                    _ => {}
+                }
+                if !report.complete() {
+                    landed = false;
+                    break;
+                }
+            }
+            if !landed {
+                // The next run reads this chunk again, and names its skips.
+                break Some(start);
+            }
+            let skips = window.take_skips();
+            for reason in skips.reasons {
+                session.run().skip(reason);
+            }
+            session.run().skip_unlisted(skips.unlisted);
+            if ended {
+                break window.more.then_some(window.counted);
+            }
+        }
+    };
+    if let Some(next) = next {
+        session.continue_from("offset", next as i64);
+    }
+
+    let stats = source.stats();
+    if stats.rows_without_geometry > 0 {
+        session.run().warn(format!(
+            "{} rows have no geometry, which the parcel schema requires, and were not imported",
+            stats.rows_without_geometry
+        ));
+    }
+    session.run().detail("reader", stats.to_json());
+    let (credits, uncredited) = credits(&source, &used);
+    if !uncredited.is_empty() {
+        session.run().warn(format!(
+            "no licence or attribution is recorded for these sources: {}",
+            uncredited.join(", ")
+        ));
+    }
+    let message = headline(opts, &source.label, &tally, &credits);
+    session.run().detail("sources", json!(credits));
+    session
+        .finish(&message, &shape.starters(&opts.label)?)
+        .map_err(String::from)
+}
+
+/// The source records the written parcels name, and the ids that no file
+/// describes.
+fn credits(source: &Source, used: &BTreeSet<(usize, String)>) -> (Vec<Credit>, Vec<String>) {
+    let (mut found, mut missing) = (BTreeSet::new(), BTreeSet::new());
+    for (part, id) in used {
+        match source.parts[*part].credits.iter().find(|c| c.id == *id) {
+            Some(c) => {
+                found.insert(c.clone());
+            }
+            None => {
+                missing.insert(id.clone());
+            }
+        }
+    }
+    (found.into_iter().collect(), missing.into_iter().collect())
+}
+
+/// The run's one line, which the store keeps: what was written, from
+/// where, and whom to credit.
+fn headline(opts: &Opts, from: &str, tally: &Tally, credits: &[Credit]) -> String {
+    let mut text = format!(
+        "merged {} parcels into :{} ({} created)",
+        tally.parcels, opts.label, tally.created
+    );
+    for (wanted, n, what) in [
+        (opts.shape.owners, tally.owners, "owner links"),
+        (opts.shape.history, tally.assessments, "assessments"),
+        (opts.shape.sales, tally.sales, "sales"),
+    ] {
+        if wanted {
+            text.push_str(&format!(", {n} {what}"));
+        }
+    }
+    text.push_str(&format!(" from {from}"));
+    if !credits.is_empty() {
+        let mut named: Vec<String> = credits
+            .iter()
+            .take(NAMED_SOURCES)
+            .map(|c| match &c.attribution {
+                Some(a) => format!("{} ({}, credit: {a})", c.id, c.license_class),
+                None => format!("{} ({})", c.id, c.license_class),
+            })
+            .collect();
+        if credits.len() > NAMED_SOURCES {
+            named.push(format!(
+                "{} more, in the --json summary",
+                credits.len() - NAMED_SOURCES
+            ));
+        }
+        text.push_str(&format!(". Sources: {}", named.join(", ")));
+    }
+    text
+}
+
+// ---- the read-only modes ------------------------------------------------
+
+/// Count the area codes of the selected parcels.
+fn list_areas(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
+    let kinds = contract::area_kinds();
+    let columns: Vec<&str> = kinds.iter().map(|k| k.column.as_str()).collect();
+    source.narrow(&columns, &opts.selection);
+    source.cost(opts.max_transfer, opts.max_decoded)?;
+    let mut codes: Vec<BTreeMap<String, u64>> = vec![BTreeMap::new(); kinds.len()];
+    let mut parcels = 0_u64;
+    let mut window = Windowed::new(&mut source.parts, &opts.selection, 0, None, opts.strict);
+    for (_, f) in window.by_ref() {
+        parcels += 1;
+        for (kind, codes) in kinds.iter().zip(&mut codes) {
+            if let Some(code) = f.props.get(&kind.column).and_then(Value::as_str) {
+                match codes.get_mut(code) {
+                    Some(n) => *n += 1,
+                    None => {
+                        codes.insert(code.to_string(), 1);
+                    }
+                }
+            }
+        }
+    }
+    finish_scan(session, &mut window)?;
+    drop(window);
+    session.run().detail("reader", source.stats().to_json());
+
+    let (mut areas, mut named, mut total) = (Vec::new(), Vec::new(), 0);
+    for (kind, codes) in kinds.iter().zip(&codes).filter(|(_, c)| !c.is_empty()) {
+        total += codes.len();
+        let prefix = format!("{}/{}", kind.country, kind.kind);
+        for (code, n) in codes.iter().take(NAMED_SELECTORS - named.len()) {
+            named.push(format!("{prefix}/{code} ({n})"));
+        }
+        let listed: Vec<Value> = codes
+            .iter()
+            .take(LISTED_CODES)
+            .map(|(code, n)| json!({"code": code, "parcels": n}))
+            .collect();
+        areas.push(json!({
+            "area": prefix,
+            "property": kind.property,
+            "codes": codes.len(),
+            "listed": listed,
+        }));
+    }
+    session.run().detail("parcels", parcels);
+    session.run().detail("areas", areas);
+    let mut message = format!("{parcels} parcels in {total} areas of {}", source.label);
+    if !named.is_empty() {
+        message.push_str(&format!(": {}", named.join(", ")));
+    }
+    if total > named.len() {
+        message.push_str(&format!(
+            ", and {} more (--json lists up to {LISTED_CODES} codes of each kind; --area \
+             narrows the list)",
+            total - named.len()
+        ));
+    }
+    session.finish(&message, &[]).map_err(String::from)
+}
+
+/// Report a read-only pass's skips, and fail if it failed.
+fn finish_scan(session: &mut impl Session, window: &mut Windowed) -> Result<(), String> {
+    if let Some(e) = window.fatal.take() {
+        return Err(e);
+    }
+    let skips = window.take_skips();
+    for reason in skips.reasons {
+        session.run().skip(reason);
+    }
+    session.run().skip_unlisted(skips.unlisted);
+    Ok(())
+}
+
+/// Estimate what the import would write, and what opening the store
+/// would then take.
+fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
+    let shape = &opts.shape;
+    // What the import itself would read …
+    let mut columns = shape.read();
+    columns.extend(opts.selection.columns());
+    source.narrow(&columns, &opts.selection);
+    let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
+    // … and the few columns it takes to count its nodes.
+    let mut columns = vec!["key", "jurisdiction"];
+    columns.extend(shape.record_columns());
+    columns.extend(opts.selection.columns());
+    source.narrow(&columns, &opts.selection);
+
+    let (mut parcels, mut links, mut assessments, mut sales) = (0_u64, 0_u64, 0_u64, 0_u64);
+    let mut owners: HashSet<String> = HashSet::new();
+    let mut window = Windowed::new(
+        &mut source.parts,
+        &opts.selection,
+        opts.offset,
+        opts.limit,
+        opts.strict,
+    );
+    for (_, f) in window.by_ref() {
+        parcels += 1;
+        for owner in shape.owners(&f) {
+            links += 1;
+            if let Some(key) = owner["key"].as_str() {
+                if !owners.contains(key) {
+                    owners.insert(key.to_string());
+                }
+            }
+        }
+        assessments += u64::from(shape.assessment(&f).is_some());
+        sales += u64::from(shape.sale(&f).is_some());
+    }
+    finish_scan(session, &mut window)?;
+    let more = window.more;
+    drop(window);
+
+    let relationships = links + assessments + sales;
+    let rows = parcels + relationships;
+    if opts.max_features != 0 && rows > opts.max_features {
+        return Err(format!(
+            "--max-features {} exceeded by planned use {rows}",
+            opts.max_features
+        ));
+    }
+    let nodes = parcels + owners.len() as u64 + assessments + sales;
+    let memory = parcels * OPEN_BYTES_PER_PARCEL;
+    let mut files = cost.files;
+    let all_files = files.len();
+    files.truncate(4096);
+    let mut plan = Map::new();
+    for (name, value) in [
+        ("estimate", json!(true)),
+        ("parcels", json!(parcels)),
+        ("nodes", json!(nodes)),
+        ("relationships", json!(relationships)),
+        ("writeRows", json!(rows)),
+        ("openMemoryBytes", json!(memory)),
+        ("owners", json!(owners.len())),
+        ("assessments", json!(assessments)),
+        ("sales", json!(sales)),
+        ("moreParcelsFollow", json!(more)),
+        ("networkBytes", json!(0)),
+        ("uploadBytes", json!(cost.upload)),
+        ("projectedBytes", json!(cost.projected)),
+        ("uncompressedBytes", json!(cost.uncompressed)),
+        ("rowUpperBound", json!(cost.row_upper_bound)),
+        ("rowGroups", json!(cost.row_groups)),
+        ("rowGroupsRead", json!(cost.row_groups_read)),
+        ("fileCount", json!(all_files)),
+        ("files", json!(files)),
+        (
+            "unknown",
+            json!(["storedParcels", "importMemory", "recordMemory"]),
+        ),
+    ] {
+        plan.insert(name.into(), value);
+    }
+    session.run().detail("plan", plan);
+    let message = format!(
+        "estimate: {parcels} parcels from {} would be {nodes} nodes and {relationships} \
+         relationships, and a store of them takes about {} of memory to open (2.9 GB per \
+         million parcels, measured on one US state; owners, assessments and sales add to it). \
+         Nothing was written",
+        source.label,
+        human_bytes(memory)
+    );
+    session.finish(&message, &[]).map_err(String::from)
+}
+
+fn human_bytes(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
+        b if b >= 1_000_000 => format!("{:.0} MB", b as f64 / 1e6),
+        b => format!("{:.0} kB", b as f64 / 1e3),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = include_str!("../package/extension.json");
+
+    #[test]
+    fn the_manifest_and_the_envelope_name_the_same_flags() {
+        relate_geo_child::testing::assert_manifest_matches_envelope::<Envelope>(MANIFEST);
+        let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(manifest["commit"], "per-batch");
+        for flag in manifest["flags"].as_array().unwrap() {
+            if flag["kind"] == "boolean" {
+                assert_eq!(flag["default"], false, "{flag}");
+            }
+        }
+    }
+
+    fn envelope(extra: Value) -> Envelope {
+        let mut args = relate_geo_child::testing::default_envelope(MANIFEST);
+        args["PATH_OR_URL"] = json!("parcels/");
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        serde_json::from_value(args).unwrap()
+    }
+
+    #[test]
+    fn flags_lower_into_opts() {
+        let e = envelope(json!({
+            "area": ["us/county/99001", "us/zcta/99990"], "bbox": "-87.5,43.2,-87.4,43.3",
+            "max-rows": 5, "offset": 10, "field": ["use"], "owners": true,
+        }));
+        let o = e.opts().unwrap();
+        assert_eq!(o.selection.areas.len(), 2);
+        assert_eq!((o.offset, o.limit), (10, Some(5)));
+        assert!(o.shape.owners && !o.shape.history && !o.shape.sales);
+        assert_eq!(
+            e.window_label(),
+            "offset=10 max-rows=5 area=us/county/99001 area=us/zcta/99990 \
+             bbox=-87.5,43.2,-87.4,43.3"
+        );
+        let o = envelope(json!({})).opts().unwrap();
+        assert!(o.selection.is_empty() && o.limit.is_none());
+        assert_eq!((o.label.as_str(), o.shape.max_vertices), ("Parcel", 50_000));
+    }
+
+    #[test]
+    fn a_wrong_flag_is_refused_before_a_file_is_opened() {
+        for (flags, says) in [
+            (json!({"PATH_OR_URL": ""}), "positional is required"),
+            (json!({"area": ["us/zip/53703"]}), "us/zcta"),
+            (json!({"bbox": "1,2,3"}), "--bbox expects"),
+            (json!({"offset": -1}), "--offset must not be negative"),
+            (json!({"max-features": -1}), "--max-features must not"),
+            (json!({"label": "Owner"}), "--label Owner"),
+            (json!({"label": ""}), "--label"),
+            (json!({"field": ["owner_name"]}), "--owners"),
+            (json!({"polygon": "POINT(0 0)"}), "--polygon"),
+            (
+                json!({"list-areas": true, "owners": true}),
+                "--owners does not apply",
+            ),
+            (
+                json!({"list-areas": true, "plan": true}),
+                "--plan does not apply",
+            ),
+        ] {
+            let e = envelope(flags.clone()).opts().unwrap_err();
+            assert!(e.contains(says), "{flags}: {e}");
+        }
+    }
+
+    #[test]
+    fn bytes_read_as_a_person_says_them() {
+        assert_eq!(human_bytes(2_900 * 31), "90 kB");
+        assert_eq!(human_bytes(2_900 * 218_857), "635 MB");
+        assert_eq!(human_bytes(2_900 * 3_514_602), "10.2 GB");
+    }
+}
