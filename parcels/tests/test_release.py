@@ -961,3 +961,55 @@ def test_publishing_cannot_inject_a_future_cleanup_target(work, made):
     with pytest.raises(PipelineError, match="unrelated"):
         published(work, made, s3)
     assert s3.objects == original
+
+
+def test_first_publish_cannot_reserve_a_future_id(work, made):
+    pointer = read_latest(made)
+    pointer["withdrawn"].append("9999.12.99")
+    write_json(made / "latest.json", pointer)
+    s3 = FakeS3()
+    with pytest.raises(PipelineError, match="newer than all withdrawn"):
+        published(work, made, s3)
+    assert not s3.log
+
+
+def test_superseding_a_failed_upload_retires_its_manifest(work, made, tmp_path):
+    s3 = FakeS3()
+    published(work, made, s3)
+    inputs = fixture_works(tmp_path / "in", "99003")
+    release(work, inputs, made, created="2027-02-01")
+    s3.fail_at = "put latest"
+    with pytest.raises(PipelineError, match="SlowDown"):
+        published(work, made, s3)
+    assert "2027.02/manifest.json" in s3.objects
+    s3.fail_at = None
+    release(work, inputs, made, created="2027-03-01")
+    published(work, made, s3)
+    assert read_latest(made)["withdrawn"] == ["2026.12", "2027.01", "2027.02"]
+    assert {k.split("/")[0] for k in s3.objects} == {"latest.json", "2027.03"}
+
+
+def test_cleanup_checks_the_listing_and_the_current_pointer(made, work, tmp_path):
+    class BadListing(FakeS3):
+        changed = False
+
+        def list_objects_v2(self, **kw):
+            page = super().list_objects_v2(**kw)
+            if kw.get("Prefix") == "2027.02/" and not self.changed:
+                page.setdefault("Contents", []).append({"Key": "2027.01/manifest.json"})
+            if kw.get("Prefix") == "2027.01/" and self.changed:
+                self.objects["latest.json"] = original
+            return page
+
+    s3 = BadListing()
+    published(work, made, s3)
+    original = s3.objects["latest.json"]
+    release(work, fixture_works(tmp_path / "in", "99003"), made, created="2027-02-01")
+    with pytest.raises(PipelineError, match="outside the expected release"):
+        published(work, made, s3)
+    assert s3.objects["latest.json"] == original
+    s3.changed = True
+    with pytest.raises(PipelineError, match="changed during cleanup"):
+        published(work, made, s3)
+    assert "2027.01/manifest.json" in s3.objects
+    assert not any(op == "delete" for op, _ in s3.log)

@@ -98,19 +98,15 @@ def upload(
     stores = read_stores(directory, manifest)
     _may_replace(before, latest)
     previous = before["release"] if before else None
-    if withdraw_from is None:
-        # An ordinary publish must not be usable as an arbitrary deletion list.
-        extra = set(latest["withdrawn"]) - set(before["withdrawn"] if before else ())
-        if before is None:
-            if extra.intersection(bucket.directories()):
-                raise PipelineError("no published pointer authorizes these withdrawals")
-        elif extra and (not previous or previous == id or max(extra) > previous):
-            raise PipelineError("a replacement cannot withdraw an unrelated release")
-    if previous and previous != id:
-        # Record every earlier edition, including databases made under the
-        # former retention policy. Exclude unrelated and future prefixes.
-        old = {i for i in bucket.directories() if contract.is_release_id(i) and i < before["release"]}
-        latest = write_latest(base, id, entry_of(latest), [*latest["withdrawn"], before["release"], *old])
+    if previous != id:
+        # A failed promotion can leave a complete manifest between the
+        # current and proposed IDs. Retire all older release prefixes.
+        old = {i for i in bucket.directories() if contract.is_release_id(i) and i < id}
+        if previous:
+            old.add(previous)
+        latest = write_latest(base, id, entry_of(latest), [*latest["withdrawn"], *old])
+    elif withdraw_from is None and set(latest["withdrawn"]) != set(before["withdrawn"]):
+        raise PipelineError("a store update cannot withdraw an unrelated release")
 
     files = [(o["path"], o) for o in manifest["objects"]]
     files += [(s["path"], s) for s in stores]
@@ -123,7 +119,7 @@ def upload(
         # What an upload that stopped left under this id. No pointer has named it.
         wanted = {f"{id}/{path}" for path, _ in files}
         left = [k for k in bucket.keys(f"{id}/") if k not in wanted]
-        report.counts["deleted"] = bucket.delete(left)
+        report.counts["deleted"] = _discard(bucket, id, left, before)
     for path, entry in files:
         _send(bucket, f"{id}/{path}", directory / path, entry, report)
     _check_public(web, given.public, id, manifest, entry_of(latest))
@@ -152,13 +148,18 @@ def retire(bucket: Bucket, latest: dict) -> int:
     deleted = 0
     pending = set(latest["withdrawn"]).intersection(bucket.directories())
     for id in sorted(pending):
-        if id == latest["release"] or remote_latest(bucket) != latest:
-            raise PipelineError("release changed during cleanup")
         keys = sorted(bucket.keys(f"{id}/"), key=lambda k: k != f"{id}/{MANIFEST}")
-        if any(not key.startswith(f"{id}/") for key in keys):
-            raise PipelineError("bucket listed an object outside the withdrawn release")
-        deleted += bucket.delete(keys)
+        deleted += _discard(bucket, id, keys, latest)
     return deleted
+
+
+def _discard(bucket: Bucket, id: str, keys: list[str], expected: dict | None) -> int:
+    """Check the complete listing and re-read the pointer after pagination."""
+    if not contract.is_release_id(id) or any(not k.startswith(f"{id}/") for k in keys):
+        raise PipelineError("bucket listed an object outside the expected release")
+    if (expected and expected["release"] == id) or remote_latest(bucket) != expected:
+        raise PipelineError("release changed during cleanup")
+    return bucket.delete(keys)
 
 
 def _small(manifest: dict[str, Any]) -> list[dict[str, Any]]:
@@ -175,18 +176,16 @@ def _send(bucket: Bucket, key: str, path: Path, entry: dict[str, Any], report: R
 def _may_replace(before: dict[str, Any] | None, after: dict[str, Any]) -> None:
     """Whether the published pointer may become `after`: ids only go forward, no id is used
     twice, and no withdrawn id is forgotten."""
+    id = after["release"]
+    if (before is None or before["release"] != id) and id <= max(after["withdrawn"], default=""):
+        raise PipelineError("a release must be newer than all withdrawn ids")
     if before is None:
         return
-    id = after["release"]
     if forgotten := sorted(set(before["withdrawn"]) - set(after["withdrawn"])):
         raise PipelineError(
             f"{LATEST} does not list the withdrawn {', '.join(forgotten)}: build the release "
             "with --replaces and the published one"
         )
-    if id in before["withdrawn"] or (
-        id != before["release"] and id <= max(before["withdrawn"], default="")
-    ):
-        raise PipelineError("a release must be newer than all withdrawn ids")
     if before["release"] is None:
         return
     if id < before["release"]:
