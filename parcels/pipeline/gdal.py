@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import subprocess
 import zipfile
+import zlib
 from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +36,22 @@ SUFFIXES = {
     "gml": (".gml", ".xml"),
     "csv": (".csv", ".txt", ".tsv"),
 }
+#: The GDAL drivers that may open each format. GDAL otherwise picks one by the content of a
+#: file, and an upstream server decides the content: some drivers (VRT) read other files.
+DRIVERS = {
+    "fgdb": ("OpenFileGDB",),
+    "gpkg": ("GPKG",),
+    "shapefile": ("ESRI Shapefile",),
+    "geojson": ("GeoJSON", "GeoJSONSeq"),
+    "flatgeobuf": ("FlatGeobuf",),
+    "geoparquet": ("GPKG",),  # the copy of _from_geoparquet
+    "gml": ("GML",),
+    "csv": ("CSV",),
+    "esri-json": ("ESRIJSON",),
+}
+ANY_LAYER = tuple(dict.fromkeys(d for drivers in DRIVERS.values() for d in drivers))
+VIRTUAL = re.compile(r"\s*CREATE(?>\s|/\*.*?\*/|--[^\n]*\n)+VIRTUAL\b", re.I | re.S)
+INDEX = re.compile(r'CREATE VIRTUAL TABLE ("[^"]*"|\w+) USING (rtree|fts\d)\s*\(', re.I)
 
 
 def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report: Report) -> Path:
@@ -72,6 +91,10 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
         layer, expected = _layer(record, str(dataset), layer, where, options)
         _ogr2ogr(str(dataset), layer, out, record, spatial, where, options, False, report)
     got = pyogrio.read_info(out, layer=LAYER, force_feature_count=True)["features"]
+    if expected and not got:
+        raise PipelineError(f"{record.id}: GDAL could not read a single row")
+    if not expected:
+        report.warn(f"{record.id}: no rows" + (" under access.where" if where else ""))
     if expected < 0:
         expected = got
         report.warn(f"{record.id}: GDAL cannot count the source, so a lost row would not show")
@@ -87,7 +110,7 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
 def convert_layer(source: Path, out: Path, layer: str | None = None) -> Path:
     """A boundary layer (blocks, wards) in WGS 84, with a spatial index."""
     dataset = _dataset(source, {"format": None}, out.with_suffix(".zip-contents"))
-    command = ["ogr2ogr", "-f", "GPKG", str(out), str(dataset), "-nln", LAYER]
+    command = ["ogr2ogr", *_only(ANY_LAYER), "-f", "GPKG", str(out), str(dataset), "-nln", LAYER]
     command += ["-t_srs", "EPSG:4326", "-dim", "XY", "-nlt", "CONVERT_TO_LINEAR"]
     command += ["-nlt", "PROMOTE_TO_MULTI", "-unsetFid", "-lco", f"FID={FID}"]
     command += ["-lco", f"GEOMETRY_NAME={GEOMETRY}", "-gt", "65536"]
@@ -120,6 +143,10 @@ def _run(command: list[str]) -> subprocess.CompletedProcess:
         raise PipelineError(f"{command[0]} is not on PATH: install GDAL 3.8 or newer") from None
 
 
+def _only(drivers: tuple[str, ...]) -> list[str]:
+    return [x for d in drivers for x in ("-if", d)]
+
+
 def _quiet(stderr: str) -> str:
     """The first lines of GDAL's complaint, without the values it quotes: a report may be
     published, and a quoted value may be a person's name."""
@@ -128,7 +155,8 @@ def _quiet(stderr: str) -> str:
 
 
 def _ogr2ogr(dataset, layer, out, record, spatial, where, options, append, report) -> None:
-    command = ["ogr2ogr", "-f", "GPKG", str(out), dataset]
+    command = ["ogr2ogr", *_only(DRIVERS[record.access["format"]])]
+    command += ["-f", "GPKG", str(out), dataset]
     command += [layer] if layer else []
     command += ["-nln", LAYER, "-unsetFid", "-gt", "65536"]
     command += ["--config", "OGR_SQLITE_SYNCHRONOUS", "OFF"]
@@ -162,7 +190,8 @@ def _ogr2ogr(dataset, layer, out, record, spatial, where, options, append, repor
 
 def _layer(record, dataset, layer, where, options) -> tuple[str, int]:
     """The layer to read and its number of rows under `where`."""
-    extra = [x for o in options for x in ("-oo", o)]
+    extra = _only(DRIVERS[record.access["format"]])
+    extra += [x for o in options for x in ("-oo", o)]
     if layer is None:
         done = _run(["ogrinfo", "-json", "-so", *extra, dataset])
         if done.returncode:
@@ -174,21 +203,59 @@ def _layer(record, dataset, layer, where, options) -> tuple[str, int]:
     command = ["ogrinfo", "-json", "-so", *extra, dataset, layer]
     done = _run(command + (["-where", where] if where else []))
     try:
-        count = json.loads(done.stdout)["layers"][0]["featureCount"]
+        found = json.loads(done.stdout)["layers"][0]
+        count = int(found["featureCount"])
     except (ValueError, LookupError):
         raise PipelineError(f"{record.id}: layer {layer}: {_quiet(done.stderr)}") from None
-    return layer, int(count)
+    if where:
+        # A filter that fails can look like a layer without rows, and the names that a table
+        # withholds would go with its rows.
+        if done.returncode or count < 0 or "ERROR" in done.stderr:
+            raise PipelineError(f"{record.id}: access.where fails: {_quiet(done.stderr)}")
+        columns = [*found.get("fields", ()), *found.get("geometryFields", ())]
+        names = {c["name"].lower() for c in columns} | {found.get("fidColumnName", "").lower()}
+        names.add("fid")
+        # SQLite takes a quoted name that no column has for a text.
+        for name in re.findall(r'"([^"]+)"', re.sub(r"'[^']*'", "", where)):
+            if name.lower() not in names and not name.lower().startswith("ogr_"):
+                raise PipelineError(f"{record.id}: access.where: no field {name}")
+    return layer, count
 
 
 def _dataset(source: Path, access: dict, into: Path) -> Path:
-    """The file GDAL opens. A zip archive is unpacked first: reading a geodatabase or a
-    database file through the archive is slow."""
+    """The file GDAL opens, looked at before GDAL does."""
+    found = _unpacked(source, access, into)
+    if found.is_file():
+        _refuse_virtual_tables(found)
+    return found
+
+
+def _refuse_virtual_tables(path: Path) -> None:
+    """A virtual table of SpatiaLite in a GeoPackage can read any file of this machine."""
+    with open(path, "rb") as f:
+        if not f.read(16).startswith(b"SQLite format 3"):
+            return
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as con:
+            rows = con.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL").fetchall()
+    except sqlite3.Error as e:
+        raise PipelineError(f"{path.name} cannot be read: {type(e).__name__}") from None
+    if any(VIRTUAL.match(sql) and not INDEX.match(sql) for (sql,) in rows):
+        raise PipelineError(f"{path.name} holds a virtual table, which may read other files")
+
+
+def _unpacked(source: Path, access: dict, into: Path) -> Path:
+    """A zip archive is unpacked first: reading a geodatabase or a database file through the
+    archive is slow."""
     if not source.exists():
         raise PipelineError(f"{source} does not exist")
     if source.is_dir() or not zipfile.is_zipfile(source):
         return source
-    with zipfile.ZipFile(source) as archive:
-        archive.extractall(into)
+    try:
+        with zipfile.ZipFile(source) as archive:
+            archive.extractall(into)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+        raise PipelineError(f"{source.name} cannot be unpacked: {type(e).__name__}") from None
     if (into / "a00000001.gdbtable").exists():  # the archive is the geodatabase directory
         return into.rename(into.with_suffix(".gdb"))
     everything = [
@@ -210,7 +277,10 @@ def _dataset(source: Path, access: dict, into: Path) -> Path:
 
 def _from_geoparquet(source: Path, record: Record, out: Path, report: Report) -> Path:
     """A GeoPackage copy of a GeoParquet file: GDAL is often built without that driver."""
-    file = pq.ParquetFile(source)
+    try:
+        file = pq.ParquetFile(source)
+    except (pa.ArrowException, OSError) as e:
+        raise PipelineError(f"{record.id}: not a Parquet file: {type(e).__name__}") from None
     schema = file.schema_arrow
     geometry = None
     if record.joins is None:

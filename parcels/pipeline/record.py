@@ -170,10 +170,14 @@ def tables_of(record: Record, extra: list[str | Path] | None = None) -> list[Rec
     if extra is None:
         found = []
         for path in sorted(record.path.parent.glob("*.json")):
+            # A table left out would take the names it withholds with it, so a file that
+            # cannot be read may not be passed over.
             try:
                 joins = json.loads(path.read_text(encoding="utf-8")).get("joins")
-            except (ValueError, AttributeError):
-                continue
+            except (OSError, ValueError, AttributeError) as e:
+                raise PipelineError(
+                    f"{path.name}, beside the record, is not a JSON object: {type(e).__name__}"
+                ) from None
             if joins == record.id:
                 found.append(load(path))
     else:
