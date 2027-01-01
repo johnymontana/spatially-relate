@@ -109,6 +109,7 @@ release tag before relying on a feature in an installed package.
 | [0090](ADR/0090.md) | Import | Withhold sensitive text before writing public parcel files | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/conform.py) · [Evidence](ADR/0090.md#evidence) |
 | [0092](ADR/0092.md) | Import | Prepare census boundaries and names one region at a time | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/areas.py) · [Evidence](ADR/0092.md#evidence) |
 | [0093](ADR/0093.md) | Import | Build county parcel stores by running the installed extensions | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/store.py) · [Evidence](ADR/0093.md#evidence) |
+| [0094](ADR/0094.md) | Import | Dispatch parcel operations manually and seal harvests before staging | proposed · maintainer review pending | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0094.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
