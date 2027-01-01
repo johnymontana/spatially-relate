@@ -24,9 +24,13 @@ pub fn analyze(session: &mut impl Session, args: Envelope) -> Result<(), String>
     let input: Value =
         serde_json::from_str(&raw).map_err(|e| format!("invalid JSON in --request: {e}"))?;
     let result = match op {
-        "points" | "profile" | "zones" | "visibility" | "surface-from-height" => {
-            raster::run(op, input)?
-        }
+        "points"
+        | "profile"
+        | "zones"
+        | "point-series"
+        | "zone-series"
+        | "visibility"
+        | "surface-from-height" => raster::run(op, input)?,
         "corridor" | "substring" | "project" | "overlay" | "overlay-windows"
         | "interior-metres" | "assess-crossing" => geometry::run(op, input)?,
         "buffer" | "union" | "clip" | "difference" | "simplify" => {
@@ -39,8 +43,9 @@ pub fn analyze(session: &mut impl Session, args: Envelope) -> Result<(), String>
         _ => {
             return Err(concat!(
                 "choose --operation corridor, substring, project, overlay, overlay-windows, ",
-                "interior-metres, assess-crossing, points, profile, zones, visibility, ",
-                "surface-from-height, buffer, union, clip, difference, simplify or feature-page"
+                "interior-metres, assess-crossing, points, profile, zones, ",
+                "point-series, zone-series, visibility, surface-from-height, ",
+                "buffer, union, clip, difference, simplify or feature-page"
             )
             .into());
         }

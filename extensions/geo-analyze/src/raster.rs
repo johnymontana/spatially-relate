@@ -2,6 +2,7 @@
 //! kernels as the browser. The command never opens a raster source itself.
 use relate_geo_raster::{
     sample::{surface_from_height, Points, Profile, Samples},
+    series::{PointSeries, ZoneSeries},
     stats::Zones,
     visibility::SightLines,
     Array, Band, Limits, Raster,
@@ -150,6 +151,21 @@ pub fn run(operation: &str, mut request: Value) -> Result<Value, String> {
             check_expansion(q.zones.len().saturating_mul(32 + 4 * q.percentiles.len()))?;
             json!({"zones": ready(grid.zones(q))?})
         }
+        "point-series" => {
+            let q: PointSeries = serde_json::from_value(input).map_err(|e| e.to_string())?;
+            let series = ready(grid.point_series(q))?;
+            // At least two bytes for each value and quality code, and for
+            // each point's position.
+            check_expansion((series.values.len() + series.x.len()).saturating_mul(4))?;
+            serde_json::to_value(series).map_err(|e| e.to_string())?
+        }
+        "zone-series" => {
+            let q: ZoneSeries = serde_json::from_value(input).map_err(|e| e.to_string())?;
+            let series = ready(grid.zone_series(q))?;
+            // At least two bytes in each of six columns.
+            check_expansion(series.valid.len().saturating_mul(12))?;
+            serde_json::to_value(series).map_err(|e| e.to_string())?
+        }
         "visibility" => {
             let q: SightLines = serde_json::from_value(input).map_err(|e| e.to_string())?;
             check_sight_lines(&q, grid.band())?;
@@ -163,6 +179,9 @@ pub fn run(operation: &str, mut request: Value) -> Result<Value, String> {
     };
     result["band"] = json!(grid.band());
     result["resolution"] = json!(grid.band().resolution());
+    if !grid.selection().is_empty() {
+        result["selection"] = json!(grid.selection());
+    }
     result["usage"] = json!(grid.usage());
     result["limits"] = json!(limits);
     Ok(result)
@@ -292,6 +311,57 @@ mod tests {
         assert!(number(&values["mean"]) > 40. / 3. && number(&values["std"]) > 0.);
         q["input"]["weights"] = json!("fraction");
         assert!(run("zones", q).unwrap_err().contains("unknown variant"));
+    }
+
+    #[test]
+    fn series_use_the_same_kernel_and_write_missing_values_as_null() {
+        // Two cells at three times, with one value missing.
+        let mut q = json!({
+            "band": {
+                "source": "model", "layer": "pr", "kind": "continuous", "frame": "yard",
+                "datum": "unknown", "units": "mm", "affine": [1, 0, 0, 0, 1, 0],
+                "pixel": "center", "width": 2, "height": 1,
+                "axes": [{"name": "time", "values": [2000, 2001, 2003], "units": "year"}]
+            },
+            "data": [1, 5, 3, null, 7, 9],
+            "input": {"frame": "yard", "points": [[0, 0], [1, 0]], "along": {"axis": "time"},
+                "reduce": {"statistics": ["sum", "trend"]}}
+        });
+        let result = run("point-series", q.clone()).unwrap();
+        assert_eq!(result["values"], json!([1.0, 3.0, 7.0, 5.0, null, 9.0]));
+        assert_eq!(result["quality"], json!([0, 0, 0, 0, 2, 0]));
+        assert_eq!(result["coverage"], json!([1.0, 0.5, 1.0]));
+        assert_eq!(result["reduced"]["sum"], json!([11.0, null]));
+        // Two millimetres a year over uneven years.
+        let trend = &result["reduced"]["trend"];
+        assert!((trend[0].as_f64().unwrap() - 2.).abs() < 1e-12);
+        assert!(trend[1].is_null());
+        assert_eq!(result["reduced"]["count"], json!([3, 2]));
+        assert_eq!(result["usage"]["cells"], 6);
+        assert!(result.get("selection").is_none());
+
+        q["input"] = json!({"frame": "yard", "along": {"axis": "time", "range": [2001, 2010]},
+            "zones": [{"id": "both", "geometries": ["POLYGON((-1 -1,2 -1,2 1,-1 1,-1 -1))"]}]});
+        let result = run("zone-series", q.clone()).unwrap();
+        assert_eq!(result["coordinates"], json!([2001.0, 2003.0]));
+        assert_eq!(result["mean"], json!([3.0, 8.0]));
+        assert_eq!(result["valid"], json!([1, 2]));
+        assert!(result["reduced"].is_null());
+        q["limits"] = json!({"maxCells": 7});
+        assert!(run("zone-series", q.clone())
+            .unwrap_err()
+            .contains("budget"));
+        q.as_object_mut().unwrap().remove("limits");
+
+        q["input"] = json!({"frame": "yard", "points": [[0, 0]]});
+        assert!(run("points", q.clone()).unwrap_err().contains("axis time"));
+        q["input"]["select"] = json!({"time": {"value": 2002.5, "match": "nearest"}});
+        let result = run("points", q).unwrap();
+        assert_eq!(result["values"], json!([7.0]));
+        assert_eq!(
+            result["selection"],
+            json!([{"axis": "time", "index": 2, "value": 2003.0}])
+        );
     }
 
     #[test]

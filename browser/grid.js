@@ -144,7 +144,7 @@ export function terrariumReader(grid,{encoding,stride,tileSize,read,maxBytes=16*
   transform(grid,grid.frame);
   if (encoding!=="terrarium" || ![3,4].includes(stride) || !positive(tileSize) ||
       !positive(maxBytes) || !grid.datum?.trim() || grid.units!=="m" ||
-      (grid.scale??1)!==1 || (grid.offset??0)!==0) throw Error("Invalid Terrarium metadata");
+      (grid.scale??1)!==1 || (grid.offset??0)!==0 || grid.axes?.length) throw Error("Invalid Terrarium metadata");
   const spec={...grid};
   return { async readWindow(window) {
     const {x,y,width,height,signal} = window;

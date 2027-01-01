@@ -5,7 +5,11 @@ use relate_geo::{Error, Result, Space};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+use axes::{Axis, Slice, MAX_AXES};
+
+pub mod axes;
 pub mod sample;
+pub mod series;
 pub mod stats;
 pub mod visibility;
 #[cfg(target_arch = "wasm32")]
@@ -61,6 +65,9 @@ pub struct Band {
     #[serde(default)]
     pub offset: f64,
     pub no_data: Option<f64>,
+    /// Axes of a stack of grids, slowest first. Empty for a single grid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub axes: Vec<Axis>,
 }
 
 impl Band {
@@ -163,6 +170,7 @@ impl Band {
                 "invalid grid dimensions, affine transform, scale or offset",
             ));
         }
+        axes::validate(&self.axes)?;
         if self.kind == Kind::Class && (self.scale != 1. || self.offset != 0.) {
             return Err(Error::msg("class codes require scale 1 and offset 0"));
         }
@@ -214,6 +222,9 @@ impl Band {
             return Err(Error::msg(
                 "align raster dimensions, transform and pixel convention first",
             ));
+        }
+        if self.axes != other.axes {
+            return Err(Error::msg("raster time, level or other axes differ"));
         }
         if self.datum != other.datum
             || self.datum.eq_ignore_ascii_case("unknown")
@@ -312,9 +323,12 @@ pub struct Window {
     pub y: u32,
     pub width: u32,
     pub height: u32,
+    /// The slice along each of the band's axes, in their order. Entries
+    /// past the last axis are zero.
+    pub index: [u32; MAX_AXES],
 }
 
-/// Reads one clipped tile, with invalid cells represented as NaN.
+/// Reads one clipped tile of one slice, with invalid cells represented as NaN.
 /// Cancellation may be reported as an error at either await point.
 #[allow(async_fn_in_trait)]
 pub trait Reader {
@@ -335,6 +349,8 @@ pub struct Raster<R> {
     limits: Limits,
     cache: VecDeque<Tile>,
     usage: Usage,
+    index: [u32; MAX_AXES],
+    selection: Vec<Slice>,
 }
 
 impl<R: Reader> Raster<R> {
@@ -349,6 +365,8 @@ impl<R: Reader> Raster<R> {
             limits,
             cache: VecDeque::new(),
             usage: Usage::default(),
+            index: [0; MAX_AXES],
+            selection: vec![],
         })
     }
     pub fn usage(&self) -> &Usage {
@@ -356,6 +374,16 @@ impl<R: Reader> Raster<R> {
     }
     pub fn band(&self) -> &Band {
         &self.band
+    }
+
+    /// Refuse work that the cell budget cannot finish before any read.
+    fn reserve(&self, work: u64) -> Result<()> {
+        if work > (self.limits.max_cells - self.usage.cells) as u64 {
+            return Err(Error::msg(
+                "raster cell budget exceeded, a series counts every slice",
+            ));
+        }
+        Ok(())
     }
 
     async fn tick(&mut self) -> Result<()> {
@@ -381,6 +409,7 @@ impl<R: Reader> Raster<R> {
             y,
             width,
             height,
+            index: self.index,
         };
         let tile = if let Some(pos) = self.cache.iter().position(|t| t.window == window) {
             self.cache.remove(pos).unwrap()
@@ -424,6 +453,10 @@ impl<R: Reader> Raster<R> {
 
 pub struct Array<'a> {
     width: usize,
+    /// Values in one slice.
+    cells: usize,
+    /// Length of each extra axis.
+    shape: Vec<usize>,
     values: &'a [f64],
     valid: Option<&'a [u8]>,
 }
@@ -431,9 +464,11 @@ pub struct Array<'a> {
 impl Reader for Array<'_> {
     async fn read(&mut self, w: Window) -> Result<Vec<f64>> {
         let mut out = Vec::with_capacity((w.width * w.height) as usize);
+        let slice = self.shape.iter().zip(w.index);
+        let start = slice.fold(0, |at, (&n, i)| at * n + i as usize) * self.cells;
         for y in w.y..w.y + w.height {
             for x in w.x..w.x + w.width {
-                let i = y as usize * self.width + x as usize;
+                let i = start + y as usize * self.width + x as usize;
                 out.push(if self.valid.is_some_and(|v| v[i] == 0) {
                     f64::NAN
                 } else {
@@ -446,6 +481,8 @@ impl Reader for Array<'_> {
 }
 
 impl<'a> Raster<Array<'a>> {
+    /// Row-major values. A band with axes takes its slices one after the
+    /// other, the last axis varying fastest.
     pub fn from_array(
         band: Band,
         values: &'a [f64],
@@ -453,15 +490,18 @@ impl<'a> Raster<Array<'a>> {
         limits: Limits,
     ) -> Result<Self> {
         let width = band.width as usize;
-        if width.checked_mul(band.height as usize) != Some(values.len())
-            || valid.is_some_and(|v| v.len() != values.len())
-        {
+        let cells = width.checked_mul(band.height as usize);
+        let total = cells.zip(band.slices()).and_then(|(a, b)| a.checked_mul(b));
+        if total != Some(values.len()) || valid.is_some_and(|v| v.len() != values.len()) {
             return Err(Error::msg("array dimensions do not match the band"));
         }
+        let shape = band.axes.iter().map(|a| a.values.len()).collect();
         Self::new(
             band,
             Array {
                 width,
+                cells: cells.unwrap_or(0),
+                shape,
                 values,
                 valid,
             },
