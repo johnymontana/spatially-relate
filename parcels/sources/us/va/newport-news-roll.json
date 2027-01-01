@@ -1,0 +1,103 @@
+{
+  "id": "us-va-newport-news-roll",
+  "coverage": {
+    "country": "us",
+    "region": "va",
+    "jurisdiction": "51700"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://www.arcgis.com/sharing/rest/content/items/523d89ebf23d4d84957f9fe5b9158bd9/data",
+    "format": "fgdb",
+    "layer": "TBL_Newport_News_City"
+  },
+  "cadence": "quarterly",
+  "license": {
+    "class": "open",
+    "url": "https://www.arcgis.com/home/item.html?id=523d89ebf23d4d84957f9fe5b9158bd9",
+    "text": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true,
+    "upstream_redaction": [
+      "NAME WITHHELD BY REQUEST"
+    ]
+  },
+  "joins": "us-va-statewide",
+  "join_key": {
+    "table": "VGIN_QPID",
+    "geometry": "VGIN_QPID"
+  },
+  "conform": {
+    "address": "SITEADDRES",
+    "use_code": "USECD",
+    "use_desc": "USEDSCRP",
+    "use_class": {
+      "field": "CLASSCD",
+      "lookup": {
+        "R": "residential",
+        "O": "residential",
+        "M": "residential",
+        "A": "residential",
+        "T": "residential",
+        "C": "commercial",
+        "I": "industrial"
+      }
+    },
+    "land_value": {
+      "field": "CNTLNDVAL",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "CNTIMPVAL",
+      "kind": "assessed"
+    },
+    "year_built": "RESYRBLT",
+    "building_area_m2": {
+      "field": "RESFLRAREA",
+      "nulls": [
+        "0"
+      ],
+      "scale": 0.09290304
+    },
+    "units": "LIVUNIT",
+    "lot_area_m2": {
+      "field": "STATEDAREA",
+      "nulls": [
+        "0"
+      ],
+      "scale": 4046.8564224
+    },
+    "last_sale_date": {
+      "field": "LASTSALEDA",
+      "format": "%Y-%m-%dT%H:%M:%SZ",
+      "nulls": [
+        "1900-01-01T00:00:00Z"
+      ]
+    },
+    "last_sale_price": "LASTSALEPR",
+    "owner_name": {
+      "field": "OWNERNME1",
+      "nulls": [
+        "N/A",
+        "UNKNOWN",
+        "UNKNOWN OWNER",
+        "UNKNOWN NAME",
+        "OWNER UNKNOWN",
+        "Unknown Owner"
+      ]
+    },
+    "owner_name_2": "OWNERNME2",
+    "owner_mailing": [
+      "PSTLADDRES",
+      "PSTLADDR_1",
+      "PSTLCITY",
+      "PSTLSTATE",
+      "PSTLZIP5"
+    ]
+  },
+  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. All 54,438 rows were read on 2027-01-01. The table has no total and no year, and neither is made up. RESFLRAREA is the area of homes only, so 0 is null. LASTSALEPR 0 is kept."
+}

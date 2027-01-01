@@ -1,0 +1,98 @@
+{
+  "id": "us-va-richmond-city-roll",
+  "coverage": {
+    "country": "us",
+    "region": "va",
+    "jurisdiction": "51760"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://www.arcgis.com/sharing/rest/content/items/523d89ebf23d4d84957f9fe5b9158bd9/data",
+    "format": "fgdb",
+    "layer": "TBL_Richmond_City"
+  },
+  "cadence": "quarterly",
+  "license": {
+    "class": "open",
+    "url": "https://www.arcgis.com/home/item.html?id=523d89ebf23d4d84957f9fe5b9158bd9",
+    "text": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": true,
+    "upstream_redaction": [
+      "Not Available"
+    ]
+  },
+  "joins": "us-va-tax-map",
+  "join_key": {
+    "table": "VGIN_QPID",
+    "geometry": "VGIN_QPID"
+  },
+  "conform": {
+    "use_code": "PropertyCl",
+    "use_desc": "Property_1",
+    "use_class": {
+      "field": "LandUse",
+      "lookup": {
+        "Single Family": "residential",
+        "Multi-Family": "residential",
+        "Vacant": "vacant",
+        "Commercial": "commercial",
+        "Duplex (2 Family)": "residential",
+        "Industrial": "industrial",
+        "Office": "commercial",
+        "Institutional": "other",
+        "Mixed-Use": "mixed",
+        "Public-Open Space": "public",
+        "Government": "public"
+      }
+    },
+    "land_value": {
+      "field": "LandValue",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "DwellingVa",
+      "kind": "assessed"
+    },
+    "total_value": {
+      "field": "TotalValue",
+      "kind": "assessed"
+    },
+    "value_year": {
+      "field": "Assessment",
+      "lookup": {
+        "2026-01-01T00:00:00Z": 2026
+      }
+    },
+    "lot_area_m2": {
+      "field": "LandSqFt",
+      "nulls": [
+        "0",
+        "1"
+      ],
+      "scale": 0.09290304
+    },
+    "owner_name": {
+      "field": "OwnerName",
+      "nulls": [
+        "N/A",
+        "UNKNOWN",
+        "UNKNOWN OWNER",
+        "UNKNOWN NAME",
+        "OWNER UNKNOWN",
+        "Unknown Owner"
+      ]
+    },
+    "owner_mailing": [
+      "MailAddres",
+      "MailCity",
+      "MailState",
+      "MailZip"
+    ]
+  },
+  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. All 76,879 rows were read on 2027-01-01. AsrLocatio is a house number without a street, so no address is mapped. LandSqFt 1 is a placeholder. The year comes from the date in Assessment: 76,554 rows say 2026-01-01; other dates are supplements within a year and give null. Add the next year to the lookup when the table changes. The table has no sales."
+}
