@@ -57,11 +57,17 @@ Rules:
   See [ADR 0048](adr/ADR/0048.md).
 - **Features around the globe.** `geo-enrich` predicates also take
   features at least 180° wide in that interval, and read their edges the
-  same way. Neither a cut at ±180° nor an edge along a pole is a boundary.
-  A ring that only circles a pole encloses it on the ring's smaller side,
-  the side that its `bbox` and `loc` take. One edge from 180° to −180°
-  away from a pole is stored as written, but a predicate refuses it in a
-  feature this wide. Add vertices along it. Full-shape distances still need a narrower feature.
+  same way. Neither an edge along a pole nor a cut is a boundary. A cut is
+  a stretch of ±180°, or of the meridian where a ring around the globe
+  closes, with the feature on both sides. A ring that only circles a pole
+  encloses the pole of the hemisphere where it mostly lies, as its `bbox`
+  and `loc` do: north when the mean sine of latitude along its edges is
+  positive. `areaM2` measures the smaller side of the geodesic polygon,
+  which can be the other one when edges are very long. One edge from 180° to −180°
+  that its `bbox` takes all the way around is stored as written, but a
+  predicate refuses it in a feature this wide unless it follows a pole.
+  Add vertices along it. Full-shape distances still need a narrower
+  feature.
   See [ADR 0080](adr/ADR/0080.md).
 - **One winding.** Polygon rings are stored oriented per RFC 7946 (exterior
   counter-clockwise, holes clockwise) whatever the source used, and areas are measured
@@ -93,8 +99,8 @@ A region round a pole is written as one ring with sides along −180° and
 with sides along both meridians, or a box of four corners. A ring that
 only circles the pole (0°, 90°, 180°, −90° and back to 0°) has no inside
 on a flat map. It is stored with the longitudes `[-180, 180]` and
-latitudes up to the pole on its smaller side, and `geo-enrich` joins it
-as that region. `--validate` rejects it.
+latitudes up to the pole of the hemisphere where it mostly lies, and
+`geo-enrich` joins it as that region. `--validate` rejects it.
 
 Versions up to 0.4.0 judged the range left out by the vertices alone. A
 region that circles the globe could then have a box that misses a sliver

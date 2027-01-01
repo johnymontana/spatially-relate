@@ -5,12 +5,13 @@
 //! the planar predicates read a cut as a boundary. [`Wide`] therefore
 //! keeps the feature as the directed edges of its true boundary on the
 //! longitude cylinder, interior to the left. Edges that only close the
-//! chart (along ±180° where both sides meet, along a pole) are dropped.
+//! chart (along a meridian where both sides meet, along a pole) are
+//! dropped.
 //! Every comparison opens that boundary on a meridian far from the piece
 //! it is compared with, so no cut edge ever lies where the other shape
 //! is. Vertices are never moved: only points on a cut are computed.
 
-use crate::longitude::mean_sine;
+use crate::longitude::{self, mean_sine};
 use crate::measure;
 use crate::predicate::{self, Overlap, Predicate};
 use crate::seam;
@@ -32,11 +33,11 @@ type Refusal = &'static str;
 const COLLECTION: Refusal =
     "a GeometryCollection at least 180° wide. Split it into features of one geometry type before joining";
 const FULL_EDGE: Refusal =
-    "one edge joins 180° to -180° away from a pole, which reads as a whole parallel or as a single point. Add vertices along it, or close the ring along the pole, before joining";
+    "one edge joins 180° to -180° and does not follow a pole, so it may run all the way around or stay in place. Add vertices along it if it goes around, or give both ends the same sign if it does not, before joining";
 const TURNS: Refusal =
     "a ring goes around the globe more than once. Split into smaller features before joining";
 const HEMISPHERE: Refusal =
-    "a ring around the globe has no smaller side. Split into smaller features before joining";
+    "a ring around the globe leaves about half of it on each side. Split into smaller features before joining";
 const OUTSIDE: Refusal =
     "a hole around a pole lies outside its polygon. Split into smaller features before joining";
 const EMPTY: Refusal =
@@ -514,7 +515,7 @@ struct Ring {
 
 impl Ring {
     fn new(ring: &LineString) -> Result<Self, Refusal> {
-        let (edges, net, steps) = path(&ring.0, true)?;
+        let (edges, net, steps) = path(ring, true)?;
         match net {
             0 => {
                 let (mut x, mut lo, mut hi) = (0.0f64, 0.0f64, 0.0f64);
@@ -529,7 +530,7 @@ impl Ring {
                 Ok(Self { edges, cap: None })
             }
             1 | -1 => {
-                // A ring is measured by its smaller side (`areaM2`).
+                // The side that the stored box takes as well.
                 let sides = edges.iter().zip(&steps);
                 let mean = mean_sine(sides.map(|(e, s)| (*s, e.a.y, e.b.y)));
                 if mean.abs() < 1e-3 {
@@ -582,25 +583,16 @@ impl Ring {
 }
 
 /// The edges of a path, its net turns around the globe and its steps.
-/// The step between two longitudes is the short way, as for stored
-/// measures. Longitude means nothing at a pole, so an edge there may go
-/// either way, whichever closes the ring.
-fn path(points: &[Coord], ring: bool) -> Result<(Vec<Edge>, i32, Vec<f64>), Refusal> {
+/// Each step between two longitudes is the one that the stored box takes
+/// ([`longitude::steps`]). Longitude means nothing at a pole, so if that
+/// leaves a ring open, an edge there goes whichever way closes it.
+fn path(line: &LineString, ring: bool) -> Result<(Vec<Edge>, i32, Vec<f64>), Refusal> {
+    let points = &line.0;
     let polar = |c: Coord| c.y.abs() >= 90.0;
-    let mut steps = Vec::with_capacity(points.len());
-    for w in points.windows(2) {
-        let drawn = w[1].x - w[0].x;
-        let short = drawn - 360.0 * (drawn / 360.0).round();
-        let whole = drawn.abs() == 360.0;
-        steps.push(
-            if drawn.abs() <= 180.0 || (whole && along_pole(w[0], w[1])) {
-                drawn
-            } else if whole && !polar(w[0]) && !polar(w[1]) {
-                return Err(FULL_EDGE);
-            } else {
-                short
-            },
-        );
+    let mut steps = longitude::steps(line, ring);
+    let around = |(w, step): (&[Coord], &f64)| step.abs() == 360.0 && !along_pole(w[0], w[1]);
+    if points.windows(2).zip(&steps).any(around) {
+        return Err(FULL_EDGE);
     }
     let net = |steps: &[f64]| (steps.iter().sum::<f64>() / 360.0).round() as i32;
     let mut turns = net(&steps);
@@ -635,31 +627,37 @@ fn path(points: &[Coord], ring: bool) -> Result<(Vec<Edge>, i32, Vec<f64>), Refu
     Ok((edges, turns, steps))
 }
 
-/// Cancel the stretches of the seam that both sides of a cut run along.
+/// Cancel the stretches of a meridian that both sides of a cut run along.
+/// A region around the globe closes on ±180° or wherever its ring starts.
 /// What one side alone runs along is a real boundary and stays.
-fn dissolve_seam(edges: Vec<Edge>) -> Vec<Edge> {
-    let on_seam = |e: &Edge| e.a.x == 180.0 && e.b.x == 180.0 && e.turns == 0;
-    let (seam, mut kept): (Vec<_>, Vec<_>) = edges.into_iter().partition(on_seam);
-    let mut stops: Vec<(f64, i32)> = Vec::with_capacity(seam.len() * 2);
-    for e in &seam {
-        let up = if e.b.y > e.a.y { 1 } else { -1 };
-        stops.push((e.a.y.min(e.b.y), up));
-        stops.push((e.a.y.max(e.b.y), -up));
-    }
-    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut net = 0;
-    for pair in stops.windows(2) {
-        net += pair[0].1;
-        if net == 0 || pair[0].0 == pair[1].0 {
-            continue;
+fn dissolve_cuts(edges: Vec<Edge>) -> Vec<Edge> {
+    let along = |e: &Edge| e.a.x == e.b.x && e.turns == 0;
+    let (mut cuts, mut kept): (Vec<_>, Vec<_>) = edges.into_iter().partition(along);
+    cuts.sort_by(|a, b| a.a.x.total_cmp(&b.a.x));
+    for cut in cuts.chunk_by(|a, b| a.a.x == b.a.x) {
+        let mut stops: Vec<(f64, i32)> = Vec::with_capacity(cut.len() * 2);
+        for e in cut {
+            let up = if e.b.y > e.a.y { 1 } else { -1 };
+            stops.push((e.a.y.min(e.b.y), up));
+            stops.push((e.a.y.max(e.b.y), -up));
         }
-        let at = |y| Coord { x: 180.0, y };
-        let up = Edge {
-            a: at(pair[0].0),
-            b: at(pair[1].0),
-            turns: 0,
-        };
-        kept.push(if net > 0 { up } else { up.reversed() });
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut net = 0i32;
+        for pair in stops.windows(2) {
+            net += pair[0].1;
+            if pair[0].0 == pair[1].0 {
+                continue;
+            }
+            let at = |y| Coord { x: cut[0].a.x, y };
+            let up = Edge {
+                a: at(pair[0].0),
+                b: at(pair[1].0),
+                turns: 0,
+            };
+            let left = if net > 0 { up } else { up.reversed() };
+            // More than one is left only where parts overlap.
+            kept.extend((0..net.abs()).map(|_| left));
+        }
     }
     kept
 }
@@ -710,7 +708,7 @@ impl Wide {
         let lines = |lines: &[LineString]| {
             lines
                 .iter()
-                .map(|l| path(&l.0, false).map(|(edges, ..)| edges))
+                .map(|l| path(l, false).map(|(edges, ..)| edges))
                 .collect::<Result<_, _>>()
                 .map(Kind::Lines)
         };
@@ -745,7 +743,7 @@ impl Wide {
                         );
                     }
                 }
-                dissolve_seam(edges)
+                dissolve_cuts(edges)
             }
             Kind::Lines(lines) => lines.concat(),
             Kind::Points(_) => Vec::new(),
