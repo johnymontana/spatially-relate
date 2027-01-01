@@ -124,7 +124,7 @@ The page requests no remote tiles.
 Install the published npm package with Node.js 22.12+ and npm.
 
 ```sh
-npm install --save-exact @johnymontana/spatially-relate@0.6.0
+npm install --save-exact @johnymontana/spatially-relate@1.0.0
 ```
 
 Working offline, in a module worker or with a relocated WebAssembly file?
