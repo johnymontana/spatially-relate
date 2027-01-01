@@ -1,0 +1,38 @@
+{
+  "id": "us-hi-honolulu-addresses",
+  "coverage": {
+    "country": "us",
+    "region": "hi",
+    "jurisdiction": "15003"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/Cadastral_2020/FeatureServer/3",
+    "format": "esri-json"
+  },
+  "cadence": "unknown",
+  "license": {
+    "class": "presumed",
+    "url": "https://www.arcgis.com/home/item.html?id=4bf5dd99da99468e99391011303282ea",
+    "text": "Information shown on these maps are derived from public records that are constantly undergoing change and do not replace a site survey, and is not warranted for content or accuracy. The City does not guarantee the positional or thematic accuracy of the GIS data. The GIS data or cartographic digital files are not a legal representation of any of the features in which it depicts, and disclaims any assumption of the legal status of which it represents. Any implied warranties, including warranties of merchantibility or fitness for a particular purpose, shall be expressly excluded. The City and County of Honolulu encourages GIS data users to verify the suitability of the data before use.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "us-hi-parcels",
+  "join_key": {
+    "table": "tmk",
+    "geometry": "cty_tmk"
+  },
+  "conform": {
+    "number": "full_number",
+    "street": "streetname",
+    "unit": "suite",
+    "locality": "city",
+    "postcode": "zip"
+  },
+  "notes": "City and County of Honolulu, Address Points: addresses that the Department of Planning and Permitting gave to structures. Verified live 2027-01-01: 205,018 points, last edited 2026-12-18. A parcel with several different addresses gets none. Licence, read 2027-01-01: the item has a disclaimer, no licence and nothing that forbids redistribution. The class is therefore presumed, and it makes the public file of the City and County presumed too. Without the four Honolulu tables that file would have the class of the geometry."
+}
