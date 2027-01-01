@@ -116,6 +116,7 @@ release tag before relying on a feature in an installed package.
 | [0097](ADR/0097.md) | Import | Limit Wisconsin parcel number exceptions to reviewed county formats | proposed · maintainer review pending | implemented | [Source](../../parcels/schema/parcel.md) · [Evidence](ADR/0097.md#evidence) |
 | [0098](ADR/0098.md) | Import | Retain removal aliases for overlapping INSPIRE authority files | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/inspire.py) · [Evidence](ADR/0098.md#evidence) |
 | [0099](ADR/0099.md) | Import | Reserve New Brunswick release keys for assessment accounts | proposed · maintainer review pending | implemented | [Source](../../parcels/sources/ca/nb/assessment.json) · [Evidence](ADR/0099.md#evidence) |
+| [0100](ADR/0100.md) | Import | Keep verified stores across protected batches of one parcel release | proposed · maintainer review pending | planned | [Source](../../parcels/operations.py) · [Evidence](ADR/0100.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
