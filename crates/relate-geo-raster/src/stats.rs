@@ -1,10 +1,7 @@
 //! Centre-in-polygon zonal statistics with an explicit denominator.
-use super::{Kind, Raster, Reader};
-use geo::{Contains, Coord, CoordsIter, Geometry, Point, Validation};
-use relate_geo::{
-    overlay::{edges, validate_frame},
-    wkt_io, Error, Result,
-};
+use super::{Kind, Raster, Reader, EDGE_TOLERANCE};
+use geo::{Contains, Coord, CoordsIter, Geometry, LinesIter, Point, Polygon, Validation};
+use relate_geo::{overlay::validate_frame, wkt_io, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -101,12 +98,20 @@ pub(crate) fn polygons(frame: &str, s: &str) -> Result<Geometry> {
     Ok(g)
 }
 
-/// Whether ring edges along one edge of the chart cover the points just
-/// before and just after `at`. `level` is a pole's latitude, or the
-/// longitude of one side of the ±180° meridian.
-fn covered(shapes: &[Geometry], pole: bool, level: f64, at: f64) -> (bool, bool) {
+fn parts(shape: &Geometry) -> &[Polygon] {
+    match shape {
+        Geometry::Polygon(p) => std::slice::from_ref(p),
+        Geometry::MultiPolygon(m) => &m.0,
+        _ => unreachable!(),
+    }
+}
+
+/// Whether one polygon's ring edges along one edge of the chart cover the
+/// points just before and just after `at`. `level` is a pole's latitude, or
+/// the longitude of one side of the ±180° meridian.
+fn covered(polygon: &Polygon, pole: bool, level: f64, at: f64) -> (bool, bool) {
     let mut sides = (false, false);
-    for edge in shapes.iter().flat_map(edges) {
+    for edge in polygon.lines_iter() {
         let (fixed, run) = if pole {
             ([edge.start.y, edge.end.y], [edge.start.x, edge.end.x])
         } else {
@@ -126,17 +131,23 @@ fn covered(shapes: &[Geometry], pole: bool, level: f64, at: f64) -> (bool, bool)
 /// is split there, and a pole is drawn as a parallel. A centre on either
 /// is on a ring, so no polygon contains it. It counts when ring edges along
 /// the chart edge cover it, from both sides of the meridian or along the
-/// pole, excluding the ends of that cover.
+/// pole, excluding the ends of that cover. One polygon has to cover both
+/// directions: where two members meet end to end, the centre lies on their
+/// common boundary, as its neighbours off the chart edge do.
 fn on_chart_edge(shapes: &[Geometry], p: Coord) -> bool {
+    let any = |pole, level, at, test: fn((bool, bool)) -> bool| {
+        let mut polygons = shapes.iter().flat_map(parts);
+        polygons.any(|polygon| test(covered(polygon, pole, level, at)))
+    };
     if p.y.abs() != 90. {
         return [-180., 180.]
             .into_iter()
-            .all(|lon| covered(shapes, false, lon, p.y) == (true, true));
+            .all(|lon| any(false, lon, p.y, |s| s.0 && s.1));
     }
     if p.x.abs() == 180. {
-        return covered(shapes, true, p.y, 180.).0 && covered(shapes, true, p.y, -180.).1;
+        return any(true, p.y, 180., |s| s.0) && any(true, p.y, -180., |s| s.1);
     }
-    covered(shapes, true, p.y, p.x) == (true, true)
+    any(true, p.y, p.x, |s| s.0 && s.1)
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -213,19 +224,23 @@ impl<R: Reader> Raster<R> {
             let last = self.band.width as f64 - 1.;
             let mut boxes = vec![];
             for shape in &shapes {
-                let parts = match shape {
-                    Geometry::Polygon(p) => std::slice::from_ref(p),
-                    Geometry::MultiPolygon(m) => &m.0,
-                    _ => unreachable!(),
-                };
-                for poly in parts {
+                for poly in parts(shape) {
                     let (mut x0, mut y0, mut x1, mut y1) = (
                         f64::INFINITY,
                         f64::INFINITY,
                         f64::NEG_INFINITY,
                         f64::NEG_INFINITY,
                     );
+                    // Rounding may put a row or column on the edge of the
+                    // chart just past a zone that ends there. Visit it too.
+                    let (mut rows, mut columns) = (0., 0.);
                     for coord in poly.exterior().coords_iter() {
+                        if period.is_some() && coord.y.abs() == 90. {
+                            rows = EDGE_TOLERANCE;
+                        }
+                        if period.is_some() && coord.x.abs() == 180. {
+                            columns = 1e-9;
+                        }
                         let Coord { x, y } = self.band.pixel_at(coord);
                         if !x.is_finite()
                             || !y.is_finite()
@@ -240,11 +255,24 @@ impl<R: Reader> Raster<R> {
                         y1 = y1.max(y);
                     }
                     if x0 <= x1 {
-                        let (y0, y1) = (y0.ceil() as i32, y1.floor() as i32);
-                        let (mut c0, mut c1) = (x0.ceil(), x1.floor());
+                        let (y0, y1) = ((y0 - rows).ceil() as i32, (y1 + rows).floor() as i32);
+                        let (mut c0, mut c1) = ((x0 - columns).ceil(), (x1 + columns).floor());
                         if cyclic {
                             // Every column beyond the seam is a real one.
                             (c0, c1) = (c0.max(0.), c1.min(last));
+                        }
+                        // Leave out columns beyond the grid that a turn
+                        // puts on it. The boxes below visit the real ones.
+                        for &p in period.iter().filter(|_| !cyclic) {
+                            for turn in [-p, p] {
+                                let a = (turn - 0.5 + 1e-9).ceil().max(c0);
+                                let b = (turn + last + 0.5 - 1e-9).ceil() - 1.;
+                                let b = b.min(c1);
+                                if a <= b {
+                                    boxes.push((c0 as i32, y0, a as i32 - 1, y1));
+                                    c0 = b + 1.;
+                                }
+                            }
                         }
                         boxes.push((c0 as i32, y0, c1 as i32, y1));
                         // Zones use -180..180. Where the grid's own
@@ -289,27 +317,41 @@ impl<R: Reader> Raster<R> {
                             continue;
                         }
                         let mut p = self.band.world(x as f64, y as f64);
-                        // A real column: its centre in the zones' -180..180,
-                        // and no further than a pole.
-                        let mut turned = false;
+                        let mut edge = false;
                         if period.is_some() {
-                            turned = 0 <= x && x < self.band.width as i32;
-                            if !turned {
+                            if 0 <= x && x < self.band.width as i32 {
+                                // A real column: its centre in the zones'
+                                // -180..180.
+                                if p.x.abs() > 180. {
+                                    p.x = (p.x + 180.).rem_euclid(360.) - 180.;
+                                }
+                            } else {
                                 // A turn of longitude may put a position
                                 // beyond the columns on a real one, which
                                 // another box visits.
                                 if self.band.wrap(x as f64) < last + 0.5 {
                                     continue;
                                 }
-                            } else {
-                                if p.x.abs() > 180. {
-                                    p.x = (p.x + 180.).rem_euclid(360.) - 180.;
+                                // Both sides of the meridian may have such
+                                // a column. Count the one at 180°.
+                                if (p.x.abs() - 180.).abs() <= 1e-9 * self.band.affine[0].abs() {
+                                    let east = self.band.pixel_at(Coord { x: 180., y: p.y }).x;
+                                    if p.x < 0. && (east - east.round()).abs() <= 1e-9 {
+                                        continue;
+                                    }
+                                    p.x = 180_f64.copysign(p.x);
                                 }
-                                p.y = p.y.clamp(-90., 90.);
                             }
+                            // No row lies beyond a pole. One on it, with or
+                            // without rounding, ends there.
+                            let row = 0 <= y && y < self.band.height as i32;
+                            let past = p.y.abs() - 90.;
+                            if !row && past > EDGE_TOLERANCE * self.band.affine[4].abs() {
+                                continue;
+                            }
+                            p.y = p.y.clamp(-90., 90.);
+                            edge = p.x.abs() == 180. || p.y.abs() == 90.;
                         }
-                        let row = 0 <= y && y < self.band.height as i32;
-                        let edge = turned && (p.x.abs() == 180. || row && p.y.abs() == 90.);
                         let inside = |zone: &[Geometry]| {
                             zone.iter().any(|g| g.contains(&Point(p)))
                                 || edge && on_chart_edge(zone, p)
@@ -352,7 +394,9 @@ impl<R: Reader> Raster<R> {
                 Some(_) => 0.,
                 None => summary.valid as f64 / summary.included.max(1) as f64,
             };
-            if summary.valid > 0 && summary.coverage >= q.min_coverage {
+            // Cells without area cannot weigh anything.
+            let weighs = !by_area || summary.valid_area_m2 > 0.;
+            if summary.valid > 0 && weighs && summary.coverage >= q.min_coverage {
                 summary.values = Some(if self.band.kind == Kind::Class {
                     let mut histogram = BTreeMap::new();
                     let mut area_m2 = by_area.then(BTreeMap::new);
