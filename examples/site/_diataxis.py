@@ -23,7 +23,7 @@ GENERATED = {
     "first-graph": "tutorials", "first-route": "tutorials",
     "concepts": "explanation", "why-relationships": "explanation", "how-it-works": "explanation",
     "decisions": "explanation", "parcel-data-policy": "explanation",
-    "conventions": "reference", "source-matrix": "reference", "benchmarks": "reference",
+    "conventions": "reference", "source-matrix": "reference", "parcel-catalogue": "reference", "benchmarks": "reference",
     "column-benchmark": "reference", "flags": "reference", "agent-skill": "reference", "mcp": "reference",
 }
 SECTIONS = {
@@ -65,7 +65,7 @@ SECTIONS = {
             "geo-inspect", "geo-import", "overture-to-graph", "osm-to-graph",
             "gtfs-to-graph", "parcel-to-graph", "geo-enrich", "geo-route", "geo-analyze", "geo-export", "geo-describe", "flags",
         ]),
-        ("The stored graph", ["conventions", "predicates.qmd", "source-matrix"]),
+        ("The stored graph", ["conventions", "predicates.qmd", "source-matrix", "parcel-catalogue"]),
         ("JavaScript", ["javascript-api.qmd"]),
         ("Versions and limits", ["runtime.qmd", "compatibility.qmd", "benchmarks", "column-benchmark"]),
         ("For agents", ["agent-skill", "mcp"]),

@@ -30,6 +30,7 @@ Relationships and rendered products inherit review of all contributing endpoints
 
 | Pack | Layer or relationship | Sources |
 |---|---|---|
+| parcel-city | Parcel TOUCHES | fixture |
 | fixtures | Building Connector Junction Division Place Poi Zone PART_OF SEGMENT WITHIN | fixture |
 | warehouse | Charger Dock Frame Room Shelf StopTime Waypoint AT LANE NEAREST_NODE NEAR_CHARGER RIDE TOUCHES WITHIN | fixture |
 | borders | Country TOUCHES | natural |

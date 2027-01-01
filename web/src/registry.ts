@@ -39,7 +39,22 @@ export const WORKSPACE = "workspace";
 /** The store a first visit opens: the committed one, so it always loads. */
 export const DEFAULT_STORE = "fixtures";
 
+// The synthetic city is built locally with examples/tools/parcel_city.py.
+export const parcelCityEnabled = import.meta.env?.VITE_PARCEL_CITY === "1";
+const city: StoreSpec[] = [
+  {
+    id: "parcel-city",
+    title: "Synthetic parcel city",
+    blurb: "34 invented parcels across a county line, with neighbours linked by footprint.",
+    center: [-87.495, 43.2025],
+    zoom: 15.75,
+    kind: "curated",
+    hidden: ["r:TOUCHES"],
+  },
+];
+
 export const STORES: StoreSpec[] = [
+  ...(parcelCityEnabled ? city : []),
   {
     id: "pdx",
     title: "PDX knowledge graph",

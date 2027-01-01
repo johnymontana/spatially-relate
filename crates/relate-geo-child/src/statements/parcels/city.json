@@ -1,0 +1,8 @@
+{
+  "lead": "n.stackLead AND n.geomType <> 'Point'",
+  "totals": "MATCH (p:Parcel) RETURN count(p) AS parcels, sum(CASE WHEN p.stackLead THEN 1 ELSE 0 END) AS footprints",
+  "units": "MATCH (p:Parcel) WHERE p.stackSize > 1 RETURN p.key AS unit, p.stackLead AS lead, p.stackSize AS units ORDER BY unit",
+  "highlight": "MATCH (p:Parcel) WHERE p.stackSize > 1 AND p.stackLead RETURN p",
+  "neighbours": "MATCH (a:Parcel)-[r:TOUCHES]-(b:Parcel) WHERE a.stackSize > 1 AND r.sharedBoundaryM > 0 RETURN a.key AS lot, b.key AS neighbour, round(r.sharedBoundaryM) AS metres ORDER BY metres DESC, neighbour",
+  "edges": "MATCH (a:Parcel)-[r:TOUCHES]-(b:Parcel) WHERE a.stackSize > 1 AND r.sharedBoundaryM > 0 RETURN a, r, b"
+}

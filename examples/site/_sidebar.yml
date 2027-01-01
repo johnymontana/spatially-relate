@@ -124,6 +124,7 @@ website:
             - reference/conventions.qmd
             - predicates.qmd
             - reference/source-matrix.qmd
+            - reference/parcel-catalogue.qmd
         - section: "JavaScript"
           contents:
             - javascript-api.qmd

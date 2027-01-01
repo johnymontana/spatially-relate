@@ -8,6 +8,8 @@
  * `src/tours/<id>.ts`, default-exporting a `Tour`, registered by an import
  * below. */
 
+import { parcelCityEnabled } from "./registry";
+import { parcelCityTour } from "./tours/parcel-city";
 import { fixturesTour } from "./tours/fixtures";
 import { pdxWalkshedTour } from "./tours/pdx-walkshed";
 import { pdxTransitTour } from "./tours/pdx-transit";
@@ -133,6 +135,7 @@ export const TOURS: Tour[] = [
   warehouseTour,
   fixturesTour,
   lineageTour,
+  ...(parcelCityEnabled ? [parcelCityTour] : []),
 ];
 
 export function toursFor(store: string): Tour[] {
