@@ -564,9 +564,9 @@ const { band, pixels } = store.slab({ select: { time: 6 } })
 const raster = await openRaster(band, pixels)
 ```
 
-The array needs evenly spaced longitude and latitude coordinates and `gzip`,
-`zlib` or no compression. Any other codec is refused by name unless you supply
-a decoder in `codecs`. Use `verify` to check each object before it is decoded
+The array needs evenly spaced longitude and latitude coordinates. It and its
+coordinate arrays need `gzip`, `zlib` or no compression. Any other codec is
+refused by name unless you supply a decoder in `codecs`. Use `verify` to check each object before it is decoded
 and `resolve` to map store keys to addresses. The
 [guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/zarr-grids.md) lists the supported formats, missing-value rules and limits.
 

@@ -410,3 +410,79 @@ test("an abort cancels its own read and no one else's", async () => {
   await assert.rejects(raster.points({ frame: "WGS84", points: [[20,5]] }, { signal: one.signal }), { name: "AbortError" });
   await assert.rejects(openZarr(origin + "months.zarr", { array: "tas", signal: one.signal }), { name: "AbortError" });
 });
+
+test("a read cancelled while it decodes leaves the cache accounting intact", async () => {
+  const little = { name: "bytes", configuration: { endian: "little" } };
+  const files = small({ codecs: [little, { name: "slow" }] }), store = memory(files);
+  const decodes = [];
+  const array = await openZarr(STORE, { array: "f", fetch: store.fetch, codecs: {
+    slow: data => new Promise(resolve => decodes.push(() => resolve(data))) } });
+  const { pixels } = array.slab(), before = array.usage.cachedBytes;
+  const decoding = async n => { while (decodes.length < n) await new Promise(resolve => setImmediate(resolve)); };
+  const stop = new AbortController();
+  const first = pixels.readWindow({ ...all, signal: stop.signal });
+  await decoding(1);
+  stop.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  const second = pixels.readWindow(all);
+  await decoding(2);
+  decodes.forEach(finish => finish()); // The cancelled decode still completes.
+  assert.deepEqual([...(await second).data], [1,2,3,4,5,6]);
+  assert.equal(array.usage.cachedBytes, before + 24);
+  const { requests } = array.usage;
+  await pixels.readWindow(all);
+  assert.equal(array.usage.requests, requests);
+});
+
+test("a decoder may return a view or a Node buffer", async () => {
+  const values = Float32Array.of(1,2,3,4,5,6), codec = endian => ({ codecs: [
+    { name: "bytes", configuration: { endian } }, { name: "custom" }] });
+  const big = bytes(values.slice());
+  for (let i = 0; i < 24; i += 4) big.subarray(i, i + 4).reverse();
+  for (const [endian, stored] of [["little", bytes(values)], ["big", big]]) for (const offset of [0, 5]) {
+    for (const wrap of [Buffer, Uint8Array]) {
+      const pool = new ArrayBuffer(4096), kept = new Uint8Array(pool);
+      const store = await open(small(codec(endian), "float32", new Float32Array(stored.slice().buffer)), {
+        codecs: { custom: data => {
+          kept.fill(0xaa).set(data, offset);
+          return wrap === Buffer ? Buffer.from(pool, offset, 24) : new Uint8Array(pool, offset, 24);
+        } } });
+      const { pixels } = store.slab(), before = store.usage.cachedBytes;
+      assert.deepEqual([...(await pixels.readWindow(all)).data], [1,2,3,4,5,6], `${wrap.name} ${endian} ${offset}`);
+      assert.equal(store.usage.cachedBytes, before + 24, "only the chunk is kept, not the pool");
+      assert.deepEqual(kept.slice(offset, offset + 24), stored, "the decoder's memory is not modified");
+    }
+  }
+});
+
+test("an array opened by its own address needs its transform", async () => {
+  log = [];
+  await assert.rejects(openZarr(origin + "months.zarr/tas"),
+    /store root: its coordinate arrays lie outside this address.*array option.*affine/);
+  assert.deepEqual(log, ["months.zarr/tas/zarr.json"]);
+  const store = await openZarr(origin + "months.zarr/tas", { affine: expectedBand.affine });
+  const { band, pixels } = store.slab({ select: { time: 0 } });
+  assert.deepEqual(band, { ...expectedBand, source: origin + "months.zarr/tas" });
+  const { data } = await pixels.readWindow({ x: 0, y: 0, width: 36, height: 19 });
+  assert.deepEqual([...data], [...plane(0)]);
+});
+
+test("an undefined band field keeps the store's value", async () => {
+  const store = await openZarr(origin + "months.zarr", { array: "tas" });
+  const fields = ["source","layer","kind","frame","datum","units","pixel","scale","offset","noData"];
+  const { band, pixels } = store.slab({ select: { time: 0 },
+    band: { ...Object.fromEntries(fields.map(key => [key, undefined])), datum: "EGM96" } });
+  assert.deepEqual(band, { ...expectedBand, source: origin + "months.zarr", datum: "EGM96" });
+  const raster = await openRaster(band, pixels, assets);
+  assert.deepEqual([...(await raster.points({ frame: "WGS84", points: [[50,50]] })).valid], [0]);
+  // The store's other missing value stays masked too.
+  const two = await open(small({ attributes: { _FillValue: 1, missing_value: 2 } }));
+  const { data } = await two.slab({ band: { noData: undefined } }).pixels.readWindow(all);
+  assert.deepEqual([...data], [1,NaN,3,4,5,6]);
+});
+
+test("a coordinate array's codec is refused under the coordinate's name", async () => {
+  const files = small();
+  files["lon/zarr.json"].codecs.push({ name: "zstd" });
+  await assert.rejects(open(files), /^Error: lon: unsupported Zarr codec "zstd".*coordinates with gzip/);
+});

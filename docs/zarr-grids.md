@@ -47,7 +47,8 @@ store with smaller chunks, set `tileSize` near the chunk size.
 | `source`, `layer` | The store address without its query, and the array path |
 | `kind`, `datum`, `frame`, `pixel` | `"continuous"`, `"unknown"`, `"WGS84"`, `"center"` |
 
-Replace any of these except the first row in `slab({ band: { … } })`. Check
+Replace any of these except the first row in `slab({ band: { … } })`. A field
+left `undefined` keeps the store's value. Check
 missing values before using a result. As in xarray, a version 2 `fill_value`
 counts as missing, so pass `band: { noData: null }` for a version 2 store whose
 fill value of 0 is a measurement. In version 3 only the attributes declare
@@ -57,7 +58,8 @@ The longitude dimension is the one called `lon` or `longitude`, and latitude is
 found the same way. Name others in `x` and `y`. Steps must be equal to a
 thousandth of a cell, or to single precision. Gaussian, rotated and curvilinear
 grids are refused, so regrid them first. For a store without coordinate arrays,
-pass the transform in `affine`.
+or an array opened by its own address without `array`, pass the transform in
+`affine`.
 
 A chunk that the store does not hold reads as the array's fill value, as Zarr
 defines. `usage.missingChunks` counts them. Only HTTP 404 means absent, and any
@@ -74,10 +76,20 @@ with a page and status 200 makes an absent chunk fail to decode.
 | Types | 8 to 64 bit integers, `float32`, `float64` | `float16`, booleans, complex numbers, dates, strings |
 
 Python writers compress with Zstandard or Blosc unless told otherwise. Write
-gzip for a store that browsers will read, for example with
-`encoding={"tas": {"compressors": [zarr.codecs.GzipCodec()]}}` in xarray. For a
-store you cannot rewrite, supply the decoder. It receives the stored bytes and
-returns a `Uint8Array`:
+gzip for a store that browsers will read. The coordinate arrays need it as well
+as the data, so set it on every variable. With xarray:
+
+```python
+import zarr
+
+gzip = {"compressors": [zarr.codecs.GzipCodec()]}
+ds.to_zarr("tas.zarr", zarr_format=3, encoding={name: gzip for name in ds.variables})
+```
+
+For `zarr_format=2`, use `numcodecs.GZip()` in the same place.
+
+For a store you cannot rewrite, supply the decoder. It receives the stored bytes
+and returns a `Uint8Array`:
 
 ```js
 const store = await openZarr(url, { array: "tas", codecs: {

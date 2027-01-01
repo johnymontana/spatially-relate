@@ -145,7 +145,8 @@ function checked(array, codecs, cacheBytes) {
     !Object.hasOwn(codecs, codec?.name) && !Object.hasOwn(FORMATS, codec?.name));
   if (unsupported || !first) {
     throw Error(`${where}: unsupported Zarr codec "${unsupported?.name}". This reader decodes bytes, gzip ` +
-      "and zlib. Supply a decoder for another compressor in the codecs option, or store the array with gzip");
+      "and zlib. Supply a decoder for another compressor in the codecs option, or store the array " +
+      "and its coordinates with gzip");
   }
   const width = TYPES[type].BYTES_PER_ELEMENT, endian = first.configuration?.endian;
   if (width > 1 && endian !== "little" && endian !== "big") throw Error(`${where}: missing byte order`);
@@ -270,7 +271,8 @@ export async function openZarr(store, { array: name = "", version, dimensions, x
       throw Error(`${key}: decoded to ${bytes?.length} bytes, expected ${array.bytes}`);
     }
     // Typed arrays need alignment, and the cache should not keep a larger buffer alive.
-    if (bytes.length !== bytes.buffer.byteLength || array.swap) bytes = bytes.slice();
+    // Not slice(): a decoder may return a Node Buffer, whose slice is a view.
+    if (bytes.length !== bytes.buffer.byteLength || array.swap) bytes = new Uint8Array(bytes);
     const Type = TYPES[array.type];
     if (array.swap) {
       for (let i = 0; i < bytes.length; i += Type.BYTES_PER_ELEMENT) {
@@ -294,6 +296,8 @@ export async function openZarr(store, { array: name = "", version, dimensions, x
       const done = () => { if (pending.get(key) === job) pending.delete(key); };
       job = { waiting: 0, cancel: reason => { done(); controller.abort(reason); } };
       job.promise = load(array, key, controller.signal).then(data => {
+        // A cancelled read can still finish decoding. By then another may have taken its place.
+        if (pending.get(key) !== job) return data;
         const size = data?.byteLength ?? 64;
         for (const [oldest, entry] of cache) {
           if (usage.cachedBytes + size <= cacheBytes) break;
@@ -347,6 +351,10 @@ export async function openZarr(store, { array: name = "", version, dimensions, x
       "Name them in the x and y options");
   }
   if (!affine) {
+    if (!array.path) {
+      throw Error(`${where}: its coordinate arrays lie outside this address. Open the enclosing store and ` +
+        "name the array in the array option, or supply the affine option");
+    }
     const [[c, a], [f, e]] = await Promise.all([
       coordinate(names[col], shape[col], "east"), coordinate(names[row], shape[row], "north")]);
     affine = [a, 0, c, 0, e, f];
@@ -369,7 +377,8 @@ export async function openZarr(store, { array: name = "", version, dimensions, x
     noData: masks.find(Number.isFinite) ?? null,
   };
 
-  function slab({ select = {}, band: override = {} } = {}) {
+  function slab({ select = {}, band: fields = {} } = {}) {
+    const override = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
     for (const key of Object.keys(override)) {
       if (!BAND_KEYS.includes(key)) throw Error(`Band field "${key}" comes from the store`);
     }

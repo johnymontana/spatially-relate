@@ -9,8 +9,9 @@ export type ZarrVerifier = (key: string, bytes: Uint8Array | null) =>
   boolean | void | Promise<boolean | void>;
 
 export interface ZarrOptions {
-  /** Path of the array inside the store, such as "tas" or "monthly/tas". Omit it when the
-   * address is the array itself. */
+  /** Path of the array inside the store, such as "tas" or "monthly/tas". Omit it only
+   * when the address is the array itself. Its coordinate arrays are then out of reach, so supply
+   * `affine`. */
   array?: string;
   /** Zarr format. By default version 3 metadata is tried first, then version 2. */
   version?: 2 | 3;
@@ -20,7 +21,7 @@ export interface ZarrOptions {
   x?: string;
   /** The dimension that runs along rows. Default: lat or latitude. */
   y?: string;
-  /** The grid transform. Supply it to skip the coordinate arrays. */
+  /** The grid transform. Supply it to skip the coordinate arrays. Required when `array` is omitted. */
   affine?: Band["affine"];
   /** Map a store key such as "tas/c/0/0" to its address, or to null when it is known to be absent. */
   resolve?(key: string): string | URL | null | Promise<string | URL | null>;
@@ -39,7 +40,7 @@ export interface ZarrOptions {
 export interface ZarrSlabOptions {
   /** A zero-based index along every dimension other than x and y. One of length 1 may be left out. */
   select?: Readonly<Record<string, number>>;
-  /** Replace what the store's attributes say about the values. */
+  /** Replace what the store's attributes say about the values. An undefined field keeps the store's value. */
   band?: Partial<Omit<Band, "width" | "height" | "affine">>;
 }
 export interface ZarrArray {
