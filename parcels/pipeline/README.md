@@ -40,7 +40,7 @@ Each stage also runs alone: `python3 -m parcels.pipeline <stage> ... --work <dir
 | `fetch <record>` | Downloads what changed, and goes on with a download that was cut off. It pages an ArcGIS layer by object id. It waits `--delay` seconds between requests |
 | `conform <record>` | Converts with GDAL, maps the columns, joins the tables, drops and numbers rows by the steps of [`parcel.md`](../schema/parcel.md#keys), classifies owners and finds stacks |
 | `stamp <record> --blocks <file>` | Finds the block of each parcel's interior point and writes the area codes that follow from it |
-| `write <record>` | Writes both profiles: sorted, partitioned GeoParquet. A source with a `restricted` licence gets no public file |
+| `write <record>` | Writes both profiles: sorted, partitioned GeoParquet. A jurisdiction whose licences may not share a public file gets none, and the report says why |
 | `suppress` | Takes the parcels of a private list out of both profiles |
 | `check` | Tests the whole output against the contract. Exit status 1 when a rule is broken |
 | `run <record>` | All of the above in this order |
@@ -59,8 +59,15 @@ the record that does not parse, and a join field with a value that cannot be rea
 them could hide a table row that withholds a name. An `access.where` that matches no row is a
 warning.
 
-Any other value that is not UTF-8 text, or that is a list or an object, becomes null and is
-counted as `unreadableValues`. In an owner field it withholds the owner.
+The text of a `csv` or a shapefile is decoded with the record's `access.encoding`. Without it
+a `csv` is UTF-8, and a shapefile has the encoding that its `.cpg` file or `.dbf` header names,
+or UTF-8. A named encoding that is not known stops the run and asks for `access.encoding`.
+
+Any other value whose text cannot be decoded, or that is a list or an object, becomes null and
+is counted as `unreadableValues`. In an owner field it withholds the owner.
+
+A record whose URL carries a user name, a password, a token or a key is refused before
+anything is requested. The message says which field it is and does not repeat the URL.
 
 ## Area codes beyond the block
 
@@ -79,10 +86,11 @@ yet: it needs the address points inside each parcel.
 
 ## Suppression list
 
-The list is a CSV file with a header and a column `key`, `owner_hash` or both. A key matches
-one parcel and not its repeats (`#2`, `#3`). An owner hash is the [owner
-key](../schema/parcel.md#owner-key) or the 16 digits at its end, and needs the full profile,
-which has the names.
+The list is a CSV file with a header and a column `key`, `owner_hash` or both. A key removes
+every parcel of its number: `us/55025/X` and `us/55025/X#3` both remove `X`, `X#2` and all
+the others, because a suffix can move from one release to the next. An owner hash removes
+the parcels that name the owner. It is the [owner key](../schema/parcel.md#owner-key) or the
+16 digits at its end, and needs the full profile, which has the names.
 
 Give its path with `--list` or in `PARCELS_SUPPRESSION_LIST`. Keep it outside the
 repository, because it identifies the people it protects. The stage refuses a list inside
