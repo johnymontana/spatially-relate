@@ -1,0 +1,86 @@
+{
+  "id": "us-hi-maui-county",
+  "coverage": {
+    "country": "us",
+    "region": "hi",
+    "jurisdiction": "15009"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://files.hawaii.gov/dbedt/op/gis/data/maucotmk.shp.zip",
+    "format": "shapefile",
+    "layer": "maucotmk"
+  },
+  "cadence": "irregular",
+  "license": {
+    "class": "open",
+    "url": "https://planning.hawaii.gov/gis/download-gis-data-expanded/",
+    "text": "The contents of this web page are public domain and to the extent indicated otherwise in the Terms of Use, are exempt from Terms of Use policy restrictions. There are no expressed warranties associated with the release of this data or product. Specifically, no warranty is made that the GIS data or any subsequent updates will be error free and no warranty is made regarding the positional or thematic accuracy of the GIS data. The GIS data and any features depicted do not represent or confer any legal rights, privileges, benefits, boundaries or claims of any kind. The Office of Planning and Sustainable Development encourages users to report any discrepancies or errors found.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "us-hi-parcels",
+  "join_key": {
+    "table": "TMK_txt",
+    "geometry": "TMK_txt"
+  },
+  "conform": {
+    "use_code": "PittCode",
+    "use_desc": {
+      "field": "PittCode",
+      "lookup": {
+        "0": "Time Share",
+        "100": "Non-Owner-Occupied/Residential",
+        "200": "Apartment",
+        "300": "Commercial",
+        "400": "Industrial",
+        "500": "Agricultural",
+        "600": "Conservation",
+        "700": "Hotel/Resort",
+        "900": "Owner-Occupied/Homeowner",
+        "1000": "Commercialized Residential",
+        "1100": "Short Term Rental",
+        "1200": "Long Term Rental",
+        "999": "Multiple classes"
+      }
+    },
+    "use_class": {
+      "field": "PittCode",
+      "lookup": {
+        "0": "commercial",
+        "100": "residential",
+        "200": "residential",
+        "300": "commercial",
+        "400": "industrial",
+        "500": "agricultural",
+        "600": "other",
+        "700": "commercial",
+        "900": "residential",
+        "1000": "residential",
+        "1100": "residential",
+        "1200": "residential",
+        "999": "mixed"
+      }
+    },
+    "land_value": {
+      "field": "LandValue",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "BldgValue",
+      "kind": "assessed"
+    },
+    "lot_area_m2": {
+      "field": "TaxAcres",
+      "nulls": [
+        "0"
+      ],
+      "scale": 4046.8564224
+    }
+  },
+  "notes": "County of Maui's own attributes, published by the Hawaii Statewide GIS Program: https://geodata.hawaii.gov/arcgis/rest/services/ParcelsZoning/MapServer/30. Verified live 2027-01-01: 51,245 rows, county data of 2026-04-15, file modified 2026-06-03. The State removed the owner field at the county's request. The source states no roll year and no total, so neither is mapped. Class 0 is time share, and also fills rows that are not parcels, which the geometry source drops. Licence, read 2027-01-01: the download page and the item of this layer on geoportal.hawaii.gov carry the same public domain notice. The State's general Terms of Use (https://portal.ehawaii.gov/page/terms-of-use/), which the notice links, forbid commercial use and automated access of State web sites. The notice exempts this data from those restrictions, and the class follows the notice. A reviewer must confirm that reading. "
+}

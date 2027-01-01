@@ -1,0 +1,39 @@
+{
+  "id": "us-ut-lir-daggett-buildings",
+  "coverage": {
+    "country": "us",
+    "region": "ut",
+    "jurisdiction": "49009"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/ArcGIS/rest/services/Parcels_Daggett_LIR/FeatureServer/0",
+    "format": "esri-json"
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "attribution",
+    "url": "https://gis.utah.gov/documentation/policy/license/",
+    "text": "Unless otherwise stated in a dataset's metadata, UGRC licenses our data and services under a Creative Commons Attribution 4.0 International License. [...] You should include appropriate attribution when using data or services provided by UGRC in your maps, web applications, or other content. This includes providing credit to UGRC and indicating if you made any changes to the data. [...] Any data distributions (databases, web services, etc.) that contain SGID data must include credit to UGRC, a link to the CC BY 4.0 license, and a note of any changes made to the data. They should also include the disclaimer below and relevant metadata as outlined in our metadata policy. [...] The data, including but not limited to geographic data, tabular data, and analytical data, are provided “as is” and “as available”, with no guarantees relating to the availability, completeness, or accuracy of data, and without any express or implied warranties. These data are provided as a public service for informational purposes only. You are solely responsible for obtaining the proper evaluation of a location and associated data by a qualified professional. UGRC reserves the right to change, revise, suspend or discontinue published data and services without notice at any time. Neither UGRC nor the State of Utah are responsible for any misuse or misrepresentation of the data. UGRC and the State of Utah are not obligated to provide you with any maintenance or support. The user assumes the entire risk as to the quality and performance of the data. You agree to hold the State of Utah harmless for any claims, liability, costs, and damages relating to your use of the data. You agree that your sole remedy for any dissatisfaction or claims is to discontinue use of the data. [...] Any republished UGRC data should include this disclaimer in it's unmodified form.",
+    "attribution": true,
+    "attribution_text": "Parcel data derived from the UGRC SGID under the CC BY 4.0 license (https://creativecommons.org/licenses/by/4.0/). The data has been modified.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "us-ut-parcels",
+  "join_key": {
+    "table": "PARCEL_ID",
+    "geometry": "ACCOUNT_NUM"
+  },
+  "conform": {
+    "year_built": "BUILT_YR",
+    "building_area_m2": {
+      "field": "BLDG_SQFT",
+      "scale": 0.09290304
+    }
+  },
+  "notes": "Land information records (LIR): the boundaries of a county with its tax roll, published by UGRC. Landing page: https://gis.utah.gov/products/sgid/cadastre/parcels/. Checked live on 2027-01-01. A parcel has one row for each of its building records. Daggett has a record of its own because its PARCEL_ID holds the number that the geometry source has in ACCOUNT_NUM. In the other counties PARCEL_ID matches PARCEL_ID. See us-ut-lir-buildings."
+}

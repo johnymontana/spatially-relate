@@ -7,8 +7,8 @@ sources, a pipeline that puts them in one form, and the schema of that form. The
 
 | Part | Directory | What it is | State |
 | --- | --- | --- | --- |
-| Sources | `sources/` | One JSON record per upstream source: where it is, its licence, how its fields map | Not started |
-| Pipeline | [`pipeline/`](pipeline/README.md) | Python stages from an upstream file to normalised GeoParquet, and from there to a published release | Runs on the fixtures. Nothing has been published |
+| Sources | `sources/` | One JSON record per upstream source: where it is, its licence, how its fields map. See [`sources/README.md`](sources/README.md) | Nine US states, 42 records, all candidates |
+| Pipeline | [`pipeline/`](pipeline/README.md) | Python stages from an upstream file to normalised GeoParquet, and from there to a published release | Runs on the fixtures and on samples of real sources. Nothing has been published |
 | Schema | [`schema/`](schema/) | The contract between the pipeline and the importer | Version 0.1 |
 
 The schema directory:

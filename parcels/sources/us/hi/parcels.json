@@ -1,0 +1,51 @@
+{
+  "id": "us-hi-parcels",
+  "coverage": {
+    "country": "us",
+    "region": "hi"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://files.hawaii.gov/dbedt/op/gis/data/tmk_state.shp.zip",
+    "format": "shapefile",
+    "layer": "tmk_state"
+  },
+  "cadence": "irregular",
+  "license": {
+    "class": "open",
+    "url": "https://planning.hawaii.gov/gis/download-gis-data-expanded/",
+    "text": "The contents of this web page are public domain and to the extent indicated otherwise in the Terms of Use, are exempt from Terms of Use policy restrictions. There are no expressed warranties associated with the release of this data or product. Specifically, no warranty is made that the GIS data or any subsequent updates will be error free and no warranty is made regarding the positional or thematic accuracy of the GIS data. The GIS data and any features depicted do not represent or confer any legal rights, privileges, benefits, boundaries or claims of any kind. The Office of Planning and Sustainable Development encourages users to report any discrepancies or errors found.",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "non_parcel": {
+    "field": "parcel1",
+    "values": [
+      "000",
+      "444",
+      "555",
+      "666",
+      "777",
+      "888",
+      "999"
+    ]
+  },
+  "conform": {
+    "srs": "EPSG:3750",
+    "parcel_id": "TMK_txt",
+    "jurisdiction": {
+      "field": "division",
+      "lookup": {
+        "1": "15003",
+        "2": "15009",
+        "3": "15001",
+        "4": "15007"
+      }
+    }
+  },
+  "notes": "Hawaii Statewide GIS Program, Office of Planning and Sustainable Development. Statewide TMK parcels (TMK: tax map key, the 9-digit parcel number). Verified live 2027-01-01: 384,035 features in the file and in the service https://geodata.hawaii.gov/arcgis/rest/services/ParcelsZoning/MapServer/25, NAD83(HARN) / UTM zone 4N, as of May 2026 (county data of April and May 2026), file modified 2026-06-02. The State merges the county layers about twice a year. The layer has the parcel number and the geometry and no attribute of the parcel, so the table records beside this one supply the rest. The parcel digits 000 and 444 to 999 in the list are roads, streams, coastline and areas without a number: the State's metadata (niparcels.pdf) says so, 1,303 of 1,303 such rows of Hawaii County have tax class 0 and no value, and 445 of 446 of Kauai County are typed as a public roadway or an area that is not a TMK. Honolulu also flags 128 numbered street parcels, which the merged layer does not show, so they stay. Maui numbers the parcels of Kalawao County, so those have the jurisdiction 15009. Licence, read 2027-01-01: the download page and the item of this layer on geoportal.hawaii.gov carry the same public domain notice. The State's general Terms of Use (https://portal.ehawaii.gov/page/terms-of-use/), which the notice links, forbid commercial use and automated access of State web sites. The notice exempts this data from those restrictions, and the class follows the notice. A reviewer must confirm that reading. The metadata inside this file has a note on accuracy and no terms. It credits the four counties. The County of Kauai puts a duty to indemnify it on its own copy of its layer: see us-hi-kauai-county."
+}
