@@ -39,12 +39,11 @@
         "UNKNOWN,OWNERS"
       ]
     },
-    "owner_name_2": "own2",
     "owner_mailing": [
       "paddr1",
       "paddr2",
       "paddr3"
     ]
   },
-  "notes": "City and County of Honolulu, OWNALL view: every owner on the deed of a parcel. Verified live 2027-01-01: 590,618 rows, tax year 2027, last edited 2026-12-18. ownseq 0 is the first owner and has one row for each parcel: 172,180 with suffix 0000, of which 33 have no name. Further owners (ownseq 1 and above) are not read. No marker for a withheld name was found by search. Only suffix 0000, the parcel itself, is read: other suffixes are condominium units, which have no polygon of their own. Licence, read 2027-01-01: the item has a disclaimer, no licence and nothing that forbids redistribution. The class is therefore presumed, and it makes the public file of the City and County presumed too. Without the four Honolulu tables that file would have the class of the geometry."
+  "notes": "City and County of Honolulu, OWNALL view: every owner on the deed of a parcel. Verified live 2027-01-01: 590,618 rows, tax year 2027, last edited 2026-12-18. ownseq 0 is the first owner and has one row for each parcel: 172,180 with suffix 0000, of which 33 have no name. Further owners (ownseq 1 and above) are not read. own2 is not mapped. It is filled on 1,143 of these rows and is mostly the rest of own1 or a remark on it (876 begin with FKA, and others are TR, TRUST or A HAWAII LIMITED LIABILITY COMPANY), not a second owner. No marker for a withheld name was found by search. Only suffix 0000, the parcel itself, is read: other suffixes are condominium units, which have no polygon of their own. Licence, read 2027-01-01: the item has a disclaimer, no licence and nothing that forbids redistribution. The class is therefore presumed, and it makes the public file of the City and County presumed too. Without the four Honolulu tables that file would have the class of the geometry. The City's open data portal has its own terms (https://data.honolulu.gov/terms-of-use, dated 2015-03-01). They ask for an indemnity and for a fixed disclaimer on any site that shows the data. They define their site as data.honolulu.gov, and this record reads an ArcGIS service, so they were not taken to apply. The legal review must decide that."
 }
