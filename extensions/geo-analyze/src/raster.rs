@@ -457,4 +457,330 @@ mod tests {
         assert_eq!(rest["rows"][0]["stationM"], 2.0);
         assert_eq!(rest["complete"], true);
     }
+
+    /// The guide whose numbers and wording the tests below check.
+    const GUIDE: &str = include_str!("../../../docs/native-terrain.md");
+
+    /// A belt around the globe, with vertices close enough together for a
+    /// WGS 84 ring.
+    fn belt(south: f64, north: f64) -> String {
+        format!(
+            "POLYGON((-180 {south},-90 {south},0 {south},90 {south},180 {south},\
+             180 {north},90 {north},0 {north},-90 {north},-180 {north},-180 {south}))"
+        )
+    }
+
+    /// A global grid of `step` degrees with `slices` slices. An odd number
+    /// of rows puts the first and last on the poles.
+    fn globe(step: f64, width: u32, height: u32, slices: usize) -> Value {
+        let edge = if height % 2 == 1 { 0. } else { step / 2. };
+        let cells = width as usize * height as usize;
+        // Gaps, and a mean that differs between the hemispheres.
+        let data = (0..cells * slices).map(|i| match i % 11 {
+            3 => Value::Null,
+            n => json!(280. + n as f64 + (i % cells / width as usize) as f64 * 0.1),
+        });
+        json!({
+            "band": {
+                "source": "model", "layer": "tas", "kind": "continuous", "frame": "WGS84",
+                "datum": "unknown", "units": "K", "pixel": "center",
+                "affine": [step, 0, -180. + edge, 0, -step, 90. - edge],
+                "width": width, "height": height,
+                "axes": [{"name": "time", "units": "month",
+                    "values": (0..slices).collect::<Vec<_>>()}]
+            },
+            "data": data.collect::<Vec<_>>(),
+        })
+    }
+
+    fn over(south: f64, north: f64) -> Value {
+        json!({"frame": "WGS84", "weights": "area",
+            "zones": [{"id": "zone", "geometries": [belt(south, north)]}]})
+    }
+
+    fn series(grid: &Value, mut input: Value) -> Result<Value, String> {
+        let mut request = grid.clone();
+        input["along"] = json!({"axis": "time"});
+        request["input"] = input;
+        run("zone-series", request)
+    }
+
+    fn number(v: &Value) -> f64 {
+        v.as_f64().unwrap()
+    }
+
+    fn assert_close(a: f64, b: f64) {
+        assert!((a - b).abs() <= 1e-9 * b.abs().max(1.), "{a} is not {b}");
+    }
+
+    fn thousands(n: u64) -> String {
+        let digits = n.to_string();
+        let mut out = String::new();
+        for (i, digit) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                out.push(',');
+            }
+            out.push(digit);
+        }
+        out
+    }
+
+    #[test]
+    fn a_global_series_on_a_one_degree_grid_stops_at_fourteen_slices() {
+        let whole = series(&globe(1., 360, 180, 14), over(-90., 90.)).unwrap();
+        assert_eq!(whole["coordinates"].as_array().unwrap().len(), 14);
+        assert_eq!(whole["zones"][0]["included"], 64_800);
+        // The candidates once, then every included cell per slice.
+        assert_eq!(whole["usage"]["cells"], 64_800 * 15);
+        let refused = series(&globe(1., 360, 180, 15), over(-90., 90.)).unwrap_err();
+        assert!(refused.contains("raster cell budget exceeded, a series counts every slice"));
+    }
+
+    #[test]
+    fn the_guide_gives_the_cost_of_global_zones() {
+        // Step, columns, rows and the slices of one series that fit.
+        for (step, width, height, slices) in [
+            (0.25, 1440, 721, 0),
+            (0.25, 1440, 720, 0),
+            (1., 360, 181, 14),
+            (1., 360, 180, 14),
+            (2.5, 144, 73, 94),
+            (2.5, 144, 72, 95),
+        ] {
+            let grid = globe(step, width, height, 1);
+            let values: Vec<f64> = grid["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap_or(f64::NAN))
+                .collect();
+            let band: Band = serde_json::from_value(grid["band"].clone()).unwrap();
+            // The crate takes any limit, so it can count what the command
+            // refuses.
+            let limits = Limits {
+                max_cells: 2_000_000,
+                ..Limits::default()
+            };
+            let mut raster = Raster::from_array(band, &values, None, limits).unwrap();
+            let zones = ready(raster.zones(serde_json::from_value(over(-90., 90.)).unwrap()));
+            let (included, candidates) = (zones.unwrap()[0].included, raster.usage().cells);
+            assert_eq!(included, width * height);
+            let max = Limits::default().max_cells;
+            assert_eq!(max.saturating_sub(candidates) / included, slices);
+            let mut one = grid.clone();
+            one["input"] = over(-90., 90.);
+            let one = run("zones", one);
+            if slices == 0 {
+                assert!(one.unwrap_err().contains("raster cell budget exceeded"));
+            } else {
+                assert_eq!(one.unwrap()["usage"]["cells"], candidates);
+                let fits = series(
+                    &globe(step, width, height, slices as usize),
+                    over(-90., 90.),
+                );
+                assert_eq!(
+                    fits.unwrap()["usage"]["cells"],
+                    candidates + slices * included
+                );
+                let more = globe(step, width, height, slices as usize + 1);
+                assert!(series(&more, over(-90., 90.))
+                    .unwrap_err()
+                    .contains("counts every slice"));
+            }
+            let fit = match slices {
+                0 => "none".to_owned(),
+                n => n.to_string(),
+            };
+            let row = format!(
+                "| {step}° | {width} × {height} | {} | {} | {fit} |",
+                thousands(candidates.into()),
+                thousands(included.into())
+            );
+            assert!(GUIDE.contains(&row), "the guide lacks {row}");
+        }
+    }
+
+    #[test]
+    fn the_guide_quotes_the_native_ceilings() {
+        let max = Limits::default();
+        assert_eq!((max.max_cells, max.max_bytes), (1_000_000, 67_108_864));
+        let mut q = fixture("profile");
+        q["limits"] = json!({"maxCells": 1_000_001});
+        let refused = run("profile", q).unwrap_err();
+        for text in [
+            refused,
+            thousands(max.max_cells.into()),
+            thousands(max.max_bytes),
+            "raster cell budget exceeded, a series counts every slice".into(),
+            format!("{} KiB", crate::MAX_RESULT_BYTES / 1024),
+            format!("{} MiB", relate_geo_child::request::MAX_BYTES >> 20),
+        ] {
+            assert!(GUIDE.contains(&text), "the guide lacks {text}");
+        }
+    }
+
+    #[test]
+    fn parts_of_a_zone_join_to_the_mean_of_the_whole() {
+        // A quarter degree zone the command only takes in parts, cut between
+        // the equator and the row north of it.
+        let grid = globe(0.25, 1440, 721, 1);
+        let zone = |south, north| {
+            let mut request = grid.clone();
+            request["input"] = over(south, north);
+            run("zones", request).map(|mut r| r["zones"][0].take())
+        };
+        assert!(zone(-90., 90.).unwrap_err().contains("budget"));
+        let parts = [zone(0.125, 90.).unwrap(), zone(-90., 0.125).unwrap()];
+        let integral: f64 = parts
+            .iter()
+            .map(|z| number(&z["values"]["integralM2"]))
+            .sum();
+        let area: f64 = parts.iter().map(|z| number(&z["validAreaM2"])).sum();
+        let values: Vec<f64> = grid["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap_or(f64::NAN))
+            .collect();
+        let limits = Limits {
+            max_cells: 1_038_961,
+            ..Limits::default()
+        };
+        let band = serde_json::from_value(grid["band"].clone()).unwrap();
+        let mut raster = Raster::from_array(band, &values, None, limits).unwrap();
+        let zones = ready(raster.zones(serde_json::from_value(over(-90., 90.)).unwrap()));
+        let whole = serde_json::to_value(&zones.unwrap()[0]).unwrap();
+        assert_close(integral / area, number(&whole["values"]["mean"]));
+        assert_close(area, number(&whole["validAreaM2"]));
+        // The parts have different means, so averaging them is wrong.
+        let means = parts.each_ref().map(|z| number(&z["values"]["mean"]));
+        assert!((means[0] + means[1] - 2. * integral / area).abs() > 1e-3);
+
+        // The same in every slice of a series, where one part has a slice
+        // without data.
+        let mut grid = globe(2.5, 144, 72, 3);
+        for value in &mut grid["data"].as_array_mut().unwrap()[10_368..10_368 + 5_184] {
+            *value = Value::Null;
+        }
+        let whole = series(&grid, over(-90., 90.)).unwrap();
+        let parts = [(0., 90.), (-90., 0.)].map(|(s, n)| series(&grid, over(s, n)).unwrap());
+        assert!(parts[0]["mean"][1].is_null());
+        for s in 0..3 {
+            let (mut sum, mut area) = (0., 0.);
+            for part in &parts {
+                let valid = number(&part["validAreaM2"][s]);
+                sum += part["mean"][s].as_f64().unwrap_or(0.) * valid;
+                area += valid;
+            }
+            assert_close(sum / area, number(&whole["mean"][s]));
+        }
+        // A cut through a row of centres loses that row.
+        let halves = [(1.25, 90.), (-90., 1.25)].map(|(s, n)| series(&grid, over(s, n)).unwrap());
+        let included = halves
+            .iter()
+            .map(|h| h["zones"][0]["included"].as_u64().unwrap());
+        assert_eq!(included.sum::<u64>(), 10_368 - 144);
+    }
+
+    /// A zone from pole to pole between two meridians.
+    fn sector(west: f64, east: f64) -> String {
+        let middle = (west + east) / 2.;
+        format!(
+            "POLYGON(({west} -90,{middle} -90,{east} -90,\
+             {east} 90,{middle} 90,{west} 90,{west} -90))"
+        )
+    }
+
+    #[test]
+    fn parts_cut_along_meridians_keep_both_sides_of_the_antimeridian() {
+        // Centres on ±180° and the poles, in both longitude conventions.
+        for (origin, seam) in [(-180., 0), (0., 72)] {
+            let mut grid = globe(2.5, 144, 73, 1);
+            grid["band"]["affine"][2] = json!(origin);
+            // A warm column on the meridian, so that losing it shows.
+            for row in 0..73 {
+                grid["data"][row * 144 + seam] = json!(400);
+            }
+            let zone = |geometries: &[String]| {
+                let mut request = grid.clone();
+                request["input"] = json!({"frame": "WGS84", "weights": "area",
+                    "zones": [{"id": "zone", "geometries": geometries}]});
+                run("zones", request).unwrap()["zones"][0].take()
+            };
+            let join = |parts: [Value; 2]| {
+                let sum = |f: fn(&Value) -> &Value| parts.iter().map(|z| number(f(z))).sum::<f64>();
+                let mean = sum(|z| &z["values"]["integralM2"]) / sum(|z| &z["validAreaM2"]);
+                (sum(|z| &z["included"]), mean)
+            };
+            let whole = zone(&[belt(-90., 90.)]);
+            assert_eq!(whole["included"], 144 * 73);
+            let mean = number(&whole["values"]["mean"]);
+
+            let pacific = [sector(-180., -88.75), sector(91.25, 180.)];
+            let (included, joined) = join([zone(&pacific), zone(&[sector(-88.75, 91.25)])]);
+            assert_eq!(included, 144. * 73.);
+            assert_close(joined, mean);
+
+            // Halves that meet at ±180° lose its column, although the other
+            // cut runs between centres.
+            let halves = [sector(-180., 1.25), sector(1.25, 180.)];
+            let (included, joined) = join(halves.map(|half| zone(&[half])));
+            assert_eq!(included, 143. * 73.);
+            assert!((joined - mean).abs() > 0.1);
+        }
+    }
+
+    #[test]
+    fn overlapping_boxes_of_a_zone_are_counted_once_each() {
+        // Two triangles on either side of a diagonal share one box of
+        // 20 × 20 centres.
+        let mut request = globe(1., 360, 180, 1);
+        let mut cells = |geometries: &[&str]| {
+            request["input"] = json!({"frame": "WGS84",
+                "zones": [{"id": "zone", "geometries": geometries}]});
+            let result = run("zones", request.clone()).unwrap();
+            assert!(number(&result["zones"][0]["included"]) <= 400.);
+            result["usage"]["cells"].clone()
+        };
+        let lower = "POLYGON((0 0,20 0,20 20,0 0))";
+        let upper = "POLYGON((0 0,20 20,0 20,0 0))";
+        assert_eq!(cells(&[lower]), 400);
+        assert_eq!(cells(&[lower, upper]), 800);
+    }
+
+    #[test]
+    fn runs_of_slices_append_zone_by_zone() {
+        let request = |slices: std::ops::Range<usize>| {
+            let mut grid = globe(2.5, 144, 72, 3);
+            let values = grid["data"].as_array_mut().unwrap();
+            for (i, value) in values.iter_mut().enumerate() {
+                // Every slice has its own mean.
+                if let Some(v) = value.as_f64() {
+                    *value = json!(v + 100. * (i / 10_368) as f64);
+                }
+            }
+            *values = values[slices.start * 10_368..slices.end * 10_368].to_vec();
+            grid["band"]["axes"][0]["values"] = json!(slices.collect::<Vec<_>>());
+            let mut input = over(0., 90.);
+            let south = json!({"id": "south", "geometries": [belt(-90., 0.)]});
+            input["zones"].as_array_mut().unwrap().push(south);
+            series(&grid, input).unwrap()
+        };
+        let whole = request(0..3);
+        let parts = [request(0..2), request(2..3)];
+        for column in ["mean", "validAreaM2", "valid", "min", "max"] {
+            let joined: Vec<Value> = (0..2)
+                .flat_map(|zone| {
+                    parts.iter().flat_map(move |part| {
+                        let slices = part["coordinates"].as_array().unwrap().len();
+                        part[column].as_array().unwrap()[zone * slices..][..slices].to_vec()
+                    })
+                })
+                .collect();
+            assert_eq!(whole[column], Value::Array(joined), "{column}");
+        }
+        // Appending the whole columns puts the slices in another order.
+        let appended = parts.iter().flat_map(|p| p["mean"].as_array().unwrap());
+        assert_ne!(whole["mean"], Value::Array(appended.cloned().collect()));
+    }
 }
