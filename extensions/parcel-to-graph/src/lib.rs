@@ -23,6 +23,9 @@ pub mod release;
 pub mod select;
 pub mod shape;
 pub mod source;
+#[cfg(test)]
+#[path = "../../../crates/relate-geo-io/src/remote/test_server.rs"]
+mod test_server;
 
 use areas::{Kind, Matching, LISTED};
 use relate_geo_child::statements::{self, parcels};

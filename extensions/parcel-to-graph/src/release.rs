@@ -1166,4 +1166,83 @@ mod tests {
         let e = open(&address, &area, false, all - 1).err().unwrap();
         assert!(e.contains("--max-transfer-bytes"), "{e}");
     }
+
+    /// An object too large to be read whole: its footer and then its
+    /// columns come by ranges, and the plan states their size.
+    #[test]
+    fn a_large_object_is_read_by_ranges_as_planned() {
+        use crate::select::Windowed;
+        use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+        use parquet::arrow::ArrowWriter;
+        use parquet::file::properties::WriterProperties;
+
+        const PATH: &str = "country=us/region=zz/jurisdiction=99001/part-0.parquet";
+        let small = File::open(format!("{BASE}/2027.01/{PATH}")).unwrap();
+        let reader = ParquetRecordBatchReaderBuilder::try_new(small).unwrap();
+        let mut metadata = reader
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .unwrap()
+            .clone();
+        metadata.retain(|kv| kv.key != "ARROW:schema");
+        let batch = reader.build().unwrap().next().unwrap().unwrap();
+        // Not compressed, so that the columns outweigh the footer.
+        let properties = WriterProperties::builder()
+            .set_key_value_metadata(Some(metadata))
+            .set_max_row_group_row_count(Some(batch.num_rows() * 20))
+            .set_dictionary_enabled(false)
+            .build();
+        let mut writer =
+            ArrowWriter::try_new(Vec::new(), batch.schema(), Some(properties)).unwrap();
+        for _ in 0..200 {
+            writer.write(&batch).unwrap();
+        }
+        let large = writer.into_inner().unwrap();
+        assert!(large.len() as u64 > 2 * WHOLE, "{}", large.len());
+
+        let server = crate::test_server::Server::start();
+        let mut manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(format!("{BASE}/2027.01/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        let rows = batch.num_rows() as u64 * 200;
+        manifest["objects"][2]["bytes"] = large.len().into();
+        manifest["objects"][2]["rows"] = rows.into();
+        let put = |m: &Value| server.put("/p/2027.01/manifest.json", m.to_string().into_bytes());
+        put(&manifest);
+        server.put(&format!("/p/2027.01/{PATH}"), large.clone());
+
+        let address = Address::parse(&server.url("/p/2027.01")).unwrap();
+        // A box that only this object meets.
+        let area = selection(&[], Some([-87.4999, 43.2001, -87.4998, 43.2002]));
+        let mut source = open(&address, &area, false, 0).unwrap();
+        assert_eq!(names(&source), [PATH]);
+        let metadata = server.body_bytes();
+        assert!(metadata < WHOLE, "the footer alone: {metadata}");
+        source.narrow(&["key"], &area).unwrap();
+        let cost = source.cost(0, 0).unwrap();
+        assert!(cost.transfer > 0 && cost.transfer < large.len() as u64);
+        assert_eq!(server.body_bytes(), metadata, "a plan reads no column");
+        let limit = metadata + cost.transfer;
+        assert!(source.cost(limit, 0).is_ok());
+        let e = source.cost(limit - 1, 0).err().unwrap();
+        assert!(e.contains("--max-transfer-bytes"), "{e}");
+
+        let mut window = Windowed::new(&mut source.parts, &area, 0, None, false);
+        let found = window.by_ref().count();
+        assert!(window.fatal.is_none(), "{:?}", window.fatal);
+        drop(window);
+        assert!(found > 0 && found.is_multiple_of(200), "{found}");
+        assert_eq!(server.body_bytes(), limit, "what was planned");
+        let release = source.release.as_ref().unwrap();
+        assert_eq!(release.files.received(), limit);
+        assert_eq!(release.files.metadata_bytes(), metadata);
+
+        // By ranges only the length tells that the file is another one.
+        manifest["objects"][2]["bytes"] = (large.len() + 1).into();
+        put(&manifest);
+        let e = open(&address, &area, false, 0).err().unwrap();
+        assert!(e.contains("the manifest says"), "{e}");
+    }
 }
