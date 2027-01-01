@@ -98,6 +98,7 @@ release tag before relying on a feature in an installed package.
 | [0078](ADR/0078.md) | Geometry | Weight zonal statistics by cell area on request | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/stats.rs) · [Evidence](ADR/0078.md#evidence) |
 | [0081](ADR/0081.md) | Browser | Read Zarr grids with a small dependency-free browser module | proposed · maintainer review pending | implemented | [Source](../../browser/zarr.js) · [Evidence](ADR/0081.md#evidence) |
 | [0082](ADR/0082.md) | Geometry | Stack raster slices along named axes and reduce over one in the kernel | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/axes.rs) · [Evidence](ADR/0082.md#evidence) |
+| [0083](ADR/0083.md) | Browser | Decode Zstandard and Blosc in JavaScript files loaded on demand | proposed · maintainer review pending | implemented | [Source](../../browser/zstd.js) · [Evidence](ADR/0083.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
