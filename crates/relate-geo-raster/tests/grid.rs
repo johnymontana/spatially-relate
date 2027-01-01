@@ -168,7 +168,7 @@ fn masked_group_percentiles_and_histogram() {
         .push("POLYGON((-0.5 -0.5,0.5 -0.5,0.5 0.5,-0.5 0.5,-0.5 -0.5))".into());
     let mut grid = Raster::from_array(spec, &data, None, Limits::default()).unwrap();
     let result = now(grid.zones(q)).unwrap();
-    let Some(Values::Class { histogram }) = &result[0].values else {
+    let Some(Values::Class { histogram, .. }) = &result[0].values else {
         panic!()
     };
     assert_eq!(histogram.get(&0), None);
@@ -612,4 +612,318 @@ fn tile_reads_across_the_seam_stay_inside_the_grid() {
     assert_eq!(grid.usage().reads, 2);
     let summary = zones(&mut grid, &["POLYGON((-70 15,70 15,70 25,-70 25,-70 15))"]);
     assert_eq!((summary.included, summary.valid), (139 * 9, 139 * 9));
+}
+
+fn weighted(grid: &mut Raster<impl Reader>, geometries: &[&str], options: Value) -> Summary {
+    let mut q = json!({"frame": grid.band().frame, "weights": "area",
+        "zones": [{"id": "zone", "geometries": geometries}]});
+    q.as_object_mut()
+        .unwrap()
+        .extend(options.as_object().unwrap().clone());
+    now(grid.zones(serde_json::from_value(q).unwrap()))
+        .unwrap()
+        .remove(0)
+}
+fn mean(summary: &Summary) -> f64 {
+    let Some(Values::Continuous { mean, .. }) = summary.values else {
+        panic!()
+    };
+    mean
+}
+fn warmth(_: f64, lat: f64) -> f64 {
+    lat.to_radians().cos().powi(2)
+}
+// The mean of cos² latitude over the WGS 84 ellipsoid between two
+// parallels. With s the sine of latitude, area grows as ds / (1 - e² s²)².
+fn ellipsoid_mean(south: f64, north: f64) -> f64 {
+    let (a, b) = (south.to_radians().sin(), north.to_radians().sin());
+    let (mut sum, mut area) = (0., 0.);
+    for i in 0..100_000 {
+        let s = a + (b - a) * (i as f64 + 0.5) / 100_000.;
+        let w = (1. - 0.006_694_379_990_14 * s * s).powi(-2);
+        sum += (1. - s * s) * w;
+        area += w;
+    }
+    sum / area
+}
+
+const WORLD: &str = "POLYGON((-180 -90,-90 -90,0 -90,90 -90,180 -90,180 0,180 90,\
+    90 90,0 90,-90 90,-180 90,-180 0,-180 -90))";
+const NORTH: &str =
+    "POLYGON((-180 0,-90 0,0 0,90 0,180 0,180 80,90 80,0 80,-90 80,-180 80,-180 0))";
+
+#[test]
+fn area_weights_give_the_mean_over_the_globe() {
+    // One-degree cells whose value is cos² of their central latitude.
+    let band = globe(0., true);
+    let data = field(&band, warmth);
+    let mut grid = Raster::from_array(band, &data, None, Limits::default()).unwrap();
+    let plain = zones(&mut grid, &[WORLD]);
+    let all = weighted(&mut grid, &[WORLD], json!({}));
+    // Every centre alike gives 1/2. The mean over a sphere is 2/3.
+    assert!((mean(&plain) - 0.5).abs() < 1e-12);
+    // Two things separate the result from the exact mean on the ellipsoid:
+    // a cell holds the value at its centre, and its sides are geodesics
+    // where a cell of the grid follows parallels. Each is of the order of
+    // the squared cell size in radians over 24, about 1.3e-5 here.
+    assert!((mean(&all) - ellipsoid_mean(-90., 90.)).abs() < 1e-5);
+    // The flattening of the ellipsoid moves the mean from the sphere's.
+    assert!((mean(&all) - 2. / 3.).abs() < 2e-3);
+    assert!((ellipsoid_mean(-90., 90.) - 2. / 3.).abs() > 1e-3);
+    assert_eq!((all.included, all.valid, all.coverage), (64800, 64800, 1.));
+    assert_eq!(all.included_area_m2, Some(all.valid_area_m2));
+    assert_eq!(all.valid_area_m2, plain.valid_area_m2);
+    let Some(Values::Continuous {
+        integral_m2: Some(integral),
+        std: Some(std),
+        median,
+        ..
+    }) = all.values
+    else {
+        panic!()
+    };
+    assert_eq!(mean(&all), integral / all.valid_area_m2);
+    // On a sphere the variance of cos² is 8/15 - 4/9. Half the area lies
+    // within 30° of the equator, so the median is in a row next to it.
+    assert!((std - (8_f64 / 15. - 4. / 9.).sqrt()).abs() < 2e-3);
+    assert!(warmth(0., 30.5) <= median && median <= warmth(0., 29.5));
+
+    // A zone from the equator to 80°N: 1 - sin²(80°)/3 on a sphere.
+    let plain = zones(&mut grid, &[NORTH]);
+    let north = weighted(&mut grid, &[NORTH], json!({}));
+    let sphere = 1. - 80_f64.to_radians().sin().powi(2) / 3.;
+    assert!((mean(&north) - ellipsoid_mean(0., 80.)).abs() < 1e-5);
+    assert!((mean(&north) - sphere).abs() < 2e-3);
+    assert!(mean(&north) - mean(&plain) > 0.1);
+    assert_eq!((north.included, north.coverage), (28800, 1.));
+
+    // The other longitude convention weighs the same cells.
+    let band = globe(-180., true);
+    let data = field(&band, warmth);
+    let mut west = Raster::from_array(band, &data, None, Limits::default()).unwrap();
+    let other = weighted(&mut west, &[NORTH], json!({}));
+    assert!((mean(&other) / mean(&north) - 1.).abs() < 1e-12);
+
+    // Rows of samples on the poles weigh their polar caps, which are a
+    // quarter of the area of the row next to them.
+    let band = globe(0., false);
+    let data = field(&band, warmth);
+    let mut poles = Raster::from_array(band, &data, None, Limits::default()).unwrap();
+    let plain = zones(&mut poles, &[WORLD]);
+    let caps = weighted(&mut poles, &[WORLD], json!({}));
+    assert!((mean(&plain) - 90. / 181.).abs() < 1e-12);
+    assert!((mean(&caps) - ellipsoid_mean(-90., 90.)).abs() < 1e-5);
+    assert!((caps.valid_area_m2 / 510_065_621_724_089. - 1.).abs() < 1e-9);
+}
+
+#[test]
+fn area_weights_measure_coverage_by_area() {
+    // No data north of 80°N: ten rows of 180, but under 1% of the area.
+    let band = globe(0., true);
+    let data = field(&band, warmth);
+    let mut mask = vec![1; data.len()];
+    mask[..10 * 360].fill(0);
+    let mut grid = Raster::from_array(band, &data, Some(&mask), Limits::default()).unwrap();
+    let q = json!({"frame": "WGS84", "minCoverage": 0.99,
+        "zones": [{"id": "zone", "geometries": [WORLD]}]});
+    let plain = now(grid.zones(serde_json::from_value(q).unwrap()))
+        .unwrap()
+        .remove(0);
+    assert_eq!((plain.included, plain.valid), (64800, 61200));
+    assert_eq!(plain.coverage, 61200. / 64800.);
+    assert!(plain.values.is_none());
+    let most = weighted(&mut grid, &[WORLD], json!({"minCoverage": 0.99}));
+    assert_eq!((most.included, most.valid), (64800, 61200));
+    let total = most.included_area_m2.unwrap();
+    assert!((total / 510_065_621_724_089. - 1.).abs() < 1e-9);
+    assert_eq!(most.valid_area_m2, plain.valid_area_m2);
+    assert_eq!(most.coverage, most.valid_area_m2 / total);
+    // On a sphere the cap north of 80° is (1 - sin 80°) / 2 of the area.
+    let cap = (1. - 80_f64.to_radians().sin()) / 2.;
+    assert!((most.coverage - (1. - cap)).abs() < 1e-4);
+    assert!((mean(&most) - ellipsoid_mean(-90., 80.)).abs() < 1e-5);
+    // Below the threshold the counts and both areas remain.
+    let short = weighted(&mut grid, &[WORLD], json!({"minCoverage": 0.995}));
+    assert!(short.values.is_none());
+    assert_eq!(
+        (short.valid, short.coverage, short.included_area_m2),
+        (61200, most.coverage, Some(total))
+    );
+}
+
+#[test]
+fn area_weighted_percentiles_follow_cell_areas() {
+    // Three cells of 10° by 30° from the pole to the equator.
+    let band: Band = serde_json::from_value(json!({
+        "source": "model", "layer": "field", "kind": "continuous", "frame": "WGS84",
+        "datum": "unknown", "units": "K", "affine": [10, 0, 0, 0, -30, 90],
+        "pixel": "corner", "width": 1, "height": 3,
+    }))
+    .unwrap();
+    let rows = [
+        "POLYGON((0 60,10 60,10 90,0 90,0 60))",
+        "POLYGON((0 30,10 30,10 60,0 60,0 30))",
+        "POLYGON((0 0,10 0,10 30,0 30,0 0))",
+    ];
+    let data = [30., 20., 10.];
+    let mut grid = Raster::from_array(band.clone(), &data, None, Limits::default()).unwrap();
+    let [polar, middle, tropic] = rows.map(|row| zones(&mut grid, &[row]).valid_area_m2);
+    assert!(polar < middle && middle < tropic);
+    let all = weighted(&mut grid, &rows, json!({"percentiles": [0, 25, 90, 100]}));
+    let total = polar + middle + tropic;
+    assert_eq!(all.valid_area_m2, total);
+    // In value order 10, 20 and 30 lie at 0, `second` and `last`.
+    let second = (tropic + middle) / 2.;
+    let last = second + (middle + polar) / 2.;
+    let at = |p: f64| {
+        let position = p / 100. * last;
+        if position < second {
+            10. + 10. * position / second
+        } else {
+            20. + 10. * (position - second) / (last - second)
+        }
+    };
+    let expected = (10. * tropic + 20. * middle + 30. * polar) / total;
+    let spread = [(10., tropic), (20., middle), (30., polar)]
+        .map(|(v, area)| area * (v - expected) * (v - expected))
+        .iter()
+        .sum::<f64>();
+    let Some(Values::Continuous {
+        min,
+        max,
+        mean,
+        median,
+        percentiles,
+        std: Some(std),
+        integral_m2: Some(integral),
+    }) = all.values
+    else {
+        panic!()
+    };
+    assert_eq!((min, max), (10., 30.));
+    assert!((mean - expected).abs() < 1e-12);
+    assert!((integral / (expected * total) - 1.).abs() < 1e-12);
+    assert!((std - (spread / total).sqrt()).abs() < 1e-12);
+    assert!((median - at(50.)).abs() < 1e-12);
+    for (p, value) in percentiles {
+        assert!((value - at(p)).abs() < 1e-12);
+    }
+    // The large tropical cell pulls both below the unweighted 20.
+    assert!(mean < 20. && median < 20.);
+
+    // A class grid adds the area of each code to its count.
+    let mut spec = band;
+    spec.kind = Kind::Class;
+    let mut classes = Raster::from_array(spec, &[1., 2., 1.], None, Limits::default()).unwrap();
+    let Some(Values::Class { histogram, area_m2 }) =
+        weighted(&mut classes, &rows, json!({})).values
+    else {
+        panic!()
+    };
+    assert_eq!(histogram, [(1, 2), (2, 1)].into());
+    assert_eq!(area_m2, Some([(1, polar + tropic), (2, middle)].into()));
+}
+
+#[test]
+fn area_weights_change_nothing_in_a_local_frame_and_are_opt_in() {
+    let data: Vec<f64> = fixture("data");
+    let mut mask = [1; 25];
+    mask[0] = 0;
+    let mut previous = None;
+    for tile_size in [1, 128] {
+        let limits = Limits {
+            tile_size,
+            ..Limits::default()
+        };
+        let mut grid = Raster::from_array(fixture("band"), &data, Some(&mask), limits).unwrap();
+        let plain = now(grid.zones(fixture("zones"))).unwrap();
+        let mut q: Value = fixture("zones");
+        q["weights"] = json!("equal");
+        let explicit = now(grid.zones(serde_json::from_value(q.clone()).unwrap())).unwrap();
+        assert_eq!(explicit, plain);
+        // The default result has no field for weights.
+        let shape = serde_json::to_value(&plain[0]).unwrap();
+        let keys = |v: &Value| {
+            let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(
+            keys(&shape),
+            [
+                "bufferBytes",
+                "coverage",
+                "id",
+                "included",
+                "method",
+                "outside",
+                "valid",
+                "validAreaM2",
+                "values"
+            ]
+        );
+        assert_eq!(
+            keys(&shape["values"]),
+            ["max", "mean", "median", "min", "percentiles"]
+        );
+
+        // Every cell of this grid covers one square metre.
+        q["weights"] = json!("area");
+        let by_area = now(grid.zones(serde_json::from_value(q).unwrap())).unwrap();
+        for (a, b) in by_area.iter().zip(&plain) {
+            assert_eq!(
+                (a.included, a.valid, a.outside, a.coverage, a.valid_area_m2),
+                (b.included, b.valid, b.outside, b.coverage, b.valid_area_m2)
+            );
+            assert_eq!(a.included_area_m2, Some(a.included as f64));
+        }
+        let (
+            Some(Values::Continuous {
+                min,
+                max,
+                mean,
+                median,
+                percentiles,
+                std: Some(std),
+                integral_m2: Some(integral),
+            }),
+            Some(equal),
+        ) = (&by_area[0].values, &plain[0].values)
+        else {
+            panic!()
+        };
+        // 1,2,2,4,4,5,6: the same statistics, a sum of 24 and a variance
+        // of 102/7 - (24/7)².
+        assert_eq!(
+            equal,
+            &Values::Continuous {
+                min: *min,
+                max: *max,
+                mean: *mean,
+                median: *median,
+                percentiles: percentiles.clone(),
+                std: None,
+                integral_m2: None,
+            }
+        );
+        assert_eq!(*integral, 24.);
+        assert!((std - (138_f64 / 49.).sqrt()).abs() < 1e-12);
+        let shape = serde_json::to_value(&by_area[0]).unwrap();
+        assert_eq!(shape["weights"], "area");
+        assert_eq!(shape["includedAreaM2"], 8.);
+        assert_eq!(shape["values"]["integralM2"], 24.);
+        // A missing and an out-of-bounds centre keep their cell areas.
+        assert_eq!(
+            (by_area[2].outside, by_area[2].included_area_m2),
+            (1, Some(2.))
+        );
+        assert!(by_area[2].values.is_none());
+        if let Some(ref prev) = previous {
+            assert_eq!(&by_area, prev);
+        }
+        previous = Some(by_area);
+    }
+    let mut q: Value = fixture("zones");
+    q["weights"] = json!("cell");
+    assert!(serde_json::from_value::<Zones>(q).is_err());
 }

@@ -254,6 +254,47 @@ mod tests {
     }
 
     #[test]
+    fn zones_weight_cells_by_area_on_request() {
+        // Two rows of 30° cells: the row on the equator covers more ground.
+        let mut q = json!({
+            "band": {
+                "source": "model", "layer": "field", "kind": "continuous", "frame": "WGS84",
+                "datum": "unknown", "units": "K", "affine": [10, 0, 0, 0, -30, 60],
+                "pixel": "corner", "width": 2, "height": 2
+            },
+            "data": [10, 10, 20, null],
+            "input": {"frame": "WGS84", "zones": [{"id": "all", "geometries": [
+                "POLYGON((0 0,20 0,20 60,0 60,0 0))"
+            ]}]}
+        });
+        let plain = run("zones", q.clone()).unwrap()["zones"][0].take();
+        assert_eq!(plain["coverage"], 0.75);
+        assert_eq!(plain["values"]["mean"], 40. / 3.);
+        for key in ["weights", "includedAreaM2"] {
+            assert!(plain.get(key).is_none());
+        }
+        assert!(plain["values"].get("integralM2").is_none());
+        q["input"]["weights"] = json!("area");
+        let zone = run("zones", q.clone()).unwrap()["zones"][0].take();
+        let number = |v: &Value| v.as_f64().unwrap();
+        assert_eq!(zone["weights"], "area");
+        assert_eq!((&zone["valid"], &zone["included"]), (&json!(3), &json!(4)));
+        assert_eq!(zone["validAreaM2"], plain["validAreaM2"]);
+        let coverage = number(&zone["validAreaM2"]) / number(&zone["includedAreaM2"]);
+        assert_eq!(number(&zone["coverage"]), coverage);
+        // The missing cell is one of the two larger ones.
+        assert!(coverage < 0.75);
+        let values = &zone["values"];
+        assert_eq!(
+            number(&values["mean"]),
+            number(&values["integralM2"]) / number(&zone["validAreaM2"])
+        );
+        assert!(number(&values["mean"]) > 40. / 3. && number(&values["std"]) > 0.);
+        q["input"]["weights"] = json!("fraction");
+        assert!(run("zones", q).unwrap_err().contains("unknown variant"));
+    }
+
+    #[test]
     fn terrain_gaps_and_ray_pagination() {
         let mut q = fixture("sight");
         q["data"] =
