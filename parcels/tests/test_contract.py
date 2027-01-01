@@ -241,6 +241,24 @@ def test_the_checker_finds_each_kind_of_fault():
     assert any("key is not unique" in p for p in check_rows(good + good[:1], "public"))
 
 
+@pytest.mark.parametrize(
+    ("listed", "left"),
+    [
+        ("us/55025/X", 2),
+        # X#3 is gone from the file: its number still goes.
+        ("us/55025/X#3", 2),
+        # A number that ends like a suffix, and the number it may be a repeat of.
+        ("us/55025/X#2", 1),
+        ("us/55025/X#1", 4),
+        ("us/55025/Y#2", 3),
+    ],
+)
+def test_a_listed_key_suppresses_its_number(listed, left):
+    numbers = ["us/55025/X", "us/55025/X", "us/55025/X#2", "us/55025/Y"]
+    gone = schema.suppressed_numbers(listed)
+    assert len([n for n in numbers if n not in gone]) == left
+
+
 def test_a_suppressed_repeat_leaves_a_gap():
     good = rows(FIXTURES / "normalised" / US)
     left = [r for r in good if r["key"] != "us/99001/030-100"]
@@ -287,6 +305,9 @@ def record(name: str) -> dict:
         ("tax-roll.json", lambda r: r.pop("joins")),
         ("tax-roll.json", lambda r: r["access"].update(encoding="latin-1")),
         ("parcels.json", lambda r: r["access"].update(encoding="utf-8")),
+        ("tax-roll.json", lambda r: r["access"].update(encoding="utf-8", format="gpkg")),
+        ("parcels.json", lambda r: r["license"].update(url="terms.html")),
+        ("parcels.json", lambda r: r["access"].update(protocol="http", url="https://example.org/p?token=x")),
         ("tax-roll.json", lambda r: r["conform"].update(parcel_id="PARCEL_NO")),
         ("tax-roll.json", lambda r: r["access"].update(geometry={"wkt": "SHAPE"})),
         ("tax-roll.json", lambda r: r.update(latest="bedrooms")),
@@ -326,6 +347,8 @@ def by_part(r):
         ("tax-roll.json", lambda r: r.pop("latest")),
         ("tax-roll.json", lambda r: r["access"].update(encoding="windows-1252")),
         ("tax-roll.json", lambda r: r["access"].update(encoding="cp850", format="shapefile", url="roll.dbf")),
+        ("parcels.json", lambda r: r["access"].update(format="shapefile", url="p.zip", encoding="windows-1252")),
+        ("parcels.json", lambda r: r["access"].update(protocol="http", url="https://example.org/p.zip?f=1")),
         ("parcels.json", lambda r: r["access"].update(format="csv", geometry={"wkt": "G"}, encoding="iso-8859-1")),
     ],
 )  # fmt: skip

@@ -414,6 +414,9 @@ def count(rows: list[dict], shapes: list[dict]) -> dict:
 
 RELEASE = "2027.01"
 CREATED = "2027-01-20"
+#: An invented earlier release that was deleted.
+WITHDRAWN = ["2026.12"]
+CREDIT = ("id", "license_class", "license_url", "attribution", "retrieved", "roll_year")
 CORNERS = ("xmin", "ymin", "xmax", "ymax")
 #: The terms and the upstream address of each source that a release file names.
 TERMS = {
@@ -477,7 +480,7 @@ def release(out: Path) -> dict:
             | {"rows": len(rows), "bbox": bounds(rows)}
             | place
             | {
-                "license_class": contract.object_class(c["license_class"] for c in credits),
+                "license_class": contract.object_class(credits),
                 "source_ids": sorted(c["id"] for c in credits),
                 "retrieved": min(r["retrieved"] for r in rows).isoformat(),
                 "roll_year": max((r["roll_year"] for r in rows if r["roll_year"]), default=None),
@@ -556,7 +559,7 @@ def release(out: Path) -> dict:
             "manifest": f"{RELEASE}/manifest.json",
             "manifest_bytes": made["bytes"],
             "manifest_sha256": made["sha256"],
-            "withdrawn": [],
+            "withdrawn": WITHDRAWN,
         },
     )
 
@@ -569,9 +572,10 @@ def release(out: Path) -> dict:
     county = [r for path in held for r in held[path] if r["area_county"] == "99001"]
     where = [p for c, k, code, p in sorted(areas) if (c, k, code) == ("us", "county", "99001")]
     window = [-87.4955, 43.2005, -87.4935, 43.2015]
-    dump(root / "stores.json", head | {"stores": [store(len(county), listed["sources"])]})
+    dump(root / "stores.json", head | {"stores": [store(county, objects, listed["sources"])]})
     return {
         "release": RELEASE,
+        "withdrawn": WITHDRAWN,
         "objects": [o["path"] for o in objects],
         "rows": manifest["totals"]["rows"],
         "areaRows": len(index),
@@ -584,33 +588,42 @@ def release(out: Path) -> dict:
     }
 
 
-def store(parcels: int, sources: list[dict]) -> dict:
-    """An invented catalogue entry: there is no such archive."""
+def store(county: list[dict], objects: list[dict], sources: list[dict]) -> dict:
+    """An invented catalogue entry: there is no such archive. It leaves out what is under
+    share-alike/."""
+    bound = {o["jurisdiction"] for o in objects if o["license_class"] == "share-alike"}
+    rows = [r for r in county if r["jurisdiction"] not in bound]
+    kept, here = len(rows), {r["jurisdiction"] for r in rows}
+    # Every source of each object, table sources included.
+    used = {s for o in objects if o["jurisdiction"] in here for s in o["source_ids"]}
 
     def credit(source: dict) -> dict:
-        return {k: source[k] for k in ("id", "license_class", "license_url", "attribution")}
+        return {k: source[k] for k in CREDIT}
 
     buildings = {
         "id": "overture-buildings",
         "license_class": "share-alike",
         "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
         "attribution": "Synthetic data, in place of Overture Maps buildings",
+        "retrieved": "2027-01-20",
+        "roll_year": None,
     }
-    used = ("us-zz-commons", "us-zz-commons-roll", "us-zz-example")
+    sha256 = hashlib.sha256(b"no such archive").hexdigest()
     return {
         "id": "us-county-99001",
         "area": "us/county/99001",
-        "path": "stores/relate-1.7.0/us-county-99001.tar.gz",
+        "path": f"stores/relate-1.7.0/us-county-99001-{sha256[:12]}.tar.gz",
         "bytes": 12345,
-        "sha256": hashlib.sha256(b"no such archive").hexdigest(),
+        "sha256": sha256,
         "relate_version": "1.7.0",
-        "parcels": parcels,
+        "parcels": kept,
+        "parcels_left_out": len(county) - kept,
         "relationships": {"TOUCHES": 90, "WITHIN": 20},
         "layers": [
             {
                 "name": "parcels",
                 "origin": f"parcels {RELEASE}",
-                "nodes": parcels,
+                "nodes": kept,
                 "credits": [credit(s) for s in sources if s["id"] in used],
             },
             {
@@ -620,7 +633,7 @@ def store(parcels: int, sources: list[dict]) -> dict:
                 "credits": [buildings],
             },
         ],
-        "memory_estimate_bytes": parcels * contract.MEMORY_PER_PARCEL_WITH_ADJACENCY,
+        "memory_estimate_bytes": kept * contract.MEMORY_PER_PARCEL_WITH_ADJACENCY,
     }
 
 

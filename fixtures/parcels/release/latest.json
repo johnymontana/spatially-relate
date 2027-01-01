@@ -3,6 +3,8 @@
   "release": "2027.01",
   "manifest": "2027.01/manifest.json",
   "manifest_bytes": 4018,
-  "manifest_sha256": "c6217edc073c2c772b53344a481c336e766600a467137680b87f0e980744a3ed",
-  "withdrawn": []
+  "manifest_sha256": "54e5b106daf8557b6124693f57cb084b63105bb1bdac278b8d0254464aaa8466",
+  "withdrawn": [
+    "2026.12"
+  ]
 }

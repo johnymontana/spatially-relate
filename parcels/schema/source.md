@@ -15,12 +15,12 @@ JSON keys use the spelling `license`, as OpenAddresses does.
 | `coverage.jurisdiction` | one of three | As the `jurisdiction` column, when one body numbers every parcel. Otherwise `conform.jurisdiction` maps it or `access.parts` lists it. A geometry source has exactly one of the three. On a table source it limits the rows to parcels of that jurisdiction | `55025` |
 | `status` | yes | `candidate`: not probed or not reviewed, never harvested in CI. `verified`: probed, and its licence read by a person. `broken`: was verified, now fails. `retired`: no longer used, kept for old releases | `verified` |
 | `access.protocol` | yes | `http`: a file to download. `esri`: an ArcGIS REST layer to page. `file`: a local path | `http` |
-| `access.url` | yes | An `http` or `https` URL. For `file`, a path relative to the directory of the record | `https://example.org/parcels.gdb.zip` |
+| `access.url` | yes | An `http` or `https` URL. It is published in `sources.json`, so it has no user information and [no credential](#urls). For `file`, a path relative to the directory of the record | `https://example.org/parcels.gdb.zip` |
 | `access.format` | yes | `fgdb`, `gpkg`, `shapefile`, `geojson`, `flatgeobuf`, `geoparquet`, `gml` or `csv`; `esri-json` with the protocol `esri` and only there. A `.zip` in the URL needs no mention | `fgdb` |
 | `access.layer` | no | Layer name. Needed when the file has several | `PARCELS` |
 | `access.where` | no | Row filter in the source's own field names, applied while reading | `STATUS = 'ACTIVE'` |
 | `access.parts` | no | For a source with one file per jurisdiction. An object from `jurisdiction` code to the text that replaces `{part}` in `access.url`, which must contain it. The code becomes the `jurisdiction` of the rows. In a table source, a part's rows attach only to parcels of its jurisdiction | `{"12001": "Alachua"}` |
-| `access.encoding` | no | The encoding of the text, for a `csv` or a table source: `utf-8` (the default), `utf-16`, `iso-8859-1`, `iso-8859-15`, `windows-1250`, `windows-1252`, `mac-roman`, `cp437` or `cp850`. Not allowed otherwise. A byte order mark at the start is not part of the text. See [conform](#conform) | `windows-1252` |
+| `access.encoding` | no | The encoding of the text of a `csv` or a `shapefile`: `utf-8`, `utf-16`, `iso-8859-1`, `iso-8859-15`, `windows-1250`, `windows-1252`, `mac-roman`, `cp437` or `cp850`. Not allowed otherwise. Without it a `csv` is `utf-8`, and a shapefile has the encoding that its `.cpg` file or `.dbf` header names, or `utf-8` when neither does. A declared encoding goes before those two. A byte order mark at the start is not part of the text. See [conform](#conform) | `windows-1252` |
 | `access.geometry` | for a geometry source in `csv` | The fields that hold the geometry, in `conform.srs`: `x` (easting or longitude) and `y`, or `wkt`. Not allowed otherwise. A row with a blank in one has no geometry | `{"x": "LONGITUDE", "y": "LATITUDE"}` |
 | `cadence` | yes | How often the source changes: `daily`, `weekly`, `monthly`, `quarterly`, `annual`, `irregular` or `unknown` | `annual` |
 | `license` | yes | See [licence classes](#licence-classes) | |
@@ -34,25 +34,32 @@ JSON keys use the spelling `license`, as OpenAddresses does.
 | `conform` | yes | See [conform](#conform) | |
 | `notes` | no | Free text for a maintainer | |
 
+### URLs
+
+`access.url`, except of the protocol `file`, and `license.url` are `http` or `https` URLs
+without white space. They have no user information before the host. They have no parameter whose
+name contains `token`, `secret`, `password`, `signature` or `credential`, ends in `key`, or is
+`sig`, `auth` or `pwd`, in any case. A source that needs such a parameter cannot be described.
+
 ## Licence classes
 
 | Class | Meaning | Public release |
 | --- | --- | --- |
 | `open` | An explicit grant with no conditions | Yes |
 | `attribution` | An explicit grant that asks for credit | Yes, with `attribution_text` |
-| `share-alike` | A grant that binds derived data to the same terms | Separate files, never merged |
+| `share-alike` | A grant that binds derived data to the same terms | Separate files, never merged with other terms |
 | `presumed` | Public with a disclaimer and no licence. A person read the terms and found nothing that forbids redistribution | After the legal review, flagged, removed on request |
 | `restricted` | The terms forbid redistribution, resale or commercial use | Never. The record is a recipe for the user's own machine |
 
 When the sources of a jurisdiction have classes that may not share a public file (a
-`restricted` source, or a `share-alike` source beside one of another class), the jurisdiction
-gets no public file, and the report names the reason. The full profile is still written.
+`restricted` source, a `share-alike` source beside one of another class, or two `share-alike`
+sources with different `license.url`), the jurisdiction gets no public file, and the report names the reason. The full profile is still written.
 [release.md](release.md#licences) says how a release keeps the classes apart.
 
 | Field of `license` | Required | Meaning |
 | --- | --- | --- |
 | `class` | yes | One of the above |
-| `url` | yes | The page the terms were read on |
+| `url` | yes | The page the terms were read on. An `http` or `https` URL, as [above](#urls) |
 | `text` | yes | The terms, word for word |
 | `attribution` | yes | Whether credit is required |
 | `attribution_text` | when `attribution` is true | The credit line, word for word |

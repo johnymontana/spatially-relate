@@ -124,7 +124,7 @@
             "cp437",
             "cp850"
           ],
-          "description": "The encoding of the text of a csv or a table source. utf-8 when absent."
+          "description": "The encoding of the text of a csv or a shapefile. source.md says what holds without it."
         },
         "geometry": {
           "description": "Where a csv geometry source keeps its geometry.",
@@ -209,7 +209,7 @@
           "else": {
             "properties": {
               "url": {
-                "pattern": "^https?://"
+                "$ref": "#/$defs/url"
               }
             }
           }
@@ -271,8 +271,7 @@
           ]
         },
         "url": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/url"
         },
         "text": {
           "type": "string",
@@ -795,28 +794,30 @@
         }
       },
       "then": {
-        "anyOf": [
-          {
-            "required": [
-              "joins"
-            ]
-          },
-          {
+        "properties": {
+          "access": {
             "properties": {
-              "access": {
-                "properties": {
-                  "format": {
-                    "const": "csv"
-                  }
-                }
+              "format": {
+                "enum": [
+                  "csv",
+                  "shapefile"
+                ]
               }
             }
           }
-        ]
+        }
       }
     }
   ],
   "$defs": {
+    "url": {
+      "type": "string",
+      "pattern": "^https?://[^/?#@\\s<>]+([/?#][^\\s<>]*)?$",
+      "not": {
+        "pattern": "[?&;#]([^=&;#]*([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll])[^=&;#]*|[^=&;#]*[Kk][Ee][Yy]|[Ss][Ii][Gg]|[Aa][Uu][Tt][Hh]|[Pp][Ww][Dd])="
+      },
+      "description": "An http or https URL without user information and without a query parameter that is named like a credential."
+    },
     "fields": {
       "oneOf": [
         {

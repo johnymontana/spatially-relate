@@ -58,7 +58,11 @@ Each object of `parcels:sources` has exactly these members:
 
 A file's licence class is the most restrictive among its sources, in the order `open`,
 `attribution`, `presumed`. A file in the public profile has no `restricted` source, and a
-`share-alike` source only beside others of that class.
+`share-alike` source only beside others of that class with the same `license_url`. All
+parcels of such a file have one `source_id`.
+
+The importer credits every source in this list, for each file it took a parcel from. A table
+source is the `source_id` of no row, so the rows do not show it.
 
 ### Partition layout
 
@@ -249,10 +253,10 @@ Two geometries are **identical** when GEOS `Normalize` gives the same bytes for 
 forms. The vertex a ring starts at does not matter.
 
 **Suppression** removes whole rows after these steps, by key or by owner. To suppress a key
-is to suppress its number. Every row of the jurisdiction with the same `parcel_id` goes, `#2`,
-`#3` and so on included, when the named key equals the key of one of them with or without its
-suffix. They may be the same person's, and a suffix can move to another row in a later
-release. Suppression by owner removes only the rows that name the owner. The suffixes of the
+is to suppress its number. Every row goes whose `<country>/<jurisdiction>/<parcel_id>` is the
+listed key, or the listed key without a `#2`, `#3` and so on at its end. All rows of the number
+may be the same person's, and a suffix can move to another row, or disappear, in a later release:
+a list that names `us/55025/X#3` still removes `us/55025/X`. Suppression by owner removes only the rows that name the owner. The suffixes of the
 rows that stay do not change, so the repeats of a number may have a gap, the first included.
 The stack columns describe the rows that stay.
 

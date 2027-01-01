@@ -32,7 +32,12 @@
     "count": { "type": "integer", "minimum": 0 },
     "positive": { "type": "integer", "minimum": 1 },
     "year": { "type": ["integer", "null"], "minimum": 1000, "maximum": 9999 },
-    "url": { "type": "string", "pattern": "^https?://" },
+    "url": {
+      "type": "string",
+      "pattern": "^https?://[^/?#@\\s<>]+([/?#][^\\s<>]*)?$",
+      "not": { "pattern": "[?&;#]([^=&;#]*([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll])[^=&;#]*|[^=&;#]*[Kk][Ee][Yy]|[Ss][Ii][Gg]|[Aa][Uu][Tt][Hh]|[Pp][Ww][Dd])=" },
+      "description": "An http or https URL without user information and without a query parameter that is named like a credential."
+    },
     "text": { "type": "string", "minLength": 1 },
     "country": { "enum": ["us", "ca", "gb"] },
     "region": { "type": "string", "pattern": "^[a-z]{2,3}$" },
@@ -73,7 +78,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/release" },
-          "description": "Releases that were published here and then deleted."
+          "description": "Every release that was published here and then deleted. Never the current one."
         }
       }
     },
@@ -252,20 +257,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "id", "area", "path", "bytes", "sha256", "relate_version", "parcels", "relationships",
-        "layers", "memory_estimate_bytes"
+        "id", "area", "path", "bytes", "sha256", "relate_version", "parcels",
+        "parcels_left_out", "relationships", "layers", "memory_estimate_bytes"
       ],
       "properties": {
         "id": { "type": "string", "pattern": "^(us|ca|gb)-[a-z_]+-[A-Z0-9.]+$" },
         "area": { "type": "string", "pattern": "^(us|ca|gb)/[a-z_]+/[A-Z0-9.]+$" },
         "path": {
           "type": "string",
-          "pattern": "^stores/relate-[0-9]+\\.[0-9]+\\.[0-9]+/(us|ca|gb)-[a-z_]+-[A-Z0-9.]+\\.tar\\.gz$"
+          "pattern": "^stores/relate-[0-9]+\\.[0-9]+\\.[0-9]+/(us|ca|gb)-[a-z_]+-[A-Z0-9.]+-[0-9a-f]{12}\\.tar\\.gz$"
         },
         "bytes": { "$ref": "#/$defs/positive" },
         "sha256": { "$ref": "#/$defs/sha256" },
         "relate_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
         "parcels": { "$ref": "#/$defs/positive" },
+        "parcels_left_out": {
+          "$ref": "#/$defs/count",
+          "description": "Parcels of the area that the release has under share-alike/."
+        },
         "relationships": {
           "type": "object",
           "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]*$" },
@@ -291,13 +300,25 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "license_class", "license_url", "attribution"],
+            "required": [
+              "id", "license_class", "license_url", "attribution", "retrieved", "roll_year"
+            ],
             "properties": {
               "id": { "$ref": "#/$defs/text" },
               "license_class": { "$ref": "#/$defs/license_class" },
               "license_url": { "$ref": "#/$defs/url" },
-              "attribution": { "type": ["string", "null"], "minLength": 1 }
+              "attribution": { "type": ["string", "null"], "minLength": 1 },
+              "retrieved": { "$ref": "#/$defs/date" },
+              "roll_year": { "$ref": "#/$defs/year" }
             }
+          }
+        }
+      },
+      "if": { "properties": { "name": { "const": "parcels" } } },
+      "then": {
+        "properties": {
+          "credits": {
+            "items": { "properties": { "license_class": { "not": { "const": "share-alike" } } } }
           }
         }
       }

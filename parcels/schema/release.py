@@ -26,7 +26,7 @@ ABOUT = {
     "presumed": "The agency publishes a disclaimer and no licence. A person read the terms and "
     "found nothing that forbids redistribution. The data is removed when the agency asks.",
     "share-alike": "Data derived from these sources takes the same terms. Their files are under "
-    "`share-alike/` and hold no other source.",
+    "`share-alike/` and hold no source with other terms.",
 }
 USE = (
     "This data is not a consumer report. It must not be used for decisions about credit, "
@@ -59,14 +59,17 @@ def is_release_id(text: str) -> bool:
     return re.fullmatch(_schema()["$defs"]["release"]["pattern"], text) is not None
 
 
-def object_class(classes: Iterable[str]) -> str:
-    """The licence class of a data object from those of its sources. ValueError when the
-    sources may not be in one public file."""
-    found = set(classes)
+def object_class(sources: Iterable[dict[str, Any]]) -> str:
+    """The licence class of a data object from the entries of its `parcels:sources`.
+    ValueError when the sources may not be in one public file."""
+    terms = {(s["license_class"], s["license_url"]) for s in sources}
+    found = {name for name, _ in terms}
     if not found or not found <= set(CLASSES):
         raise ValueError(f"classes that may not be published: {sorted(found)}")
     if "share-alike" in found and len(found) > 1:
         raise ValueError("a share-alike source beside others")
+    if "share-alike" in found and len(terms) > 1:
+        raise ValueError("share-alike sources with different licences")
     return max(found, key=CLASSES.index)
 
 

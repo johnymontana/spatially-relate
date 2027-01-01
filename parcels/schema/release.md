@@ -23,7 +23,7 @@ algorithms. A complete synthetic release is in
     country=us/region=wi/jurisdiction=55025/part-0.parquet
     share-alike/us-xx-example/country=us/region=xx/jurisdiction=99007/part-0.parquet
     stores.json                                  prebuilt stores, when there are any
-    stores/relate-1.7.0/us-county-55025.tar.gz
+    stores/relate-1.7.0/us-county-55025-9f2c51d07ab3.tar.gz
 ```
 
 A **base** is an `https://` URL or a local directory. A public bucket cannot be listed
@@ -33,6 +33,7 @@ reader never needs a directory listing.
 | Item | Rule |
 | --- | --- |
 | Release id | The year and month of publication, `2027.01`. Later releases of the month are `2027.01.1` to `2027.01.9`, then `2027.01.91` to `2027.01.99`. Ids sort by time as text |
+| One use | An id names one release for ever. The id of a new release sorts after `release` and after every id in `withdrawn` of the `latest.json` it replaces, so the id of a deleted release is not used again |
 | Immutable | After `latest.json` has named a release, no file in it changes, except that `stores.json` may appear or be replaced and archives may be added under `stores/`. Any other change is a new release |
 | Paths | Relative to the release directory, except `manifest` in `latest.json`, which is relative to the base. They match the patterns of the schema, which allow no `..`, no leading slash, no URL and no character that a URL must escape |
 | JSON | UTF-8 without a byte order mark. Member names are in snake case |
@@ -68,7 +69,7 @@ reader never needs a directory listing.
 | `manifest` | string | Path of its manifest from the base. Always `<release>/manifest.json` | `"2027.01/manifest.json"` |
 | `manifest_bytes` | integer | Size of that file | `4018` |
 | `manifest_sha256` | string | SHA-256 of that file, 64 hexadecimal digits, lower case | `"1cae45e8…"` |
-| `withdrawn` | array of strings | Ids of the releases that were here and were [deleted](#takedown), in order. `[]` when there are none. No reason is given | `["2026.10"]` |
+| `withdrawn` | array of strings | Ids of all the releases that were here and were [deleted](#takedown), in order. Each new `latest.json` keeps the ids of the one it replaces. Never holds `release`. `[]` when there are none. No reason is given | `["2026.10"]` |
 
 ## `manifest.json`
 
@@ -154,7 +155,7 @@ nothing.
 | `attribution` | string or null | The credit the source requires, word for word. Never null for the class `attribution` | `"Example Land Office"` |
 | `retrieved` | string | UTC date of the fetch | `"2027-01-15"` |
 | `roll_year` | integer or null | The roll it carries | `2026` |
-| `url` | string | `access.url` of the source record. `{part}` stays as written there | `"https://example.org/parcels.zip"` |
+| `url` | string | `access.url` of the source record. `{part}` stays as written there. [Without a credential](source.md#urls): the writer refuses one | `"https://example.org/parcels.zip"` |
 | `parcels` | integer | For `geometry`, the parcels whose `source_id` it is. For `table`, the parcels in the objects that name it: an upper bound, because not every parcel has a row in the table | `3511148` |
 
 `id`, `license_class`, `license_url`, `attribution`, `retrieved` and `roll_year` equal the
@@ -179,13 +180,17 @@ manifest's `created`. It is the reference, to the byte. The file holds, in this 
 - **One class for an object.** It is the most restrictive of its sources, in the order
   `open`, `attribution`, `presumed`.
 - **Share-alike stays apart.** An object with a `share-alike` source has sources of that
-  class only. It lies under `share-alike/<id>/`, where `<id>` is the source that supplied
-  its geometry. No other object lies there.
+  class only, all with the same `license_url`. Two URLs are two licences. It has one geometry
+  source, which is the `source_id` of every row, and lies under `share-alike/<id>/` with the id of
+  that source. No other object lies there. A jurisdiction whose sources cannot meet this is not in
+  the release.
+- `object_class()` in [`release.py`](release.py) gives the class of an object from its
+  `parcels:sources`, or refuses them.
 - **Restricted sources never appear**, in an object, in `sources.json` or in a store.
 - **The importer credits every source of every object it took a parcel from**, table sources
   included. It reads them from the object's `parcels:sources`, so it does not need
   `sources.json`. It prints the credits and stores the source ids, their classes and credits
-  with the run, as it does for local files.
+  with the run. [The same rule](parcel.md#file-metadata) holds for local files.
 - A selection can cross classes. The importer then says that some of the parcels are
   share-alike and names their sources. It does not leave them out.
 
@@ -206,6 +211,9 @@ manifest entry. A file that is read by ranges cannot be checked against its dige
 - The footer must parse, and its number of rows must equal `rows`.
 - A data object must have `parcels:profile` `public`, and the `parcels:schema` and the ids in
   `parcels:sources` that the manifest states.
+- The class that the rules of [Licences](#licences) give for its `parcels:sources` must be the
+  `license_class` of the manifest. An object whose sources they refuse, such as one with a
+  `restricted` source, is an error too.
 - `areas.parquet` must have the `parcels:release` of the manifest.
 - Later ranges must come from the same version of the file, by its `ETag`, as the remote
   reader already requires.
@@ -230,15 +238,46 @@ row, by the same tests as in a local file, so the result does not depend on the 
 - An area with no row in the index has no parcel in the release. The run warns and names it.
   When nothing is left to read, the run succeeds with 0 parcels.
 - For one area, the sum of `parcels` is the exact number that `--area` selects. For several
-  it is an upper bound, because areas can overlap. `--plan` can use it.
+  it is an upper bound, because areas can overlap.
 
 ### Listing areas
 
-`--list-areas` with no other selector answers from the index alone: for each `country`,
-`kind` and `code` its `name` and the sum of `parcels`, kinds in the order of `areas.json` and
-codes in byte order. With a selector it counts the selected parcels, as it does for local
-files, and takes names from the index. A search by name matches when the name contains the
-text, both in Unicode lower case. It lists every match and chooses none.
+`--list-areas` is a boolean flag. `--area-name <text>` is a string flag that goes with it and
+searches by name: `--list-areas --area-name Madison`.
+
+- With no selector it answers from the index alone: for each area its `name` and the sum of
+  `parcels`. With `--area`, `--bbox` or `--polygon` it counts the selected parcels, as it does
+  for local files, and takes the names from the index.
+- `--area-name` keeps the areas whose name contains the text, both in Unicode lower case. It
+  chooses none of them. An area without a name never matches. The flag is refused without
+  `--list-areas`, and without `--release`, because a file holds no names.
+- Kinds are in the order of `areas.json`, which has `us`, then `ca`, then `gb`. Codes of a
+  kind are in byte order.
+- The output is limited as for local files: it gives the number of areas of each kind, and lists
+  the first 500 of each. So a bare `--list-areas` on a national index, with its millions of
+  blocks, has a short answer.
+
+### Plan and budgets
+
+`--plan` needs a selector, as an import does. It takes steps 1 to 4 and reads no column data, so
+it is cheap and less exact than the plan of local files, which reads the rows. Its
+`details.plan` has the fields of [native planning](../../docs/native-planning.md). They cover the
+objects and row groups left after pruning. In a plan of a release:
+
+| Field | Meaning |
+| --- | --- |
+| `release`, `manifestSha256` | The release id, and the digest of its manifest |
+| `metadataBytes` | Bytes received for `latest.json`, the manifest, the index and the footers |
+| `transferBytes` | Bytes the import would fetch in step 5 |
+| `rowUpperBound` | At most this many parcels are selected. The least of: the rows of the row groups left, the sum from the index when `--area` is given, and `--max-rows` when it is |
+| `openMemoryBytes` | 2,900 bytes for each of these |
+| `unknown` | Also `parcels`, `nodes`, `relationships` and `writeRows`, which the plan then leaves out |
+
+| Budget | Counts | Refuses |
+| --- | --- | --- |
+| `--max-transfer-bytes` | Every response body of the run, the metadata files and retries included. For a local release, the sizes of the files it opens | Before step 5, when the bytes received and `transferBytes` exceed it. Later, at the read that would exceed it |
+| `--max-decoded-bytes` | As for local files. The metadata files do not count | Before step 5, when the uncompressed pages exceed it |
+| `--max-features` | The rows sent to the store, as for local files. `rowUpperBound` is never compared with it | At the batch that would exceed it. Refused with `--plan` on a release, which cannot know this number |
 
 ### What the run records
 
@@ -252,23 +291,32 @@ The catalogue of prebuilt stores of this release. The importer does not read it.
 and `release` are as in the manifest, and `stores` has one entry for each store, in byte
 order of `id`. Without the file there are no stores. Unlike the other files it may be
 replaced, because a store is tied to the Relate version that wrote it. An archive never
-changes: a store built again has another path.
+changes. A store built again has other bytes and so another path.
 
 | Member | Type | Meaning | Example |
 | --- | --- | --- | --- |
 | `id` | string | The area selector with `-` for `/` | `"us-county-55025"` |
 | `area` | string | The selector whose parcels it holds | `"us/county/55025"` |
-| `path` | string | `stores/relate-<relate_version>/<id>.tar.gz`, from the release directory. The archive holds one directory, named `<id>`, which is the store | `"stores/relate-1.7.0/us-county-55025.tar.gz"` |
+| `path` | string | `stores/relate-<relate_version>/<id>-<digest>.tar.gz`, from the release directory. `<digest>` is the first 12 digits of `sha256`. The archive holds a directory named `<id>`, which is the store, and the file `ATTRIBUTION.md` | `"stores/relate-1.7.0/us-county-55025-9f2c51d07ab3.tar.gz"` |
 | `bytes`, `sha256` | integer, string | Size and digest of the archive | |
 | `relate_version` | string | The Relate version that wrote it | `"1.7.0"` |
 | `parcels` | integer | Number of `Parcel` nodes, from the run record | `218857` |
+| `parcels_left_out` | integer | Parcels of the area that the release has under `share-alike/` and the store lacks | `0` |
 | `relationships` | object | Number of relationships of each type, from the run records. `{}` when there are none | `{"TOUCHES": 1703952}` |
 | `layers` | array | What it holds, a data set each | |
 | `layers[].name` | string | Lower-case name | `"buildings"` |
 | `layers[].origin` | string | The data set and its version | `"overture 2026-11-18.0"` |
 | `layers[].nodes` | integer | Nodes of the layer, from the run record | `91000` |
-| `layers[].credits` | array of objects | `id`, `license_class`, `license_url` and `attribution` of each source of the layer, with the meaning they have in `sources.json`. In a layer from another data set, `id` is a name for it | |
+| `layers[].credits` | array of objects | `id`, `license_class`, `license_url`, `attribution`, `retrieved` and `roll_year` of each source of the layer, with the meaning they have in `sources.json`. In a layer from another data set, `id` is a name for it and `roll_year` is null | |
 | `memory_estimate_bytes` | integer | **An estimate** of the memory it takes to open the store: 2,900 bytes for each parcel, or 5,700 when it has `TOUCHES`. Measured on one US state, with no other layer in the store. Layers add to it by an amount that has not been measured | `1247484900` |
+
+**The parcels of a store are never share-alike.** A store leaves out the parcels that lie under
+`share-alike/`, and `parcels_left_out` says how many. An area with no other parcels gets no
+store. This holds until the publication policy settles the terms of a mixed store.
+
+The `ATTRIBUTION.md` of an archive travels with the store. It names the release and the area,
+gives `parcels_left_out`, and then, for each layer, its `name`, `origin` and every member of
+its `credits`.
 
 Each layer keeps its own terms, and this file states them. It does not say under what licence
 the combined store is offered. A store with a layer that is not from this release, such as
@@ -309,6 +357,7 @@ release 2027.01 was withdrawn from https://data.example.org/parcels. The current
 
 | Item | Rule |
 | --- | --- |
+| Before the legal review | A release holds only US sources, none of the class `presumed`, and `owner_name` is null in every row. Names of organisations, `presumed` sources and sale prices of the United Kingdom wait for the review. The synthetic fixture shows the whole format and does not keep this rule |
 | Order | Data objects, then `areas.parquet`, `sources.json` and `ATTRIBUTION.md`, then `manifest.json`, then `latest.json`. So a reader never sees an address that does not work yet |
 | Range requests | The host answers them, and sends a strong `ETag` and no `Content-Encoding` |
 | `Cache-Control` | `max-age` of at most 60 seconds on `latest.json` and `stores.json`, and of at most one day on the rest. A longer time would keep a deleted object alive in caches. Not `no-store` or `private`, which turn off the importer's range cache |

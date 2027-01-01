@@ -14,7 +14,7 @@ import pytest
 
 from parcels import schema
 from parcels.schema import release
-from parcels.schema.check import check_file
+from parcels.schema.check import check_file, check_sources
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "fixtures/parcels/release"
@@ -94,7 +94,15 @@ def test_a_json_file_keeps_the_schema(name):
         ("manifest", lambda d: d["objects"][0].update(source_ids=[])),
         ("sources", lambda d: d["sources"][0].update(attribution=None)),
         ("sources", lambda d: d["sources"][0].update(url="../raw/parcels.gpkg")),
+        ("sources", lambda d: d["sources"][0].update(url="https://me:pw@example.org/a.zip")),
+        ("sources", lambda d: d["sources"][0].update(url="https://example.org/a?token=x")),
         ("stores", lambda d: d["stores"][0].update(path="stores/us-county-99001.tar.gz")),
+        ("stores", lambda d: d["stores"][0].pop("parcels_left_out")),
+        ("stores", lambda d: d["stores"][0]["layers"][0]["credits"][0].pop("retrieved")),
+        (
+            "stores",
+            lambda d: d["stores"][0]["layers"][0]["credits"][0].update(license_class="share-alike"),
+        ),
         ("stores", lambda d: d["stores"][0].pop("memory_estimate_bytes")),
     ],
 )
@@ -102,6 +110,27 @@ def test_a_broken_json_file_is_refused(name, change):
     broken = copy.deepcopy(load(name))
     change(broken)
     assert faults(name, broken)
+
+
+def test_a_source_record_and_a_release_take_the_same_urls():
+    theirs = schema.source_schema()["$defs"]["url"]
+    assert theirs == release._schema()["$defs"]["url"]
+    valid = jsonschema.Draft202012Validator(theirs).is_valid
+    for good in (
+        "https://example.org",
+        "https://example.org:8443/a/{part}.zip?f=json&where=1%3D1#top",
+        "https://example.org/@agency/keys?keyword=parcels&monkeys=2",
+    ):
+        assert valid(good), good
+    for name in ("token", "access_token", "API_KEY", "X-Amz-Signature", "client_secret", "sig"):
+        assert not valid(f"https://example.org/a?f=json&{name}=x"), name
+    for bad in (
+        "ftp://example.org/a",
+        "https://",
+        "https://u@example.org/",
+        "https://example.org/a b",
+    ):
+        assert not valid(bad), bad
 
 
 def test_release_ids_sort_by_time_as_text():
@@ -119,6 +148,11 @@ def test_latest_names_the_manifest():
     assert latest["manifest"] == f"{latest['release']}/manifest.json"
     entry = {"bytes": latest["manifest_bytes"], "sha256": latest["manifest_sha256"]}
     assert matches(entry, BASE / latest["manifest"])
+    # An id is used once: every deleted one is listed, and the current one is later.
+    withdrawn = latest["withdrawn"]
+    assert withdrawn == sorted(withdrawn) == EXPECTED["withdrawn"] and withdrawn
+    assert latest["release"] > withdrawn[-1]
+    assert not any((BASE / id).exists() for id in withdrawn)
 
 
 def test_the_manifest_lists_every_data_object_in_release_order():
@@ -158,7 +192,7 @@ def test_a_manifest_entry_matches_its_object(path):
     assert metadata[b"parcels:schema"].decode() == MANIFEST["parcel_schema"]
     named = credits(path)
     assert entry["source_ids"] == sorted(c["id"] for c in named)
-    assert entry["license_class"] == release.object_class(c["license_class"] for c in named)
+    assert entry["license_class"] == release.object_class(named)
     assert entry["retrieved"] == min(r["retrieved"] for r in rows).isoformat()
     assert entry["roll_year"] == max((r["roll_year"] for r in rows if r["roll_year"]), default=None)
     if entry["license_class"] == "share-alike":
@@ -184,11 +218,33 @@ def test_the_totals_and_the_keys():
 
 
 def test_an_object_has_one_licence_class():
-    assert release.object_class(["open", "presumed", "attribution"]) == "presumed"
-    assert release.object_class(["share-alike", "share-alike"]) == "share-alike"
-    for bad in (["share-alike", "open"], ["restricted"], ["open", "restricted"], []):
+    def made(*classes, urls="aaa"):
+        return [
+            {"license_class": c, "license_url": f"https://example.org/{u}"}
+            for c, u in zip(classes, urls, strict=False)
+        ]
+
+    assert release.object_class(made("open", "presumed", "attribution", urls="abc")) == "presumed"
+    assert release.object_class(made("share-alike", "share-alike")) == "share-alike"
+    for bad in (
+        made("share-alike", "open"),
+        made("share-alike", "share-alike", urls="ab"),  # two licences, such as ODbL and CC BY-SA
+        made("restricted"),
+        made("open", "restricted"),
+        [],
+    ):
         with pytest.raises(ValueError):
             release.object_class(bad)
+
+
+def test_the_file_check_keeps_share_alike_terms_apart():
+    path = EXPECTED["objects"][-1]
+    named = credits(path)
+    assert len(named) == 2 and check_sources(json.dumps(named), ROWS[path], "public") == []
+    other = [named[0], named[1] | {"license_url": "https://example.org/other"}]
+    assert any("licences" in p for p in check_sources(json.dumps(other), ROWS[path], "public"))
+    rows = [*ROWS[path], ROWS[path][0] | {"source_id": named[1]["id"]}]
+    assert any("geometry" in p for p in check_sources(json.dumps(named), rows, "public"))
 
 
 # --- the area index ----------------------------------------------------------------------
@@ -276,15 +332,22 @@ def test_the_store_entry_is_consistent():
     (store,) = load("stores")["stores"]
     _, code = schema.parse_area(store["area"])
     assert store["id"] == store["area"].replace("/", "-") and store["id"].endswith(code)
-    assert store["path"] == f"stores/relate-{store['relate_version']}/{store['id']}.tar.gz"
+    name = f"{store['id']}-{store['sha256'][:12]}.tar.gz"
+    assert store["path"] == f"stores/relate-{store['relate_version']}/{name}"
     assert not (DIR / store["path"]).exists()
-    assert store["parcels"] == EXPECTED["area"][store["area"]]["parcels"]
+    area = EXPECTED["area"][store["area"]]
+    kept = [p for p in area["objects"] if OBJECTS[p]["license_class"] != "share-alike"]
+    keys = {r["key"] for p in kept for r in ROWS[p]} & set(area["keys"])
+    assert store["parcels"] == len(keys) and store["parcels_left_out"] > 0
+    assert store["parcels"] + store["parcels_left_out"] == area["parcels"]
     adjacent = "TOUCHES" in store["relationships"]
     each = release.MEMORY_PER_PARCEL_WITH_ADJACENCY if adjacent else release.MEMORY_PER_PARCEL
     assert store["memory_estimate_bytes"] == store["parcels"] * each
     layer = store["layers"][0]
     assert (layer["name"], layer["nodes"]) == ("parcels", store["parcels"])
-    assert [c["id"] for c in layer["credits"]] == EXPECTED["area"][store["area"]]["sources"]
+    sources = {s["id"]: s for s in load("sources")["sources"]}
+    assert [c["id"] for c in layer["credits"]] == credited(kept, sorted(keys))
+    assert all(c == {k: sources[c["id"]][k] for k in ("id", *SHARED)} for c in layer["credits"])
 
 
 # --- what a reader must find -------------------------------------------------------------

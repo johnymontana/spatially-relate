@@ -69,7 +69,7 @@ Terms, word for word:
 
 ## Licence class: share-alike
 
-Data derived from these sources takes the same terms. Their files are under `share-alike/` and hold no other source.
+Data derived from these sources takes the same terms. Their files are under `share-alike/` and hold no source with other terms.
 
 ### us-zz-commons
 
