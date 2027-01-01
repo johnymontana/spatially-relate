@@ -127,6 +127,9 @@ rejects a plain ring as ambiguous. A region that covers every longitude may
 also close on another meridian, such as 0° in a 0 to 360 grid. Neither the
 cut nor the pole counts as a boundary, so a point at 180° or at the pole can
 be `within`. The stored feature does not change ([ADR 0080](../../docs/adr/ADR/0080.md)).
+Two parts of a wide multipolygon that share an edge along any meridian join as
+one region, without that edge. Away from ±180° such a multipolygon is invalid:
+`geo-import --validate` skips it, or stops with `--strict`.
 
 ```console
 $ relate run geo-enrich --from Region --predicate touches --props sharedBoundaryM -d ./store

@@ -348,15 +348,17 @@ test("circumpolar regions join their neighbours and hold the poles", async t => 
   await run(graph, "geo-enrich", { ...sides, "from-where": region, predicate: "touches", props: ["sharedBoundaryM"] });
   const { rows } = await graph.query(
     "MATCH (a)-[r:TOUCHES]->(b) RETURN a.key AS a, b.key AS b, r.sharedBoundaryM AS m ORDER BY a.key, b.key");
-  assert.deepEqual(rows.map(({ a, b }) => a + " " + b), ["arctic siberia", "cape pacific", "cape southern",
+  assert.deepEqual(rows.map(({ a, b }) => a + " " + b), ["arctic siberia", "boreal siberia", "cape pacific", "cape southern",
     "east-ice southern", "east-ice west-ice", "pacific southern", "southern west-ice"]);
-  for (const [i, metres] of [[2, 1435034], [4, 4032188], [5, 6969384]]) {
+  for (const [i, metres] of [[3, 1435034], [5, 4032188], [6, 6969384]]) {
     assert.ok(Math.abs(rows[i].m / metres - 1) < 1e-4, JSON.stringify(rows[i]));
   }
+  // The belt closes on longitude 0. The native suite measures this length, within the parity tolerance.
+  assert.ok(Math.abs(rows[1].m / 7170677.748166 - 1) < 1e-8, JSON.stringify(rows[1]));
   await run(graph, "geo-enrich", { ...sides, "from-where": "n.kind <> 'region'", predicate: "within" });
   const within = await graph.query("MATCH (a)-[:WITHIN]->(b) RETURN a.key AS a, b.key AS b ORDER BY a.key");
   assert.deepEqual(within.rows.map(({ a, b }) => a + " " + b), ["cap arctic", "pin-arctic-seam arctic",
-    "pin-east-ice east-ice", "pin-north-pole arctic", "pin-south-pole east-ice", "pin-southern southern",
+    "pin-boreal-cut boreal", "pin-boreal-seam boreal", "pin-east-ice east-ice", "pin-north-pole arctic", "pin-south-pole east-ice", "pin-southern southern",
     "pin-southern-seam southern", "pin-west-ice west-ice"]);
 });
 

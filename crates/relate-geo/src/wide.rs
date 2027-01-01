@@ -1429,7 +1429,9 @@ mod tests {
         let file = include_str!("../../../fixtures/circumpolar.csv");
         let wkt: Vec<&str> = file.split('"').skip(1).step_by(2).collect();
         let mut shapes = Vec::new();
-        for w in wkt.iter().filter(|w| !w.contains("(0 86")) {
+        // The two rings that start at 0 cross ±180°, so the plane draws
+        // another region. The suites that import the file expect their pairs.
+        for w in wkt.iter().filter(|w| !w.contains("((0 ")) {
             let drawn = stored(w);
             let shape = Shape::prepare(drawn.clone(), WGS).unwrap();
             let mut inside = 0;

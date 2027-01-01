@@ -6,6 +6,7 @@ cape,region,"POLYGON ((-79 -56,-56 -56,-56 -40,-70 -40,-71 -47,-79 -47,-79 -56))
 pacific,region,"MULTIPOLYGON (((155 -30,180 -30,180 -10,155 -10,155 -30)),((-180 -56,-79 -56,-79 -47,-75 -20,-83 -10,-180 -10,-180 -56)))"
 arctic,region,"POLYGON ((-180 74,-168 73,-129 73,-125 78,-82 85,-10 85,-10 73,40 73,94 82,180 74,180 90,-180 90,-180 74))"
 siberia,region,"MULTIPOLYGON (((40 65,180 65,180 74,94 82,40 73,40 65)),((-180 65,-168 65,-168 73,-180 74,-180 65)))"
+boreal,region,"POLYGON ((0 50,60 50,120 50,180 50,-120 50,-60 50,0 50,0 65,-60 65,-120 65,180 65,120 65,60 65,0 65,0 50))"
 cap,cap,"POLYGON ((0 86,90 86,180 86,-90 86,0 86))"
 pin-south-pole,pin,POINT (12 -90)
 pin-north-pole,pin,POINT (-33 90)
@@ -15,4 +16,7 @@ pin-southern-seam,pin,POINT (180 -60)
 pin-southern,pin,POINT (0 -50)
 pin-arctic-seam,pin,POINT (-180 80)
 pin-edge,pin,POINT (180 -75)
+pin-boreal-cut,pin,POINT (0 57)
+pin-boreal-seam,pin,POINT (-180 57)
+pin-boreal-edge,pin,POINT (0 50)
 pin-equator,pin,POINT (0 0)
