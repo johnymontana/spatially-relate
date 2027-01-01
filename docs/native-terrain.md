@@ -110,9 +110,9 @@ native raster limits cannot exceed maxCells 1000000 and maxBytes 67108864
 | `points` | One per point |
 | `profile` | One per station and offset |
 | `surface-from-height` | As `points` or `profile`, counted for each of the two bands on its own |
-| `zones` | One per candidate centre, which is any centre in the bounding box of one of the zone's polygons |
+| `zones` | One per candidate centre, which is any centre in the bounding box of a polygon of the zone. Each polygon counts its own, so a centre in two boxes costs two |
 | `point-series` | One per point and slice |
-| `zone-series` | The candidate centres once, then one per included cell on the grid and slice, and at least one per zone and slice |
+| `zone-series` | The candidate centres once, as in `zones`, then one per included cell on the grid and slice, and at least one per zone and slice |
 | `visibility` | One per ray, and one per terrain cell a ray crosses |
 
 All zones of a request share the budget. For one zone over the whole
@@ -146,11 +146,20 @@ soon pass the 768 KiB result.
 ### Go past the ceiling
 
 **Split the work into several requests.** Each request has its own
-budget. Cut a zone along a parallel or meridian that runs between cell
-centres. A centre exactly on the shared edge is on the boundary of both
-parts and belongs to neither, so its cell would be lost. On the
-1440 × 721 grid, whose rows lie at multiples of 0.25°, cut at 0.125°. Put
-this `input` beside the `band` and `data` in `north.json`:
+budget. Cut a zone along a parallel that runs between cell centres. A
+centre exactly on the shared edge is on the boundary of both parts and
+belongs to neither, so its cell would be lost. On the 1440 × 721 grid,
+whose rows lie at multiples of 0.25°, cut at 0.125°.
+
+Cutting along meridians needs more care, because ±180° is an edge too. A
+centre there counts only when one zone covers it from both sides. Keep
+both sides in the same part, as two polygons in the `geometries` of one
+zone, and make both cuts elsewhere, between centres. A western and an
+eastern half, or the two halves of a Pacific zone sent as separate zones,
+lose every centre on that meridian without an error.
+
+For the cut at 0.125°, put this `input` beside the `band` and `data` in
+`north.json`:
 
 ```json
 {"frame": "WGS84", "weights": "area", "zones": [{"id": "north", "geometries": [
@@ -182,10 +191,16 @@ and `max` join as the lowest and highest of the parts. A median,
 percentiles and `std` do not join this way.
 
 To split a long series, send a run of slices in each request, with their
-coordinates in `axes`, and append the columns. Every request pays for the
-candidate centres again. Either way, work out a trend, a threshold count
-or another `reduce` statistic from the joined slice means, since those of
-the parts do not combine in general.
+coordinates in `axes`. Values per zone or point and slice, such as `mean`
+and `validAreaM2`, are ordered by zone or point first. With more than one,
+append them zone by zone: all slices of the first zone from every
+request, then those of the second. Append `coordinates` and other columns
+with one value per slice as they are. Every request pays for the
+candidate centres again.
+
+However you split, work out a trend, a threshold count or another
+`reduce` statistic from the joined slice means, since those of the parts
+do not combine in general.
 
 **Or call the kernel yourself**, where the caller sets the limits. The
 same zone over the whole grid in Node, with the
