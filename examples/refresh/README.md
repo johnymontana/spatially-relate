@@ -16,7 +16,7 @@ earlier geometry. Reading a node's current position cannot date that edge.
 
 ## Run the native lesson
 
-Use the [ten installed extensions](../../README.md#install-all-ten-extensions)
+Use the [installed extensions](../../README.md#install-all-eleven-extensions)
 or run the following from the checkout root. The Python wrapper uses the
 `examples/data/xdg` installation created by the fixture builder. The lesson
 writes only to temporary directories. Run it separately from the builder if
