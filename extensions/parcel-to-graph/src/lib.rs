@@ -306,6 +306,19 @@ struct Tally {
     sales: u64,
 }
 
+/// Whether the run sends a row per parcel to take former owner links
+/// away. A store with no owner yet has no such link.
+fn replaces_owners(session: &mut impl Session, opts: &Opts) -> Result<bool, String> {
+    if !opts.shape.owners {
+        return Ok(false);
+    }
+    let statement = parcels::any_owner(&opts.label).map_err(|e| e.to_string())?;
+    let found = session
+        .read_rows(&statement, json!({}))
+        .map_err(String::from)?;
+    Ok(!found.is_empty())
+}
+
 fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
     let shape = &opts.shape;
     let geo = |e: relate_geo::Error| e.to_string();
@@ -360,12 +373,7 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
         }
     }
     session.ensure_schema(&ddl).map_err(String::from)?;
-    // A store with no owner yet has no link to take away.
-    let owned = shape.owners
-        && !session
-            .read_rows(&parcels::any_owner(&opts.label).map_err(geo)?, json!({}))
-            .map_err(String::from)?
-            .is_empty();
+    let owned = replaces_owners(session, opts)?;
 
     let merge_parcel = statements::merge_feature(&opts.label, false).map_err(geo)?;
     let unlink = parcels::unlink_former_owners(&opts.label).map_err(geo)?;
@@ -657,7 +665,13 @@ fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
     drop(window);
 
     let relationships = links + assessments + sales;
-    let rows = parcels + relationships;
+    // The import sends these rows too, and a row budget counts them.
+    let former = if replaces_owners(session, opts)? {
+        parcels
+    } else {
+        0
+    };
+    let rows = parcels + former + relationships;
     if opts.max_features != 0 && rows > opts.max_features {
         return Err(format!(
             "--max-features {} exceeded by planned use {rows}",

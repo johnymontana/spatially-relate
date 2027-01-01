@@ -41,7 +41,7 @@ From `package/extension.json`:
 | `--plan` | boolean | `false` | Estimate the import and write nothing |
 | `--max-transfer-bytes` | integer | `0` | Refuse files that are larger than this together |
 | `--max-decoded-bytes` | integer | `0` | Refuse to decode more column bytes, or send more row bytes, than this |
-| `--max-features` | integer | `0` | Refuse to send more rows than this. Owners, assessments and sales are rows too |
+| `--max-features` | integer | `0` | Refuse to send more rows than this. Owners, assessments and sales are rows too, and so is the check of a parcel's stored owner links |
 | `--strict` | boolean | `false` | Fail on the first parcel that cannot be read or stored |
 | `--json` | boolean | `false` | Print the run summary as one JSON object |
 
@@ -86,6 +86,7 @@ links to it. Start a new store to remove a name for good.
 `--field` takes the groups `address`, `use`, `value`, `tax`, `improvements`, `lot`, `sale`,
 `owner`, `stack` and `area`, or single columns such as `total_value`. `address` is a group
 and a column, and the name means the group. Identity and geometry are always written.
+A property that holds money always comes with `currency`.
 `--field` does not limit what `--owners`, `--history` and `--sales` write.
 
 A null in the file writes no property. On a second import it removes a value that the first
@@ -117,8 +118,14 @@ estimate: 12 parcels from fixtures/parcels/normalised would be 12 nodes and 0 re
 ```
 
 `--plan` counts the parcels, nodes and relationships a first import would write. It reads
-what the import reads and leaves out the same parcels. It
-estimates the memory it takes to open the store at 2.9 GB per million parcels. That figure
+what the import reads and leaves out the same parcels.
+
+`details.plan.writeRows` of `--json` is the number of rows the import would send to this
+store, so it is a value to give `--max-features`. When the store already holds owner links,
+`--owners` sends one more row for each parcel, to take former links away, and the plan
+counts them. Plan against the store you will import into.
+
+The plan also estimates the memory it takes to open the store, at 2.9 GB per million parcels. That figure
 was measured on one US state without owners, assessments, sales or adjacency. A store with
 parcel adjacency took about twice as much.
 

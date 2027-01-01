@@ -312,7 +312,7 @@ covers windows, field selection, matching parts and missing values
 
 A parcel is one piece of land as a land or tax office records it. `parcel-to-graph` writes
 these labels from files in [the parcel schema](../parcels/schema/parcel.md), which defines
-each property, its unit and the key rules ([ADR 0082](adr/ADR/0082.md)).
+each property, its unit and the key rules ([ADR 0085](adr/ADR/0085.md)).
 
 | Label | Key | Properties beyond the geometry convention |
 | --- | --- | --- |

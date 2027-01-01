@@ -349,6 +349,24 @@ fn fields_label_provenance_and_raw_shape_the_node() {
     );
     assert_eq!(rows, json!([{"u": "2", "t": 2026}]));
 
+    // Money is never stored without its currency.
+    for (field, property) in [
+        ("tax", "taxAmount"),
+        ("sale", "lastSalePrice"),
+        ("land_value", "landValue"),
+    ] {
+        let store = env.store(&format!("money-{field}"));
+        let _ = env.run_checked(PKG, &store, &[&full, "--field", field]);
+        let rows = env.query(
+            &store,
+            &format!(
+                "MATCH (p:Parcel) WHERE p.{property} IS NOT NULL \
+                 RETURN count(p) > 0 AS some, count(p) = count(p.currency) AS all"
+            ),
+        );
+        assert_eq!(rows, json!([{"some": true, "all": true}]), "{field}");
+    }
+
     let summary = env.run_checked(PKG, &env.store("raw"), &[&parcels(COUNTY), "--raw-props"]);
     assert!(warnings(&summary).contains("full profile"), "{summary}");
     refused(&env, &store, &[&full, "--label", "Owner"], "--label Owner");
@@ -478,6 +496,31 @@ fn listing_and_planning_write_nothing() {
     assert_eq!(plan["nodes"], done["nodesCreated"]);
     assert_eq!(plan["relationships"], done["relationshipsCreated"]);
     assert_eq!(plan["writeRows"], done["rowsSent"]);
+
+    // With owners stored, the import also sends a row per parcel to take
+    // former links away. The plan counts it, so its figure is a budget.
+    let planned = env.run_json(PKG, &fresh, &args);
+    let rows = planned["details"]["plan"]["writeRows"].as_u64().unwrap();
+    assert_eq!(rows, plan["writeRows"].as_u64().unwrap() + 55);
+    let (under, exact) = ((rows - 1).to_string(), rows.to_string());
+    let import = [&[source.as_str()], ALL_RECORDS].concat();
+    for plan in [&[][..], &["--plan"]] {
+        refused(
+            &env,
+            &fresh,
+            &[&import[..], plan, &["--max-features", &under]].concat(),
+            "--max-features",
+        );
+    }
+    let again = env.run_checked(
+        PKG,
+        &fresh,
+        &[&import[..], &["--max-features", &exact]].concat(),
+    );
+    assert_eq!(again["rowsSent"], rows);
+    // Without --owners there is no such row.
+    let planned = env.run_json(PKG, &fresh, &[&source, "--plan"]);
+    assert_eq!(planned["details"]["plan"]["writeRows"], 55);
 }
 
 #[test]

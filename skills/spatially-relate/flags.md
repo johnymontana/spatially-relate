@@ -135,7 +135,7 @@ yet.
 | `--list-areas` | Read-only: count the selected parcels in each area and write nothing. Takes the selection flags only |
 | `--max-rows`, `--offset` | A window of parcels, counted in file order after the selection |
 | `--label` | The node label (default `Parcel`) |
-| `--field` | Repeatable: keep only these property groups (`address`, `use`, `value`, `tax`, `improvements`, `lot`, `sale`, `owner`, `stack`, `area`) or single columns. Identity and geometry are always written |
+| `--field` | Repeatable: keep only these property groups (`address`, `use`, `value`, `tax`, `improvements`, `lot`, `sale`, `owner`, `stack`, `area`) or single columns. Identity and geometry are always written, and money always brings `currency` |
 | `--owners` | Also write `(:Owner)` nodes and `OWNED_BY`, where the file holds a name. Takes away links that a later file no longer gives |
 | `--history` | Also write an `(:Assessment)` node for the roll year and `HAS_ASSESSMENT` |
 | `--sales` | Also write a `(:Sale)` node for the last sale and `HAS_SALE` |
@@ -145,7 +145,7 @@ yet.
 | `--max-vertices` | Skip (and name) a parcel with more vertices than this after simplification (default 50000, 0 for no cap) |
 | `--strict` | Fail on the first parcel that cannot be read or stored instead of skipping it |
 | `--plan` | Read-only: estimate parcels, nodes, relationships and the memory to open the store. Writes nothing and records no run |
-| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). `--max-features` counts rows sent. A refusal never advances the source cursor |
+| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). `--max-features` counts rows sent, which `writeRows` of a plan against the same store gives. A refusal never advances the source cursor |
 | `--json` | Print the run summary as one JSON object and nothing else |
 
 ## geo-enrich

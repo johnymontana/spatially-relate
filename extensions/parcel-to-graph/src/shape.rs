@@ -43,7 +43,7 @@ const ASSESSED: &[&str] = &[
     "tax_amount",
     "tax_year",
 ];
-/// An assessment exists when one of these has a value.
+/// The money columns of an assessment, which exists when one has a value.
 const AMOUNTS: &[&str] = &[
     "land_value",
     "improvement_value",
@@ -51,16 +51,18 @@ const AMOUNTS: &[&str] = &[
     "market_value",
     "tax_amount",
 ];
+const SALE_PRICE: &str = "last_sale_price";
 const SALE_COLUMNS: &[(&str, &str)] = &[
     ("last_sale_date", "date"),
     ("last_sale_year", "year"),
     ("last_sale_month", "month"),
-    ("last_sale_price", "price"),
+    (SALE_PRICE, "price"),
     ("currency", "currency"),
 ];
 
 /// Choose the property columns: the identity always, and the named
-/// groups or columns (every group when none is named).
+/// groups or columns (every group when none is named). Money brings its
+/// currency.
 pub fn choose(
     fields: &[String],
     provenance: bool,
@@ -100,6 +102,13 @@ pub fn choose(
             ));
         }
         wanted.insert(c.name);
+    }
+    // An amount without its currency says nothing.
+    if wanted
+        .iter()
+        .any(|c| AMOUNTS.contains(c) || *c == SALE_PRICE)
+    {
+        wanted.insert("currency");
     }
     Ok(contract::columns()
         .iter()
@@ -386,6 +395,14 @@ mod tests {
                 "tax_year"
             ]
         );
+        // Money is never written without its currency.
+        for money in ["tax", "sale", "value", "last_sale_price"]
+            .iter()
+            .chain(AMOUNTS)
+        {
+            assert!(names(&[money]).contains(&"currency"), "{money}");
+        }
+        assert!(!names(&["use", "last_sale_date"]).contains(&"currency"));
         // `address` is a group and a column of it: the group wins.
         assert!(names(&["address"]).contains(&"postcode"));
         assert!(names(&["area"]).contains(&"area_lsoa"));
