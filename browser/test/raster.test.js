@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openRaster, surfaceFromHeight } from "../raster.js";
+import { rasterQuery } from "../generated/relate_geo_raster.js";
 import { rampReader } from "../../examples/terrain/ramp-reader.mjs";
 
 const assets = { rasterWasm: readFileSync(new URL("../generated/relate_geo_raster_bg.wasm", import.meta.url)) };
@@ -43,6 +44,62 @@ test("sampling, masks, arithmetic, frame, datum and class compatibility", async 
   const cover = await grid({ kind: "class" });
   await assert.rejects(cover.points(sample), /nearest/);
   assert.deepEqual([...(await cover.points({ ...sample, method: "nearest" })).values], [0,4,12]);
+});
+
+test("samples are transferable typed columns that tell outside from no data", async () => {
+  // Cell (column, row) holds column + 1000 × row. One cell is masked and one is NaN.
+  const [width, height, count] = [300, 200, 50000];
+  const field = Float64Array.from({ length: width * height }, (_, i) => i % width + 1000 * Math.floor(i / width));
+  const mask = new Uint8Array(field.length).fill(1);
+  mask[1] = 0;
+  field[2] = NaN;
+  const dem = await openRaster({ ...band, width, height }, { data: field, valid: mask }, assets);
+  let seed = 1;
+  const next = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const points = [[0,0],[1,0],[2,0],[-1,0],[299.5,0],
+    ...Array.from({ length: count - 5 }, () => [next() * 340 - 20, next() * 240 - 20])];
+  const result = await dem.points({ frame: "yard", points });
+  for (const key of ["stationM","offsetM","x","y","values"]) assert.ok(result[key] instanceof Float64Array);
+  for (const key of ["valid","quality"]) assert.ok(result[key] instanceof Uint8Array);
+  assert.deepEqual([result.stationM.length, result.offsetM.length], [0, 0]);
+  // A real zero, a masked cell, a NaN cell and two positions off the grid.
+  assert.deepEqual([...result.values.slice(0, 5)], [0, NaN, NaN, NaN, NaN]);
+  assert.deepEqual([...result.valid.slice(0, 5)], [1, 0, 0, 0, 0]);
+  assert.deepEqual([...result.quality.slice(0, 5)], [0, 2, 2, 1, 1]);
+  let valid = 0;
+  points.forEach(([x, y], i) => {
+    const [col, row] = [Math.floor(x + 0.5), Math.floor(y + 0.5)];
+    const inside = col >= 0 && col < width && row >= 0 && row < height;
+    const quality = !inside ? 1 : row === 0 && (col === 1 || col === 2) ? 2 : 0;
+    assert.equal(result.quality[i], quality);
+    assert.equal(result.valid[i], quality === 0 ? 1 : 0);
+    assert.ok(Object.is(result.values[i], quality === 0 ? col + 1000 * row : NaN));
+    assert.ok(result.x[i] === x && result.y[i] === y);
+    valid += result.valid[i];
+  });
+  assert.ok(valid > 30000 && valid < count - 5000);
+  assert.equal(result.coverage, valid / count);
+
+  // Each column owns its buffer, so a worker can transfer it.
+  for (const key of ["x","y","values","valid","quality"]) {
+    assert.equal(result[key].buffer.byteLength, result[key].byteLength);
+  }
+  const moved = structuredClone(result.values, { transfer: [result.values.buffer] });
+  assert.deepEqual([moved.length, result.values.length], [count, 0]);
+  assert.equal((await dem.points({ frame: "yard", points: [[3,1]] })).values[0], 1003);
+
+  // An unresolved offset has no position either.
+  const turn = await (await grid()).profile({ ...profile, line: [...profile.line, profile.line[0]] });
+  assert.ok(turn.stationM instanceof Float64Array && turn.stationM.length === turn.values.length);
+  assert.deepEqual([turn.quality[12], turn.x[12], turn.y[12], turn.values[12]], [3, NaN, NaN, NaN]);
+
+  // No sample is written as text on the way out of the module.
+  const reply = await rasterQuery(JSON.stringify(dem.band), "{}", "points",
+    JSON.stringify({ frame: "yard", points: [[0,0],[-1,0]] }),
+    (x, y, w, h) => x === undefined ? undefined : new Float64Array(w * h).fill(7));
+  assert.deepEqual([...reply.values], [7, NaN]);
+  const { result: rest } = JSON.parse(reply.text);
+  assert.deepEqual([rest.values, rest.x, rest.quality, rest.coverage], [[], [], [], 0.5]);
 });
 
 test("a 0–360° global grid takes -180..180 positions and joins its seam", async () => {
@@ -123,6 +180,56 @@ test("overlapping zones, no-data, percentiles, exclusions and class counts", asy
   excluded.zones[0].exclude = ["POLYGON((1.5 1.5,2.5 1.5,2.5 2.5,1.5 2.5,1.5 1.5))"];
   assert.equal((await high.zones(zones)).zones[0].values.max, 1000);
   assert.equal((await high.zones(excluded)).zones[0].values.max, 5);
+});
+
+test("area weights give a global mean, coverage by area and weighted percentiles", async () => {
+  const globe = { source: "model", layer: "field", kind: "continuous", frame: "WGS84",
+    datum: "unknown", units: "K", affine: [1,0,0,0,-1,90], pixel: "corner", width: 360, height: 180 };
+  // cos² of each cell's central latitude: 1/2 over the centres, about 2/3 over the surface.
+  const warmth = row => Math.cos((89.5 - row) * Math.PI / 180) ** 2;
+  const field = Float64Array.from({ length: 360 * 180 }, (_, i) => warmth(Math.floor(i / 360)));
+  const valid = new Uint8Array(field.length).fill(1).fill(0, 0, 10 * 360);
+  const world = "POLYGON((-180 -90,-90 -90,0 -90,90 -90,180 -90,180 0,180 90,90 90,0 90,-90 90,-180 90,-180 0,-180 -90))";
+  const request = { frame: "WGS84", zones: [{ id: "world", geometries: [world] }] };
+  const model = await openRaster(globe, { data: field }, assets);
+  const { zones: [plain] } = await model.zones(request);
+  const { zones: [all] } = await model.zones({ ...request, weights: "area" });
+  assert.ok(Math.abs(plain.values.mean - 0.5) < 1e-12);
+  assert.ok(Math.abs(all.values.mean - 2 / 3) < 2e-3);
+  assert.deepEqual([all.weights, all.coverage, all.includedAreaM2], ["area", 1, all.validAreaM2]);
+  assert.equal(all.values.mean, all.values.integralM2 / all.validAreaM2);
+  assert.ok(Math.abs(all.validAreaM2 / 510065621724089 - 1) < 1e-9);
+  assert.deepEqual(Object.keys(plain).sort(), ["bufferBytes","coverage","id","included","method",
+    "outside","valid","validAreaM2","values"]);
+  assert.deepEqual(Object.keys(plain.values).sort(), ["max","mean","median","min","percentiles"]);
+  assert.deepEqual(plain, (await model.zones({ ...request, weights: "equal" })).zones[0]);
+
+  // Ten rows without data north of 80°N are 5.6% of the centres and 0.8% of the area.
+  const gap = await openRaster(globe, { data: field, valid }, assets);
+  const strict = { ...request, minCoverage: 0.99 };
+  const { zones: [counted] } = await gap.zones(strict);
+  const { zones: [most] } = await gap.zones({ ...strict, weights: "area" });
+  assert.deepEqual([counted.coverage, counted.values], [170 / 180, null]);
+  assert.equal(most.coverage, most.validAreaM2 / most.includedAreaM2);
+  assert.ok(Math.abs(most.coverage - (1 + Math.sin(80 * Math.PI / 180)) / 2) < 1e-4);
+  assert.ok(most.values.std > 0);
+
+  // Every cell of the yard grid covers 1 m², so its statistics keep their values.
+  const mask = new Uint8Array(25).fill(1);
+  mask[0] = 0;
+  const dem = await grid({}, data, mask);
+  const [roof] = (await dem.zones(zones)).zones;
+  const [byArea,, edge] = (await dem.zones({ ...zones, weights: "area" })).zones;
+  const { std, integralM2, ...same } = byArea.values;
+  assert.deepEqual(same, roof.values);
+  assert.deepEqual([integralM2, byArea.includedAreaM2, byArea.coverage], [24, 8, 0.875]);
+  assert.ok(Math.abs(std - Math.sqrt(138 / 49)) < 1e-12);
+  assert.deepEqual([edge.outside, edge.includedAreaM2, edge.values], [1, 2, null]);
+  const cover = await grid({ kind: "class" });
+  const [codes] = (await cover.zones({ ...zones, percentiles: [], weights: "area" })).zones;
+  assert.deepEqual(codes.values, { histogram: { 0:1, 1:1, 2:2, 4:2, 5:1, 6:1 },
+    areaM2: { 0:1, 1:1, 2:2, 4:2, 5:1, 6:1 } });
+  await assert.rejects(dem.zones({ ...zones, weights: "cell" }), /unknown variant/);
 });
 
 test("approach windows, self exclusion, gaps, terrain and incomplete ray budgets", async () => {

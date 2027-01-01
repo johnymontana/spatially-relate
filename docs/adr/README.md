@@ -95,6 +95,7 @@ release tag before relying on a feature in an installed package.
 | [0075](ADR/0075.md) | Extensions | Release the ten extensions under one tag with a commit-pinned installer | proposed · maintainer review pending | implemented | [Source](../../.github/workflows/release.yml) · [Evidence](ADR/0075.md#evidence) |
 | [0076](ADR/0076.md) | Interoperability | Package the MCP adapter, Python helper and agent skill for their own installers | proposed · maintainer review pending | implemented | [Source](../../mcp/pyproject.toml) · [Evidence](ADR/0076.md#evidence) |
 | [0077](ADR/0077.md) | Geometry | Treat raster longitude as periodic and accept global grids | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/lib.rs) · [Evidence](ADR/0077.md#evidence) |
+| [0078](ADR/0078.md) | Geometry | Weight zonal statistics by cell area on request | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/stats.rs) · [Evidence](ADR/0078.md#evidence) |
 | [0080](ADR/0080.md) | Enrichment | Join features at least 180° wide by cutting them where the other side is not | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/wide.rs) · [Evidence](ADR/0080.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.

@@ -173,6 +173,21 @@ includes the lower half-pixel edge and excludes the upper edge in index
 space. Bilinear interpolation clamps at edge centres within the footprint.
 Any missing neighbour with nonzero weight makes the result missing.
 
+`points` returns one entry per position, in request order, in typed
+arrays. `x`, `y` and `values` are Float64 arrays, and `valid` and
+`quality` are byte arrays. A sample without a value is NaN in `values`
+with 0 in `valid`. `quality` gives the reason: 1 for a position outside
+the grid and 2 for a cell without data. A valid sample is never NaN and
+has quality 0, so an elevation of zero stays a value. Each array owns
+its buffer and can be transferred from a worker.
+
+These columns leave the WASM module as typed arrays. No sample is
+written as text and parsed again, which keeps large batches cheap. With
+Node 22.24.0 and a release build, 100,000 nearest samples of a cached
+1440 × 721 grid took 65 ms. Passing the same result as text took 135 ms.
+The rest is mostly the request, whose positions are still JSON. `zones`
+and `visibility` return short summaries as before.
+
 Use `surfaceFromHeight` only with co-registered ground and height samples.
 It checks dimensions, affine transform, pixel convention, frame, units,
 known datum, positions and interpolation method. Align layers upstream
@@ -219,7 +234,9 @@ meridian. It must stay within ±180° and ±90° and never wraps.
 
 Profile lines and zone polygons use −180° to 180° whatever the grid
 uses, and a line or ring that crosses the antimeridian is split there
-first. [ADR 0077](adr/ADR/0077.md) records these rules.
+first. [ADR 0077](adr/ADR/0077.md) records these rules. Cells of such a
+grid shrink towards the poles, so [weight zones by area](#weight-cells-by-area)
+for a mean over a wide range of latitudes.
 
 ### Work with tiles
 
@@ -306,7 +323,8 @@ an edge remain boundary. A zone in −180° to 180° also finds the columns
 of a 0–360° grid, including a zone that straddles Greenwich.
 Excluded centres leave the denominator. No-data and out-of-bounds
 centres remain in `included`. `validAreaM2` sums whole valid cell areas,
-using ellipsoidal areas for WGS 84. Statistics weight each centre equally.
+using ellipsoidal areas for WGS 84. Statistics weight each centre equally
+unless the request [weights cells by area](#weight-cells-by-area).
 
 Empty and subpixel zones with no included centres have zero coverage.
 Missing data or coverage below `minCoverage` yields `values: null` with
@@ -318,6 +336,59 @@ on Node 24.22.3 with a debug WASM build measured 65,564 KiB peak process
 RSS for 1,000 zones covering 256,000 centres. Decoded peak cache was
 32,768 bytes and the largest zone's sample buffer used 2,048 bytes.
 Process RSS depends on the runtime and build.
+
+### Weight cells by area
+
+On a longitude and latitude grid a cell near a pole covers far less
+ground than one at the equator. Equal weights then pull a mean towards
+high latitudes. Set `weights: "area"` to weigh each included centre by
+the area of its cell. The default, `"equal"`, returns exactly the fields
+and values described above.
+
+```js
+const north = "POLYGON((-180 0,-90 0,0 0,90 0,180 0,180 80,90 80,0 80,-90 80,-180 80,-180 0))";
+const { zones: [zone] } = await model.zones({ frame: "WGS84", weights: "area",
+  zones: [{ id: "north", geometries: [north] }] });
+const { mean, integralM2 } = zone.values;
+console.log(mean === integralM2 / zone.validAreaM2, zone.coverage); // true, 1
+```
+
+The weight is the area that `validAreaM2` sums. In WGS 84 it is the
+ellipsoidal area between the cell's four corners, ending at a pole. In
+a local frame every cell has the same area. Inclusion still tests the
+centre, so a cell counts whole or not at all.
+
+| Field | With `weights: "area"` |
+| --- | --- |
+| `weights` | `"area"`. Absent from a default result |
+| `includedAreaM2` | Area of all included cells, with or without data and beyond the grid |
+| `coverage` | `validAreaM2 / includedAreaM2`. `minCoverage` applies to this share |
+| `included`, `valid`, `outside` | Counts of centres, as before |
+| `values.min`, `values.max` | Unchanged |
+| `values.integralM2` | Sum of value × cell area, in the band's units × m² |
+| `values.mean` | `integralM2 / validAreaM2` |
+| `values.std` | Square root of the weighted mean of squared differences from `mean` |
+| `values.median`, `values.percentiles` | Weighted percentiles, by the rule below |
+| `values.areaM2` | Class grids only: valid area per code, beside the `histogram` counts |
+
+Weighted percentiles sort the valid samples by value, then by weight.
+The first sample is at position 0. Each next one lies further by the
+mean of its weight and the previous sample's. The percentile `p` is
+interpolated linearly at `p / 100` of the last position. Values 10, 20
+and 30 with weights 1, 1 and 2 lie at 0, 1 and 2.5, so the median is at
+1.25 and equals 20 + 10 × 0.25 / 1.5 = 21.67. With equal weights the
+positions are the indices of the unweighted rule. Area weights in a
+local frame therefore return the unweighted mean, median and
+percentiles to within rounding, and add `std` and `integralM2`.
+
+`std` divides by the total weight, with no sample correction. The
+result has no sum of plain values. For a grid of densities, such as
+millimetres of rain, `integralM2` is the total. Cell edges are geodesics
+where the cells of a grid follow parallels. One cell's area differs
+from the latter by up to 0.005% at 1° and 0.13% at 5°, and all cells
+still add up to the ellipsoid. Each sample keeps its area, which doubles
+`bufferBytes` for a zone. [ADR 0078](adr/ADR/0078.md) records these
+choices.
 
 ## Trace directional visibility
 
