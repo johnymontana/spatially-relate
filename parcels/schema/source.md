@@ -149,7 +149,10 @@ The value table's `via.source` names this lookup. Match the value table's
 `join_key.table` to `via.field` on the lookup. The lookup's `join_key.table`
 then matches the `join_key.geometry` common to both records. Either match can
 use several columns. Identical pairs count once. With `via.unique`, ignore
-an origin with multiple targets. Otherwise attach to each target. Apply
+an origin with multiple targets. Only a table of sale facts without owner
+or withholding fields can request this. Discarding an ambiguous pair from
+another kind of table could also discard a redaction. Otherwise attach to
+each target. Apply
 the same ambiguity, withholding and attribution rules as for direct joins.
 A contributing lookup is credited along with the value table.
 

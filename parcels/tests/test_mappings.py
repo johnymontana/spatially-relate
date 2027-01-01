@@ -121,6 +121,7 @@ def test_links_headers_and_table_counts(work, tmp_path):
         access={"header": ["KEY", "AMT"]},
         join_key={"table": "KEY", "geometry": "ID"},
         manual=True,
+        owners={"present": False},
         via={"source": "us-zz-link", "field": "TX", "unique": True},
     )
     other = table(tmp_path, "other", "ID,USE\n2,123\n", {"use_code": "USE"})
@@ -176,3 +177,17 @@ def test_gml_never_loads_a_schema(work, tmp_path):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_unique_never_discards_withholding_evidence(tmp_path):
+    for field in ("owner_name", "address", "use_desc", "owner_mailing"):
+        p = table(
+            tmp_path,
+            "sale",
+            "ID,VALUE\n",
+            {field: "VALUE"},
+            owners={"present": field.startswith("owner")},
+            via={"source": "us-zz-lookup", "field": "TX", "unique": True},
+        )
+        with pytest.raises(PipelineError, match="via.unique is for sale facts only"):
+            load(p)

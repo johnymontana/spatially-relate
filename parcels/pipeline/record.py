@@ -266,6 +266,13 @@ def _faults(data: dict[str, Any]):
         yield "access.header requires a csv"
     if "via" in data and ("joins" not in data or not conform or access.get("parts")):
         yield "via requires an unpartitioned table with mapped values"
+    if data.get("via", {}).get("unique"):
+        # Reject ambiguous links only when doing so cannot discard evidence of withholding.
+        if (data["owners"]["present"] or "withheld" in data or
+            set(conform) - {"last_sale_date", "last_sale_price", "last_sale_year", "last_sale_month"}):
+            yield "via.unique is for sale facts only, without owners or withholding rules"
+    if not conform and "withheld" in data:
+        yield "a join lookup cannot carry withholding rules"
     if not conform and (data["owners"]["present"] or access.get("parts") or data["coverage"].get("jurisdiction")):
         yield "a join lookup must be one table without owner names or a jurisdiction"
     for code, part in access.get("parts", {}).items():
