@@ -44,19 +44,19 @@ example, lockfile and cache together. Reinstall with
 
 For a release archive, check
 [GitHub Releases](https://github.com/johnymontana/spatially-relate/releases)
-for `browser-v0.6.0`. If available, download the archive, `SHA256SUMS` and
+for `browser-v1.0.0`. If available, download the archive, `SHA256SUMS` and
 `compatibility.md` from that release. From your application directory,
 verify the archive before installing it.
 
 ```sh
 sha256sum -c SHA256SUMS
-npm install ./johnymontana-spatially-relate-0.6.0.tgz
+npm install ./johnymontana-spatially-relate-1.0.0.tgz
 ```
 
 The [release workflow](https://github.com/johnymontana/spatially-relate/blob/main/.github/workflows/browser-release.yml)
 checks a clean installation and records compressed sizes in `sizes.json`.
 The registry install above is the default for applications.
-If the archive is unavailable, build it from a 0.6.0 checkout using
+If the archive is unavailable, build it from a 1.0.0 checkout using
 Node.js 22, Rust 1.99+, Clang/LLVM and `wasm-pack`.
 
 ```sh
@@ -67,7 +67,7 @@ npm ci
 npm pack
 
 # In your application
-npm install /path/to/browser/johnymontana-spatially-relate-0.6.0.tgz
+npm install /path/to/browser/johnymontana-spatially-relate-1.0.0.tgz
 ```
 
 The archive includes TypeScript declarations, the spatial bridge and
