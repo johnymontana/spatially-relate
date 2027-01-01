@@ -1,0 +1,37 @@
+{
+  "id": "gb-eng-inspire-lookup",
+  "coverage": {
+    "country": "gb",
+    "region": "eng"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "file",
+    "url": "../out/pp-inspire-id-lookup.csv",
+    "format": "csv",
+    "header": [
+      "transaction_id",
+      "inspire_id"
+    ]
+  },
+  "cadence": "monthly",
+  "license": {
+    "class": "attribution",
+    "url": "https://www.gov.uk/government/statistical-data-sets/transaction-unique-identifier-and-inspire-id-look-up-table-dataset",
+    "text": "Our INSPIRE ID Look Up Table dataset is released under the Open Government Licence (OGL). You need to make sure you understand the terms of the OGL before using the data.\nIf you use or publish our INSPIRE ID Lookup Table dataset, you must add the following attribution statement:\nContains HM Land Registry data © Crown copyright and database right [year of supply or date of publication]. This data is licensed under the Open Government Licence v3.0.\nPlease note that, if you use the Look Up Table dataset in conjunction with address data from Price Paid Data, your use of the address data remains subject to the Price Paid Data licensing conditions.",
+    "attribution": true,
+    "attribution_text": "Contains HM Land Registry data © Crown copyright and database right 2026. This data is licensed under the Open Government Licence v3.0.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "manual": true,
+  "joins": "gb-eng-inspire",
+  "join_key": {
+    "table": "inspire_id",
+    "geometry": "INSPIREID"
+  },
+  "conform": {},
+  "notes": "HM Land Registry INSPIRE ID Look Up Table. The two columns are the Price Paid transaction identifier and the INSPIRE ID. The first publication was on 28 August 2026. Only new freehold sales are covered. For a local join, concatenate the published monthly CSV files without adding a header, in a private scratch directory beside copies of these records. For example, https://price-paid-data.publicdata.landregistry.gov.uk/pp-inspire-id-lookup-nov-2026.csv supplied 75,675 links for 70,239 transactions. The page links the current month. Older months can be missing. Do not infer a complete history. A later month may link a transaction to a different polygon. Use the year of supply in the credit. The linked Price Paid address data carries additional restrictions and has no mapping here."
+}
