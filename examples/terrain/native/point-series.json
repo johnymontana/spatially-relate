@@ -1,5 +1,5 @@
 {
   "band": {"source": "model", "layer": "tas", "kind": "continuous", "frame": "yard", "datum": "unknown", "units": "K", "affine": [1, 0, 0, 0, 1, 0], "pixel": "center", "width": 2, "height": 1, "axes": [{"name": "time", "values": [2000, 2001, 2004], "units": "year"}, {"name": "level", "values": [1000, 500], "units": "hPa"}]},
   "data": [10, 11, 0, 0, 10.5, 12.5, 0, 0, 12, null, 0, 0],
-  "input": {"frame": "yard", "points": [[0, 0], [1, 0]], "select": {"level": {"index": 0}}, "along": {"axis": "time"}, "reduce": {"statistics": ["mean", "min", "max", "sum", "trend"]}}
+  "input": {"frame": "yard", "points": [[0, 0], [1, 0]], "select": {"level": {"index": 0}}, "along": {"axis": "time"}, "reduce": {"statistics": ["mean", "min", "max", "sum", "trend"], "thresholds": [{"greaterThan": 10.5}, {"atLeast": 10.5}]}}
 }
