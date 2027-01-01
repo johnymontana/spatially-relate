@@ -30,6 +30,52 @@ it on the new edition before switching readers.
 To move a reader from additive `NEAR` links to a managed derivation, follow
 [migrate a proximity join](migrate-proximity-join.qmd).
 
+## Features to import again
+
+Builds up to 0.4.0 could store a `bbox` and `loc` that miss part of a
+feature that circles the globe or encloses a pole. Later builds store
+[the longitudes a box covers](https://github.com/johnymontana/spatially-relate/blob/main/docs/conventions.md#the-longitudes-a-box-covers).
+This query lists every WGS 84 feature that can be affected: its stored
+box crosses the antimeridian or is at least 180° wide.
+
+```cypher
+MATCH (n)
+WHERE n.frame IS NULL
+  AND (n.bbox[0] > n.bbox[2] OR n.bbox[2] - n.bbox[0] >= 180)
+RETURN labels(n) AS labels, n.key AS key, n.bbox AS bbox
+ORDER BY labels, key
+```
+
+It also lists correct features, such as Fiji, and still lists them after
+the new import. Importing those again is harmless because writes merge on
+`key`. An empty result means that no feature needs a new import.
+
+1. Find the import of each listed label. `args` holds its flags. A
+   `source` that starts with `private-` masks a local path, so you need
+   your own note of the file.
+
+   ```cypher
+   MATCH (r:GeoImportRun) WHERE r.tool <> 'geo-enrich'
+   RETURN r.tool, r.source, r.args, r.finishedAt ORDER BY r.finishedAt
+   ```
+
+2. Run that command again with a build from after 0.4.0, on the same
+   source, with the same label, `--key` and other flags. A different key
+   would create second copies.
+3. Check one feature that covers every longitude. Its `bbox` is now
+   `[-180, south, 180, north]`.
+
+An import does not rerun joins or routes. Afterwards, run `geo-enrich`
+again with its original flags in these cases:
+
+| Earlier join | Why | Stale relationships |
+|---|---|---|
+| `dwithin` without `--geometry`, `knn`, `h3`, `delaunay`, `voronoi` | They measure from `loc`, which can have moved | Delete those of the listed features first. A join adds and updates relationships and removes none |
+| A predicate such as `touches` that filtered a wide feature out, or stopped on it | `geo-enrich` now accepts [wide and polar features](https://github.com/johnymontana/spatially-relate/blob/main/extensions/geo-enrich/README.md#wide-and-polar-features) | None. Run it without the filter |
+| Any join with `--bbox` | The box selects features by `loc` | Delete those of the listed features first |
+
+Other predicate joins read `geom`, which does not change.
+
 ## Proposals and deprecation
 
 [The decision index](https://github.com/johnymontana/spatially-relate/tree/main/docs/adr)

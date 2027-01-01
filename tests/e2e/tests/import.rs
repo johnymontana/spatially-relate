@@ -1378,3 +1378,88 @@ fn global_regions_validate_and_their_boxes_hold_them() {
         "{err}"
     );
 }
+
+/// The query of the compatibility guide, read from the page so that the
+/// page is what is tested.
+fn reimport_query() -> String {
+    let page = e2e::workspace_root().join("examples/site/compatibility.qmd");
+    let text = std::fs::read_to_string(page).unwrap();
+    let section = text
+        .split("\n## Features to import again\n")
+        .nth(1)
+        .expect("the section of the upgrade query");
+    let block = section.split("```cypher\n").nth(1).expect("a query");
+    block.split("```").next().unwrap().to_string()
+}
+
+/// Issue #319: a store written before #284 was fixed still holds boxes
+/// that miss part of a feature. The documented query finds them, and
+/// importing the layer again corrects them in place.
+#[test]
+fn the_upgrade_query_finds_features_to_import_again() {
+    let Some((_serial, env)) = env() else { return };
+    let store = env.store("borders-upgrade");
+
+    // Three countries of the committed pack: one round the pole, one
+    // across the antimeridian, one that is neither.
+    let pack = e2e::workspace_root().join("web/public/stores/borders/n-Country.jsonl");
+    let countries: Vec<Value> = std::fs::read_to_string(pack)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|c| ["ATA", "FJI", "PRT"].contains(&c["key"].as_str().unwrap()))
+        .collect();
+    assert_eq!(countries.len(), 3);
+    let mut csv = String::from("id,geom\n");
+    for c in &countries {
+        let (key, geom) = (c["key"].as_str().unwrap(), c["geom"].as_str().unwrap());
+        csv += &format!("{key},\"{geom}\"\n");
+    }
+    let file = env.path("countries.csv");
+    std::fs::write(&file, csv).unwrap();
+    let import = [
+        file.to_str().unwrap(),
+        "--label",
+        "Country",
+        "--key",
+        "id",
+        "--wkt-column",
+        "geom",
+    ];
+    env.run_checked(PKG, &store, &import);
+
+    // Version 0.3.0 stored Antarctica like this in the borders pack. Its
+    // other spatial properties were the same as now.
+    env.query(
+        &store,
+        "MATCH (n:Country {key: 'ATA'}) \
+         SET n.bbox = [0.868195, -90.0, -0.228637, -63.27066], \
+             n.loc = point({longitude: -172.1664245, latitude: -76.63533}) \
+         RETURN n.key AS key",
+    );
+    let query = reimport_query();
+    let found = rows(&env, &store, &query);
+    // Fiji is correct. The page says that the query lists such features.
+    assert_eq!(strings(&found, "key"), ["ATA", "FJI"]);
+    assert_eq!(found[0]["labels"], json!(["Country"]));
+
+    let again = env.run_checked(PKG, &store, &import);
+    assert_eq!(again["nodesCreated"], 0);
+    let ata = "MATCH (n:Country {key: 'ATA'}) \
+               RETURN n.bbox AS bbox, [n.loc.x, n.loc.y] AS loc";
+    let ata = rows(&env, &store, ata);
+    assert_eq!(ata[0]["bbox"], json!([-180.0, -90.0, 180.0, -63.27066]));
+    let pack_ata = countries.iter().find(|c| c["key"] == "ATA").unwrap();
+    assert_eq!(ata[0]["bbox"], pack_ata["bbox"]);
+    assert_eq!(ata[0]["loc"], pack_ata["loc"]);
+
+    // A box of four corners had no width before #284 was fixed. A query
+    // for wide boxes alone would miss it.
+    env.query(
+        &store,
+        "CREATE (n:Zone {key: 'box', srid: 4326, bbox: [180.0, -10.0, -180.0, 10.0]}) \
+         RETURN n.key AS key",
+    );
+    let found = rows(&env, &store, &query);
+    assert_eq!(strings(&found, "key"), ["ATA", "FJI", "box"]);
+}
