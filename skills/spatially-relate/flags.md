@@ -133,6 +133,7 @@ release exists yet, and no address is built in.
 | `--area` | Repeatable: import the parcels that lie in this area, `<country>/<kind>/<code>`, such as `us/county/55025` or `gb/lad/E09000033`. Repeats are a union. `--list-areas` shows the codes present |
 | `--bbox` | `minLon,minLat,maxLon,maxLat`. Keeps parcels whose bounds meet the box |
 | `--polygon` | WKT, or a file of GeoJSON or WKT polygons, in WGS 84. Keeps parcels that intersect one of them |
+| `--no-share-alike` | Leave out the files with a share-alike source, whose terms bind what is derived from them. Not with `--list-areas` |
 | `--list-areas` | Read-only: count the selected parcels in each area and write nothing. Takes the selection flags only. With `--release` and no selector it reads the release's index and no parcel |
 | `--area-name` | With `--list-areas` and `--release`: list only the areas whose name contains this text, in any case. Use the selector it prints with `--area` |
 | `--max-rows`, `--offset` | A window of parcels, counted in file order after the selection. `--offset` with `--release` needs the release id in the address |

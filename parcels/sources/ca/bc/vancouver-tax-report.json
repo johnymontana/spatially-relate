@@ -1,0 +1,55 @@
+{
+  "id": "ca-bc-vancouver-tax-report",
+  "coverage": {
+    "country": "ca",
+    "region": "bc"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/property-tax-report/exports/csv?refine=report_year%3A{year}&delimiter=%2C",
+    "format": "csv",
+    "year": 2026
+  },
+  "cadence": "weekly",
+  "license": {
+    "class": "restricted",
+    "url": "https://opendata.vancouver.ca/pages/licence/",
+    "text": "You are encouraged to use the information that is available under this licence with only a few conditions.\n\nThe Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below.\n\nYou are free to:\nCopy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose.\n\nYou must, where you do any of the above:\nAcknowledge the source of the Information by including any attribution statement specified by the Information Provider and, where possible, provide a link to this licence.\n\nIf the Information Provider does not provide a specific attribution statement, or if you are using information from several information providers and multiple attributions are not practical for your product or application, you must use the following attribution statement:\nContains information licensed under the Open Government Licence – Vancouver.\n\nExemptions\nThis licence does not grant you any right to use:\nPersonal Information\nInformation or Records not accessible under the Freedom of Information and Protection of Privacy Act (B.C.)\nThird party rights the Information Provider is not authorized to licence\nThe names, crests, logos, or other official marks of the Information Provider\nInformation subject to other intellectual property rights, including patents, trade-marks and official marks\n\nNon-endorsement\nThis licence does not grant you any right to use the Information in a way that suggests any official status or that the Information Provider endorses you or your use of the Information.",
+    "attribution": true,
+    "attribution_text": "Contains information licensed under the Open Government Licence – Vancouver.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "joins": "ca-bc-parcels",
+  "join_key": {
+    "table": "pid",
+    "geometry": "PID_FORMATTED"
+  },
+  "conform": {
+    "roll_year": "tax_assessment_year",
+    "number": "to_civic_number",
+    "street": "street_name",
+    "unit": "from_civic_number",
+    "locality": {
+      "value": "Vancouver, City of"
+    },
+    "postcode": "property_postal_code",
+    "land_value": {
+      "field": "current_land_value",
+      "kind": "market"
+    },
+    "improvement_value": {
+      "field": "current_improvement_value",
+      "kind": "market"
+    },
+    "value_year": "tax_assessment_year",
+    "tax_amount": "tax_levy",
+    "tax_year": "tax_assessment_year",
+    "year_built": "year_built"
+  },
+  "notes": "Publisher: City of Vancouver, with data of BC Assessment. Landing page: https://opendata.vancouver.ca/explore/dataset/property-tax-report/. It adds address, values, tax and year built to the parcels of the city.\n\nEarlier sample, 2027-01-01: the dataset's entry (modified 2026-12-28, current year updated weekly), its field descriptions, the licence page, and the export for report year 2026, which was read in full: 229,255 rows, 66 MB. 228,714 rows have a PID, in the dashed form of PID_FORMATTED. In a sample of 880 Vancouver parcels of ca-bc-parcels, 855 found a row and 848 have values.\n\nThe URL asks for one report year. The dataset has the years from 2020, and a PID has a row in each. Check the next report for actual rows before changing access.year. A future year can return a header with no data. The older rolls are in other datasets of the portal.\n\n87 PIDs have several rows, because one title can hold several assessment folios. None of them attaches, so that one folio's value is not shown as the title's.\n\nValues: the portal calls current_land_value and current_improvement_value market value and actual value, before exemptions, so the kind is market. No total is published. 5,707 rows have no assessment year and no values: a new or a replaced lot. tax_levy is the total of the tax notice, with utilities and local charges, and is empty from January until June of its year.\n\nAddress: the field descriptions call from_civic_number the house number and to_civic_number the end of a range. The data says otherwise. All but 4 of the rows with one number have it in to_civic_number, and for strata lots from_civic_number is the unit. Of 116,666 strata rows with both, to_civic_number equals the civic number of the city's own property parcel polygon in 92,562 and from_civic_number in 33. So the record maps them as house number and unit. That is inferred. It is wrong for a few rows where the two numbers are a range.\n\nzoning_district and zoning_classification are zoning and not use, so no use is mapped.\n\nVancouver's open licence excludes third-party rights the City cannot license. The catalogue identifies BC Assessment as a source of the values. Its own website limits commercial use and requires consent for redistribution (https://info.bcassessment.ca/Pages/Terms_Of_Use.aspx and https://info.bcassessment.ca/Copyright). It is unclear whether those restrictions reach the City's export. Until a person confirms the City's sublicensing authority, treat the table as restricted. Supply --table explicitly to include it in local work.\n\nThe robots.txt of the portal asks crawlers to stay out of /api/. The export is the portal's documented API. Fetch it seldom, and once per run.",
+  "manual": true
+}

@@ -107,10 +107,34 @@
             "pattern": "^[A-Z0-9]+$"
           },
           "additionalProperties": {
-            "type": "string",
-            "minLength": 1
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "part"
+                ],
+                "minProperties": 2,
+                "properties": {
+                  "part": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "srs": {
+                    "$ref": "#/$defs/srs"
+                  },
+                  "join_key": {
+                    "$ref": "#/$defs/join_key"
+                  }
+                }
+              }
+            ]
           },
-          "description": "One file per jurisdiction: from jurisdiction code to the text that replaces {part} in url."
+          "description": "One file per jurisdiction: from jurisdiction code to the text that replaces {part} in url, or to an object with that text and the srs or join_key of this file alone."
         },
         "encoding": {
           "enum": [
@@ -161,6 +185,26 @@
               }
             }
           ]
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 1900,
+          "maximum": 2999,
+          "description": "The vintage that replaces {year} in url, the parts and layer. probe asks for the next one."
+        },
+        "ignore_case": {
+          "const": true,
+          "description": "The case of field names differs between files of this source, and is ignored without a warning."
+        },
+        "header": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "uniqueItems": true,
+          "description": "Names of the columns of a headerless comma-separated file, in order."
         }
       },
       "allOf": [
@@ -419,42 +463,79 @@
       "description": "Texts that mean no value in any mapped field of this source."
     },
     "non_parcel": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "field"
-      ],
-      "properties": {
-        "field": {
-          "type": "string",
-          "minLength": 1
-        },
-        "values": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "pattern": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
       "oneOf": [
         {
-          "required": [
-            "values"
-          ]
+          "$ref": "#/$defs/non_parcel"
         },
         {
-          "required": [
-            "pattern"
-          ]
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/non_parcel"
+          }
         }
       ]
+    },
+    "withheld": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "What the source withholds, or what must not be published from it.",
+      "properties": {
+        "address": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "markers": {
+              "$ref": "#/$defs/markers",
+              "description": "Texts that stand in place of a withheld address."
+            },
+            "fields": {
+              "$ref": "#/$defs/markers",
+              "description": "Source fields that are all blank when the source withholds an address."
+            }
+          }
+        },
+        "use": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "pattern": {
+              "type": "string",
+              "minLength": 1
+            },
+            "scope": {
+              "enum": [
+                "row",
+                "jurisdiction"
+              ],
+              "description": "jurisdiction: one such row withholds the use columns of the whole jurisdiction."
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "values"
+              ]
+            },
+            {
+              "required": [
+                "pattern"
+              ]
+            }
+          ]
+        }
+      }
     },
     "joins": {
       "type": "string",
@@ -463,20 +544,7 @@
       "description": "Id of the geometry source that this table source adds columns to."
     },
     "join_key": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "table",
-        "geometry"
-      ],
-      "properties": {
-        "table": {
-          "$ref": "#/$defs/fields"
-        },
-        "geometry": {
-          "$ref": "#/$defs/fields"
-        }
-      }
+      "$ref": "#/$defs/join_key"
     },
     "latest": {
       "enum": [
@@ -492,9 +560,7 @@
       "type": "object",
       "properties": {
         "srs": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^EPSG:\\d+$"
+          "$ref": "#/$defs/srs"
         },
         "land_value": {
           "$ref": "#/$defs/value_mapping"
@@ -510,6 +576,34 @@
         },
         "owner_name_2": {
           "$ref": "#/$defs/name_mapping"
+        },
+        "parcel_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/mapping"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "fallback"
+              ],
+              "properties": {
+                "fallback": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 2,
+                  "uniqueItems": true
+                },
+                "nulls": {
+                  "$ref": "#/$defs/markers"
+                }
+              }
+            }
+          ]
         }
       },
       "propertyNames": {
@@ -558,6 +652,31 @@
     "notes": {
       "type": "string",
       "minLength": 1
+    },
+    "manual": {
+      "const": true,
+      "description": "A local table recipe that must be explicitly requested."
+    },
+    "via": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "field"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^(us|ca|gb)(-[a-z0-9]+)+$"
+        },
+        "field": {
+          "$ref": "#/$defs/fields"
+        },
+        "unique": {
+          "const": true,
+          "description": "Accept only origins linked to one distinct target."
+        }
+      }
     }
   },
   "dependentRequired": {
@@ -568,6 +687,12 @@
       "joins"
     ],
     "latest": [
+      "joins"
+    ],
+    "manual": [
+      "joins"
+    ],
+    "via": [
       "joins"
     ]
   },
@@ -890,8 +1015,66 @@
             },
             "nulls": {
               "$ref": "#/$defs/markers"
+            },
+            "formats": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "%[dj]"
+              },
+              "description": "Tried in order; the first that fits decides."
+            },
+            "pivot": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99,
+              "description": "The last two-digit year that is 20yy. A later one is 19yy."
+            },
+            "null_years": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer"
+              },
+              "description": "Years that mean no date."
             }
+          },
+          "not": {
+            "required": [
+              "format",
+              "formats"
+            ]
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sum"
+          ],
+          "properties": {
+            "sum": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "nulls": {
+              "$ref": "#/$defs/markers"
+            }
+          },
+          "description": "The sum of source fields; nulls and blanks are left out."
         },
         {
           "type": "object",
@@ -981,6 +1164,40 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "sum"
+          ],
+          "properties": {
+            "sum": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "kind": {
+              "enum": [
+                "market",
+                "assessed",
+                "taxable",
+                "acquisition"
+              ]
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "nulls": {
+              "$ref": "#/$defs/markers"
+            }
+          },
+          "description": "The sum of source fields; nulls and blanks are left out."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
             "value"
           ],
           "properties": {
@@ -1026,6 +1243,64 @@
               "$ref": "#/$defs/markers"
             }
           }
+        }
+      ]
+    },
+    "srs": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^EPSG:\\d+$"
+    },
+    "join_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "geometry"
+      ],
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/fields"
+        },
+        "geometry": {
+          "$ref": "#/$defs/fields"
+        }
+      }
+    },
+    "non_parcel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ],
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/fields"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "values"
+          ]
+        },
+        {
+          "required": [
+            "pattern"
+          ]
         }
       ]
     }

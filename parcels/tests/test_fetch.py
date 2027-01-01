@@ -2,6 +2,7 @@
 
 import email.utils
 import json
+import os
 import re
 import threading
 import time
@@ -12,7 +13,9 @@ import pytest
 
 from parcels.pipeline.conform import conform
 from parcels.pipeline.fetch import Client, Response, fetch, probe, urllib_transport
+from parcels.pipeline.record import load
 from parcels.pipeline.run import run
+from parcels.pipeline.state import inputs_of, read_state
 from parcels.pipeline.work import PipelineError, read_json
 from parcels.tests.pipeline import (
     BLOCKS,
@@ -36,6 +39,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.files, self.log, self.cuts, self.busy = {}, [], [], 0
         self.head, self.layer = True, None
+        self.redirects, self.head_status = {}, {}
         self.url = f"http://127.0.0.1:{self.server_port}"
 
 
@@ -67,6 +71,10 @@ class Handler(BaseHTTPRequestHandler):
             s.busy -= 1
             return self.answer(503, b"busy", {"Retry-After": "7"})
         url = urllib.parse.urlparse(self.path)
+        if url.path in s.redirects:
+            return self.answer(302, headers=s.redirects[url.path])
+        if self.command == "HEAD" and url.path in s.head_status:
+            return self.answer(s.head_status[url.path])
         if s.layer and url.path.startswith("/layer"):
             query = dict(urllib.parse.parse_qsl(url.query))
             return self.answer(200, json.dumps(s.layer(url.path, query)).encode())
@@ -158,6 +166,123 @@ def test_last_modified_and_a_server_without_head(work, tmp_path, server, client)
     assert probe(path, work, client).detail["changed"] is False
     assert server.log[-1][2]["Range"] == "bytes=0-0"
     assert fetch(path, work, client).counts["unchanged"] == 1
+
+
+def test_session_cookies_follow_a_redirect_and_stay_in_memory(work, tmp_path, server):
+    cookie = "parcel_session=synthetic"
+    server.redirects["/start"] = {"Location": "/data", "Set-Cookie": f"{cookie}; Path=/"}
+    server.files["/data"] = (BODY, '"v1"')
+    path = remote(tmp_path, server, "/start")
+    client = Client(delay=0)
+    assert probe(path, work, client).detail["reachable"]
+    fetch(path, work, client)
+    probe(remote(tmp_path, server, "/data"), work, Client(delay=0))
+    assert [(verb, target, h.get("Cookie")) for verb, target, h in server.log] == [
+        ("HEAD", "/start", None),
+        ("HEAD", "/data", cookie),
+        ("GET", "/start", cookie),
+        ("GET", "/data", cookie),
+        ("HEAD", "/data", None),
+    ]
+    assert all(cookie not in file.read_text() for file in work.root.rglob("*.json"))
+
+
+def test_probe_uses_one_byte_for_a_missing_head(work, tmp_path, server, client, slept):
+    server.files["/parcels.gpkg"] = (BODY, '"v1"')
+    server.head_status["/parcels.gpkg"] = 404
+    report = probe(remote(tmp_path, server), work, client)
+    assert report.detail["reachable"] and report.detail["files"][0]["bytes"] == len(BODY)
+    assert [e[0] for e in server.log] == ["HEAD", "GET"]
+    assert server.log[-1][2]["Range"] == "bytes=0-0"
+    assert slept == [0.5, 0.5]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refusal_stops_the_probe(work, tmp_path, server, client, status):
+    server.head_status["/roll-2025"] = status
+    path = remote(tmp_path, server, "/roll-{year}", year=2025)
+    report = probe(path, work, client)
+    assert not report.detail["reachable"] and not report.detail["nextVintage"]["reachable"]
+    assert [(method, path) for method, path, _ in server.log] == [("HEAD", "/roll-2025")]
+
+
+def test_probe_discovers_the_next_vintage_without_using_it(work, tmp_path, server, client):
+    path = remote(tmp_path, server, "/roll-{year}", year=2025)
+    server.files["/roll-2025"] = (BODY, '"v1"')
+    fetch(path, work, client)
+    report = probe(path, work, client)
+    assert report.detail["reachable"] and report.detail["changed"] is False
+    assert not report.detail["nextVintage"]["reachable"] and not report.warnings
+    server.files["/roll-2026"] = (BODY + b"x", '"v2"')
+    report = probe(path, work, client)
+    later = report.detail["nextVintage"]
+    assert later["year"] == 2026 and later["reachable"] and later["files"][0]["etag"] == '"v2"'
+    assert report.detail["changed"] is False
+    assert fetch(path, work, client).counts["unchanged"] == 1
+    assert server.log[-1][1] == "/roll-2025"
+    assert work.path("raw/us-zz-test/data.gpkg").read_bytes() == BODY
+    del server.files["/roll-2025"]
+    report = probe(path, work, client)
+    assert not report.detail["reachable"] and report.detail["nextVintage"]["reachable"]
+
+
+def test_probe_requires_every_dated_part(work, tmp_path, server, client):
+    parts = {"99001": {"part": "a-{year}", "srs": "EPSG:4326"}, "99002": "b-{year}"}
+    path = remote(tmp_path, server, "/{part}", year=2025, parts=parts)
+    for name in ("/a-2025", "/b-2025", "/a-2026"):
+        server.files[name] = (BODY, None)
+    report = probe(path, work, client)
+    assert report.detail["reachable"]
+    later = report.detail["nextVintage"]
+    assert not later["reachable"]
+    assert [(f["part"], f["reachable"]) for f in later["files"]] == [
+        ("99001", True),
+        ("99002", False),
+    ]
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_sources_share_a_download_but_keep_their_own_state(
+    work, tmp_path, server, client, monkeypatch, links
+):
+    if not links:
+
+        def unsupported(*_):
+            raise OSError("no hard links")
+
+        monkeypatch.setattr(os, "link", unsupported)
+    server.files["/parcels.gpkg"] = (BODY, '"v1"')
+    first = load(remote(tmp_path, server))
+    other = load(
+        record(
+            tmp_path,
+            "us-zz-roll",
+            server.url + "/parcels.gpkg",
+            "gpkg",
+            {"use_code": "USE"},
+            access={"protocol": "http"},
+            joins=first.id,
+            join_key={"table": "ID", "geometry": "PARCELID"},
+        )
+    )
+    fetch(first, work, client)
+    shared = fetch(other, work, client)
+    assert len(server.log) == 1 and shared.counts["shared"] == 1
+    assert shared.detail["changed"] and shared.counts["downloaded"] == 0
+    assert read_state(first, work)["id"] == first.id
+    assert read_state(other, work)["id"] == other.id
+    a = inputs_of(first, work).files[0][1]
+    b = inputs_of(other, work).files[0][1]
+    assert a != b and a.read_bytes() == b.read_bytes() == BODY
+    assert a.samefile(b) is links
+    server.files["/parcels.gpkg"] = (BODY + b"x", '"v2"')
+    assert fetch(first, work, client).counts["downloaded"] == 1
+    assert b.read_bytes() == BODY and a.read_bytes() == BODY + b"x"
+    assert fetch(other, work, client).counts["shared"] == 1
+    assert b.read_bytes() == BODY + b"x" and len(server.log) == 2
+    assert fetch(first, work, client).counts["unchanged"] == 1
+    assert fetch(other, work, client).detail["changed"] is False
+    assert len(server.log) == 3
 
 
 @pytest.mark.parametrize("tag", ['"v1"', None])
@@ -305,6 +430,26 @@ def test_a_layer_is_paged_politely_and_resumed(work, tmp_path, server, client, s
     layer.edited += 1
     assert probe(path, work, client).detail["changed"] is True
     assert fetch(path, work, client).counts["downloaded"] == 1
+
+
+def test_layer_requests_follow_the_part_srs_and_filter(work, tmp_path, server, client):
+    layer = server.layer = ArcGIS(1)
+    parts = {"99001": {"part": "a", "srs": "EPSG:4326"}, "99002": "b"}
+
+    def source(**options):
+        return remote(
+            tmp_path, server, "/layer/{part}", "esri", "esri-json", parts=parts, **options
+        )
+
+    assert fetch(source(), work, client).counts["downloaded"] == 2
+    assert [q["outSR"] for q in layer.queries] == ["4326", "3071"]
+    parts["99001"]["srs"] = "EPSG:3857"
+    assert probe(source(), work, client).detail["changed"] is True
+    assert fetch(source(), work, client).counts["downloaded"] == 1
+    assert layer.queries[-1]["outSR"] == "3857"
+    path = source(where="KIND = 'x'")
+    assert probe(path, work, client).detail["changed"] is True
+    assert fetch(path, work, client).counts["downloaded"] == 2
 
 
 def test_a_layer_that_loses_rows_is_refused(work, tmp_path, server, client):

@@ -13,8 +13,9 @@ import shapely
 
 from .. import schema
 from ..schema import release as contract
+from . import boundary
 from . import geometry as geo
-from .conform import PUBLIC_NAME
+from .conform import PUBLIC_DROP, PUBLIC_NAME, PUBLIC_WITHHELD
 from .record import Record, load
 from .work import PipelineError, Report, Work, read_json, sql_name, sql_text
 
@@ -35,7 +36,7 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
     if not files:
         raise PipelineError(f"{source} is empty: run conform")
     credits = read_json(source / "sources.json")
-    work.clear(*TREES.values())
+    work.clear(*TREES.values(), "privacy")
     # What an earlier suppression reported is not true of the new files.
     work.path("reports/suppress.json").unlink(missing_ok=True)
     report.counts = {"parcels": 0, "publicParcels": 0, "files": 0, "bytes": 0}
@@ -43,22 +44,40 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
     with work.scratch("write") as scratch, work.duckdb(scratch) as con:
         for path in files:
             code = path.stem
+            boundaries = boundary.read([path], record.country)
             reason = not_public(credits[code])
             if reason and "public" in profiles:
                 refused[code] = reason
             for profile in profiles:
                 if profile == "public" and reason:
                     continue
+                relation = input_rows(path)
+                if profile == "full":
+                    # Preserve the decisions that cannot be inferred from the winning source.
+                    # Keep this beside the private tree, even after suppress clears conformed/.
+                    audit = work.dir("privacy") / path.name
+                    con.execute(f"""COPY (
+                        SELECT sha256(key) AS fingerprint, public_drop, public_withheld,
+                               public_owner_name IS NULL AS anonymous
+                        FROM {relation}
+                        WHERE public_drop OR len(public_withheld) > 0
+                           OR (owner_name IS NOT NULL AND public_owner_name IS NULL)
+                    ) TO {sql_text(audit)} (FORMAT parquet, COMPRESSION zstd)""")
+                if profile == "public":
+                    relation = public_relation(con, relation)
                 target = partition(work.path(TREES[profile]), record.country, record.region, code)
                 rows = write_partition(
                     con,
-                    f"read_parquet({sql_text(path)})",
+                    relation,
                     target,
                     profile,
                     credits[code],
                     public_name=PUBLIC_NAME,
+                    boundaries=boundaries,
                 )
                 report.add("parcels" if profile == "full" else "publicParcels", rows)
+                if not rows:
+                    continue
                 report.add("files")
                 report.add("bytes", target.stat().st_size)
     if "full" not in profiles:
@@ -68,6 +87,44 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
         report.warn(f"no public file for {len(refused)} jurisdictions: {reasons}")
     report.detail["withheldFromPublic"] = refused
     return report.save(work)
+
+
+def input_rows(path: Path) -> str:
+    """Use the same whole-line decision for output and for the private audit.
+
+    Older conformed and stamped files can mark just one part of the line
+    after matching an owner across fields. Never reconstruct its other parts.
+    """
+    line = "[" + ", ".join(map(sql_text, schema.ADDRESS_LINE)) + "]"
+    return f"""(SELECT * REPLACE (
+        CASE WHEN list_has_any({PUBLIC_WITHHELD}, {line})
+             THEN list_distinct(list_concat({PUBLIC_WITHHELD}, {line}))
+             ELSE {PUBLIC_WITHHELD} END AS {PUBLIC_WITHHELD}
+        ) FROM read_parquet({sql_text(path)}))"""
+
+
+def public_relation(con, relation: str) -> str:
+    """The view `public_rows`: the rows of conformed/ or stamped/ that the public profile
+    may hold, without the values it may not, and with the stacks of those rows."""
+    text = ", ".join(
+        f"CASE WHEN NOT list_contains({PUBLIC_WITHHELD}, {sql_text(c)}) THEN {sql_name(c)} END "
+        f"AS {sql_name(c)}"
+        for c in schema.PUBLIC_TEXT
+    )
+    rows = f"SELECT * REPLACE ({text}) FROM {relation} WHERE NOT {PUBLIC_DROP}"
+    con.execute(f"CREATE OR REPLACE TEMP VIEW public_rows AS {restacked(rows)}")
+    return "public_rows"
+
+
+def restacked(rows: str) -> str:
+    """A query of `rows`, some of a jurisdiction's, with the stack columns computed anew: a
+    stack is what lies in the file, not what once did."""
+    return f"""WITH s AS ({rows}),
+        n AS (SELECT stack_id, count(*)::INTEGER AS size, min(key) AS lead FROM s
+              WHERE stack_id IS NOT NULL GROUP BY stack_id HAVING count(*) > 1)
+        SELECT s.* REPLACE (n.stack_id AS stack_id, coalesce(n.size, 1) AS stack_size,
+            coalesce(s.key = n.lead, TRUE) AS stack_lead)
+        FROM s LEFT JOIN n ON s.stack_id = n.stack_id"""
 
 
 def not_public(sources: list[dict]) -> str | None:
@@ -90,7 +147,7 @@ def partition(root: Path, country: str, region: str, jurisdiction: str, part: in
 
 
 def write_partition(
-    con, relation: str, target: Path, profile: str, sources: list[dict], public_name=None
+    con, relation: str, target: Path, profile: str, sources: list[dict], public_name=None, boundaries=None
 ) -> int:
     """Sort `relation`, the rows of one jurisdiction, and write them as one file.
 
@@ -138,6 +195,7 @@ def write_partition(
                 written += table.num_rows
             out.add_key_value_metadata(
                 {
+                    **boundary.metadata(boundaries or []),
                     "geo": json.dumps(geoparquet(kinds, box)),
                     "parcels:schema": schema.version(),
                     "parcels:profile": profile,
