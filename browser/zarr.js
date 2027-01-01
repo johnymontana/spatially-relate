@@ -160,6 +160,12 @@ function checked(array, codecs, cacheBytes) {
       "zlib, zstd and blosc. Supply a decoder for another compressor in the codecs option, or store the array " +
       "and its coordinates with gzip");
   }
+  // blosc.js refuses a chunk compressed with it, but only once transferred. It reads the chunks
+  // that Blosc stored as plain copies, and the metadata cannot tell which those are.
+  if (!Object.hasOwn(codecs, "blosc") && rest.some(c => c?.name === "blosc" && c.configuration?.cname === "snappy")) {
+    throw Error(`${where}: unsupported Blosc compressor "snappy". Supply a blosc decoder in the codecs option, ` +
+      "or store the array with another compressor");
+  }
   const width = TYPES[type].BYTES_PER_ELEMENT, endian = first.configuration?.endian;
   if (width > 1 && endian !== "little" && endian !== "big") throw Error(`${where}: missing byte order`);
   const bytes = product(chunks) * width;

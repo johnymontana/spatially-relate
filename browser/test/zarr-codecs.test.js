@@ -266,11 +266,27 @@ test("Blosc blocks may not share bytes, so a frame costs no more than its size",
     /^Error: blosc-zstd-none\/0\.0: cannot decode blosc: blocks share the same bytes$/);
 });
 
+/** Data as c-blosc stores it for snappy when it does not shrink: a plain copy after the header. */
+const copied = data => concat([2, 1, 0x53, 2], u32(data.length), u32(data.length), u32(16 + data.length), data);
+
+test("a plain copy is read whatever compressor its header names", async () => {
+  const data = Uint8Array.from({ length: 24 }, (_, i) => 7 * i);
+  assert.deepEqual([...await decodeBlosc(copied(data), 24, inflate)], [...data]);
+  // The metadata names lz4. Under snappy the array would not open, which zarr.test.js checks.
+  const store = await open("codecs-v2.zarr", "blosc-lz4-byte", {}, { "codecs-v2.zarr/blosc-lz4-byte/0.0": copied(chunk(250, 270)) });
+  assert.deepEqual([...(await store.slab().pixels.readWindow(all)).data], plane);
+});
+
 test("what the decoders cannot read is named", async () => {
   const reject = (bytes, message) => assert.rejects(decodeBlosc(bytes, 64, inflate), message);
   await reject(blosc(2, 64, new Uint8Array(4)), /^Error: unsupported Blosc compressor snappy$/);
   await reject(blosc(6, 64, new Uint8Array(4)), /unsupported Blosc compressor number 6/);
-  await reject(blosc(1, 64, new Uint8Array(4), { version: 5 }), /unsupported Blosc format version 5/);
+  for (const version of [3, 4, 5, 6]) {
+    await reject(blosc(1, 64, new Uint8Array(4), { version }), RegExp(`^Error: unsupported Blosc 2 chunk \\(format version ${version}\\)$`));
+  }
+  for (const version of [0, 1, 7]) {
+    await reject(blosc(1, 64, new Uint8Array(4), { version }), RegExp(`^Error: unsupported Blosc format version ${version}$`));
+  }
   await reject(blosc(1, 64, new Uint8Array(4), { variant: 2 }), /unsupported lz4 format version 2 in Blosc/);
   await reject(blosc(1, 64, new Uint8Array(4), { flags: 0x18 }), /reserved header flag/);
   await reject(blosc(1, 64, new Uint8Array(4), { typesize: 0 }), /corrupt header/);
@@ -287,9 +303,13 @@ test("what the decoders cannot read is named", async () => {
   const data = samples(900, dice(6)).wave, sealed = frame(data, { [CHECKSUM]: 1 });
   sealed[sealed.length - 1] ^= 1;
   assert.throws(() => decodeZstd(sealed, 900), /checksum does not match/);
-  const files = { "codecs-v2.zarr/blosc-lz4-byte/0.0": stored("codecs-v2.zarr/blosc-lz4-byte/0.0").with(2, 0x50) };
-  await assert.rejects((await open("codecs-v2.zarr", "blosc-lz4-byte", {}, files)).slab().pixels.readWindow(all),
-    /^Error: blosc-lz4-byte\/0\.0: cannot decode blosc: unsupported Blosc compressor snappy$/);
+  // The metadata names lz4. The chunk's header decides.
+  for (const [at, value, message] of [[2, 0x50, "unsupported Blosc compressor snappy"],
+    [0, 5, "unsupported Blosc 2 chunk (format version 5)"]]) {
+    const files = { "codecs-v2.zarr/blosc-lz4-byte/0.0": stored("codecs-v2.zarr/blosc-lz4-byte/0.0").with(at, value) };
+    await assert.rejects((await open("codecs-v2.zarr", "blosc-lz4-byte", {}, files)).slab().pixels.readWindow(all),
+      { message: `blosc-lz4-byte/0.0: cannot decode blosc: ${message}` });
+  }
 });
 
 test("damaged frames fail cleanly", async () => {
