@@ -27,6 +27,10 @@ website:
             - how-to/recipe-readme.qmd
             - counting.qmd
             - troubleshooting.qmd
+        - section: "Install and run"
+          contents:
+            - install-extensions.qmd
+            - read-prepared.qmd
         - section: "Load data"
           contents:
             - how-to/recipe-overture.qmd
@@ -60,6 +64,7 @@ website:
             - how-to/recipe-scenarios.qmd
             - how-to/linear-routing.qmd
             - how-to/native-routing.qmd
+            - join-and-route.qmd
         - section: "Lines and terrain"
           contents:
             - how-to/terrain.qmd
@@ -71,6 +76,10 @@ website:
             - javascript-data.qmd
             - javascript-routing.qmd
             - javascript-fieldwork.qmd
+            - javascript-setup.qmd
+            - javascript-stores.qmd
+            - javascript-ontology.qmd
+            - javascript-visualization.qmd
             - how-to/recipe-browser-import.qmd
             - how-to/browser-imports.qmd
         - section: "Export and share"
@@ -86,6 +95,7 @@ website:
         - section: "Deploy and release"
           contents:
             - offline.qmd
+            - migrate-proximity-join.qmd
             - how-to/native-releases.qmd
             - how-to/npm-releases.qmd
     - id: reference
@@ -113,8 +123,12 @@ website:
             - reference/conventions.qmd
             - predicates.qmd
             - reference/source-matrix.qmd
+        - section: "JavaScript"
+          contents:
+            - javascript-api.qmd
         - section: "Versions and limits"
           contents:
+            - runtime.qmd
             - compatibility.qmd
             - reference/benchmarks.qmd
             - reference/column-benchmark.qmd
@@ -135,6 +149,6 @@ website:
             - explanation/how-it-works.qmd
         - section: "Choices"
           contents:
-            - runtime.qmd
+            - process-boundary.qmd
             - explanation/parcel-data-policy.qmd
             - explanation/decisions.qmd

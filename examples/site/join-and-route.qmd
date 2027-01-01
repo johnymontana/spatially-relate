@@ -1,0 +1,42 @@
+---
+diataxis: how-to
+title: "Combine a join with a route"
+description: "Build an inspection list from a spatial join, then test whether a road closure leaves the crew able to drive home."
+---
+
+**Which buildings does a road crew inspect, and can the crew drive home if a road closes?**
+This example uses small synthetic files included in the checkout.
+
+1. A spatial join links each of two road sections to the building footprints
+   within 100 m. Two buildings qualify. Their keys are `long` and `shared`.
+2. An assignment links each section to the junction where its crew stages.
+   Both crews stage at junction `b` of a three-junction street network (`a`, `b`, `c`).
+3. A route tests the drive from `a` to `b` and back, with road a–b open and closed.
+
+[Try the closure in the browser](index.qmd#detour). Select **Close a–b**, then **Reset · open**.
+To replay it with the CLI, [install the extensions](https://github.com/johnymontana/spatially-relate/blob/main/README.md#install-all-eleven-extensions) and run
+`python3 examples/routing/inspect_shift.py` from the checkout. The
+[script](https://github.com/johnymontana/spatially-relate/blob/main/examples/routing/inspect_shift.py) shows every command and checks the results.
+
+The work list follows stored links. The sections are geographic and the
+network is in local metres, so the assignment connects them without any
+coordinate conversion. Count each building once.
+
+```cypher
+MATCH (b:Building)<-[:NEAR]-(s:Section)-[:STAGED_AT]->(j:Junction)
+RETURN DISTINCT b.key AS building, j.key AS stage
+ORDER BY building
+```
+
+| Driving from a | Within 100 m | Reachable at b | Can return to a |
+|---|---|---|---|
+| Open | `long`, `shared` | Both in 1,000 m | Both, 2,000 m round trip |
+| Road a–b closed | `long`, `shared` | Both via c in 1,600 m | Neither. The return leg b → a fails |
+
+The detour through `c` is one-way, so the crew can arrive but cannot return.
+The closure changes the route and leaves the work list intact, because the
+join and the route are stored separately. Keep the import and join run IDs
+the script prints to identify where the work list came from. If a footprint
+changes, refresh the spatial links.
+
+Not sure a stored join is the right tool? See [when it fits](explanation/why-relationships.qmd).

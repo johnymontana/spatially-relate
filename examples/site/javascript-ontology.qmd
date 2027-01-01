@@ -1,0 +1,82 @@
+---
+diataxis: how-to
+body-classes: js-guide
+title: "Describe a browser store with an ontology"
+description: "Read the labels, properties and relationships a store holds, and refresh that description after direct edits."
+---
+
+[Getting started](javascript.qmd) · [JavaScript API](javascript-api.qmd)
+
+## Discover the graph with an ontology {#ontology}
+
+A layer picker or query assistant can read the store's ontology to explain
+a property, suggest a traversal or distinguish an indoor frame from a
+geographic point. Every new database enables the ontology preview.
+The initial profile supplies a vocabulary. After a recorded write,
+automatic discovery describes the actual labels, property types and
+relationship endpoints. The descriptions impose no constraints.
+
+```js
+import { openSpatial } from "@johnymontana/spatially-relate";
+import {
+  ontologyProfiles, spatialOntology, storeOntology, isSpatialOntology
+} from "@johnymontana/spatially-relate/ontology";
+
+console.log(ontologyProfiles);
+const template = spatialOntology("warehouse");
+console.log(template.relationships.LANE.description);
+
+const graph = await openSpatial({ profile: "warehouse" });
+try {
+  const initial = await graph.getOntology();
+  console.log(isSpatialOntology(initial)); // true
+  await graph.query("MERGE (:Cart {key: 'cart-7', capacity: 12})");
+  const candidate = storeOntology(graph.db, "warehouse", { exact: true });
+  console.log(candidate.nodes.Cart.properties.capacity.type); // INTEGER
+  await graph.refreshOntology({ exact: true });
+  const current = await graph.getOntology();
+  console.log(current.nodes.Cart);
+} finally {
+  await graph.close();
+}
+```
+
+- `spatialOntology(profile)` needs no database. Choose `workspace`, a command,
+  a curated example store or `all`. `storeOntology` inspects a live database
+  without changing it.
+- `getOntology()` reads the installed document. After direct Cypher edits,
+  call `refreshOntology()` to update a package-managed document. With more
+  than 10,000 entities, automatic discovery samples 16 per label and
+  relationship type. Use `exact: true` to include rare fields and endpoints.
+- Use `openSpatial({ ontology: false })` to manage the document yourself.
+  `getOntology()` can then return `null`. Custom documents without the
+  package's ownership marker survive automatic refresh. If a command
+  returns `ontologyWarning`, its data already committed. Retry metadata
+  discovery separately.
+
+### When an observed field goes missing
+
+Discovery describes the data it saw. A missing field is no proof of absence,
+and a type in the profile does not constrain future writes. In the
+[locked example](https://github.com/johnymontana/spatially-relate/blob/main/examples/worker-quickstart/ontology.mjs),
+run `node ontology.mjs` after `npm ci`. Direct Cypher creates 10,001 parcels,
+32 depot links and a chilled parcel held at a locker. The installed document
+stays unchanged until refresh. Check `extensions.custom.discovery`.
+
+| Refresh on this fixture | Parcel.chilled | HELD_AT destinations |
+|---|---|---|
+| Automatic policy, up to 16 per label or type | Unobserved | Depot |
+| `refreshOntology({ exact: true })` | Boolean | Depot, Locker |
+
+Sample membership can change with storage order. An exact scan visits the
+whole graph. Schedule it off the interaction path after bulk edits if a
+form or query builder needs infrequent properties. Later automatic discovery
+can sample again.
+
+The example then simulates failure of the metadata write alone. Check the
+command status, skips, expected kiosk names and run history before retrying.
+When both kiosks are present, retry **only** `refreshOntology`. The script
+checks that one run and all 33 links remain and the profile now includes
+Kiosk. Replaying the import to repair the profile could duplicate work.
+It also installs a user document and checks ownership, then demonstrates
+explicit discovery in a second database with automatic discovery disabled.

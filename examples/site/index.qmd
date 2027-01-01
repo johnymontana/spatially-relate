@@ -141,66 +141,12 @@ The graph stores one `NEAR` relationship per pair, so the query matches it in ei
 direction. To measure walking distance along streets, use `geo-route` with a street network.
 :::
 
-## Combine a join with a route
+## Go further
 
-**Which buildings does a road crew inspect, and can the crew drive home if a road closes?**
-This example uses small synthetic files included in the checkout.
-
-1. A spatial join links each of two road sections to the building footprints
-   within 100 m. Two buildings qualify. Their keys are `long` and `shared`.
-2. An assignment links each section to the junction where its crew stages.
-   Both crews stage at junction `b` of a three-junction street network (`a`, `b`, `c`).
-3. A route tests the drive from `a` to `b` and back, with road a–b open and closed.
-
-[Try the closure in the browser](#detour). Select **Close a–b**, then **Reset · open**.
-To replay it with the CLI, [install the extensions](https://github.com/johnymontana/spatially-relate/blob/main/README.md#install-all-eleven-extensions) and run
-`python3 examples/routing/inspect_shift.py` from the checkout. The
-[script](https://github.com/johnymontana/spatially-relate/blob/main/examples/routing/inspect_shift.py) shows every command and checks the results.
-
-The work list follows stored links. The sections are geographic and the
-network is in local metres, so the assignment connects them without any
-coordinate conversion. Count each building once.
-
-```cypher
-MATCH (b:Building)<-[:NEAR]-(s:Section)-[:STAGED_AT]->(j:Junction)
-RETURN DISTINCT b.key AS building, j.key AS stage
-ORDER BY building
-```
-
-| Driving from a | Within 100 m | Reachable at b | Can return to a |
-|---|---|---|---|
-| Open | `long`, `shared` | Both in 1,000 m | Both, 2,000 m round trip |
-| Road a–b closed | `long`, `shared` | Both via c in 1,600 m | Neither. The return leg b → a fails |
-
-The detour through `c` is one-way, so the crew can arrive but cannot return.
-The closure changes the route and leaves the work list intact, because the
-join and the route are stored separately. Keep the import and join run IDs
-the script prints to identify where the work list came from. If a footprint
-changes, refresh the spatial links.
-
-| The question | Use |
-| --- | --- |
-| A one-off radius filter on points | `point.distance` in Cypher. No join needed |
-| Repeated questions that follow relationships, such as assignments and road directions | A stored spatial join |
-| Set-based overlays and aggregation over whole tables | Spatial SQL such as DuckDB or PostGIS |
-| Conditional turns, via-way restrictions or live traffic | A specialist router |
-
-## How it works
-
-Both paths run the same Rust spatial algorithms. In a browser, WebAssembly works
-with a Relate database in memory or in the browser’s origin private file system (OPFS).
-On device, the Relate CLI launches each extension as a subprocess and handles
-all reads and writes to the local store. Neither path needs a database server.
-
-[![](images/architecture.nifdi.svg){.spatial-flow alt="JavaScript calls spatial WebAssembly and RelateDb. The CLI runs native extensions against a Relate store."}](images/architecture.nifdi.svg)
-
-The [graph convention](reference/conventions.qmd) describes
-the properties you can query, from a point (`loc`) to a full polygon (`geom`).
-You can also store the result of one calculation and use it in another.
-For example, `geo-route` can draw the area reachable on foot as an `Isochrone`
-node. Then `geo-enrich` links places inside it to that node.
-
-[Browse the command reference](reference/index.qmd) · [See worked recipes](how-to/recipe-readme.qmd)
+[Combine a join with a route](join-and-route.qmd) to build an inspection
+list and test a road closure. [How it works](explanation/how-it-works.qmd)
+explains the two runtimes, and [why relationships are stored](explanation/why-relationships.qmd)
+says when another tool fits better.
 
 ## Try an interactive example
 
@@ -326,28 +272,8 @@ The example scripts also build four [guided story stores](https://github.com/joh
 | [`warehouse`](app/index.html?store=warehouse) | A floor plan in local metres, a navigation graph and a three-robot plan |
 | [`borders`](app/index.html?store=borders) | Natural Earth's 177 countries and their 314 shared borders |
 
-## Run it yourself
-
-With the [build prerequisites](https://github.com/johnymontana/spatially-relate/tree/main/examples/tools#requirements)
-and a Python environment active, run these commands from the repository root.
-The fixtures build installs the native commands locally. You can run the
-three fieldwork notebooks without downloading any regional data.
-
-```sh
-python -m pip install -r examples/tools/requirements.txt -e 'examples/py[geo]' matplotlib
-sh examples/tools/build_data.sh fixtures
-python examples/tools/run_notebook.py examples/notebooks/2[123]-*.qmd
-```
-
-To build the website with unexecuted notebook sources, install Quarto and
-run the following. The [full build](https://github.com/johnymontana/spatially-relate/tree/main/examples#the-site)
-executes all the notebooks after preparing the larger datasets.
-
-```sh
-npm ci --prefix browser
-(cd web && npm ci && npm run build)
-quarto render examples/site
-```
+To run the notebooks or build this site from a checkout, follow the
+[examples guide](https://github.com/johnymontana/spatially-relate/tree/main/examples#the-site).
 
 :::::
 

@@ -1,0 +1,140 @@
+---
+diataxis: how-to
+body-classes: js-guide
+title: "Set up, bundle and deploy a browser project"
+description: "Run the package in a module worker, install it offline, serve its WebAssembly files and resume a stopped import."
+---
+
+First [install the package](javascript.qmd#install).
+
+[Getting started](javascript.qmd) · [JavaScript API](javascript-api.qmd)
+
+## Run a module worker {#worker}
+
+Copy the [standalone Vite directory](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart)
+including its lockfile. Run `npm ci`, then `npm run dev`. Open the printed
+URL ending in `/field/`. The included CSV yields **Pioneer Courthouse**.
+After stopping the server, run `npm run build` and `npm run preview` to
+check the production paths. No Rust checkout is needed.
+
+In Network, look for two successful `application/wasm` responses. A missing
+`relate_bg` file prevents the database from starting. A missing
+`relate_geo_web_bg` file prevents spatial operations. If either returns HTML,
+check the deployment prefix and fallback rules. See [bundling](#bundle)
+for explicit URLs and the optional raster module.
+
+## Resume a committed window {#resume}
+
+In the same page open **Recover a partial CSV import**. Choose **Plan**,
+then **Stop after one window**. Two assets remain despite the error.
+Inspect the SHA-256, committed count and next offset 2. **Resume** checks all
+six IDs and properties, exports GeoJSON and verifies it in a second store.
+Save the result before **Close**. Try cancelling the queued call immediately
+after planning, or changing the file or bounding box. Changing inputs
+discards this disposable store. The
+[worker walkthrough](https://github.com/johnymontana/spatially-relate/tree/main/examples/worker-quickstart#recover-a-partial-csv-import)
+includes budget failures and the exact CSV format.
+
+## Install offline or from a release archive {#offline-install}
+
+On a connected machine matching the target platform, prefetch the complete
+example with `npm ci --cache ./npm-cache --no-audit --no-fund`. Transfer the
+example, lockfile and cache together. Reinstall with
+`npm ci --offline --cache ./npm-cache --no-audit --no-fund` and build locally.
+
+For a release archive, check
+[GitHub Releases](https://github.com/johnymontana/spatially-relate/releases)
+for `browser-v0.6.0`. If available, download the archive, `SHA256SUMS` and
+`compatibility.md` from that release. From your application directory,
+verify the archive before installing it.
+
+```sh
+sha256sum -c SHA256SUMS
+npm install ./johnymontana-spatially-relate-0.6.0.tgz
+```
+
+The [release workflow](https://github.com/johnymontana/spatially-relate/blob/main/.github/workflows/browser-release.yml)
+checks a clean installation and records compressed sizes in `sizes.json`.
+The registry install above is the default for applications.
+If the archive is unavailable, build it from a 0.6.0 checkout using
+Node.js 22, Rust 1.99+, Clang/LLVM and `wasm-pack`.
+
+```sh
+# In the spatially-relate checkout
+rustup target add wasm32-unknown-unknown
+cd browser
+npm ci
+npm pack
+
+# In your application
+npm install /path/to/browser/johnymontana-spatially-relate-0.6.0.tgz
+```
+
+The archive includes TypeScript declarations, the spatial bridge and
+the optional raster module. npm installs the pinned
+`@relate/relate-wasm` 1.7.0 engine alongside it. Applications using the
+archive need no Rust toolchain. Keep the package lockfile and the archive
+available to every environment that runs `npm ci`.
+
+## Bundle and deploy {#bundle}
+
+The package is ESM. A graph needs two WebAssembly files, the Relate engine
+and the spatial bridge. Raster analysis has a separate module. Serve each
+asset with `Content-Type: application/wasm` and test your production build
+at its real subpath. With Vite, keep the modules next to their assets and
+emit ES module workers. The examples use top-level `await`, so target a
+modern browser with support for it.
+
+```js
+// vite.config.js
+import { defineConfig } from "vite";
+export default defineConfig({
+  base: "./",
+  build: { target: "esnext" },
+  worker: { format: "es" },
+  optimizeDeps: { exclude: ["@johnymontana/spatially-relate", "@relate/relate-wasm"] }
+});
+```
+
+If your bundler relocates the binaries, provide explicit URLs on the first
+open in each worker. Declare `@relate/relate-wasm@1.7.0` as a direct
+dependency when importing it in application code.
+
+```js
+import { openSpatial } from "@johnymontana/spatially-relate";
+import spatialWasm from "@johnymontana/spatially-relate/spatial.wasm?url";
+import relateWasm from "@relate/relate-wasm/relate_bg.wasm?url";
+
+const graph = await openSpatial({ spatialWasm, relateWasm });
+await graph.close();
+```
+
+For terrain work, import `openRaster` from
+`@johnymontana/spatially-relate/raster`. If the raster asset is relocated,
+pass the URL from `@johnymontana/spatially-relate/raster.wasm?url` as
+`openRaster(band, pixels, { rasterWasm })`. The
+[terrain guide](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md)
+describes the band metadata and tile reader. Graph-only workers can omit
+these imports.
+
+The low-level `/bridge` export exposes the generated WASM bindings. For
+example, a custom integration can read the raw JSON report from an idle
+database after `openSpatial()` has initialized the bridge.
+
+```js
+import { describe } from "@johnymontana/spatially-relate/bridge";
+import { openSpatial } from "@johnymontana/spatially-relate";
+
+const graph = await openSpatial();
+try {
+  const json = describe(graph.db, JSON.stringify({ runs: 3 }));
+  console.log(JSON.parse(json).details);
+} finally {
+  await graph.close();
+}
+```
+
+For ordinary app code, `graph.run("geo-describe", { runs: 3 })` provides
+the decoded report and queues it with other operations. For troubleshooting,
+start with the [package README](https://github.com/johnymontana/spatially-relate/tree/main/browser)
+and [TypeScript declarations](https://github.com/johnymontana/spatially-relate/blob/main/browser/index.d.ts).

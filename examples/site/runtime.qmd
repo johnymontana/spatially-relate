@@ -1,11 +1,13 @@
 ---
-diataxis: explanation
+diataxis: reference
 title: "Choose a runtime"
 description: "Compare the native extensions, npm, notebooks, map and read-only clients."
 toc: true
 ---
 
 See [contract 0.4 and rollback](compatibility.qmd) for stored data upgrades and proposal status.
+To set a runtime up, [install all eleven extensions](install-extensions.qmd) or
+[read a prepared store from Python](read-prepared.qmd). [Why commands run as separate processes](process-boundary.qmd) gives the measured cost.
 
 ## Choose a starting point
 
@@ -34,40 +36,6 @@ independently. Its version describes the notebook API. Check installed commands 
 is a contributor interface. Historical plans, audit reports and measured
 recipes describe their named revisions. Use the current manifests and
 this guide for installation.
-
-## From two commands to eleven
-
-The four-place walkthrough only installs `geo-import` and `geo-enrich`.
-If you used the install script, run it with no names to add the other nine.
-
-```sh
-curl -fsSL https://github.com/johnymontana/spatially-relate/releases/latest/download/install.sh | sh
-```
-
-If you built from source, run this from the same checkout. Start with
-[all eleven](https://github.com/johnymontana/spatially-relate#install-all-eleven-extensions)
-on a new host. Confirm the host prints `Relate v1.7.0` before proceeding.
-
-```sh
-relate --version
-relate extension list
-cargo build --release --locked --workspace
-for name in geo-inspect overture-to-graph osm-to-graph gtfs-to-graph \
-            parcel-to-graph geo-route geo-analyze geo-export geo-describe; do
-  mkdir -p "dist/$name"
-  cp "extensions/$name/package/extension.json" "target/release/$name" "dist/$name/"
-  relate extension check "./dist/$name" &&
-    relate extension install "$name" --from "./dist/$name" || exit 1
-done
-relate extension list
-python3 mcp/server.py --database ./pdx < examples/mcp/analysis.jsonl
-```
-
-The final response contains `recorded: false` and a three-metre substring
-from 3 to 6 metres along a ten-metre line. The MCP adapter is read-only
-by default. Its source plans require an allowlisted source. To actually
-import through MCP, opt in with `--allow-writes` and `plan: false`.
-The upstream Cypher MCP endpoint serves a different purpose.
 
 ## Tasks and outputs
 
@@ -128,30 +96,7 @@ See [Roads, routes and visibility](javascript-fieldwork.qmd) for data
 shapes. Browser raster work loads a second WASM module. Supplying pixels
 requires no network. A tile reader can fetch remote data.
 
-## Read without launching a process
-
-On a preparation host, finish the [four-place import](index.qmd#quick-start)
-and close the writer. Transfer the complete directory to a compatible
-host with the Python binding already installed. Keep all files together.
-The reader can run with no Relate executable or extensions on its PATH.
-
-```sh
-python3 -m pip install relate-db==1.7.0
-python3 examples/tools/read_prepared.py ./pdx
-```
-
-Expected output from the [reader](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/read_prepared.py)
-
-```json
-{"origin": "Pioneer Square", "nearby": ["Pioneer Courthouse"]}
-```
-
-The snapshot opens with `read_only=True`. A bound key follows the stored
-`NEAR` edge in either direction. Requesting `--operation compute-routes`
-returns an explicit unavailable error. Refresh the prepared data externally,
-close the old snapshot and reopen after a controlled replacement.
-
-### What has been tested
+## What has been tested
 
 | Deployment | Local computation | Persistent storage | Fresh launch without connectivity | Recoverable updates |
 |---|---|---|---|---|
@@ -164,32 +109,3 @@ close the old snapshot and reopen after a controlled replacement.
 A live browser tab running without a network does not establish a successful
 cold start. Test the intended OS, browser, storage quota and update path
 before relying on field availability.
-
-### Launch cost and snapshot reuse
-
-On a Linux x86-64 cloud host (AMD EPYC 9V74, four CPU quota, 16 GiB
-memory limit), we measured the local four-node, one-edge store with the
-versions above and a debug `geo-analyze` build. Each path ran once and
-then 30 times, sequentially, with no cache flush or remote fetch. Each CLI
-call started a fresh host. Python timings exclude interpreter startup.
-These elapsed times apply only to this fixture and host.
-
-| Path | First | Median of next 30 | Maximum of next 30 |
-|---|---:|---:|---:|
-| New CLI query process | 8.6373 | 5.0676 | 12.9278 |
-| Open, traverse and close a Python snapshot | 3.5482 | 1.2238 | 3.2161 |
-| Same traversal on an open Python snapshot | 0.3113 | 0.0216 | 0.1173 |
-| Fresh CLI and extension, four-feature page | 18.0219 | 8.1715 | 15.2393 |
-
-The first three paths returned the same ID. The last includes startup,
-column construction and serialization of four features. It does not isolate
-process overhead. Reproduce with `python examples/tools/measure_embedding.py ./pdx`
-on a preparation host with the CLI and `geo-analyze` installed.
-[Recorded output](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/embedding-linux.json)
-
-For repeated traversal, reuse the existing read-only binding. The extension
-wire protocol sends commands through a host process, and an open reader
-cannot compute new spatial links. This small measurement does not justify
-introducing a new native ABI. Revisit if representative field workloads
-show the process boundary dominates the required analysis on a target
-that can support the upstream host lifecycle.

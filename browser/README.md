@@ -293,7 +293,7 @@ to skip automatic installation and refresh. A successful import with an
 For a local archive, install with
 `npm install ./johnymontana-spatially-relate-0.6.0.tgz`. Keep the pinned
 engine and bundler dependencies in the target machine's npm cache.
-See the [offline install checklist](https://johnymontana.github.io/spatially-relate/javascript.html#offline-install).
+See the [offline install checklist](https://johnymontana.github.io/spatially-relate/javascript-setup.html#offline-install).
 
 ## Geometry without a store
 

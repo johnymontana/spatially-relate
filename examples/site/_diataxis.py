@@ -33,6 +33,7 @@ SECTIONS = {
     ],
     "how-to": [
         ("Find a task", ["tasks.qmd", "recipe-readme", "counting.qmd", "troubleshooting.qmd"]),
+        ("Install and run", ["install-extensions.qmd", "read-prepared.qmd"]),
         ("Load data", [
             "recipe-overture", "recipe-regional-imports", "regional-workflows", "native-imports",
             "native-planning", "native-cache", "parcels", "recipe-addresses", "recipe-attributes",
@@ -45,16 +46,19 @@ SECTIONS = {
         ("Route and reach", [
             "recipe-walkshed", "recipe-fifteen-minute-city", "recipe-multimodal", "recipe-single-egress",
             "recipe-entrances", "recipe-gps-trace", "recipe-scenarios", "linear-routing", "native-routing",
+            "join-and-route.qmd",
         ]),
         ("Lines and terrain", ["terrain", "zarr-grids", "native-terrain", "native-geometry"]),
         ("In the browser", [
             "javascript-data.qmd", "javascript-routing.qmd", "javascript-fieldwork.qmd",
+            "javascript-setup.qmd", "javascript-stores.qmd", "javascript-ontology.qmd",
+            "javascript-visualization.qmd",
             "recipe-browser-import", "browser-imports",
         ]),
         ("Export and share", ["derivatives"]),
         ("Published parcel data", ["parcel-removal"]),
         ("With an agent", ["agents.qmd", "recipe-mcp-agent"]),
-        ("Deploy and release", ["offline.qmd", "native-releases", "npm-releases"]),
+        ("Deploy and release", ["offline.qmd", "migrate-proximity-join.qmd", "native-releases", "npm-releases"]),
     ],
     "reference": [
         ("Commands", [
@@ -62,12 +66,13 @@ SECTIONS = {
             "gtfs-to-graph", "parcel-to-graph", "geo-enrich", "geo-route", "geo-analyze", "geo-export", "geo-describe", "flags",
         ]),
         ("The stored graph", ["conventions", "predicates.qmd", "source-matrix"]),
-        ("Versions and limits", ["compatibility.qmd", "benchmarks", "column-benchmark"]),
+        ("JavaScript", ["javascript-api.qmd"]),
+        ("Versions and limits", ["runtime.qmd", "compatibility.qmd", "benchmarks", "column-benchmark"]),
         ("For agents", ["agent-skill", "mcp"]),
     ],
     "explanation": [
         ("Ideas", ["why-relationships", "concepts", "how-it-works"]),
-        ("Choices", ["runtime.qmd", "parcel-data-policy", "decisions"]),
+        ("Choices", ["process-boundary.qmd", "parcel-data-policy", "decisions"]),
     ],
 }
 # Hand-written pages outside the four kinds: the landing page and the showcase.

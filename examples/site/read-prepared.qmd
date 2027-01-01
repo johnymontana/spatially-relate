@@ -1,0 +1,29 @@
+---
+diataxis: how-to
+title: "Read a prepared store without the Relate CLI"
+description: "Prepare a store on one host and traverse it read-only from Python on another, with no executable or extensions installed."
+---
+
+On a preparation host, finish the [four-place import](index.qmd#quick-start)
+and close the writer. Transfer the complete directory to a compatible
+host with the Python binding already installed. Keep all files together.
+The reader can run with no Relate executable or extensions on its PATH.
+
+```sh
+python3 -m pip install relate-db==1.7.0
+python3 examples/tools/read_prepared.py ./pdx
+```
+
+Expected output from the [reader](https://github.com/johnymontana/spatially-relate/blob/main/examples/tools/read_prepared.py)
+
+```json
+{"origin": "Pioneer Square", "nearby": ["Pioneer Courthouse"]}
+```
+
+The snapshot opens with `read_only=True`. A bound key follows the stored
+`NEAR` edge in either direction. Requesting `--operation compute-routes`
+returns an explicit unavailable error. Refresh the prepared data externally,
+close the old snapshot and reopen after a controlled replacement.
+
+See [what has been tested](runtime.qmd#what-has-been-tested) for the hosts this was run on, and
+[the measured cost of each path](process-boundary.qmd).
