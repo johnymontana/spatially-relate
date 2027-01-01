@@ -21,7 +21,7 @@ Recheck the packaged version before relying on unreleased features.
 | Overture | Theme ID, WGS 84 | Local Parquet or bounded public release | Local files or public release ranges | Pin release and theme. Follow [per-theme attribution and licences](https://docs.overturemaps.org/attribution/) |
 | OpenStreetMap | OSM object ID plus direction and segment occurrence, WGS 84 | Local PBF, graph building needs working sets | One uploaded PBF | Use a dated extract. Follow [ODbL and attribution](https://www.openstreetmap.org/copyright) |
 | GTFS Schedule | Namespace IDs by feed, stop longitude and latitude, date in agency time | Local feed directory or ZIP | Text files or ZIP | Replace the dated graph and recompute transfers. Check the agency's terms |
-| Land parcels | `<country>/<jurisdiction>/<parcel number>`, WGS 84, in the [parcel schema](../parcels/schema/parcel.md) | Local [normalised files](parcels.md) | Not available | No public release exists yet. Each file names its sources, licence class and attribution |
+| Land parcels | `<country>/<jurisdiction>/<parcel number>`, WGS 84, in the [parcel schema](../parcels/schema/parcel.md) | Local [normalised files](parcels.md) | Not available | No public release exists yet. Each file names its sources, licence class and attribution. See [what may be published](parcel-data-policy.md) |
 | KML and Esri JSON | See [offline conversion](#offline-conversion) | Convert a local copy | Upload converted GeoJSON | Keep original IDs, source revision and rights |
 
 A format gives no right to distribute its contents. Verify attribution,
