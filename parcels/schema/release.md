@@ -71,11 +71,19 @@ cleared for publication.
 | Member | Type | Meaning | Example |
 | --- | --- | --- | --- |
 | `version` | string | [Version](#versions) of this layout | `"0.1"` |
-| `release` | string | Id of the current release | `"2027.01"` |
+| `release` | string or null | Id of the current release, null after total withdrawal | `"2027.01"` |
 | `manifest` | string | Path of its manifest from the base. Always `<release>/manifest.json` | `"2027.01/manifest.json"` |
 | `manifest_bytes` | integer | Size of that file | `4018` |
 | `manifest_sha256` | string | SHA-256 of that file, 64 hexadecimal digits, lower case | `"1cae45e8…"` |
-| `withdrawn` | array of strings | Ids of all the releases that were here and were [deleted](#takedown), in order. Each new `latest.json` keeps the ids of the one it replaces. Never holds `release`. `[]` when there are none. No reason is given | `["2026.10"]` |
+| `withdrawn` | array of strings | All [retired](#takedown) ids in order, including any still being deleted. Each new `latest.json` keeps the ids of the one it replaces. Never holds `release`. `[]` when there are none. No reason is given | `["2026.10"]` |
+
+When `release` is null, omit all three manifest fields and keep a nonempty,
+sorted `withdrawn` list. No manifest or parcel file is current. A reader
+of this pointer stops without a manifest request. An older reader may
+reject the pointer outright. Neither client may substitute an earlier
+release. A new id must sort after every withdrawn id even when the pointer
+has no current release. A pinned request for a withdrawn id still reports
+the withdrawal and the absence of a current release.
 
 ## `manifest.json`
 
@@ -347,13 +355,15 @@ that.
 
 ## Takedown
 
-A release does not change, so a [suppression](parcel.md#keys) makes a new one:
-
-1. Build a release with a new id from the same data without the suppressed parcels.
-2. Upload it, `manifest.json` last. Then replace `latest.json`, which now lists the withdrawn
-   ids in `withdrawn`.
-3. Delete **every** release that holds a suppressed parcel, its stores and mirrors included.
-   Other releases stay.
+1. For a [suppression](parcel.md#keys), build a replacement with the remaining
+   rows. If none remain, prepare a null pointer instead.
+2. For every replacement, upload any new release first, with its manifest
+   last. Then update `latest.json` and confirm the pointer at the origin.
+   Record the previous release and every earlier edition in `withdrawn`.
+3. Retire all these editions and their stores from the origin, manifest
+   first. A retry uses the same withdrawal list to finish interrupted deletes.
+   A store catalogue update for the current id leaves that edition intact.
+4. Purge the host's cache and confirm deletion at controlled mirrors separately.
 
 Neither file says which parcel was suppressed or why. Whoever holds an old copy can find out by
 comparing, which no layout prevents.

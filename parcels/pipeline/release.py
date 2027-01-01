@@ -456,16 +456,27 @@ def assemble(
     return manifest
 
 
-def write_latest(base: Path, id: str, entry: dict[str, Any], withdrawn: Iterable[str]) -> dict:
+def write_latest(
+    base: Path, id: str | None, entry: dict[str, Any] | None, withdrawn: Iterable[str]
+) -> dict:
     document = {
         "version": contract.version(),
         "release": id,
-        "manifest": f"{id}/{MANIFEST}",
-        "manifest_bytes": entry["bytes"],
-        "manifest_sha256": entry["sha256"],
-        "withdrawn": sorted(set(withdrawn)),
     }
+    if id is not None:
+        if entry is None:
+            raise PipelineError("no manifest for the current release")
+        document.update(
+            manifest=f"{id}/{MANIFEST}",
+            manifest_bytes=entry["bytes"],
+            manifest_sha256=entry["sha256"],
+        )
+    elif entry is not None:
+        raise PipelineError("no manifest when there is no current release")
+    document["withdrawn"] = sorted(set(withdrawn))
     validate(LATEST, document)
+    if len(json.dumps(document, indent=2)) + 1 > LIMITS[LATEST]:
+        raise PipelineError("withdrawal history exceeds the latest.json reader limit")
     write_json(base / LATEST, document)
     return document
 
@@ -659,6 +670,14 @@ def validate(name: str, document: Any) -> None:
     validator = jsonschema.Draft202012Validator(contract.json_schema(Path(name).stem))
     for e in validator.iter_errors(document):
         raise PipelineError(f"{name}: {e.json_path}: {e.message[:200]}")
+    if name == LATEST:
+        current, withdrawn = document["release"], document["withdrawn"]
+        if current in withdrawn or withdrawn != sorted(withdrawn):
+            raise PipelineError("invalid withdrawn release list")
+        if current and document["manifest"] != f"{current}/{MANIFEST}":
+            raise PipelineError("the pointer names another release's manifest")
+        if any(not contract.is_release_id(i) for i in withdrawn):
+            raise PipelineError("invalid withdrawn release id")
 
 
 def parse(name: str, data: bytes) -> dict[str, Any]:
@@ -678,6 +697,8 @@ def read_latest(base: Path) -> dict[str, Any] | None:
 
 
 def entry_of(latest: dict[str, Any]) -> dict[str, Any]:
+    if latest["release"] is None:
+        raise PipelineError("No current release")
     return {"bytes": latest["manifest_bytes"], "sha256": latest["manifest_sha256"]}
 
 

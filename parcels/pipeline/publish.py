@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ..schema import release as contract
 from .bucket import Bucket, Settings, connect, missing, settings
 from .fetch import Client
 from .release import (
@@ -25,6 +26,7 @@ from .release import (
     parse,
     read_latest,
     verify,
+    write_latest,
 )
 from .stores import read_stores
 from .work import PipelineError, Report, Work
@@ -73,17 +75,38 @@ def remote_latest(bucket: Bucket) -> dict[str, Any] | None:
 
 
 def upload(
-    work: Work, base: Path, bucket: Bucket, given: Settings, web: Client, report: Report
+    work: Work, base: Path, bucket: Bucket, given: Settings, web: Client, report: Report,
+    *, withdraw_from: dict | None = None,
 ) -> None:
     latest = read_latest(base)
     if latest is None:
         raise PipelineError(f"{base} holds no {LATEST}: run release")
+    before = remote_latest(bucket)
+    if withdraw_from is not None and before != withdraw_from:
+        raise PipelineError("release changed during withdrawal")
+    if latest["release"] is None:
+        if withdraw_from is None or withdraw_from["release"] is None:
+            raise PipelineError("No current release to publish")
+        if not {withdraw_from["release"], *withdraw_from["withdrawn"]} <= set(latest["withdrawn"]):
+            raise PipelineError("empty pointer would forget a release")
+        report.counts = {"files": 1, "sent": 0, "alreadyThere": 0, "deleted": 0}
+        _commit(base, bucket, given, report, before, latest)
+        return
     id, directory = latest["release"], base / latest["release"]
     with work.scratch("publish") as scratch, work.duckdb(scratch) as con:
         manifest = verify(con, directory, id, entry_of(latest))
     stores = read_stores(directory, manifest)
-    before = remote_latest(bucket)
     _may_replace(before, latest)
+    previous = before["release"] if before else None
+    if previous != id:
+        # A failed promotion can leave a complete manifest between the
+        # current and proposed IDs. Retire all older release prefixes.
+        old = {i for i in bucket.directories() if contract.is_release_id(i) and i < id}
+        if previous:
+            old.add(previous)
+        latest = write_latest(base, id, entry_of(latest), [*latest["withdrawn"], *old])
+    elif withdraw_from is None and set(latest["withdrawn"]) != set(before["withdrawn"]):
+        raise PipelineError("a store update cannot withdraw an unrelated release")
 
     files = [(o["path"], o) for o in manifest["objects"]]
     files += [(s["path"], s) for s in stores]
@@ -96,17 +119,47 @@ def upload(
         # What an upload that stopped left under this id. No pointer has named it.
         wanted = {f"{id}/{path}" for path, _ in files}
         left = [k for k in bucket.keys(f"{id}/") if k not in wanted]
-        report.counts["deleted"] = bucket.delete(left)
+        report.counts["deleted"] = _discard(bucket, id, left, before)
     for path, entry in files:
         _send(bucket, f"{id}/{path}", directory / path, entry, report)
     _check_public(web, given.public, id, manifest, entry_of(latest))
+    _commit(base, bucket, given, report, before, latest)
+
+
+def _commit(base, bucket, given, report, before, latest):
+    """Switch the pointer last. Its durable withdrawal list is also the retry queue."""
+    if remote_latest(bucket) != before or read_latest(base) != latest:
+        raise PipelineError("release changed before the pointer switch")
     _send(bucket, LATEST, base / LATEST, digest(base / LATEST), report)
+    if remote_latest(bucket) != latest:
+        raise PipelineError("could not confirm the new release pointer")
+    id = latest["release"]
+    report.add("deleted", retire(bucket, latest))
     report.detail |= {
         "release": id,
-        "address": f"{given.public}/{id}",
+        "address": f"{given.public}/{id}" if id else None,
         "replaced": before and before["release"],
         "withdrawn": latest["withdrawn"],
     }
+
+
+def retire(bucket: Bucket, latest: dict) -> int:
+    """Remove entire withdrawn prefixes, including stores. Never remove an active edition."""
+    deleted = 0
+    pending = set(latest["withdrawn"]).intersection(bucket.directories())
+    for id in sorted(pending):
+        keys = sorted(bucket.keys(f"{id}/"), key=lambda k: k != f"{id}/{MANIFEST}")
+        deleted += _discard(bucket, id, keys, latest)
+    return deleted
+
+
+def _discard(bucket: Bucket, id: str, keys: list[str], expected: dict | None) -> int:
+    """Check the complete listing and re-read the pointer after pagination."""
+    if not contract.is_release_id(id) or any(not k.startswith(f"{id}/") for k in keys):
+        raise PipelineError("bucket listed an object outside the expected release")
+    if (expected and expected["release"] == id) or remote_latest(bucket) != expected:
+        raise PipelineError("release changed during cleanup")
+    return bucket.delete(keys)
 
 
 def _small(manifest: dict[str, Any]) -> list[dict[str, Any]]:
@@ -123,14 +176,18 @@ def _send(bucket: Bucket, key: str, path: Path, entry: dict[str, Any], report: R
 def _may_replace(before: dict[str, Any] | None, after: dict[str, Any]) -> None:
     """Whether the published pointer may become `after`: ids only go forward, no id is used
     twice, and no withdrawn id is forgotten."""
+    id = after["release"]
+    if (before is None or before["release"] != id) and id <= max(after["withdrawn"], default=""):
+        raise PipelineError("a release must be newer than all withdrawn ids")
     if before is None:
         return
-    id = after["release"]
     if forgotten := sorted(set(before["withdrawn"]) - set(after["withdrawn"])):
         raise PipelineError(
             f"{LATEST} does not list the withdrawn {', '.join(forgotten)}: build the release "
             "with --replaces and the published one"
         )
+    if before["release"] is None:
+        return
     if id < before["release"]:
         raise PipelineError(f"{id} is older than the published {before['release']}")
     if id == before["release"] and entry_of(after) != entry_of(before):

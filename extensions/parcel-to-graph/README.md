@@ -81,8 +81,10 @@ fragment or a user name is refused. A local directory works in the same way: pas
   SHA-256 digest. A difference ends the run.
 - **Windows.** A run of the current release that ends early prints a command that names the
   release, so the next window reads the same one.
-- **A release that is gone.** The run says that it was withdrawn, or that there never was
-  one, and which is current. It does not read another in its place.
+- **A release that is gone.** If `latest.json` names no current release (`"release": null`),
+  an unpinned run stops before fetching any manifest. When a pinned manifest is missing,
+  the run consults `latest.json` to say whether that id was withdrawn and which release,
+  if any, is current. It does not read another release in its place.
 - **`--list-areas`** without a selector answers from the index, with the areas' names, and
   reads no parcel. It lists the first 500 areas of each kind and the number of all.
 - **`--plan`** reads no parcel either, so it gives the most there can be: `rowUpperBound`

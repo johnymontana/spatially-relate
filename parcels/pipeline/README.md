@@ -266,16 +266,17 @@ python3 -m parcels.pipeline withdraw --base /releases --work /work/withdraw \
 needs one for every jurisdiction it can apply to, because a release has no names of people.
 
 1. The stage takes the release that the bucket names and downloads it when the base lacks it.
-2. It writes the next release without the parcels, publishes it and moves the pointer.
-3. It looks for the parcels in every other release of the bucket. It deletes each release that
-   holds one, with its stores, from the bucket and from the base, and lists it as withdrawn.
+2. It replaces the current release without the listed parcels. When no rows
+   remain, it writes a pointer with a null release and no manifest fields.
+   Readers stop there. The next harvest allocates a fresh release id.
+3. Every replacement, including a routine publication, retires the earlier
+   editions and their stores at the origin. The stage checks the pointer
+   before deleting anything from the previous release. The list of withdrawn
+   ids lets a retry finish a partial deletion without a new upload.
 
-A release has no names of people, so step 3 cannot find a listed owner in an older release. It
-looks for the listed numbers and for those the owner has in the current release. The report
-names the releases that stay. To take out what the owner had earlier, list the keys.
-
-A release holds at least one parcel. When the list names every parcel of the current one, the
-stage changes nothing, fails and names the directories to delete by hand.
+A legacy origin can still hold earlier editions. Until the first replacement,
+withdrawal checks them for listed keys and current matches. It cannot find
+historical owners from public data alone. Resolve those keys privately.
 
 Run it again after a stop. It fails when a variable is missing, so that a takedown which did
 nothing does not look done. It cannot clear the host's cache, reach a mirror or build the stores
@@ -368,7 +369,7 @@ python3 -m parcels.catalogue --mirror fixtures/parcels/release \
 ```
 
 After an approved publication, store change or withdrawal, take a fresh local
-copy of the public `latest.json`, the manifest it names and that release's
+copy of the public `latest.json`, the manifest if it names one and that release's
 `stores.json` if present. Preserve their relative paths. Run the same command
 with that directory and the approved HTTPS base. Check the output against the
 published files before replacing `docs/parcel-catalogue.md`. Update the release
