@@ -252,6 +252,20 @@ test("portable rejection pages match the committed rows and read-only preflight"
   assert.deepEqual(await rows("MATCH (n:Windowed) RETURN n.key AS id ORDER BY id"),accepted);
 });
 
+test("regions that circle the globe validate and keep every longitude in their box", async t => {
+  const {run, rows} = await engine(t);
+  const summary = await run("geo-import", {label:"Region", key:"name", validate:true, strict:true},
+    "geometry/global-regions.geojson");
+  assert.equal(summary.rowsSent,10);
+  assert.equal(summary.details.rejections.total,0);
+  const stored = Object.fromEntries((await rows("MATCH (n:Region) RETURN n.key AS id, n.bbox AS b"))
+    .map(r => [r.id,r.b]));
+  assert.deepEqual(stored["south-cap"],[-180,-90,180,-66]);
+  assert.deepEqual(stored["ocean-ring"],[-180,-60,180,-40]);
+  assert.deepEqual(stored["north-pacific"],[132,10,-92,60]);
+  assert.deepEqual(stored["across-line"],[179,-18,-179,-16]);
+});
+
 test("windowSize keeps one operation-wide page including a trailing empty window", {skip:native}, async t => {
   const {openSpatial} = await import("../index.js");
   const graph = await openSpatial({

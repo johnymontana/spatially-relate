@@ -27,7 +27,7 @@ is enough (radius and nearest-neighbour joins, snapping, export as a point).
 | `loc` | `POINT` (SRID 4326) | The representative point: the point itself; a line's midpoint by length; a polygon's centroid, or its interior point when the centroid falls outside. `POINT INDEX`, `point.distance` and `point.withinBBox` operate here |
 | `geom` | `STRING` | The full geometry as WKT, lon/lat order, coordinates rounded to 7 decimals (~1 cm) |
 | `geomType` | `STRING` | `Point`, `LineString`, `Polygon`, `MultiPolygon`, … |
-| `bbox` | `LIST<FLOAT>` | `[west, south, east, north]` — pre-filter in Cypher without parsing WKT. For a geometry that crosses the antimeridian, west is greater than east (RFC 7946) |
+| `bbox` | `LIST<FLOAT>` | `[west, south, east, north]` — pre-filter in Cypher without parsing WKT. For a geometry that crosses the antimeridian, west is greater than east (RFC 7946). See [the longitudes a box covers](#the-longitudes-a-box-covers) |
 | `srid` | `INTEGER` | Always `4326`. The source CRS rides as metadata |
 | `sourceSrid` | `INTEGER` | The source's EPSG code. Absent when the source was already 4326, undeclared, or described only by a `.prj` without a code |
 | `lengthM` | `FLOAT` | Geodesic length in metres (lines) |
@@ -45,20 +45,23 @@ Rules:
   never stored.
 - **WKT only.** One encoding, a third the size of GeoJSON on the wire. Use `geo-export` when
   a web map needs GeoJSON.
-- **Longitude seam.** For WGS 84 WKT spanning more than 180° in the
-  ordinary interval, the encoder tries adding 360° to western longitudes.
-  If the resulting span is smaller, the representative point, bbox and
-  `geo-enrich` pair joins use that interval. A ring from 179° to −179°
-  enclosing the seam is two degrees wide. Both signs of 180° identify
-  the same meridian. A split polygon's cut is internal where the two
-  sides meet. Geodesic area follows the short edges.
+- **Longitude seam.** An edge with a longitude difference of more than
+  180° runs the short way, across the antimeridian. A ring from 179° to
+  −179° enclosing the seam is two degrees wide. The encoder adds 360° to
+  western longitudes when an edge crosses the seam, or when that gives a
+  smaller span and no edge passes longitude 0. A shape that crosses both
+  is cut at the widest range it leaves out. The representative point, bbox
+  and `geo-enrich` pair joins use that interval. Both signs of 180°
+  identify the same meridian. A split polygon's cut is internal where the
+  two sides meet. Geodesic area follows the short edges.
   See [ADR 0048](adr/ADR/0048.md).
-- **Features around the globe.** When both spans are at least 180°,
-  `geo-enrich` predicates follow the edges the short way around. Neither
-  a cut at ±180° nor an edge along a pole is a boundary. A ring that goes
-  once around the globe encloses the pole on its smaller side, as `areaM2`
-  does. Do not draw one edge from 180° to −180° except along a pole.
-  Full-shape distances still need a narrower feature.
+- **Features around the globe.** `geo-enrich` predicates also take
+  features at least 180° wide in that interval, and read their edges the
+  same way. Neither a cut at ±180° nor an edge along a pole is a boundary.
+  A ring that only circles a pole encloses it on the ring's smaller side,
+  the side that its `bbox` and `loc` take. One edge from 180° to −180°
+  away from a pole is stored as written, but a predicate refuses it in a
+  feature this wide. Add vertices along it. Full-shape distances still need a narrower feature.
   See [ADR 0080](adr/ADR/0080.md).
 - **One winding.** Polygon rings are stored oriented per RFC 7946 (exterior
   counter-clockwise, holes clockwise) whatever the source used, and areas are measured
@@ -69,6 +72,34 @@ Rules:
   with the feature named.
 - **Reserved names.** The properties above, plus `key`, belong to the convention. A source
   column with one of those names is stored as `src_<name>` and the run warns about it.
+
+### The longitudes a box covers
+
+A stored `bbox` contains every vertex, every edge and the inside of its
+feature. With west greater than east it runs from west across ±180° to
+east. The range it leaves out, from east to west, is then a range the
+feature does not cover. Space between two vertices does not count: the
+edge that joins them covers it.
+
+| Feature | Stored longitudes |
+| --- | --- |
+| Stays on one side of the antimeridian, or only touches it | `[west, east]` |
+| Crosses it, or is cut in two at it, and does not pass longitude 0 | `[west, east]` with west greater than east when that is narrower |
+| Crosses it and passes longitude 0 as well | West greater than east, leaving out the widest range not covered |
+| Covers every longitude | `[-180, 180]` |
+
+A region round a pole is written as one ring with sides along −180° and
+180° and a side along the pole, and reads as written. So does a belt
+with sides along both meridians, or a box of four corners. A ring that
+only circles the pole (0°, 90°, 180°, −90° and back to 0°) has no inside
+on a flat map. It is stored with the longitudes `[-180, 180]` and
+latitudes up to the pole on its smaller side, and `geo-enrich` joins it
+as that region. `--validate` rejects it.
+
+Versions up to 0.4.0 judged the range left out by the vertices alone. A
+region that circles the globe could then have a box that misses a sliver
+near longitude 0, or the pole that it encloses. Import such a layer again to correct its
+`bbox` and `loc`. Other features keep their values.
 
 ## Relationship vocabulary
 

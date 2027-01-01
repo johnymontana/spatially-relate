@@ -41,6 +41,7 @@ pub mod grid;
 pub mod hull;
 pub mod index;
 pub mod linear;
+pub mod longitude;
 pub mod measure;
 pub mod mesh;
 pub mod model;

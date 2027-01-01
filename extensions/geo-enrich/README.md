@@ -122,7 +122,8 @@ tests each pair once.
 The DE-9IM predicates accept features 180° wide or more, such as an ocean
 basin, Antarctica or a country with distant territories. Draw a region
 around a pole closed along ±180° and the pole, as GeoJSON files do, or as a
-plain ring around the pole. Neither the cut nor the pole counts as a
+plain ring around the pole. Prefer the closed form: `geo-import --validate`
+rejects a plain ring as ambiguous. Neither the cut nor the pole counts as a
 boundary, so a point at 180° or at the pole can be `within`. The stored
 feature does not change ([ADR 0080](../../docs/adr/ADR/0080.md)).
 
@@ -136,7 +137,8 @@ stretch. `overlapAreaM2` follows the edges as drawn, which differs from
 
 The command names the key and stops when:
 
-- one edge joins 180° to −180° away from a pole. Add vertices along it
+- one edge joins 180° to −180° away from a pole, which an import accepts.
+  Add vertices along it
 - a ring goes around the globe more than once, or divides it in half
 - a hole around a pole lies outside its polygon, or rings cross
   where the shape is cut. Rings that cross elsewhere are not detected

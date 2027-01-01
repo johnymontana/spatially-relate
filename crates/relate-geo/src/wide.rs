@@ -10,6 +10,7 @@
 //! it is compared with, so no cut edge ever lies where the other shape
 //! is. Vertices are never moved: only points on a cut are computed.
 
+use crate::longitude::mean_sine;
 use crate::measure;
 use crate::predicate::{self, Overlap, Predicate};
 use crate::seam;
@@ -529,12 +530,8 @@ impl Ring {
             }
             1 | -1 => {
                 // A ring is measured by its smaller side (`areaM2`).
-                let mean: f64 = edges
-                    .iter()
-                    .zip(&steps)
-                    .map(|(e, s)| s * (e.a.y.to_radians().sin() + e.b.y.to_radians().sin()))
-                    .sum::<f64>()
-                    / (720.0 * f64::from(net));
+                let sides = edges.iter().zip(&steps);
+                let mean = mean_sine(sides.map(|(e, s)| (*s, e.a.y, e.b.y)));
                 if mean.abs() < 1e-3 {
                     return Err(HEMISPHERE);
                 }

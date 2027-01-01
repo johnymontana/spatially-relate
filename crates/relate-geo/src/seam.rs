@@ -1,25 +1,20 @@
 //! Choose a common longitude interval without changing stored WKT or
 //! treating a local frame's x coordinate as an angle.
 
+use crate::longitude::{cover, Cover};
 use crate::Space;
 use geo::orient::{Direction, Orient};
 use geo::{BoundingRect, Geometry, MapCoords, Rect};
 use std::borrow::Cow;
 
-/// The encoder's narrow-box rule. Only allocate for a possible crossing.
-/// The returned geometry lives in [0,360] and its box is in that interval.
+/// The geometry as one continuous shape across the antimeridian, when
+/// that is how it lies ([`cover`]). Its west side is in [-180,180] and its
+/// box is the stored one with 360 added to the east side.
 pub(crate) fn narrower(g: &Geometry, rect: Rect) -> Option<(Geometry, Rect)> {
-    if rect.width() <= 180. {
-        return None;
+    match cover(g, rect) {
+        Cover::Shifted(shifted, r) => Some((shifted, r)),
+        Cover::Written | Cover::Every(_) => None,
     }
-    let shifted = g.map_coords(|mut c| {
-        if c.x < 0. {
-            c.x += 360.;
-        }
-        c
-    });
-    let r = shifted.bounding_rect()?;
-    (r.width() < rect.width()).then_some((shifted, r))
 }
 
 /// Prepare a feature once before indexing or querying. An RFC 7946 cut
@@ -44,15 +39,7 @@ pub(crate) fn narrow(
     }
     let r = g.bounding_rect().ok_or("empty geometry")?;
     let shifted = narrower(&g, r);
-    // Adding 360° folds a box or a parallel drawn from -180° to 180° onto
-    // one meridian, where nothing of it is left.
-    let area = matches!(g, Geometry::Polygon(_) | Geometry::MultiPolygon(_));
-    let line = matches!(g, Geometry::LineString(_) | Geometry::MultiLineString(_));
-    let folded = |r: &Rect| r.width() == 0. && (area || line && r.height() == 0.);
-    if shifted
-        .as_ref()
-        .map_or(r.width() >= 180., |(_, r)| r.width() >= 180. || folded(r))
-    {
+    if shifted.as_ref().map_or(r, |(_, r)| *r).width() >= 180. {
         return Ok(Err(g));
     }
     let (g, r) = shifted.unwrap_or((g, r));
