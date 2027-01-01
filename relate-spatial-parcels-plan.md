@@ -295,7 +295,7 @@ geodatabases and county layers as ArcGIS REST services, and both need GDAL. Keep
 work in a Python pipeline means the extension reads only GeoParquet, local or over HTTPS
 range requests, which `relate-geo-io` already does behind its `remote` feature. The
 extension gains no dependency. It reads one new host over the transport it already has,
-which ADR 0080 records.
+which the pipeline and hosting record notes.
 
 **Why a release, and not reading the agencies directly.** A release is pinned, hashed and
 reproducible. An import can be planned and windowed against it. Agencies change URLs and
@@ -612,7 +612,7 @@ parcel, and adjacency adds about 11 bytes a link.
   a plain store would save little.
 - **Overture's terms enter every store.** Its buildings are under ODbL, which is
   share-alike, and its addresses carry a licence per country. The parcel release stays
-  free of them. Each store's manifest names the terms of every layer, and ADR 0079 must
+  free of them. Each store's manifest names the terms of every layer, and the publication-policy record must
   say what licence a combined store is offered under before the first one is published.
 - **Browser packs are for curated areas only.** By the memory figures of §10 a tab holds a small city at most. One city
   story could replace the Portland taxlot example, which is under a licence the attribution page
@@ -640,12 +640,15 @@ prebuilt pack or uploads a normalised file through the existing GeoParquet path.
 
 ## 6. Decision records to write
 
-| ADR | Decides | Why it needs a record |
+Each record takes the next free number when it is written, because other work takes
+numbers in the meantime. This plan calls them by name.
+
+| Record | Decides | Why it needs a record |
 | --- | --- | --- |
-| 0077 | The parcel shape: labels, key, properties, relationship types | Adds to the convention |
-| 0078 | `parcel-to-graph` reads a published release; owners, history and sales are off by default | A new package and defaults that alter what an import writes. Amends ADR 0075's count of ten |
-| 0079 | Publication policy: licence classes, owner names, takedown, suppression, what is prebuilt | A standing rule about what the project distributes |
-| 0080 | The pipeline's tools and where releases are hosted | Python, GDAL and DuckDB outside the workspace; a new host the importer reads from |
+| Parcel shape | The parcel shape: labels, key, properties, relationship types | Adds to the convention |
+| Importer | `parcel-to-graph` reads a published release; owners, history and sales are off by default | A new package and defaults that alter what an import writes. Amends ADR 0075's count of ten |
+| Publication policy | Publication policy: licence classes, owner names, takedown, suppression, what is prebuilt | A standing rule about what the project distributes |
+| Pipeline and hosting | The pipeline's tools and where releases are hosted | Python, GDAL and DuckDB outside the workspace; a new host the importer reads from |
 
 ## 7. Milestones
 
@@ -656,8 +659,8 @@ to five days, XL more than a week. They are estimates.
 | --- | --- | --- | --- |
 | 0 | Measure and decide | **Done 2026-12-31, see §10.** An import over range requests was not run and moves to Milestone 3. Store bytes and import rate per million parcels, from a real county and a real state through `geo-import`. One statewide source normalised by hand. Block stamping timed for one state. The §9 decisions taken | M |
 | 1 | Schema, catalogue, pipeline core | Schema v0 fits one source from each country on paper. Five US sources of different shapes run end to end: a statewide geodatabase, a geometry layer joined to a tax roll, a per-town layer, a partial state, one county REST service. `parcels-check` runs in CI | XL |
-| 2 | The extension, on local files | ADRs 0077 and 0078. `parcel-to-graph` imports a normalised file with every selector except `--release`. Manifest, unit and end-to-end tests pass. Release tooling builds eleven | L |
-| 3 | The first release | Hosting live. ADRs 0079 and 0080. Manifest, area index, attribution and attestation. `--release`, `--area`, `--list-areas` and `--plan` against the bucket. Removal route and suppression path tested with a synthetic request. The release holds US sources with an explicit grant and no owner names | L |
+| 2 | The extension, on local files | The parcel-shape and importer records. `parcel-to-graph` imports a normalised file with every selector except `--release`. Manifest, unit and end-to-end tests pass. Release tooling builds eleven | L |
+| 3 | The first release | Hosting live. The publication-policy and hosting records. Manifest, area index, attribution and attestation. `--release`, `--area`, `--list-areas` and `--plan` against the bucket. Removal route and suppression path tested with a synthetic request. The release holds US sources with an explicit grant and no owner names | L |
 | 3b | The reviewed release | After the legal review: organisation and government names, with the classifier's error measured, and `presumed` sources | M |
 | 4 | Prebuilt stores | Enriched county and city stores for the first release, a catalogue page on the site, one browser pack with a story | L |
 | 5 | Canada | New Brunswick whole. British Columbia polygons with Vancouver's tax report joined. Calgary and Winnipeg. Québec and Nova Scotia as points. Statistics Canada areas | L |
@@ -682,14 +685,14 @@ separate tax roll.
 | --- | --- | --- |
 | Most US layers publish a disclaimer and no licence | We cannot show a right to republish a `presumed` source | Start with explicit grants. Publish `presumed` sources only after the legal review, flagged, and remove on request |
 | A person's name is published as an organisation's | Statutory damages in New Jersey; removal duties elsewhere | Publish only positively recognised organisations. Measure the error first. Removal route. Never fill an upstream redaction |
-| An enriched store mixes ODbL layers with permissive parcels | The store's licence is unclear to a user | Keep the release free of ODbL. State each layer's terms in the store manifest. Settle the combined licence in ADR 0079 |
+| An enriched store mixes ODbL layers with permissive parcels | The store's licence is unclear to a user | Keep the release free of ODbL. State each layer's terms in the store manifest. Settle the combined licence in the publication-policy record |
 | UK sale prices are personal data in the regulator's view | Duties of a data controller | Publish only after the legal review, without address text, and honour HM Land Registry's change and delete records at each release |
 | A store needs far more memory than disk | A large store cannot be built on a runner or opened by a user | County stores, city cuts for the largest counties, the memory need stated in each manifest |
 | Stacked units make adjacency quadratic | Hours of build time and millions of meaningless links | Stamp stacks in the pipeline and link distinct footprints only |
 | Sources move or change schema | Silent gaps | Weekly probe, row-count checks, keep the last good output |
 | Parcel numbers change between rolls | Keys break; history splits | Record the roll year; report key churn per release; document it per source |
 | Stacked condominiums and multipart parcels | Duplicate keys or lost units | A per-source rule in conform; a uniqueness check that fails the source |
-| HMLR and RoS conditions were not read from the live pages | The UK plan may rest on stale terms | A person captures the wording before ADR 0079 |
+| HMLR and RoS conditions were not read from the live pages | The UK plan may rest on stale terms | A person captures the wording before the publication-policy record |
 | GitHub treats the harvest as outside acceptable use | Workflows throttled or disabled | Low volume, conditional requests, one job per state |
 | The project is taken for a data broker | Registration duties | Free, no sale, no name search, published policy. Get advice before adding any paid tier |
 
