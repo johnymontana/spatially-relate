@@ -7,6 +7,7 @@ reference's own functions. It returns a count and a few keys for each rule that 
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -26,9 +27,26 @@ _PART = re.compile(r"^part-(0|[1-9]\d*)\.parquet$")
 KINDS = {0: "Point", 3: "Polygon", 6: "MultiPolygon"}
 
 
-def check(work: Work, trees: list[str | Path] | None = None) -> Report:
+#: What no tree can show, in the report of every check of a public one.
+UNCHECKED = (
+    "whether a source withholds an address or a use: conform decides, and its report counts it",
+    "whether a name stands in a text when no source gives that name for the parcel",
+)
+
+
+def check(
+    work: Work,
+    trees: list[str | Path] | None = None,
+    full: list[str | Path] | None = None,
+) -> Report:
     """Check normalised/ and full/, or the trees given. `report.detail["problems"]` is empty
-    when everything keeps the contract."""
+    when everything keeps the contract.
+
+    The names that a public file must not hold stand in the full profile of the same
+    harvest. `full` lists the trees to look in for it; without trees it is that of `work`."""
+    if full is None and not trees:
+        full = [work.path(TREES["full"])]
+    named = [Path(t) for t in full or ()]
     roots = [Path(t) for t in trees] if trees else [work.path(t) for t in TREES.values()]
     report = Report("check")
     report.counts = {"files": 0, "parcels": 0, "problems": 0}
@@ -47,13 +65,21 @@ def check(work: Work, trees: list[str | Path] | None = None) -> Report:
             # A work tree holds one profile. A full file among the public ones is a leak.
             expected = None if trees else {v: k for k, v in TREES.items()}[root.name]
             for place, parts in places.items():
-                check_place(con, scratch, root, place, parts, expected, problems, report)
+                check_place(con, scratch, root, place, parts, expected, problems, report, named)
+    alone = report.detail.get("withoutFullProfile", ())
+    if alone:
+        report.warn(
+            f"no full profile of {len(alone)} public jurisdictions was given: an address, a "
+            "number or a use that repeats the name of an owner would not show"
+        )
+    if "publicJurisdictions" in report.counts:
+        report.detail["notChecked"] = list(UNCHECKED)
     report.counts["problems"] = len(problems)
     report.detail["problems"] = problems
     return report.save(work)
 
 
-def check_place(con, scratch, root, place, parts, expected, problems, report) -> None:
+def check_place(con, scratch, root, place, parts, expected, problems, report, named) -> None:
     """The files of one jurisdiction."""
     where = place.relative_to(root).as_posix()
 
@@ -109,6 +135,8 @@ def check_place(con, scratch, root, place, parts, expected, problems, report) ->
     con.execute(f"CREATE OR REPLACE TEMP VIEW f AS SELECT * FROM {read(parts)}")
     check_values(con, profile, place, bad)
     check_owners(con, profile, bad)
+    if profile == "public":
+        check_public_text(con, place, parts, named, bad, report)
     check_geometry(con, scratch / "shapes.parquet", parts, root, bad, report)
     con.execute("DROP VIEW f")
 
@@ -217,6 +245,49 @@ def check_owners(con, profile: str, bad) -> None:
     # The problem names the parcels and never the owner.
     bad("an owner name that must be withheld", rows, examples(con, sql))
     con.unregister("secret")
+
+
+def check_public_text(con, place: Path, parts, named: list[Path], bad, report) -> None:
+    """The rules of `schema.public_faults`, with the names that the full profile gives."""
+    report.add("publicJurisdictions")
+    label = Path(*place.parts[-3:])
+    found = next((f for t in named if (f := sorted((t / label).glob("part-*.parquet")))), None)
+    if found and sources_in(found) != sources_in(parts):
+        report.warn(f"{label.as_posix()}: the full profile given is of another harvest")
+        found = None
+    names, join = "f.owner_name AS name, NULL AS name_2", ""
+    if found:
+        con.execute(f"CREATE OR REPLACE TEMP VIEW whole AS SELECT * FROM {read(found)}")
+        names = "w.owner_name AS name, w.owner_name_2 AS name_2"
+        join = "LEFT JOIN whole w USING (key)"
+        lone = "SELECT key FROM f ANTI JOIN whole USING (key)"
+        rows = con.execute(f"SELECT count(*) FROM ({lone})").fetchall()[0][0]
+        if rows:
+            bad("a parcel that the full profile lacks", rows, examples(con, lone))
+    else:
+        report.detail.setdefault("withoutFullProfile", []).append(label.as_posix())
+    columns = ", ".join(f"f.{sql_name(c)}" for c in (*schema.PUBLIC_TEXT, "parcel_id"))
+    reader = con.sql(
+        f"SELECT f.key, {columns}, f.owner_name, {names} FROM f {join}"
+    ).to_arrow_reader(65_536)
+    broken: dict[str, list[str]] = {}
+    for batch in reader:
+        for row in batch.to_pylist():
+            given = {row.pop("name"), row.pop("name_2"), row["owner_name"]} - {None}
+            for column, reason in schema.public_faults(row, sorted(given)).items():
+                broken.setdefault(f"{column} must be withheld: {reason}", []).append(row["key"])
+    for rule, keys in broken.items():
+        # A key holds the number, so that of a number with a name in it is not repeated.
+        bad(rule, len(keys), [] if rule.startswith("parcel_id") else sorted(keys)[:KEYS])
+
+
+def sources_in(paths: list[Path]) -> set[tuple]:
+    """What the files of one jurisdiction were made from: each source and its date."""
+    found = set()
+    for path in paths:
+        text = (pq.read_metadata(path).metadata or {}).get(b"parcels:sources", b"[]")
+        found |= {(s.get("id"), s.get("retrieved")) for s in json.loads(text)}
+    return found
 
 
 def check_geometry(con, scratch: Path, parts, root, bad, report) -> None:

@@ -1,0 +1,95 @@
+{
+  "description": "The words that decide whether a public text column may be published. parcel.md states the rules under Profiles; public_faults in __init__.py is the reference. Words and phrases are in the normalised form of an owner name and match whole words. protected_uses are regular expressions that are searched in the same form.",
+  "not_names": [
+    "THE", "OF", "AND", "OR", "ET", "ETAL", "ETUX", "ETVIR", "JR", "SR", "II", "III", "IV",
+    "MR", "MRS", "MS", "CO",
+    "TRUST", "TRUSTS", "TRUSTEE", "TRUSTEES", "TR", "TRS", "TTEE", "TTEES",
+    "FAMILY", "FAM", "LIVING", "LIV", "LIFE", "REVOCABLE", "REV", "IRREVOCABLE", "IRREV",
+    "ESTATE", "ESTATES", "EST", "HEIR", "HEIRS", "DECEASED", "DECD",
+    "HUSBAND", "WIFE", "LLC", "LLP", "LLLP", "LP", "PLLC", "PLC", "INC", "INCORPORATED",
+    "CORP", "CORPORATION", "COMPANY", "LTD", "LIMITED", "LTEE", "LIMITEE", "SENC"
+  ],
+  "not_names_phrases": ["ET AL", "ET UX", "ET VIR", "CARE OF", "C O"],
+  "role_words": [
+    "OWNER", "OWNERS", "PTNR", "PTNRS", "TRUST", "TRUSTEE", "TRUSTEES", "TTEE", "TTEES",
+    "HEIR", "HEIRS", "ET AL", "ETAL", "ET UX", "ETUX", "ET VIR", "ETVIR", "CARE OF", "ATTN",
+    "ESTATE OF", "EST OF", "LIFE ESTATE", "LIFE EST", "DECEASED", "DECD", "JTWROS",
+    "LLC", "L L C", "LLP", "LLLP", "PLLC", "INC", "INCORPORATED"
+  ],
+  "role_endings": [
+    "PRES", "PRESIDENT", "PARTNER", "PARTNERS", "SECY", "TREAS", "TREASURER", "MGR", "MANAGER",
+    "MEMBER", "AGENT", "ESTATE", "REV LIV", "EXECUTOR", "EXECUTRIX", "GUARDIAN"
+  ],
+  "street_words": [
+    "ALLEY", "ALY", "AV", "AVE", "AVENUE", "BLVD", "BOULEVARD", "BROADWAY", "BYP", "BYPASS",
+    "CAUSEWAY", "CSWY", "CHEMIN", "CIR", "CIRCLE", "CLOSE", "COURT", "CT", "CRES", "CRESCENT",
+    "CROSSING", "XING", "CTH", "COVE", "CV", "DR", "DRIVE", "EXPY", "EXPRESSWAY", "FREEWAY",
+    "FRONTAGE", "FWY", "GATE", "HIGHWAY", "HWY", "LANDING", "LANE", "LN", "LOOP", "MEWS",
+    "MONTEE", "MONTÉE", "PARKWAY", "PKWY", "PKY", "PATH", "PIKE", "PL", "PLACE", "PLAZA",
+    "PLZ", "POINT", "PT", "QUAY", "RD", "ROAD", "RANG", "ROUTE", "RTE", "ROW", "RUE", "RUN",
+    "SQ", "SQUARE", "ST", "STH", "STREET", "TER", "TERR", "TERRACE", "TPKE", "TURNPIKE",
+    "TRAIL", "TRL", "USH", "US", "FM", "CR", "SH", "WALK", "WAY", "WYND"
+  ],
+  "unit_words": ["APT", "APARTMENT", "FLAT", "LOT", "STE", "SUITE", "UNIT", "NO"],
+  "protected_uses": [
+    "\\bVETERANS?\\b", "\\bVETS?\\b.*\\b(EXEMPT|RELIEF|CREDIT|DIS)",
+    "\\b(DIS|DISAB|DISABLED|EXEMPT\\w*|EX) VETS?\\b", "\\bDVET\\b", "\\bDISAB(LED|ILITY|ILITIES)?\\b",
+    "\\bHANDICAP", "\\bBLIND(NESS)?\\b", "\\b(SURVIVING|UNREMARRIED) SPOUSES?\\b",
+    "\\bWIDOW(S|ER|ERS)?\\b", "\\bGOLD STAR\\b", "\\bPURPLE HEART\\b", "^ELDERLY$",
+    "\\b(ELDERLY|SENIORS?|SR|AGED|AGE|OVER) (CITIZENS?|65|62)\\b",
+    "\\b(ELDERLY|SENIORS?|AGED|OVER 65|65 AND OVER|LOW INCOME|HARDSHIP)\\b.*\\b(EXEMPT|RELIEF|CREDIT|FREEZE|FROZEN|DEFER|DISCOUNT|ABATE|HOMESTEAD)",
+    "\\b(EXEMPT\\w*|RELIEF|CREDIT|FREEZE|DEFERR\\w*|DISCOUNT|ABATEMENT)\\b.*\\b(ELDERLY|SENIORS?|AGED|OVER 65|LOW INCOME|HARDSHIP)\\b",
+    "\\bHOMESTEAD\\b.*\\b(EXEMPT|EXEMPTION|EXEMPTIONS|EX|RELIEF|CREDIT|FREEZE|65)\\b",
+    "\\b(EXEMPT|EXEMPTION|RELIEF|CREDIT)\\b.*\\bHOMESTEAD\\b"
+  ],
+  "name_cases": [
+    {"text": "12 JORDAN EXAMPLE LN", "name": "EXAMPLE, JORDAN", "holds": true},
+    {"text": "JORDAN EXAMPLE HEIRS DB 12 PG 34", "name": "JORDAN Q EXAMPLE", "holds": true},
+    {"text": "12 JordanExample Rd", "name": "Jordan Example", "holds": true},
+    {"text": "12 ZOE EXAMPLE RD", "name": "Zoë Example", "holds": true},
+    {"text": "JORDAN LANE", "name": "JORDAN LANE", "holds": true},
+    {"text": "12 Q EXAMPLE RD", "name": "JORDAN Q EXAMPLE", "holds": true},
+    {"text": "12 EXAMPLE RD", "name": "JORDAN EXAMPLE", "holds": false},
+    {"text": "12 JOHNSON RD", "name": "JOHN JOHNSON", "holds": false},
+    {"text": "1 FAMILY TRUST WAY", "name": "EXAMPLE FAMILY TRUST", "holds": false},
+    {"text": "12 MAIN ST", "name": "12 MAIN STREET LLC", "holds": false},
+    {"text": "ALDER ROW", "name": "ALDER ROW HOLDINGS LLC", "holds": false},
+    {"text": "12 JORDAN EXAMPLE RD", "name": "JORDAN EXAMPLE PLUMBING INC", "holds": true},
+    {"text": "EXAMPLE SPRINGS", "name": "CITY OF EXAMPLE SPRINGS", "holds": false}
+  ],
+  "address_cases": [
+    {"text": "12 Alder Row Unit 3", "fault": null},
+    {"text": "N1234 COUNTY ROAD A", "fault": null},
+    {"text": "100 N 200 E", "fault": null},
+    {"text": "ALDER ROW", "fault": null},
+    {"text": "FLAT 3 12 ALDER CLOSE", "fault": null},
+    {"text": "US 12/18", "fault": null},
+    {"text": "12 PRESIDENT ST", "fault": null},
+    {"text": "12 ALDER ESTATES DR", "fault": null},
+    {"text": "JORDAN EXAMPLE-(OWNER/PTNR)", "fault": "role"},
+    {"text": "JORDAN EXAMPLE-PRES", "fault": "role"},
+    {"text": "JORDAN EXAMPLE REV LIV TRUST", "fault": "role"},
+    {"text": "12 ALDER ROW C/O JORDAN EXAMPLE", "fault": "role"},
+    {"text": "12 ALDER ROW ET AL", "fault": "role"},
+    {"text": "12 ALDER ROW\nEXAMPLETON", "fault": "line break"},
+    {"text": "12 ALDER ROW EXAMPLETON WI 53703", "fault": "place"},
+    {"text": "JORDAN EXAMPLE", "fault": "no street"},
+    {"text": "JORDAN EXAMPLE 12", "fault": "no street"},
+    {"text": "12", "fault": "no street"}
+  ],
+  "use_cases": [
+    {"text": "Single family - disabled veteran", "protected": true},
+    {"text": "DISABLED VETERAN EXEMPTION", "protected": true},
+    {"text": "RES DIS VET", "protected": true},
+    {"text": "Blind exemption", "protected": true},
+    {"text": "ELDERLY EXEMPTION", "protected": true},
+    {"text": "Exempt: senior", "protected": true},
+    {"text": "Surviving spouse", "protected": true},
+    {"text": "Homestead exemption", "protected": true},
+    {"text": "Residential", "protected": false},
+    {"text": "Residential homestead", "protected": false},
+    {"text": "Senior housing", "protected": false},
+    {"text": "Veterinary clinic", "protected": false},
+    {"text": "Exempt", "protected": false}
+  ]
+}

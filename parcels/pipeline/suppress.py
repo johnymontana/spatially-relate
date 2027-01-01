@@ -17,7 +17,7 @@ import pyarrow.parquet as pq
 
 from .. import schema
 from .work import PipelineError, Report, Work, sql_text
-from .write import TREES, write_partition
+from .write import TREES, restacked, write_partition
 
 VARIABLE = "PARCELS_SUPPRESSION_LIST"
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -207,12 +207,7 @@ def rewrite(con, paths: list[Path], profile: str, gone: set[str]) -> None:
     con.register("gone", pa.table({"key": pa.array(sorted(gone), pa.string())}))
     con.execute(
         f"""CREATE OR REPLACE TEMP VIEW stay AS
-        WITH s AS (SELECT * FROM {read(paths)} ANTI JOIN gone USING (key)),
-        n AS (SELECT stack_id, count(*)::INTEGER AS size, min(key) AS lead FROM s
-              WHERE stack_id IS NOT NULL GROUP BY stack_id HAVING count(*) > 1)
-        SELECT s.* REPLACE (n.stack_id AS stack_id, coalesce(n.size, 1) AS stack_size,
-            coalesce(s.key = n.lead, TRUE) AS stack_lead)
-        FROM s LEFT JOIN n ON s.stack_id = n.stack_id"""
+        {restacked(f"SELECT * FROM {read(paths)} ANTI JOIN gone USING (key)")}"""
     )
     target = paths[0].with_name("part-0.parquet")
     rows = write_partition(con, "stay", target, profile, sources_of(paths))

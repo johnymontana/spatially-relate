@@ -28,6 +28,7 @@ from . import (
     columns,
     make_key,
     may_publish_owner,
+    public_faults,
     stack_id,
     version,
 )
@@ -173,6 +174,10 @@ def check_rows(rows: list[dict], profile: str) -> list[str]:
             bad("an owner name without an owner_kind")
         elif name is not None and profile == "public" and not may_publish_owner(name, kind):
             bad(f"an owner name that must be withheld, with owner_kind {kind}")
+        if profile == "public":
+            # Without the full profile the only names to compare are the published ones.
+            for column, reason in public_faults(row, [name] if name else []).items():
+                bad(f"{column} must be withheld: {reason}")
         if row.get("raw") is not None:
             try:
                 is_object = isinstance(json.loads(row["raw"]), dict)
