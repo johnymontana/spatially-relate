@@ -101,7 +101,6 @@ takes the name of a group and limits the properties of the `Parcel` node to the 
 - `identity` and `geometry` are always written and are not values of `--field`. Within
   `identity`, `retrieved` still needs `--provenance`.
 - `raw` is not a value either: `--raw-props` alone selects it.
-- A selection with a money column also writes `currency`.
 - `--field` does not limit `--owners`, `--history` or `--sales`. They read the columns they
   need.
 - Without `--field`, every group is written.
