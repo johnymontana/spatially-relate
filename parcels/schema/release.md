@@ -84,7 +84,7 @@ reader never needs a directory listing.
 | `totals.bytes` | integer | Sum of their `bytes` | `174802` |
 | `totals.rows` | integer | Sum of their `rows`, which is the number of parcels | `61` |
 | `totals.jurisdictions` | integer | Number of different pairs of `country` and `jurisdiction` | `5` |
-| `totals.sources` | integer | Number of entries in `sources.json` | `6` |
+| `totals.sources` | integer | Number of parcel sources in `sources.json` | `6` |
 | `files.areas` | object | `path` (always `areas.parquet`), `bytes`, `sha256` and `rows` | |
 | `files.sources` | object | `path` (always `sources.json`), `bytes` and `sha256` | |
 | `files.attribution` | object | `path` (always `ATTRIBUTION.md`), `bytes` and `sha256` | |
@@ -162,6 +162,13 @@ nothing.
 entry in `parcels:sources` of every object that names the source. So a release holds one
 retrieval of a source. A source with the protocol `file` has no `url` and is not released.
 
+An optional `boundaries` array holds the union of `parcels:boundaries` from all data objects,
+sorted by `id` then `retrieved`. Omit the array when empty. Each entry credits one boundary
+file or layer with its `id`, `license_class` (open or attribution), `license_url`, `attribution`,
+`retrieved` date and a null `roll_year`. These credits come from the
+[boundary catalogue](../pipeline/boundary.py). They are separate from parcel source ids,
+licence classes and counts. A replacement release recomputes the union over surviving objects.
+
 ## `ATTRIBUTION.md`
 
 `attribution()` in [`release.py`](release.py) writes the file from `sources.json` and the
@@ -174,6 +181,8 @@ manifest's `created`. It is the reference, to the byte. The file holds, in this 
 4. In it a section for each source, in byte order of `id`: credit, licence URL, source URL,
    date of retrieval, roll year, coverage and number of parcels, then the terms word for
    word as a quotation.
+5. When present, the boundary sources in array order, with their credit, retrieval date,
+   class and licence URL.
 
 ## Licences
 
@@ -314,6 +323,7 @@ changes. A store built again has other bytes and so another path.
 `share-alike/`, and `parcels_left_out` says how many. An area with no other parcels gets no
 store. This holds until the publication policy settles the terms of a mixed store.
 
+The parcels layer appends the release's boundary credits after its parcel source credits.
 The `ATTRIBUTION.md` of an archive travels with the store. It names the release and the area,
 gives `parcels_left_out`, and then, for each layer, its `name`, `origin` and every member of
 its `credits`.

@@ -183,7 +183,8 @@ def _entry(
         "name": "parcels",
         "origin": f"parcels {manifest['release']}",
         "nodes": given["parcels"],
-        "credits": [{k: known[s][k] for k in ("id", *CREDIT)} for s in sources],
+        "credits": [{k: known[s][k] for k in ("id", *CREDIT)} for s in sources]
+        + document.get("boundaries", []),
     }
     made = digest(archive)
     follows = expected(directory, manifest, given["area"], given | made)
