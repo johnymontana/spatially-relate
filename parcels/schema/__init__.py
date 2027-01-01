@@ -474,6 +474,10 @@ def public_faults(row: Mapping[str, Any], names: Iterable[str] = ()) -> dict[str
             found = {c: tokens.intersection(_folded(row[c]).split()) for c in visible}
             if len(set().union(*found.values())) >= 2:
                 faults.update({c: "owner name" for c, match in found.items() if match})
+    # A match across columns can remove just the street after the initial
+    # shape check. The line and its parts still form one disclosure decision.
+    if any(faults.get(c) == "owner name" for c in ADDRESS_LINE):
+        faults.update({c: "owner name" for c in ADDRESS_LINE if row[c] is not None})
     first = row.get("owner_name")
     if (
         len(names) > 1

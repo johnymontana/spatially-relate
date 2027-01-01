@@ -95,7 +95,9 @@ def test_two_tokens_in_any_order_are_withheld():
     for _ in range(128):
         # Select two tokens from a three-token owner. The omitted one may be in
         # any position. The alternate source may be listed before this owner.
-        tokens = ["Qx" + "".join(rng.choices(string.ascii_lowercase, k=5)) for _ in range(3)]
+        tokens = [
+            "Qx" + "".join(rng.choices(string.ascii_lowercase, k=5)) for _ in range(3)
+        ]
         owners = [" ".join(tokens), "Otherfixture Elsefixture"]
         rng.shuffle(owners)
         a, b = rng.sample(tokens, 2)
@@ -187,5 +189,67 @@ def test_public_decisions_survive_joins_suppression_and_check(work, tmp_path):
 
     tamper(next(work.path("normalised").rglob("*.parquet")), restore)
     result = check(work, [work.path("normalised")], [work.path("full")])
-    assert any(p["rows"] == 2 and "restores" in p["rule"] for p in result.detail["problems"])
+    assert any(
+        p["rows"] == 2 and "restores" in p["rule"] for p in result.detail["problems"]
+    )
     assert "Vuxfaux" not in json.dumps(result.as_dict())
+
+
+def test_split_owner_removes_whole_address_line():
+    row = dict.fromkeys(schema.PUBLIC_TEXT)
+    row.update(
+        parcel_id="0008",
+        number="12",
+        unit="3",
+        street="Quuxleaf Road",
+        address="12 Quuxleaf Road",
+        locality="Quuxroot",
+    )
+    faults = schema.public_faults(row, ["Quuxleaf Quuxroot"])
+    assert set(faults) == {*schema.ADDRESS_LINE, "locality"}
+    remaining = row | dict.fromkeys(faults)
+    assert not schema.public_faults(remaining, ["Quuxleaf Quuxroot"])
+
+
+def test_rewrite_partial_address_decision_and_reject_restored_line(work, tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from parcels.pipeline.check import check
+    from parcels.pipeline.conform import PUBLIC_WITHHELD, conform
+    from parcels.pipeline.write import write
+    from parcels.tests.pipeline import lot, source, tree
+    from parcels.tests.test_stages import tamper
+
+    columns = dict(number="N", street="ST", unit="U", locality="CITY", owner_name="WHO")
+    row = dict(
+        ID="01",
+        N="42",
+        ST="Quuxleaf Road",
+        U="7",
+        CITY="Quuxroot",
+        WHO="Quuxleaf Quuxroot",
+    )
+    record = source(tmp_path, [(row, lot(1))], columns)
+    conform(record, work)
+    path = next(work.path("conformed").glob("*.parquet"))
+    data = pq.read_table(path)
+    assert set(data[PUBLIC_WITHHELD][0].as_py()) == {*schema.ADDRESS_LINE, "locality"}
+
+    # An older harvest marked just the fields containing tokens.
+    field = data.schema.field(PUBLIC_WITHHELD)
+    old = pa.array([["street", "address", "locality"]], type=field.type)
+    pq.write_table(
+        data.set_column(data.schema.get_field_index(PUBLIC_WITHHELD), field, old), path
+    )
+    write(record, work)
+    public = tree(work, "normalised")["us/99001/01"]
+    assert all(public[c] is None for c in schema.ADDRESS_LINE)
+    assert tree(work, "full")["us/99001/01"]["number"] == "42"
+    assert not check(work).counts["problems"]
+
+    def restore(rows, _):
+        rows[0]["number"] = "42"
+
+    tamper(next(work.path("normalised").rglob("*.parquet")), restore)
+    assert any("restores" in p["rule"] for p in check(work).detail["problems"])
