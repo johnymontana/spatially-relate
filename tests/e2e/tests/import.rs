@@ -5,7 +5,7 @@
 //! summary's counters equal what appeared in the store.
 
 use e2e::{fixture, Env};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -1310,4 +1310,71 @@ fn a_gbfs_station_feed_imports_as_keyed_points() {
     let again = env.run_checked(PKG, &store, &[&feed, "--label", "Station"]);
     assert_eq!(again["nodesCreated"], 0);
     assert_eq!(again["rowsSent"], 4);
+}
+
+/// Issues #284 and #285: regions that reach the antimeridian, a pole or
+/// every longitude are valid, and their stored boxes do not leave out
+/// part of them.
+#[test]
+fn global_regions_validate_and_their_boxes_hold_them() {
+    let Some((_serial, env)) = env() else { return };
+    env.install("geo-describe");
+    let store = env.store("global-regions");
+    let file = e2e::fixture("geometry/global-regions.geojson");
+    let flags = ["--label", "Region", "--key", "name"];
+    let mut args = vec![file.as_str(), "--strict", "--validate"];
+    args.extend(flags);
+    let summary = env.run_checked("geo-import", &store, &args);
+    assert_eq!(summary["rowsSent"], 10);
+    assert_eq!(summary["details"]["rejections"]["total"], 0);
+
+    // The pre-filter that docs/conventions.md gives, as a point test.
+    let at = |lon: f64, lat: f64| {
+        let found = rows(
+            &env,
+            &store,
+            &format!(
+                "MATCH (n:Region) WHERE n.bbox[1] <= {lat} AND n.bbox[3] >= {lat} \
+                 AND ((n.bbox[0] <= n.bbox[2] AND n.bbox[0] <= {lon} AND n.bbox[2] >= {lon}) \
+                  OR (n.bbox[0] > n.bbox[2] AND (n.bbox[0] <= {lon} OR n.bbox[2] >= {lon}))) \
+                 RETURN n.key AS key ORDER BY key"
+            ),
+        );
+        strings(&found, "key")
+    };
+    assert_eq!(at(0.0, -80.0), ["south-cap", "south-cap-sparse", "world"]);
+    assert_eq!(at(0.0, 85.0), ["north-cap", "world"]);
+    assert_eq!(at(0.0, -50.0), ["ocean-ring", "world"]);
+    assert_eq!(at(-179.5, -17.0), ["across-line", "world"]);
+    assert_eq!(at(-175.0, 68.0), ["arctic-coast", "world"]);
+
+    // A description counts boxes across the line on both of its sides.
+    env.query(
+        &store,
+        "CREATE (:Isle {key: 'a', loc: point({longitude: 179.5, latitude: -17.0}), \
+                        bbox: [179.0, -18.0, -179.0, -16.0]}), \
+                (:Isle {key: 'b', loc: point({longitude: 177.0, latitude: -18.5})})",
+    );
+    let described = env.run_checked("geo-describe", &store, &[]);
+    let labels = described["details"]["labels"].as_array().unwrap();
+    let extent = |label: &str| &labels.iter().find(|l| l["label"] == label).unwrap()["extent"];
+    assert_eq!(*extent("Isle"), json!([177.0, -18.5, -179.0, -16.0]));
+    assert_eq!(*extent("Region"), json!([-180.0, -90.0, 180.0, 90.0]));
+
+    // A broken region still stops a strict run, and the rule is named.
+    let broken = env.path("broken.geojson");
+    std::fs::write(
+        &broken,
+        r#"{"type":"Feature","properties":{"name":"x"},"geometry":{"type":"Polygon","coordinates":[[[179,0],[-179,2],[-179,0],[179,2],[179,0]]]}}"#,
+    )
+    .unwrap();
+    let mut args = vec![broken.to_str().unwrap(), "--strict", "--validate"];
+    args.extend(flags);
+    let out = env.run_raw("geo-import", &store, &args, &[]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("a ring crosses or touches itself (--strict)"),
+        "{err}"
+    );
 }
