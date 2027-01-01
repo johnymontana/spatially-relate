@@ -152,9 +152,8 @@ def write_partition(
     return rows
 
 
-def groups(reader, fields: pa.Schema):
+def groups(reader, fields: pa.Schema, size: int = schema.MAX_ROW_GROUP_ROWS):
     """Tables of exactly the row-group size: DuckDB's batches come in other sizes."""
-    size = schema.MAX_ROW_GROUP_ROWS
     waiting: list[pa.RecordBatch] = []
     held = 0
     for batch in reader:
