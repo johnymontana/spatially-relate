@@ -95,6 +95,8 @@ release tag before relying on a feature in an installed package.
 | [0075](ADR/0075.md) | Extensions | Release the ten extensions under one tag with a commit-pinned installer | proposed · maintainer review pending | implemented | [Source](../../.github/workflows/release.yml) · [Evidence](ADR/0075.md#evidence) |
 | [0076](ADR/0076.md) | Interoperability | Package the MCP adapter, Python helper and agent skill for their own installers | proposed · maintainer review pending | implemented | [Source](../../mcp/pyproject.toml) · [Evidence](ADR/0076.md#evidence) |
 | [0077](ADR/0077.md) | Geometry | Treat raster longitude as periodic and accept global grids | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/lib.rs) · [Evidence](ADR/0077.md#evidence) |
+| [0082](ADR/0082.md) | Import | Store land parcels as one label with stacks and separate records | proposed · maintainer review pending | implemented | [Source](../../docs/conventions.md) · [Evidence](ADR/0082.md#evidence) |
+| [0083](ADR/0083.md) | Import | Import normalised parcels with an eleventh extension | proposed · maintainer review pending | implemented | [Source](../../extensions/parcel-to-graph/src/lib.rs) · [Evidence](ADR/0083.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
