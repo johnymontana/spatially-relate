@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Live spatial graph · spatially-relate</title>
+    <link rel="stylesheet" href="./src/landing/style.css" />
+  </head>
+  <body>
+    <main>
+      <section class="map-side" aria-label="Map">
+        <header>
+          <h2 data-icon="map">Map</h2>
+          <button
+            id="location"
+            data-icon="search"
+            aria-haspopup="dialog"
+            title="Search anywhere in the world"
+            aria-label="Search worldwide"
+          >
+            <span id="location-name">Portland, OR</span>
+            <span data-icon="down"></span>
+          </button>
+          <button
+            class="menu"
+            data-icon="layers"
+            id="layers"
+            aria-controls="settings"
+            aria-expanded="false"
+          >
+            Layers <b>1</b>
+          </button>
+          <div class="tools" role="group" aria-label="Drawing tools">
+            <button data-icon="pan" data-mode="pan" title="Pan the map" aria-label="Pan map"></button>
+            <button data-icon="box" data-mode="box" title="Drag a bounding box">Box</button>
+            <button data-icon="polygon" data-mode="polygon" title="Click corners to draw a polygon">
+              Polygon
+            </button>
+          </div>
+        </header>
+        <div class="pane">
+          <div
+            id="map"
+            tabindex="0"
+            aria-label="World map. Use a drawing tool or search for a location. Arrow keys pan and plus or minus zoom."
+          >
+            <div class="basemap" aria-hidden="true"></div>
+            <svg id="features" width="100%" height="100%" aria-hidden="true"><g></g></svg>
+            <svg id="drawing" width="100%" height="100%" aria-hidden="true"></svg>
+            <div id="markers"></div>
+            <div id="place-name" hidden></div>
+          </div>
+          <label class="picker floating" id="map-style" data-icon="palette" title="Basemap style">
+            <select id="basemap" aria-label="Basemap style">
+              <option value="paper">Paper</option>
+              <option value="night">Night</option>
+              <option value="minimal">Minimal</option>
+            </select>
+            <span data-icon="down"></span>
+          </label>
+          <div class="zoom">
+            <button id="closer" aria-label="Zoom in on map" data-icon="plus"></button>
+            <button id="farther" aria-label="Zoom out on map" data-icon="minus"></button>
+            <button
+              id="recenter"
+              aria-label="Fit selected area"
+              title="Fit selected area"
+              data-icon="center"
+            ></button>
+          </div>
+          <div id="hint" role="status" hidden>
+            <span></span><button id="finish" hidden>Finish</button
+            ><button id="cancel" aria-label="Cancel drawing" data-icon="close"></button>
+          </div>
+          <small class="credits"
+            ><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+              >© OpenStreetMap contributors</a
+            >
+            · Protomaps · <button id="sources">Overture Maps</button></small
+          >
+        </div>
+        <footer>
+          <div id="legend"></div>
+          <span id="engine" title="Graph processing runs in this browser tab" hidden>Relate WASM</span>
+        </footer>
+      </section>
+      <section class="graph-side" aria-label="Graph">
+        <header>
+          <h2 data-icon="graph">Graph</h2>
+          <label class="picker distance" data-icon="link">
+            <select id="distance" aria-label="Connect features within">
+              <option value="50">Within 50 m</option>
+              <option value="100">Within 100 m</option>
+              <option value="125">Within 125 m</option>
+              <option value="150">Within 150 m</option>
+              <option value="175">Within 175 m</option>
+              <option value="200" selected>Within 200 m</option>
+              <option value="250">Within 250 m</option>
+              <option value="300">Within 300 m</option>
+            </select>
+            <span data-icon="down"></span>
+          </label>
+          <span id="operation" hidden></span>
+          <button
+            class="menu"
+            data-icon="process"
+            id="processing"
+            aria-controls="settings"
+            aria-expanded="false"
+          >
+            Processing <b>1</b>
+          </button>
+          <button id="reset" data-icon="reset" title="Reset demo" aria-label="Reset demo">
+            <span>Reset</span>
+          </button>
+          <button id="full" data-icon="expand" aria-label="Full screen" title="Full screen"></button>
+        </header>
+        <div class="pane">
+          <svg id="halos" aria-hidden="true" width="100%" height="100%"></svg>
+          <div
+            id="graph"
+            tabindex="0"
+            aria-label="NVL graph of selected features and spatial relationships"
+          ></div>
+          <div id="graph-tools" hidden>
+            <div class="floating" id="layouts" role="group" aria-label="Graph layout">
+              <button
+                data-layout="spatial"
+                data-icon="spatial"
+                aria-pressed="true"
+                title="Arrange by geography"
+              >
+                Spatial
+              </button>
+              <button
+                data-layout="network"
+                data-icon="graph"
+                aria-pressed="false"
+                title="Arrange by connectivity"
+              >
+                Network
+              </button>
+              <button
+                data-layout="types"
+                data-icon="clusters"
+                aria-pressed="false"
+                title="Group nodes by feature type"
+              >
+                By type
+              </button>
+            </div>
+            <button
+              class="floating"
+              id="grouping"
+              data-icon="unfold"
+              aria-pressed="true"
+              aria-label="Group nearby nodes automatically"
+            >
+              <span></span>
+            </button>
+            <span id="detail" hidden></span>
+            <div id="graph-tip" role="status" hidden></div>
+          </div>
+          <div class="zoom">
+            <button id="larger" aria-label="Zoom in on graph" data-icon="plus"></button>
+            <button id="smaller" aria-label="Zoom out on graph" data-icon="minus"></button>
+            <button id="fit" aria-label="Fit graph" title="Fit graph" data-icon="center"></button>
+          </div>
+          <div id="status" role="status">Starting Relate in your browser…</div>
+          <div id="notice" role="status" hidden></div>
+          <aside id="inspector" hidden>
+            <button class="close" id="dismiss" aria-label="Close details" data-icon="close"></button>
+            <h3></h3>
+            <div id="attributes"></div>
+            <div id="nearby"></div>
+          </aside>
+        </div>
+        <footer>
+          <div id="stats" aria-live="polite">
+            <span data-icon="nodes" id="nodes"></span>
+            <span data-icon="link" id="edges"></span>
+            <span
+              data-icon="timer"
+              id="timer"
+              title="Import, enrichment and query time in WebAssembly"
+            ></span>
+          </div>
+          <button
+            id="view"
+            data-icon="list"
+            aria-label="View Cypher and results"
+            title="View Cypher and results"
+            disabled
+          >
+            <span>Results</span>
+          </button>
+          <button id="show-code" data-icon="code" disabled>Show code</button>
+        </footer>
+      </section>
+    </main>
+    <aside id="settings" aria-label="Configure graph" hidden>
+      <div class="tabs">
+        <button id="data-tab" data-icon="layers" aria-controls="data-panel">Layers</button>
+        <button id="operations-tab" data-icon="process" aria-controls="operations-panel">
+          Processing
+        </button>
+        <button class="close" id="done" data-icon="close" aria-label="Close settings"></button>
+      </div>
+      <div id="settings-scroll">
+        <label class="field preset"
+          >Example
+          <select id="preset">
+            <option value="custom" disabled>Custom</option>
+            <option value="nearby">Nearby places</option>
+            <option value="transit">Nearest transit stops</option>
+            <option value="footprints">Addresses in buildings</option>
+            <option value="parks">Buildings near green spaces</option>
+            <option value="grid">H3 grid of places</option>
+            <option value="mesh">Street junction mesh</option>
+            <option value="route">Walking route</option>
+            <option value="reach">Five-minute walk</option>
+            <option value="facility">Bike to a transit stop</option>
+          </select>
+        </label>
+        <div id="data-panel">
+          <div id="layer-list"></div>
+          <label class="field"
+            >Limit per layer
+            <select id="limit">
+              <option>40</option>
+              <option>80</option>
+              <option>120</option>
+              <option>200</option>
+            </select>
+          </label>
+          <p>
+            Features load from Overture Maps inside your drawing. Larger results are sampled to keep the
+            graph readable. Zoom in for more detail.
+          </p>
+          <button class="forward" id="configure" data-icon="process">Choose processing →</button>
+        </div>
+        <div id="operations-panel" hidden>
+          <div class="pair">
+            <label>From<select id="from"></select></label>
+            <label>To<select id="to"></select></label>
+          </div>
+          <h3>Spatial relationships</h3>
+          <div class="field">
+            <label><input type="checkbox" role="switch" id="near" checked />Within distance</label
+            ><select id="radius" aria-label="Distance in metres"></select>
+          </div>
+          <label class="minor" id="measure"
+            ><input type="checkbox" id="geometry" />Measure edge to edge</label
+          >
+          <label class="field"
+            ><input type="checkbox" role="switch" id="nearest" />Nearest neighbours</label
+          >
+          <label class="field"
+            >Topology<select id="topology">
+              <option value="">Off</option>
+              <option value="within">Within</option>
+              <option value="contains">Contains</option>
+              <option value="covers">Covers</option>
+              <option value="intersects">Intersects</option>
+              <option value="overlaps">Overlaps</option>
+              <option value="touches">Touches</option>
+              <option value="crosses">Crosses</option>
+              <option value="equals">Equals</option>
+            </select></label
+          >
+          <label class="minor"
+            ><input id="metrics" type="checkbox" />Measure overlap and shared boundary</label
+          >
+          <label class="field"
+            >Boundary tolerance<select id="tolerance">
+              <option value="0">Exact</option>
+              <option value="0.05" selected>5 cm</option>
+              <option value="0.5">50 cm</option>
+              <option value="1">1 m</option>
+            </select></label
+          >
+          <label class="field"
+            >Neighbours (k)<select id="k">
+              <option>1</option>
+              <option selected>2</option>
+              <option>3</option>
+              <option>4</option>
+              <option>5</option>
+            </select></label
+          >
+          <label class="minor"
+            ><input type="checkbox" id="directed" />Both directions for symmetric pairs</label
+          >
+          <h3>Grid &amp; mesh <span>From layer only</span></h3>
+          <div class="field">
+            <label><input id="cells" type="checkbox" role="switch" />H3 cells</label
+            ><select id="res" aria-label="H3 resolution">
+              <option value="8">Level 8</option>
+              <option value="9">Level 9</option>
+              <option value="10" selected>Level 10</option>
+              <option value="11">Level 11</option>
+              <option value="12">Level 12</option>
+            </select>
+          </div>
+          <label class="field"
+            >Mesh<select id="mesh">
+              <option value="">Off</option>
+              <option value="delaunay">Delaunay</option>
+              <option value="voronoi">Voronoi</option>
+            </select></label
+          >
+          <h3>Street network</h3>
+          <button id="streets" class="forward" data-icon="plus">Add streets to enable routing</button>
+          <div id="routing">
+            <div class="pair">
+              <label
+                >Travel by<select id="profile">
+                  <option value="walk">Walking</option>
+                  <option value="bike">Cycling</option>
+                  <option value="drive">Driving</option>
+                </select></label
+              >
+              <label
+                >Minimise<select id="weight">
+                  <option value="distance">Distance</option>
+                  <option value="time">Time</option>
+                </select></label
+              >
+            </div>
+            <label class="field"><input id="path" type="checkbox" role="switch" />Shortest path</label>
+            <div class="field">
+              <label><input id="reach" type="checkbox" role="switch" />Isochrone</label
+              ><select id="band" aria-label="Travel budget"></select>
+            </div>
+            <label class="field"
+              >Start<select id="origin">
+                <option value="">Auto · central junction</option>
+              </select></label
+            >
+            <label class="field"
+              >End<select id="destination">
+                <option value="">Auto · distant junction</option>
+              </select></label
+            >
+            <p>
+              Choose a reachable end for the path. Isochrones show the area reachable from the start.
+            </p>
+            <div id="feature-routing">
+              <label class="field"
+                ><input id="snap" type="checkbox" role="switch" />Snap features to streets</label
+              >
+              <label class="field"
+                ><input id="matrix" type="checkbox" role="switch" />Network distances</label
+              >
+              <label class="field"
+                ><input id="facility" type="checkbox" role="switch" />Nearest facilities</label
+              >
+              <label class="field"
+                >Snap within<select id="snapLimit">
+                  <option value="50">50 m</option>
+                  <option value="100">100 m</option>
+                  <option value="250" selected>250 m</option>
+                  <option value="500">500 m</option>
+                </select></label
+              >
+              <label class="minor"
+                ><input id="any" type="checkbox" />Snap to disconnected streets too</label
+              >
+            </div>
+            <p id="routing-help"></p>
+          </div>
+        </div>
+      </div>
+    </aside>
+    <dialog id="code-dialog" aria-label="Recreate this graph">
+      <form method="dialog">
+        <button class="close" aria-label="Close code" data-icon="close"></button>
+      </form>
+      <h2>Recreate this graph</h2>
+      <span id="code-stats"></span>
+      <div class="tabs">
+        <button id="js" aria-pressed="true">JavaScript</button>
+        <button id="cli" aria-pressed="false">Relate CLI</button>
+        <button id="cypher-tab" aria-pressed="false">Cypher</button>
+        <select id="source-mode" aria-label="Data source">
+          <option value="live">Fetch live data</option>
+          <option value="embedded">Embed records</option>
+        </select>
+        <div id="batches" hidden>
+          <button id="previous-step" aria-label="Previous statement" title="Previous statement">
+            ‹
+          </button>
+          <select id="statement" aria-label="Cypher statement"></select>
+          <button id="next-step" aria-label="Next statement" title="Next statement">›</button>
+        </div>
+      </div>
+      <p id="instructions" aria-live="polite"></p>
+      <details id="aura" hidden>
+        <summary>Load into Neo4j Aura or Relate</summary>
+        <ol>
+          <li>
+            In the
+            <a href="https://console.neo4j.io/" target="_blank" rel="noopener noreferrer">Aura console</a
+            >, create or choose an empty AuraDB instance. Open Query and connect with your database
+            credentials there.
+          </li>
+          <li>
+            Choose the first numbered statement above. Select <b>Copy step</b>, paste into Query and run.
+            Repeat in order through <b>Verify counts</b>.
+          </li>
+          <li>
+            Expect <strong id="expected"></strong>. Run <b>Preview the graph</b> to explore the first 25
+            rows.
+          </li>
+        </ol>
+        <p>
+          For Relate 1.7.0, choose <b>Download all</b> and run
+          <code>relate query -d ./my-graph &lt; spatial-graph.cypher</code>. No extensions are needed for
+          this import.
+        </p>
+      </details>
+      <pre tabindex="0" id="snippet"></pre>
+      <div class="code-meta">
+        <span id="size"></span>
+        <button id="save" data-icon="download"><span id="save-label">Download</span></button>
+        <button id="copy" data-icon="copy"><span id="copy-label">Copy code</span></button>
+      </div>
+    </dialog>
+    <dialog id="results">
+      <form method="dialog">
+        <button class="close" aria-label="Close results" data-icon="close"></button>
+      </form>
+      <h2>Inside Relate</h2>
+      <p id="summary"></p>
+      <pre id="cypher"></pre>
+      <details>
+        <summary>Relationships</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>From</th>
+              <th>To</th>
+              <th>Relationship</th>
+              <th>Measure</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </details>
+      <h3>Nodes in this area</h3>
+      <div id="list"></div>
+    </dialog>
+    <dialog id="about">
+      <form method="dialog">
+        <button class="close" aria-label="Close sources" data-icon="close"></button>
+      </form>
+      <h2>Live data and attribution</h2>
+      <p>
+        The browser requests worldwide map tiles for the area you explore. Each selection fetches the
+        relevant
+        <a href="https://overturemaps.org/" target="_blank" rel="noopener">Overture Maps</a> features.
+        <span id="release"></span> The graph runs in memory in this tab.
+      </p>
+      <p>
+        Coverage and detail vary by area. The graph uses a limited number of features per layer. Street
+        geometry and travel permissions come from map tiles. Routes are illustrative. Stops show
+        locations only.
+      </p>
+      <p>
+        Overture Maps Foundation · © OpenStreetMap contributors. See
+        <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener"
+          >Overture contributors and licences</a
+        >, <a id="cdla" download="CDLA-Permissive-2.0.txt">CDLA Permissive 2.0</a> and
+        <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener"
+          >ODbL 1.0</a
+        >.
+      </p>
+      <p>
+        Download the <a id="providers" download="providers.txt">provider credits</a> and
+        <a id="addressFile" download="addresses.txt">address sources</a>. The demo filters and reformats
+        records, including Foursquare OS Places © Foursquare Labs, Inc. (<a
+          id="noticeFile"
+          download="Foursquare-NOTICE.txt"
+          >notice</a
+        >, <a id="apache" download="Apache-2.0.txt">Apache 2.0</a>).
+      </p>
+      <p>
+        Basemap and place search ©
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+          >OpenStreetMap contributors</a
+        >
+        via Protomaps and Nominatim. Graph rendered with Neo4j Visualization Library (NVL).
+      </p>
+    </dialog>
+    <dialog id="locator" aria-labelledby="locator-title">
+      <form method="dialog">
+        <button class="close" data-icon="close" aria-label="Close search"></button>
+      </form>
+      <h2 id="locator-title">Explore the world</h2>
+      <form id="search-form">
+        <input
+          type="search"
+          id="query"
+          autofocus
+          required
+          maxlength="160"
+          aria-label="Place or latitude, longitude"
+          placeholder="City, address or lat, lon"
+          autocomplete="off"
+        />
+        <button id="find" data-icon="search" aria-label="Search">Search</button>
+      </form>
+      <div role="status" id="search-status"></div>
+      <div id="hits"></div>
+      <h3>Jump to a neighbourhood</h3>
+      <div id="destinations"></div>
+      <small
+        >Place search by
+        <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">Nominatim</a> · ©
+        OpenStreetMap contributors</small
+      >
+    </dialog>
+    <script type="module" src="./src/landing/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,80 @@
+Overture Maps Foundation
+https://docs.overturemaps.org/attribution/
+
+The demo selects features from Overture vector tiles, converts coordinates
+to longitude and latitude, keeps a subset of fields, adds display labels and
+categories, and derives street connections and spatial relationships. Tile
+boundaries can truncate geometry. Each section below applies only to the
+corresponding layers and contributors in the selection. Where available, the
+sources field identifies each feature's providers.
+
+Places
+https://docs.overturemaps.org/attribution/#places
+
+Meta, Microsoft, PinMeTo, Krick, RenderSEO, DAC, BrightQuery, Birdeye,
+Uberall and OpenTravel Alliance contribute data under CDLA Permissive 2.0.
+https://cdla.dev/permissive-2-0/
+
+Foursquare OS Places. Copyright 2024 Foursquare Labs, Inc. All rights reserved.
+Overture transformed the data to the Overture schema on 2026-03-18. This
+demo further filters, categorises and reformats the records as described above.
+Apache License 2.0 and Foursquare NOTICE
+https://www.apache.org/licenses/LICENSE-2.0
+https://opensource.foursquare.com/places-notice-txt/
+
+AllThePlaces data are available under CC0 1.0.
+https://alltheplaces.xyz/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Addresses
+https://docs.overturemaps.org/attribution/#addresses
+
+Each source has its own terms. See the address contributor list and retain
+the notices applicable to the records you share.
+
+Buildings, base and transportation
+https://docs.overturemaps.org/attribution/#buildings
+https://docs.overturemaps.org/attribution/#base
+https://docs.overturemaps.org/attribution/#transportation
+
+These Overture databases include data © OpenStreetMap contributors and are
+available under the Open Database License 1.0 (ODbL).
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Building contributors also include the following sources.
+
+- Esri Community Maps contributors (CC BY 4.0)
+  https://communitymaps.arcgis.com/home/
+- Global ML Building Footprints, licensed by Microsoft under the ODbL
+  https://github.com/microsoft/GlobalMLBuildingFootprints
+- Google Open Buildings (CC BY 4.0)
+  https://arxiv.org/abs/2107.12283
+- USGS 3D Elevation Program
+  https://www.usgs.gov/3d-elevation-program
+- Qian Shi et al. A First High-quality Vector Data of Buildings in East Asian
+  Countries Based on a Comprehensive Large-scale Mapping Framework.
+  Zenodo, 22 July 2023 (CC BY 4.0)
+  https://doi.org/10.5281/zenodo.8174931
+- Work derived from BTN 2024 ign.es (CC BY 4.0)
+  https://www.ign.es/
+- Contains information licensed under the Open Government Licence – Vancouver
+  from the City of Vancouver, BC, Canada.
+  https://opendata.vancouver.ca/pages/licence/
+  https://opendata.vancouver.ca/pages/home/
+
+Overture Base includes data from the Daylight Map Distribution. The demo
+selects only infrastructure and land use. Further credits for the theme
+include © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel
+data (2020) processed by ESA WorldCover consortium (CC BY 4.0), ETOPO1
+and GLOBathy.
+https://daylightmap.org/
+https://esa-worldcover.org/en/data-access
+https://www.ncei.noaa.gov/products/etopo-global-relief-model
+https://www.nature.com/articles/s41597-022-01132-9
+
+Overture Transportation includes data from TomTom.
+https://www.tomtom.com/
+
+CC BY 4.0 refers to Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/

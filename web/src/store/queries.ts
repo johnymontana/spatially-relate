@@ -1,3 +1,5 @@
+import type { Snapshot } from "../landing/model";
+
 /** Every Cypher statement the app itself issues (the console and the
  * tours run the user's and the committed stories' own). One file, so the
  * app's reads of the convention (`docs/conventions.md`) can be audited
@@ -11,6 +13,28 @@ export function ident(name: string): string {
 
 export const COUNT_RELS = "MATCH ()-[r]->() RETURN count(r) AS n";
 export const COUNT_NODES = "MATCH (n) RETURN count(n) AS n";
+
+/** In the sample network each row describes one direction of travel.
+ * Its endpoint keys identify the junctions imported by geo-import. */
+export const LANDING_SEGMENTS = [
+  "UNWIND $rows AS row",
+  "MATCH (a:Junction {key: row.from})",
+  "MATCH (b:Junction {key: row.to})",
+  "MERGE (a)-[r:SEGMENT {key: row.key}]->(b)",
+  "SET r = row",
+  "REMOVE r.from, r.to",
+].join("\n");
+
+/** Read nodes separately to include isolated features. Run metadata stays
+ * in the store and the result contains only the example's own graph. */
+export const LANDING_NODES =
+  "MATCH (n) WHERE NOT n:GeoImportRun\n" +
+  "RETURN n.key AS id, labels(n)[0] AS label, properties(n) AS props";
+
+export const LANDING_EDGES =
+  "MATCH (a)-[r]->(b)\n" +
+  "RETURN id(r) AS id, a.key AS `from`, b.key AS `to`, type(r) AS type, properties(r) AS props\n" +
+  "ORDER BY coalesce(r.rank, r.seq, r.distanceM, r.costS, r.lengthM)";
 
 /** What the store holds, by label set and by relationship pattern: how a
  * reopened store tells which pack parts it loaded before. */
@@ -169,3 +193,93 @@ export const STOP_TIME_PAGE =
   "st.arrivesS AS arrives, st.departsS AS departs, s.key AS stop, " +
   "s.name AS name, s.loc AS loc, s.frame AS frame " +
   "ORDER BY id(st) LIMIT $limit";
+
+/** Plain Cypher for the downloadable snapshot. These are user-run scripts
+ * with no parameter binding channel. Keep the live database queries above
+ * parameterised. All identifiers come from the demo's schema, never a
+ * feature's text. Reject Unicode escapes before quoting identifiers. */
+function schemaName(name: string): string {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) throw new Error("Unexpected name in graph schema.");
+  return ident(name);
+}
+
+function literal(value: unknown): string {
+  if (typeof value === "string") {
+    // Physical line breaks can terminate commands in interactive clients.
+    // Relate and Neo4j agree on Unicode escapes, but differ on e.g. \r.
+    const escaped = value.replace(/[\\'\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) =>
+      c === "'" || c === "\\" ? "\\" + c : "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+    return "'" + escaped + "'";
+  }
+  if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)))
+    return String(value);
+  if (Array.isArray(value)) return "[" + value.map(literal).join(", ") + "]";
+  // Relate serialises WGS 84 points as objects. Preserve the actual point
+  // type, so point.distance and bounding-box queries work after import.
+  if (value && typeof value === "object" && "longitude" in value && "latitude" in value)
+    return `point({longitude: ${literal(value.longitude)}, latitude: ${literal(value.latitude)}})`;
+  throw new Error("Unexpected property in spatial graph export.");
+}
+
+function properties(props: Record<string, unknown>): string {
+  return (
+    "{" +
+    Object.entries(props)
+      .map(([k, v]) => schemaName(k) + ": " + literal(v))
+      .join(", ") +
+    "}"
+  );
+}
+
+export function snapshotNode({ label, props }: Snapshot["nodes"][number]): [string, string, string] {
+  return [
+    `MERGE (n:${schemaName(label)} {key: row.key})\nSET n += row`,
+    label + " nodes",
+    properties(props),
+  ];
+}
+
+export function snapshotEdge(
+  { type, from, to, props }: Snapshot["edges"][number],
+  sourceLabel: string,
+  targetLabel: string,
+): [string, string, string] {
+  // Preserve parallel segments, ordered route steps, and separate travel
+  // profiles and weights using the same identities as the spatial tools.
+  const keys = ["key", "seq", "profile", "weight"].filter((k) => k in props);
+  const identity = keys.length ? " {" + keys.map((k) => k + ": row.props." + k).join(", ") + "}" : "";
+  const merge = [
+    `MATCH (a:${schemaName(sourceLabel)} {key: row.a})`,
+    `MATCH (b:${schemaName(targetLabel)} {key: row.b})`,
+    `MERGE (a)-[r:${schemaName(type)}${identity}]->(b)`,
+    "SET r += row.props",
+  ].join("\n");
+  return [
+    merge,
+    `${type} relationships · ${sourceLabel} → ${targetLabel}`,
+    `{a: ${literal(from)}, b: ${literal(to)}, props: ${properties(props)}}`,
+  ];
+}
+
+export function snapshotWrite(rows: string[], merge: string, caption: string): string {
+  return `// ${caption} · ${rows.length}\nUNWIND [\n  ${rows.join(",\n  ")}\n] AS row\n${merge}`;
+}
+
+function snapshotMatch({ nodes }: Snapshot): string {
+  const filters = new Set(nodes.map((node) => "n:" + schemaName(node.label)));
+  return "MATCH (n) WHERE " + ([...filters].join(" OR ") || "false");
+}
+
+/** Intended for an initially empty database, counting each directed
+ * relationship once and preserving unconnected nodes. */
+export function verifySnapshot(snapshot: Snapshot): string {
+  return (
+    snapshotMatch(snapshot) +
+    "\nOPTIONAL MATCH (n)-[r]->()\nRETURN count(DISTINCT n) AS nodes, count(r) AS relationships"
+  );
+}
+
+export function previewSnapshot(snapshot: Snapshot): string {
+  return snapshotMatch(snapshot) + "\nOPTIONAL MATCH (n)-[r]->(m)\nRETURN n, r, m LIMIT 25";
+}
