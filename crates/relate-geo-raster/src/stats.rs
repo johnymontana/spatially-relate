@@ -346,7 +346,83 @@ impl Footprint {
     }
 }
 
+/// One included cell of the grid.
+pub(crate) struct Cell {
+    pub col: u32,
+    pub row: u32,
+    /// Its area, or NaN until something needs it.
+    pub area: f64,
+}
+
+/// What a zone includes, on the grid and beyond it.
+pub(crate) struct Included {
+    pub count: u32,
+    pub outside: u32,
+    /// The area of every included cell, with area weights only.
+    pub area_m2: Option<f64>,
+}
+
 impl<R: Reader> Raster<R> {
+    /// Append the cells of the grid that a zone includes to `cells`, in
+    /// scan order: box by box, then row by row. Costs one cell of the
+    /// budget per candidate centre and reads nothing. Area weights need the
+    /// area of every cell. Otherwise `areas` says whether to work it out
+    /// here, which takes a geodesic polygon per cell on a rotated grid.
+    pub(crate) async fn include(
+        &mut self,
+        footprint: &Footprint,
+        weights: Weights,
+        areas: bool,
+        cells: &mut Vec<Cell>,
+    ) -> Result<Included> {
+        let (width, height) = (self.band.width as i32, self.band.height as i32);
+        let (mut count, mut outside) = (0, 0);
+        let mut area_m2 = (weights == Weights::Area).then_some(0.);
+        for (i, &(x0, y0, x1, y1)) in footprint.boxes.iter().enumerate() {
+            if x0 > x1 {
+                continue;
+            }
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    self.tick().await?;
+                    if !footprint.includes(&self.band, i, x, y) {
+                        continue;
+                    }
+                    count += 1;
+                    let on_grid = (0..width).contains(&x) && (0..height).contains(&y);
+                    outside += u32::from(!on_grid);
+                    // A centre beyond the grid only counts in the total.
+                    if !on_grid && area_m2.is_none() {
+                        continue;
+                    }
+                    let area = if areas || area_m2.is_some() {
+                        self.band.area_m2(x as f64, y as f64)
+                    } else {
+                        f64::NAN
+                    };
+                    if let Some(total) = &mut area_m2 {
+                        *total += area;
+                    }
+                    if on_grid {
+                        cells.push(Cell {
+                            col: x as u32,
+                            row: y as u32,
+                            area,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(Included {
+            count,
+            outside,
+            area_m2,
+        })
+    }
+
+    /// Summarise the centres each zone includes. A zone reads each of its
+    /// tiles once, whatever the cache holds. Costs one cell of the budget
+    /// per candidate centre.
     pub async fn zones(&mut self, q: Zones) -> Result<Vec<Summary>> {
         self.band.check(&q.frame)?;
         if !(0.0..=1.).contains(&q.min_coverage)
@@ -368,61 +444,60 @@ impl<R: Reader> Raster<R> {
                 return Err(Error::msg("zone IDs must be unique and non-empty"));
             }
             let footprint = Footprint::new(&self.band, &q.frame, &zone)?;
-            let mut summary = Summary {
-                id: zone.id,
-                included: 0,
-                valid: 0,
-                outside: 0,
-                coverage: 0.,
-                valid_area_m2: 0.,
-                included_area_m2: by_area.then_some(0.),
-                values: None,
-                method: "pixelCenter",
-                weights: q.weights,
-                buffer_bytes: 0,
-            };
-            let mut samples = Vec::new();
-            // Each valid value with its cell area.
-            let mut weighted = Vec::new();
-            for (i, &(x0, y0, x1, y1)) in footprint.boxes.iter().enumerate() {
-                if x0 > x1 || y0 > y1 {
-                    continue;
+            let mut cells = vec![];
+            let included = self
+                .include(&footprint, q.weights, false, &mut cells)
+                .await?;
+            let visits = self.by_tile(cells.iter().map(|c| (c.col, c.row)));
+            // A valid cell is never NaN.
+            let mut samples = vec![f64::NAN; cells.len()];
+            for (n, &i) in visits.iter().enumerate() {
+                // The cells are already charged, so only let the caller cancel.
+                if (n + 1).is_multiple_of(2048) {
+                    self.reader.checkpoint().await?;
                 }
-                for y in y0..=y1 {
-                    for x in x0..=x1 {
-                        self.tick().await?;
-                        if !footprint.includes(&self.band, i, x, y) {
-                            continue;
-                        }
-                        summary.included += 1;
-                        let area = by_area.then(|| self.band.area_m2(x as f64, y as f64));
-                        if let (Some(total), Some(area)) = (&mut summary.included_area_m2, area) {
-                            *total += area;
-                        }
-                        if x < 0
-                            || y < 0
-                            || x >= self.band.width as i32
-                            || y >= self.band.height as i32
-                        {
-                            summary.outside += 1;
-                        } else if let Some(value) = self.cell(x as u32, y as u32).await? {
-                            summary.valid += 1;
-                            match area {
-                                Some(area) => {
-                                    summary.valid_area_m2 += area;
-                                    weighted.push((value, area));
-                                }
-                                None => {
-                                    summary.valid_area_m2 += self.band.area_m2(x as f64, y as f64);
-                                    samples.push(value);
-                                }
-                            }
-                        }
+                let cell = &mut cells[i as usize];
+                if let Some(value) = self.cell(cell.col, cell.row).await? {
+                    samples[i as usize] = value;
+                    if !by_area {
+                        // Only valid cells need one, and a missing value is
+                        // cheap. Here the caller can still cancel.
+                        cell.area = self.band.area_m2(cell.col as f64, cell.row as f64);
                     }
                 }
             }
-            summary.buffer_bytes = samples.capacity() * size_of::<f64>()
-                + weighted.capacity() * size_of::<(f64, f64)>();
+            // Add up in scan order whatever order the tiles came in, because
+            // rounding of a sum depends on its order.
+            let (mut valid, mut valid_area_m2) = (0, 0.);
+            // Each valid value with its cell area.
+            let mut weighted = Vec::with_capacity(if by_area { cells.len() } else { 0 });
+            for (cell, &value) in cells.iter().zip(&samples) {
+                if value.is_nan() {
+                    continue;
+                }
+                valid += 1;
+                valid_area_m2 += cell.area;
+                if by_area {
+                    weighted.push((value, cell.area));
+                }
+            }
+            samples.retain(|v| !by_area && !v.is_nan());
+            let mut summary = Summary {
+                id: zone.id,
+                included: included.count,
+                valid,
+                outside: included.outside,
+                coverage: 0.,
+                valid_area_m2,
+                included_area_m2: included.area_m2,
+                values: None,
+                method: "pixelCenter",
+                weights: q.weights,
+                buffer_bytes: cells.capacity() * size_of::<Cell>()
+                    + visits.capacity() * size_of::<u32>()
+                    + samples.capacity() * size_of::<f64>()
+                    + weighted.capacity() * size_of::<(f64, f64)>(),
+            };
             summary.coverage = match summary.included_area_m2 {
                 // The same areas in the same order: full coverage is exactly 1.
                 Some(total) if total > 0. => summary.valid_area_m2 / total,
@@ -495,6 +570,56 @@ impl<R: Reader> Raster<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Limits, Window, AREAS};
+    use serde_json::json;
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+
+    /// A field with a value in every tenth column only.
+    struct Sparse;
+    impl Reader for Sparse {
+        async fn read(&mut self, w: Window) -> Result<Vec<f64>> {
+            let cells = (0..w.height).flat_map(|_| w.x..w.x + w.width);
+            Ok(cells
+                .map(|x| if x % 10 == 0 { 1. } else { f64::NAN })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn equal_weights_work_out_the_area_of_valid_cells_only() {
+        // On a rotated grid each area is a geodesic polygon.
+        let band: Band = serde_json::from_value(json!({
+            "source": "model", "layer": "field", "kind": "continuous", "frame": "WGS84",
+            "datum": "unknown", "units": "K", "affine": [0.02, 0.005, -10., -0.005, 0.02, 0.],
+            "pixel": "center", "width": 100, "height": 50,
+        }))
+        .unwrap();
+        let zone = "POLYGON((-11 -2,-7 -2,-7 2,-11 2,-11 -2))";
+        for (weights, areas) in [("equal", 500), ("area", 5_000)] {
+            let mut grid = Raster::new(band.clone(), Sparse, Limits::default()).unwrap();
+            let q = json!({"frame": "WGS84", "weights": weights,
+                "zones": [{"id": "all", "geometries": [zone]}]});
+            AREAS.set(0);
+            let run = grid.zones(serde_json::from_value(q).unwrap());
+            let Poll::Ready(out) =
+                std::pin::pin!(run).poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                panic!("unexpected asynchronous I/O");
+            };
+            let out = out.unwrap();
+            // Centres beyond the grid count with area weights only.
+            let beyond = if weights == "area" { out[0].outside } else { 0 };
+            assert_eq!(
+                (out[0].included - out[0].outside, out[0].valid),
+                (5_000, 500)
+            );
+            assert_eq!(AREAS.get(), areas + beyond);
+            assert!(out[0].valid_area_m2 > 0.);
+        }
+    }
 
     #[test]
     fn weighted_percentiles_interpolate_between_placed_samples() {

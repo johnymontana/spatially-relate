@@ -261,6 +261,8 @@ impl Band {
     /// another angle is the geodesic polygon through its four corners,
     /// which suits cells up to a few degrees only.
     fn area_m2(&self, col: f64, row: f64) -> f64 {
+        #[cfg(test)]
+        AREAS.set(AREAS.get() + 1);
         if self.space() == Space::Planar {
             return self.det().abs();
         }
@@ -286,6 +288,12 @@ impl Band {
         });
         Space::Geographic.area_m2(&Polygon::new(LineString(coords.to_vec()), vec![]))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many cell areas this test has worked out.
+    static AREAS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]

@@ -20,11 +20,14 @@ const zones = Array.from({ length: 1_000 }, (_, i) => {
     `POLYGON((${x} ${y},${x+16} ${y},${x+16} ${y+16},${x} ${y+16},${x} ${y}))`,
   ] };
 });
+const start = performance.now();
 const report = await grid.zones({ frame: "yard", zones, percentiles: [50,90] },
   { tileSize: 32, cacheTiles: 4, maxBytes: 8 << 20 });
+const milliseconds = Math.round(performance.now() - start);
 console.log({
   node: process.version,
   zones: report.zones.length,
+  milliseconds,
   ...report.usage,
   peakSampleBytes: Math.max(...report.zones.map(zone => zone.bufferBytes)),
   processPeakRSSKiB: process.resourceUsage().maxRSS,

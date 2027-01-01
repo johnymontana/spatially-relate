@@ -52,16 +52,34 @@ test("a missing pole row lowers coverage and each candidate is charged once", as
   assert.deepEqual([all.included, all.valid], [600000, 600000]);
 });
 
-test("a zone wider than the tile cache needs cacheTiles for its width", async () => {
+test("a zone wider than the tile cache reads each tile once", async () => {
   const north = "POLYGON((-180 0,-90 0,0 0,90 0,180 0,180 80,90 80,0 80,-90 80,-180 80,-180 0))";
-  const model = await open({ affine: [0.25,0,-180,0,-0.25,90], pixel: "center", width: 1440, height: 721 }, () => 1);
-  const request = { frame: "WGS84", weights: "area", zones: [{ id: "north", geometries: [north] }] };
-  await assert.rejects(model.zones(request), /byte budget/);
-  const { usage, zones } = await model.zones(request, { cacheTiles: 12 });
-  assert.deepEqual([usage.reads, zones[0].coverage], [36, 1]);
-  const all = { ...request, zones: [{ id: "world", geometries: [world] }] };
-  await assert.rejects(model.zones(all, { cacheTiles: 12 }), /cell budget/);
-  assert.equal((await model.zones(all, { cacheTiles: 12, maxCells: 1038961 })).zones[0].included, 1440 * 721);
+  const field = Float32Array.from({ length: 1440 * 721 }, (_, i) => i % 11 ? 280 + 0.1 * (i % 97) : NaN);
+  const reads = [];
+  const model = await openRaster({ source: "model", layer: "field", kind: "continuous", frame: "WGS84",
+    datum: "unknown", units: "K", affine: [0.25,0,-180,0,-0.25,90], pixel: "center", width: 1440, height: 721 }, {
+    readWindow({ x, y, width, height }) {
+      reads.push(`${x},${y}`);
+      return { data: Float32Array.from({ length: width * height },
+        (_, i) => field[(y + Math.floor(i / width)) * 1440 + x + i % width]) };
+    },
+  }, assets);
+  for (const weights of ["equal", "area"]) {
+    const request = { frame: "WGS84", weights, percentiles: [10,90], zones: [{ id: "north", geometries: [north] }] };
+    const results = [];
+    for (const limits of [undefined, { cacheTiles: 1 }, { cacheTiles: 12 }]) {
+      reads.length = 0;
+      const { usage, zones } = await model.zones(request, limits);
+      assert.deepEqual([usage.reads, reads.length, new Set(reads).size], [36, 36, 36]);
+      results.push(zones);
+    }
+    assert.deepEqual(results[1], results[0]);
+    assert.deepEqual(results[2], results[0]);
+    const all = { ...request, zones: [{ id: "world", geometries: [world] }] };
+    await assert.rejects(model.zones(all), /cell budget/);
+    const whole = await model.zones(all, { maxCells: 1038961 });
+    assert.deepEqual([whole.zones[0].included, whole.usage.reads], [1440 * 721, 72]);
+  }
 });
 
 test("a profile passes over a pole", async () => {

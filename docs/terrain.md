@@ -268,14 +268,20 @@ and usage persist for one `Raster` instance. A failed read, exhausted
 cell or byte budget, or cancellation rejects the call. Use a worker
 and an `AbortSignal` to cancel reads and yield during long cached loops.
 
-Zones are read row by row across their full width, so a zone that spans
-more than `cacheTiles` tiles rereads every tile on every row. Set
-`cacheTiles` to at least the number of tiles across the zone. A 0.25° grid
-from −180° to 180° has 1440 columns, or 12 tiles of 128. With
-`cacheTiles: 12` a zone from the equator to 80°N reads each of its 36
-tiles once. With the default of 8 it exhausts `maxBytes`. A zone over that
-whole grid of 1440 × 721 centres also needs a `maxCells` of 1,038,961,
-since both ends of its ring, at −180° and 180°, are candidates.
+Zones are taken one at a time, each tile by tile. A zone therefore reads
+each of its tiles once at most, however wide it is and whatever
+`cacheTiles` holds. A later zone starts with its tiles in the cache and
+reads those again that the cache has dropped. On a 0.25° grid of
+1440 × 721 centres a zone from the equator to 80°N spans 36 tiles of 128
+and makes 36 reads. A zone over the whole grid only needs a `maxCells` of
+1,038,961, since both ends of its ring, at −180° and 180°, are candidates.
+
+The cells of one zone are held in memory until it is summarised, reported
+as `bufferBytes`. They take 28 bytes per included cell on the grid, or 44
+with [area weights](#weight-cells-by-area). The list of cells, 16 of those
+bytes, grows by doubling and can reserve up to twice its length. Sorting
+it briefly takes about 16 bytes more per cell, which `bufferBytes` leaves
+out.
 
 ### Stack slices along time and level
 
@@ -517,11 +523,13 @@ Empty and subpixel zones with no included centres have zero coverage.
 Missing data or coverage below `minCoverage` yields `values: null` with
 the counts retained. Exact percentiles sort valid values and interpolate
 linearly at index `p / 100 * (n - 1)`. Class grids return a histogram of
-original integer codes. Storage is bounded by one zone's valid sample
-buffer, the cache, inputs and summaries. The [measurement script](../examples/terrain/measure.mjs)
-on Node 24.22.3 with a debug WASM build measured 65,564 KiB peak process
-RSS for 1,000 zones covering 256,000 centres. Decoded peak cache was
-32,768 bytes and the largest zone's sample buffer used 2,048 bytes.
+original integer codes. Storage is bounded by the
+[cells of one zone](#work-with-tiles), the cache, inputs and summaries.
+The [measurement script](../examples/terrain/measure.mjs) on Node 22.24.0
+with a release WASM build took about 0.5 s and 93,496 KiB peak process
+RSS, the medians of five runs, for 1,000 zones covering 256,000 centres.
+Decoded peak cache was 32,768 bytes and the largest zone's `bufferBytes`
+was 7,168.
 Process RSS depends on the runtime and build.
 
 ### Weight cells by area
@@ -577,7 +585,7 @@ percentiles to within rounding, and add `std` and `integralM2`.
 `std` divides by the total weight, with no sample correction. The
 result has no sum of plain values. For a grid of densities, such as
 millimetres of rain, `integralM2` is the total. Each sample keeps its
-area, which doubles `bufferBytes` for a zone. [ADR 0078](adr/ADR/0078.md)
+area, which adds 16 bytes per cell to a zone's `bufferBytes`. [ADR 0078](adr/ADR/0078.md)
 records these choices.
 
 ## Trace directional visibility
