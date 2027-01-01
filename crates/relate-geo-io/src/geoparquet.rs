@@ -152,6 +152,33 @@ impl<R: ChunkReader + 'static> GeoparquetSource<R> {
         Ok(meta)
     }
 
+    /// One entry of the footer's key-value metadata.
+    pub fn key_value(&mut self, key: &str) -> io::Result<Option<String>> {
+        Ok(self
+            .metadata()?
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .and_then(|kvs| kvs.iter().find(|kv| kv.key == key))
+            .and_then(|kv| kv.value.clone()))
+    }
+
+    /// Every top-level column of the file, the geometry and the covering
+    /// included ([`FeatureSource::schema`] lists the properties only).
+    /// A type with no property form, such as binary, is `None`.
+    pub fn file_columns(&mut self) -> io::Result<Vec<Column>> {
+        Ok(self
+            .metadata()?
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| Column {
+                name: f.name().clone(),
+                ty: column_type(f.data_type()),
+            })
+            .collect())
+    }
+
     fn layout(&self, meta: &ArrowReaderMetadata) -> io::Result<Layout> {
         layout_of(meta)
     }
