@@ -90,7 +90,7 @@ The program that builds a release keeps to the first step unless it is told othe
 out every owner name and refuses sources of the class presumed and sources outside the US. It
 always refuses a restricted source, and one whose terms nobody has signed off.
 
-It does not check everything. Two gaps are open, and we will settle both before the first release:
+It does not check everything. Two gaps in the files are open, and we will settle both before the first release:
 
 - **A hidden address can come back.** When an agency leaves the address of a property blank,
   another source that we combine with it can fill it in.

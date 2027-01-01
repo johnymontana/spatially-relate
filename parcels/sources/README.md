@@ -33,7 +33,7 @@ the more restrictive class and its `notes` say why.
 | `restricted` | The terms forbid redistribution or commercial use. Never in a public release |
 
 [`source.md`](../schema/source.md#licence-classes) has the full definitions. A joined table
-can lower the class of a whole county: see the Hawaii rows below.
+can lower the class of a whole county, as Kauai's table does in Hawaii.
 
 ## Records
 
@@ -81,8 +81,11 @@ say what was inferred and not read.
   are no restrictions on the use of tax rolls, and its Conditions of Use page forbids copying
   any state web site. A person must decide which applies. Until then Florida has no public file
   and its records are a recipe: a user runs the pipeline on their own machine.
-- **Kauai County and the City and County of Honolulu** are `presumed` because of their tables.
-  Without those tables their files would have the class of the statewide geometry.
+- **Hawaii** is `presumed` in every record and waits for the legal review. The State's notice
+  calls the data public domain and exempts it from the portal's Terms of Use, which forbid
+  commercial use. The maintainer decided on 2027-01-01 to hold Hawaii until the review settles
+  which text applies. This is an exception to the rule above that a record takes the more
+  restrictive class. Kauai County's and Honolulu's tables carry terms of their own as well.
 - **Washington** has three known rows with a person's name in the address field. The record
   leaves those parcels out. The pipeline has no check for others.
 - **Wisconsin** lets a judicial officer ask for removal of personal information. The notes name
