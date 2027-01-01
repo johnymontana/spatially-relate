@@ -26,7 +26,7 @@ use geo::BoundingRect;
 use relate_geo::crs::{Crs, Transformer};
 use relate_geo::grid;
 use relate_geo::model::{is_reserved_prop, sanitize_props, Feature, StoredGeometry};
-use relate_geo::rejections::{self, Page, Reason, Rejections};
+use relate_geo::rejections::{self, Fault, Page, Reason, Rejections};
 use relate_geo::simplify::{enforce_vertex_cap_in, simplify_in};
 use relate_geo::Space;
 use relate_geo_child::{statements, Session};
@@ -484,6 +484,10 @@ struct Pipeline<'a> {
 
 impl Pipeline<'_> {
     fn skip(&mut self, code: Reason, reason: String) {
+        self.skip_as(code, None, reason);
+    }
+
+    fn skip_as(&mut self, code: Reason, fault: Option<Fault>, reason: String) {
         if self.opts.strict {
             self.fatal = Some(format!("{reason} (--strict)"));
             self.done = true;
@@ -491,7 +495,10 @@ impl Pipeline<'_> {
         }
         let counted = !matches!(code, Reason::Decode | Reason::Transform);
         self.counted_skips += u64::from(counted);
-        self.rejections.record(self.pulled, code);
+        match fault {
+            Some(fault) => self.rejections.record_fault(self.pulled, fault),
+            None => self.rejections.record(self.pulled, code),
+        }
         *self.pending.entry((self.emitted, code)).or_default() += 1;
         if self.skips.len() < KEPT_REASONS {
             self.skips.push(Skip {
@@ -582,12 +589,7 @@ impl Pipeline<'_> {
         let b = stored.bbox;
         self.extent = Some(match self.extent {
             None => b,
-            Some(e) => [
-                e[0].min(b[0]),
-                e[1].min(b[1]),
-                e[2].max(b[2]),
-                e[3].max(b[3]),
-            ],
+            Some(e) => relate_geo::longitude::join_bboxes(e, b),
         });
         Ok(stored.row(&f.key, self.source_srid, props, h3))
     }
@@ -694,10 +696,15 @@ impl Iterator for Pipeline<'_> {
                 } else {
                     Space::Geographic
                 };
-                if rejections::invalid(&geom, space) {
-                    self.skip(
+                if let Some(fault) = rejections::fault(&geom, space) {
+                    self.skip_as(
                         Reason::Topology,
-                        format!("feature #{}: invalid geometry", self.pulled),
+                        Some(fault),
+                        format!(
+                            "feature #{}: invalid geometry: {}",
+                            self.pulled,
+                            fault.rule()
+                        ),
                     );
                     continue;
                 }
@@ -1316,7 +1323,13 @@ pub fn summarize(
         starters.push(format!(
             "MATCH (n:`{l}`) WHERE point.withinBBox(n.loc, point({{longitude: {minx}, latitude: {miny}}}), point({{longitude: {maxx}, latitude: {maxy}}})) RETURN n.key, n.geomType LIMIT 25"
         ));
-        let (clon, clat) = ((minx + maxx) / 2.0, (miny + maxy) / 2.0);
+        // An extent across the antimeridian has its centre there too.
+        let clon = match (minx + maxx) / 2.0 {
+            mid if minx <= maxx => mid,
+            mid if mid > 0.0 => mid - 180.0,
+            mid => mid + 180.0,
+        };
+        let clat = (miny + maxy) / 2.0;
         starters.push(format!(
             "MATCH (n:`{l}`) WITH n, point.distance(n.loc, point({{longitude: {clon}, latitude: {clat}}})) AS d ORDER BY d LIMIT 10 RETURN n.key, round(d) AS metres"
         ));
@@ -1705,6 +1718,46 @@ mod tests {
         let (keys, out) = run(json!({"strict": true}));
         assert_eq!(keys, ["a"]);
         assert!(out.fatal.unwrap().contains("--strict"));
+    }
+
+    /// Validation names the rule, and the run's extent holds features on
+    /// both sides of the antimeridian and across it.
+    #[test]
+    fn validation_names_the_rule_and_the_extent_crosses_the_line() {
+        let items = || {
+            vec![
+                feat("west", "POINT(177 -18)", json!({})),
+                feat(
+                    "across",
+                    "POLYGON((179 -18,-179 -18,-179 -16,179 -16,179 -18))",
+                    json!({}),
+                ),
+                feat(
+                    "bow-tie",
+                    "POLYGON((179 -18,-179 -16,-179 -18,179 -16,179 -18))",
+                    json!({}),
+                ),
+            ]
+        };
+        let t = wgs84();
+        let run = |extra: Value| {
+            let o = opts(extra);
+            let mut p = pipeline(items(), &o, &t);
+            assert_eq!(p.by_ref().count(), 2);
+            p.outcome()
+        };
+        let rule = "feature #3: invalid geometry: a ring crosses or touches itself";
+        let out = run(json!({"validate": true}));
+        assert_eq!(out.extent, Some([177.0, -18.0, -179.0, -16.0]));
+        assert_eq!(out.skips[0].reason, rule);
+        let report = out.rejections.report(true);
+        assert_eq!(report["counts"]["invalid_geometry"], 1);
+        let hint = report["entries"][0]["hint"].as_str().unwrap();
+        assert!(hint.contains("a ring crosses or touches itself"), "{hint}");
+        let out = run(json!({"validate": true, "strict": true}));
+        assert_eq!(out.fatal.unwrap(), format!("{rule} (--strict)"));
+        let (_, starters) = summarize(&opts(json!({})), 2, 2, out.extent);
+        assert!(starters[2].contains("longitude: 179, latitude: -17"));
     }
 
     #[test]
