@@ -222,4 +222,6 @@ def _build(work, con, base, directory, id, created, places, gone, withdrawn) -> 
             if not any(empty.iterdir()):
                 empty.rmdir()
 
-    assemble(work, con, base, id, created, fill, terms, names, withdrawn)
+    # Preserve an older build's disclosure, including the absence of one.
+    permissions = parse(MANIFEST, (directory / MANIFEST).read_bytes()).get("gate")
+    assemble(work, con, base, id, created, fill, terms, names, withdrawn, permissions=permissions)

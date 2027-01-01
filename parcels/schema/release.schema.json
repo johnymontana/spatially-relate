@@ -92,6 +92,27 @@
         "release": { "$ref": "#/$defs/release" },
         "created": { "$ref": "#/$defs/date" },
         "profile": { "const": "public" },
+        "gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lifted"],
+          "properties": {
+            "lifted": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "--allow-countries ca",
+                  "--allow-countries gb",
+                  "--allow-countries ca,gb",
+                  "--allow-presumed",
+                  "--publish-organisation-names",
+                  "--allow-uk-sale-prices"
+                ]
+              }
+            }
+          }
+        },
         "parcel_schema": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",

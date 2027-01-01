@@ -550,6 +550,15 @@ def release(out: Path) -> dict:
         },
         "objects": objects,
     }
+    # This synthetic release exercises every permission the gate can withhold.
+    manifest["gate"] = {
+        "lifted": [
+            "--allow-countries ca,gb",
+            "--allow-presumed",
+            "--publish-organisation-names",
+            "--allow-uk-sale-prices",
+        ]
+    }
     dump(root / "manifest.json", manifest)
     made = digest(root / "manifest.json")
     dump(
