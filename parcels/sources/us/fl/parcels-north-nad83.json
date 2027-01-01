@@ -1,0 +1,75 @@
+{
+  "id": "us-fl-parcels-north-nad83",
+  "coverage": {
+    "country": "us",
+    "region": "fl"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "http",
+    "url": "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Map%20Data/2026F/2026F%20PIN/{part}.zip",
+    "format": "shapefile",
+    "parts": {
+      "12001": "alachua_2026pin",
+      "12005": "bay_2026pin",
+      "12013": "calhoun_2026pin",
+      "12029": "dixie_2026pin",
+      "12037": "franklin_2026pin",
+      "12041": "gilchrist_2026pin",
+      "12047": "hamilton_2026pin",
+      "12059": "holmes_2026pin",
+      "12067": "lafayette_2026pin",
+      "12077": "liberty_2026pin",
+      "12091": "okaloosa_2026pin",
+      "12121": "suwannee_2026pin",
+      "12123": "taylor_2026pin",
+      "12125": "union_2026pin",
+      "12129": "wakulla_2026pin",
+      "12131": "walton_2026pin",
+      "12133": "washington_2026pin"
+    }
+  },
+  "cadence": "annual",
+  "license": {
+    "class": "presumed",
+    "url": "https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx",
+    "text": "There are no restrictions on the use of tax rolls or public records unless specified here: Ch. 119, F.S. - Public Records",
+    "attribution": false,
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "non_parcel": {
+    "field": "PARCELNO",
+    "pattern": "(?!(?:CONFIDENTIAL|NO PID|NO PIN IN TAX ROLL|TBD|UNK|Bad Parcel|X+|<Null>|[?* -]+)$)\\D+|([1-9])\\1{5,}|6666-666|44444400\\d\\d|0+(?:RIVER|LAKE)|00-00-00-(?:0000-0RDS|RAIL-ROAD)-0000|ROW-\\d+/\\d+"
+  },
+  "conform": {
+    "srs": "EPSG:2238",
+    "parcel_id": {
+      "field": "PARCELNO",
+      "nulls": [
+        "-- ---",
+        "-9999-",
+        "0",
+        "0000000000000",
+        "00000000000000",
+        "0000000000000000",
+        "9999",
+        "?",
+        "??",
+        "???",
+        "????",
+        "<Null>",
+        "Bad Parcel",
+        "CONFIDENTIAL",
+        "NO PID",
+        "NO PIN IN TAX ROLL",
+        "TBD",
+        "UNK",
+        "XXXXXXXXXXXXXXXXXX"
+      ]
+    }
+  },
+  "notes": "Counties whose 2026 shapefile is in NAD_1983_StatePlane_Florida_North_FIPS_0903_Feet: Alachua, Bay, Calhoun, Dixie, Franklin, Gilchrist, Hamilton, Holmes, Lafayette, Liberty, Okaloosa, Suwannee, Taylor, Union, Wakulla, Walton, Washington. 699,515 features.\n\nThe rest is in the notes of us-fl-parcels-east-harn."
+}
