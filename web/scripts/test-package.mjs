@@ -93,7 +93,7 @@ try {
     commands: 9, positional: "FILE", joined: 4, reopened: 4, csv: true,
     fixture: "spatially-relate-fixtures", profile: "spatially-relate-workspace",
     isolated: 0, layers: 2, sites: 5, places: 5, bands: 2, stops: 2,
-    fetched: 4, ranged: 6, hasSite: true, hasZone: false,
+    fetched: 4, ranged: 6, zarr: [36, 19, "degC", 1363, 1300, 7], hasSite: true, hasZone: false,
   });
   const compared = await page.evaluate(() => window.compare());
   assert.ifError(compared.error);
