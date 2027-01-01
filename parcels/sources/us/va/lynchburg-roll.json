@@ -46,24 +46,6 @@
     "unit": "LocUnitNum",
     "locality": "LocCity",
     "postcode": "LocZip",
-    "use_code": {
-      "field": "PropClas",
-      "nulls": [
-        "791",
-        "792",
-        "793",
-        "795"
-      ]
-    },
-    "use_desc": {
-      "field": "PCDesc",
-      "nulls": [
-        "EXEMPT - OTHER (DAV 100%)",
-        "EXEMPT - OTHER (DAV 33%)",
-        "EXEMPT - OTHER (DAV 50%)",
-        "EXEMPT- OTHER (DAV 66%)"
-      ]
-    },
     "use_class": {
       "field": "PropClas",
       "lookup": {
@@ -192,5 +174,5 @@
       "MailZip"
     ]
   },
-  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. All 32,609 rows were read on 2027-01-01. The value columns carry their year in the name, so a new year fails loudly: change the three names and value_year together. The classes 791, 792, 793 and 795 are tax relief for disabled veterans. They are null in use_code and use_desc and plain residential in use_class, because a public file would otherwise say that the resident is disabled. The unmapped column stays in raw, which is in the full profile only."
+  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. All 32,609 rows were read on 2027-01-01. The value columns carry their year in the name, so a new year fails loudly: change the three names and value_year together. use_code and use_desc are not mapped. The classes 791, 792, 793 and 795 (256 rows) are tax relief for disabled veterans, and a public file must not say that the resident is disabled. Blanking only those codes would not hide them: every other row has a code, so a blank one beside use_class residential would pick out the same homes, with their address. use_class is mapped from PropClas and gives these four classes residential, as any other home. The code stays in raw, which is in the full profile only."
 }

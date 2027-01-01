@@ -48,13 +48,6 @@
       "StreetType"
     ],
     "postcode": "Zip",
-    "use_code": {
-      "field": "StateCode",
-      "nulls": [
-        "11",
-        "12"
-      ]
-    },
     "use_class": {
       "field": "StateCode",
       "lookup": {
@@ -131,5 +124,5 @@
       "OwnerZip"
     ]
   },
-  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. One of 136 local tables in the geodatabase, 379,919,327 bytes, 2026 Q4. All 150,107 rows were read on 2027-01-01. FairMarket is the land and Improvemen the buildings: the two add up to TotalAsses. State codes 01 to 06 are the classes of the Virginia land book; no key was found for 07 and above, so use_class is unknown. Codes 11 and 12 are withheld from use_code: most of their parcels are homes of individuals with some relief or exemption, which could say something about the person. 151 rows have Assessment 0 and print 0 for every value."
+  "notes": "VGIN_QPID is the key VGIN assigns to each feature, unique in the table and in the layer. One of 136 local tables in the geodatabase, 379,919,327 bytes, 2026 Q4. All 150,107 rows were read on 2027-01-01. FairMarket is the land and Improvemen the buildings. They add up to TotalAsses except on 680 rows, mostly farm land (classes 05 and 06) and homes (02). There TotalAsses is LandUseVal, the land assessed by its use, plus Improvemen. So on those rows total_value is less than land_value and improvement_value together. All three are assessed values. State codes 01 to 06 are the classes of the Virginia land book; no key was found for 07 and above, so use_class is unknown. use_code is not mapped. Codes 11 and 12 (224 rows) are mostly homes of individuals with some relief or exemption, which could say something about the person. Blanking only those two would not hide them, because few other rows with a value have a blank code. In use_class they are unknown, as 07 to 10 are. The code stays in raw, which is in the full profile only. 151 rows have Assessment 0 and print 0 for every value."
 }
