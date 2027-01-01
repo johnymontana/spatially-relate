@@ -52,6 +52,39 @@ Each stage also runs alone: `python3 -m parcels.pipeline <stage> ... --work <dir
 `probe` and `fetch` take one record. Run them for each table record too, or use `run`, which
 does.
 
+## Check for sensitive text
+
+Run `check --work <dir>` with both profiles. For a separate public tree
+use `check <public-tree> --full <full-tree> --work <dir>`. The checker
+compares public text with the private names and checks that each value
+was present in the matching full row. It also reads the private decisions
+in `privacy/` beside `full/`. These retain a fingerprint of each affected
+key and the fields to withhold, so a losing join row still protects a
+parcel after suppression. Keep this directory private too.
+
+`withoutFullProfile`, `withoutPrivacyDecisions` and `notChecked` describe
+missing evidence. A standalone file still gets the shape, role, use and
+owner checks that its own columns allow. Reports count faults without
+printing keys. Re-run conform on older work directories before writing.
+
+## Source selection and downloads
+
+By default, the pipeline joins the active, automatic tables beside a geometry
+record. Use `--table RECORD` once per desired table, including any `via`
+lookup it needs, to replace that list. A recipe with `manual: true` is opt-in.
+Use `--no-tables` for geometry-only diagnostics with `conform` or `run`.
+Do not release a diagnostic run that omits tables with redactions.
+Each table reports `parcelsWithoutRow`. The total `parcelsWithoutTableRow`
+counts distinct parcels matched by none of the requested tables.
+
+A fetch shares unchanged bytes for identical download URLs within a work
+directory. Cookies live only for one client session. A metadata request
+that gets 404 on HEAD tries a ranged GET. A refusal ends the request.
+For a record with `access.year`, `probe` reports `nextVintage` separately
+when the next year gives a different URL. Inspect a new vintage before
+changing the year. See the [record contract](../schema/source.md#joins)
+for per-part settings and indirect joins.
+
 ## Files that cannot be read
 
 GDAL opens a download only as the `access.format` of its record, and a GeoPackage with a
@@ -72,6 +105,54 @@ is counted as `unreadableValues`. In an owner field it withholds the owner.
 
 A record whose URL carries a user name, a password, a token or a key is refused before
 anything is requested. The message says which field it is and does not repeat the URL.
+
+## Prepare boundaries for a region
+
+Prepare once for each region that supplies parcels. This stage runs separately from `run`.
+Use a work directory outside the repository. The same directory holds several regions,
+prepared one at a time.
+
+```sh
+python3 -m parcels.pipeline areas us wi --work /work/boundaries
+```
+
+Read `reports/areas.json` after each run. Pass the strings of `stampOptions` as separate
+arguments to `stamp` or `run` for each source of that region. For example, after `conform`:
+
+```sh
+a=/work/boundaries/areas/us/wi
+python3 -m parcels.pipeline stamp "$record" --work "$work" --blocks "$a/blocks.parquet" \
+  --assign "place=$a/assign.csv,block,place" --assign "zcta=$a/assign.csv,block,zcta"
+```
+
+Each `areas/<country>/<region>/` holds WGS 84 GeoParquet with polygon and row group bounds,
+`assign.csv` with one row per block, `names.csv` and `sources.json`. The last gives the
+upstream URLs, terms, retrieval dates and SHA-256 digests. The report's `areaNames` is the
+combined `areas/area-names.csv` for `release --area-names`. The prepared layers carry the
+boundary credits into the stamped files and both profiles. Confirm all terms before publication.
+
+- `us` takes a two-letter state code. TIGER/Line 2020 blocks join to the place assignment
+  and ZCTA relationship files. State, county and place code lists and the ZCTA to tract
+  file supply names. The national block relationship file is read in byte ranges. Its
+  cached digest covers the rows retained for the state. A build stops on a changed file,
+  mismatched assignment coverage or a different set of ZCTAs.
+- `ca` takes a two-letter province or territory code. Statistics Canada's 2021 digital
+  boundaries supply dissemination blocks, subdivisions, tracts where present and the
+  separate forward sortation area layer. The latter gives a census approximation of the FSA.
+- `gb` takes `eng`, `wls` or `sct`. ONS 2021 output areas and lookups cover England and
+  Wales. Scotland uses NRS 2022 output areas and zones. The district, country and English
+  region lookups are from April 2023, the ward polygons from May 2023. Postcode districts
+  stay null. No output area layer is configured for Northern Ireland.
+
+The stage uses the transport, delay and raw cache of `fetch`. On ArcGIS layers without an
+edit date it warns when reusing a cached copy with the same row count. For a local copy
+of an official file, repeat `--file` with the boundary id and path, for example
+`--file us-census-blocks-wi=/data/blocks.zip`. Its modification date supplies the retrieval
+date. ArcGIS layers require the service. Keep the raw cache for another run.
+
+In a Wisconsin trial the 203,059 blocks included 100,060 with a place (49.28%) and
+202,224 with a ZCTA. With six downloaded inputs supplied locally and the ZCTA ranges
+cached, the build took 113.49 seconds and peaked at 1,326,652 KiB resident memory.
 
 ## Area codes beyond the block
 
@@ -112,7 +193,8 @@ the releases.
 | Stage | What it does |
 | --- | --- |
 | `release <work>... --base <dir>` | Writes the next release from the `normalised/` of one or more work directories, and points `latest.json` at it. It reads the result back and compares every number and digest with the data before it gives the directory its name |
-| `stores <dir> --base <dir>` | Checks prebuilt stores and writes their catalogue, `stores.json`. It builds none |
+| `store --release <dir or URL> --area <selector> --out <dir>` | Builds one prebuilt store with the installed extensions |
+| `stores <dir> --base <dir>` | Checks archives and updates the catalogue, `stores.json`. Keeps stores for other areas |
 | `publish --base <dir>` | Copies the release that `latest.json` names to a bucket, with its stores |
 | `withdraw --base <dir> --list <file>` | Replaces the published release by one without the listed parcels and deletes those that hold one |
 
@@ -199,6 +281,57 @@ Run it again after a stop. It fails when a variable is missing, so that a takedo
 nothing does not look done. It cannot clear the host's cache, reach a mirror or build the stores
 anew, and its report says so. Put the entry on the list that `suppress` reads as well, or the next
 harvest brings the parcel back.
+
+### Build a county store
+
+Use the same Relate version that will open the database. The commands below
+build a store locally from the synthetic release. On Linux or macOS, run them
+from the repository root with Relate 1.7.0 on `PATH` or in `RELATE_BIN`.
+
+```sh
+cargo build --release -p parcel-to-graph -p geo-enrich
+python3 -m parcels.pipeline store --work /tmp/build-county \
+  --release fixtures/parcels/release --area us/county/99001 \
+  --binaries target/release --out /tmp/archives
+```
+
+With `--binaries`, the builder installs only the extensions it needs in a temporary
+configuration. Without it, install those extensions first. The stage writes
+`us-county-99001.tar.gz` with the database and `ATTRIBUTION.md`, plus a separate
+`us-county-99001.json` for [the catalogue](#describe-the-stores). The archive
+contains the 31 eligible parcels. One parcel of the county has share-alike
+terms and stays out. An area with only share-alike parcels gets no archive.
+
+- **Release address.** Pass a local directory or HTTPS base, with or without a
+  release id. The builder resolves the id once and checks the same manifest
+  digest at planning and import. It reads the manifest, area index and source
+  table, then lets the importer read the selected objects. As for the manifest,
+  the limit for the source table is 64 MiB. A store records the
+  release address. Keep stores built from local paths private. Use a public
+  HTTPS release address for a distributable archive.
+- **Area.** Select a US county or place, a Canadian census subdivision, or a
+  British local authority district or ward. The area column determines membership.
+  A place spanning counties includes the whole place.
+- **Size.** The builder refuses a plan exceeding 75% of machine memory or 12 GB,
+  whichever is smaller. Use `--max-memory` in decimal GB for a smaller budget.
+  The estimate uses 5,700 bytes per parcel with adjacency and 2,900 without.
+  For a large county, try a suggested place code. Suggestions use shared files
+  and do not guarantee that the place lies inside the county.
+- **Adjacency.** By default `geo-enrich` writes `TOUCHES` with `sharedBoundaryM`.
+  Both ends must be polygon stack leads. Look up a unit's `stackId` to find its
+  lead. Pass `--no-adjacency` to omit these links.
+- **Optional layers.** For local study only, also build `overture-to-graph`.
+  Add `--buildings`, `--addresses` or both. Each layer covers the eligible
+  parcels' bounding box and links features within a parcel to its stack lead.
+  Use `--overture-release` to pin the Overture version. Both layers use the same
+  version even with `latest`. Both cost extra memory beyond the estimate.
+  Their credits travel in the report and archive. Check the underlying source
+  licences before any further use. Publication awaits the legal review.
+- **Measurements.** `reports/store.json` records the elapsed milliseconds,
+  host counts, omitted parcels, store and archive sizes, and peak resident bytes
+  of a fresh process reopening the database. It compares the stored parcel and
+  relationship counts with the host summaries before making an archive.
+  It also reports each extension's elapsed time and peak process memory.
 
 ### Describe the stores
 

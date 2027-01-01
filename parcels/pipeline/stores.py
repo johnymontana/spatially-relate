@@ -41,6 +41,7 @@ def stores(
     work: Work, base: str | Path, archives: str | Path, *, other_layers: bool = False
 ) -> Report:
     """Write stores.json of the current release of `base` from the archives in `archives`.
+    The stores of other areas that it lists already stay.
 
     A store with a layer that is not from the release is refused unless `other_layers`: the
     terms of a mixed store are not settled.
@@ -56,7 +57,14 @@ def stores(
         raise PipelineError(f"{archives} holds no archive")
     report = Report("stores")
     made = [_entry(directory, manifest, path, other_layers, report) for path in found]
-    entries = sorted((entry for entry, _ in made), key=lambda e: e["id"].encode())
+    new = {entry["id"] for entry, _ in made}
+    kept = [entry for entry in read_stores(directory, manifest) if entry["id"] not in new]
+    if any(len(entry["layers"]) > 1 for entry in kept) and not other_layers:
+        raise PipelineError(
+            f"{STORES} lists a store with a layer that is not from the release "
+            "(--allow-other-layers)"
+        )
+    entries = sorted([*kept, *(entry for entry, _ in made)], key=lambda e: e["id"].encode())
     document = {
         "version": contract.version(),
         "release": manifest["release"],
@@ -108,7 +116,7 @@ def read_stores(directory: Path, manifest: dict[str, Any]) -> list[dict[str, Any
 def expected(directory: Path, manifest: dict, area: str, given: dict) -> dict[str, Any]:
     """The members of an entry that follow from the release, and from the version, digest,
     number of parcels and relationships in `given`."""
-    kept, left_out, _ = _held(directory, manifest, area)
+    kept, left_out, _ = held(directory, manifest, area)
     id = area.replace("/", "-")
     if given["parcels"] > kept:
         raise PipelineError(f"{id}: the release has {kept} of its {given['parcels']} parcels")
@@ -126,7 +134,7 @@ def expected(directory: Path, manifest: dict, area: str, given: dict) -> dict[st
     }
 
 
-def _held(directory: Path, manifest: dict, area: str) -> tuple[int, int, list[str]]:
+def held(directory: Path, manifest: dict, area: str) -> tuple[int, int, list[str]]:
     """How many parcels of an area a store may hold, how many lie under share-alike/, and
     the sources of the objects that hold the first."""
     try:
@@ -142,15 +150,45 @@ def _held(directory: Path, manifest: dict, area: str) -> tuple[int, int, list[st
         directory / AREAS, columns=["path", "parcels"], filters=wanted, partitioning=None
     ).to_pylist()
     objects = {o["path"]: o for o in manifest["objects"]}
+    if len(objects) != len(manifest["objects"]):
+        raise PipelineError("a release object occurs twice")
     kept, left_out, sources = 0, 0, set()
+    seen = set()
     for row in rows:
-        held = objects[row["path"]]
-        if held["license_class"] == "share-alike":
+        path = row["path"]
+        if path not in objects or path in seen:
+            raise PipelineError("the area index names an unknown or repeated object")
+        seen.add(path)
+        obj = objects[path]
+        bound = obj["license_class"] == "share-alike"
+        if path.startswith("share-alike/") != bound:
+            raise PipelineError("path and licence class disagree")
+        if bound:
             left_out += row["parcels"]
         else:
             kept += row["parcels"]
-            sources.update(held["source_ids"])
+            sources.update(obj["source_ids"])
     return kept, left_out, sorted(sources)
+
+
+def parcel_layer(directory: Path, release: str, sources: list[str], parcels: int) -> dict[str, Any]:
+    """The layer `parcels` of a store, with the credits that the release has for `sources`."""
+    document = parse(SOURCES, (directory / SOURCES).read_bytes())
+    known = {s["id"]: s for s in document["sources"]}
+    if (
+        document["release"] != release
+        or len(known) != len(document["sources"])
+        or not set(sources) <= known.keys()
+        or any(known[s]["license_class"] == "share-alike" for s in sources)
+    ):
+        raise PipelineError("the parcel sources disagree with the release")
+    return {
+        "name": "parcels",
+        "origin": f"parcels {release}",
+        "nodes": parcels,
+        "credits": [{k: known[s][k] for k in ("id", *CREDIT)} for s in sources]
+        + document.get("boundaries", []),
+    }
 
 
 def _entry(
@@ -172,19 +210,12 @@ def _entry(
             f"{name} has a layer that is not from the release, and the terms of such a store "
             "are not settled (--allow-other-layers)"
         )
-    kept, _, sources = _held(directory, manifest, given["area"])
+    kept, _, sources = held(directory, manifest, given["area"])
     if not kept:
         raise PipelineError(f"{name}: the release has no parcel of the area for a store")
     if given["parcels"] < kept:
         report.warn(f"{name} holds {given['parcels']} of the {kept} parcels of its area")
-    document = parse(SOURCES, (directory / SOURCES).read_bytes())
-    known = {s["id"]: s for s in document["sources"]}
-    parcels = {
-        "name": "parcels",
-        "origin": f"parcels {manifest['release']}",
-        "nodes": given["parcels"],
-        "credits": [{k: known[s][k] for k in ("id", *CREDIT)} for s in sources],
-    }
+    parcels = parcel_layer(directory, manifest["release"], sources, given["parcels"])
     made = digest(archive)
     follows = expected(directory, manifest, given["area"], given | made)
     entry = {
