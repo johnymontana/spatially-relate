@@ -3,6 +3,8 @@
 import datetime
 import json
 import random
+import subprocess
+import zipfile
 
 import numpy as np
 import pyarrow.parquet as pq
@@ -365,8 +367,6 @@ def test_a_csv_keeps_leading_zeros_and_its_geometry(work, tmp_path, where):
 
 
 def test_where_zip_geoparquet_and_curves(work, tmp_path):
-    import zipfile
-
     path = source(
         tmp_path,
         [({"ID": str(i), "S": "xy"[i % 2]}, lot(i)) for i in range(4)],
@@ -405,6 +405,22 @@ def test_where_zip_geoparquet_and_curves(work, tmp_path):
     conform(path, work)
     shape = shapely.from_wkb(conformed(work)["us/99001/1"]["geometry"])
     assert shape.geom_type == "Polygon" and len(shape.exterior.coords) > 50
+
+
+@pytest.mark.parametrize("inside", ["some/parcels.gdb", ""])
+def test_a_zipped_geodatabase(work, tmp_path, inside):
+    path = source(tmp_path, [({"ID": str(i)}, lot(i)) for i in range(3)])
+    gdb = tmp_path / "parcels.gdb"
+    command = ["ogr2ogr", "-f", "OpenFileGDB", "-nlt", "MULTIPOLYGON", gdb]
+    subprocess.run([*command, tmp_path / "features.gpkg"], check=True)
+    with zipfile.ZipFile(tmp_path / "parcels.gdb.zip", "w") as z:
+        for file in gdb.iterdir():
+            z.write(file, f"{inside}/{file.name}".lstrip("/"))
+        z.writestr("__MACOSX/._parcels.gdb", "")
+    data = json.loads(path.read_text())
+    data["access"] = {"protocol": "file", "url": "parcels.gdb.zip", "format": "fgdb"}
+    path.write_text(json.dumps(data))
+    assert conform(path, work).counts["parcels"] == 3
 
 
 # --- records -------------------------------------------------------------------------------

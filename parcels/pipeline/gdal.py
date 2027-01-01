@@ -72,6 +72,9 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
         layer, expected = _layer(record, str(dataset), layer, where, options)
         _ogr2ogr(str(dataset), layer, out, record, spatial, where, options, False, report)
     got = pyogrio.read_info(out, layer=LAYER, force_feature_count=True)["features"]
+    if expected < 0:
+        expected = got
+        report.warn(f"{record.id}: GDAL cannot count the source, so a lost row would not show")
     if got > expected:
         raise PipelineError(f"{record.id}: GDAL wrote {got} rows from {expected}")
     report.add("features" if spatial else "tableRows", expected)
@@ -186,14 +189,20 @@ def _dataset(source: Path, access: dict, into: Path) -> Path:
         return source
     with zipfile.ZipFile(source) as archive:
         archive.extractall(into)
-    suffixes = SUFFIXES.get(access["format"]) or sum(SUFFIXES.values(), ())
-    found = sorted(p for p in into.rglob("*") if p.suffix.lower() in suffixes)
-    if source.suffix.lower() == ".zip" and not found and any(into.glob("*.gdbtable")):
-        return into
-    if access["format"] is None and len(found) > 1:
-        found = [p for p in found if p.suffix.lower() in (".shp", ".gpkg", ".gdb")]
-    if len(found) > 1 and access.get("layer"):
-        found = [p for p in found if p.stem == access["layer"]]
+    if (into / "a00000001.gdbtable").exists():  # the archive is the geodatabase directory
+        return into.rename(into.with_suffix(".gdb"))
+    everything = [
+        p
+        for p in sorted(into.rglob("*"))
+        if "__MACOSX" not in p.parts and not p.name.startswith("._")
+    ]
+    wanted = SUFFIXES.get(access["format"]) or (".gdb", ".gpkg", ".shp", ".geojson", ".gml")
+    for suffix in wanted:  # a data.csv goes before a readme.txt
+        found = [p for p in everything if p.suffix.lower() == suffix]
+        if len(found) > 1 and access.get("layer"):
+            found = [p for p in found if p.stem == access["layer"]]
+        if found:
+            break
     if len(found) != 1:
         raise PipelineError(f"{source.name}: {len(found)} files of the source's format in it")
     return found[0]
