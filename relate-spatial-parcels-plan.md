@@ -817,6 +817,7 @@ can understate concurrent memory use.
 | Conform, including linearisation through GeoPackage | 3,264.38 | 1,911,120 | 3,514,190 parcels in 72 jurisdictions |
 | Stamp by representative point | 108.73 | 873,088 | 19 outside every block, 1,761,594 without place, 1,468 without ZCTA |
 | Write both profiles | 288.41 | 1,322,216 | 144 files, 1,690,786,680 bytes |
+| Check both profiles and the private decisions | 1,451.30 | 1,281,996 | 6,899,131 rows across the two profiles, zero problems or warnings |
 
 The draft took 139 s to linearise and 33 s to map and sort. The production
 run includes geometry repair, privacy decisions, duplicate handling and
@@ -905,6 +906,12 @@ suffixes and 59 government forms) and 300 distinct addresses. Automated
 review found no confirmed personal name. Some corporate strings were
 ambiguous. The first release must still strip every owner name.
 
+The check compared every public jurisdiction to the matching full files
+and private decisions. It cannot detect every personal name absent from the
+source ownership fields. The default release attempt stopped in 1.50 s
+because the source licence has no human review. It created no pointer.
+A release-based Wisconsin import and store build must wait for #311.
+
 A local exercise of the release copy routine with the default gate removed
 all 463,854 names from 3,384,941 rows in 128.44 s, including rereading the
 counts. This measured only that routine. In a separate synthetic rehearsal
@@ -920,24 +927,25 @@ elsewhere fall inside. Of the selected rows, 31,461 belong to 1,739 stacks.
 Using only leads excludes 29,722 units from adjacency and leaves 189,139
 eligible parcels, with all units still available through their stack IDs.
 
-The first local measurement used the initial public files directly, before
-the address correction. The correction affected 192 Dane rows. The plan reported 218,861
-nodes in 108.45 s with a peak of 44,720,128 bytes. The extensions used a development build with level 2
-optimisation for the geospatial crates and two cores for the host run.
-Import wrote exactly 218,861 nodes with zero warnings in 810.24 s, peaking
-at 1,218,670,592 bytes. An independent read-only count confirmed the node
-count and zero links. The store used 65,341,458 bytes, about 299 per row.
+The importer read local public files directly. The Rust development build
+used level 2 optimisation for the geospatial crates and two cores for the
+host run. Each plan, import and independent read-only count agreed on
+218,861 nodes with zero warnings.
+
+| Run | Plan | Import | Peak import bytes | Store bytes | Open and count | Peak open bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial write | 108.45 s | 810.24 s | 1,218,670,592 | 65,341,458 | 13.23 s | 883,712,000 |
+| Corrected addresses | 244.68 s | 754.72 s | 1,204,215,808 | 65,342,197 | 12.00 s | 883,376,128 |
+
 The §10 release build took 134 s for 218,857 parcels in 73 MB. The build,
 workload and selection changed, so these times do not isolate importer cost.
+The corrected store used about 299 bytes per parcel on disk. Opening it
+took 39% more memory than the linear estimate of 634,696,900 bytes. Allow
+extra headroom and check actual memory before distributing each cut.
 
-Opening and counting parcels took 13.23 s and peaked at 883,712,000 bytes
-before adjacency. This was 39% above the linear estimate of 634,696,900
-bytes. Allow extra headroom for small
-stores and check actual memory before distributing each cut.
-
-The store builder's adjacency step used the same keys, geometries, stack
-IDs and lead flags in both versions of the input, confirmed byte for byte.
-On the first import it produced 372,298 touches between leads in 1,103.99 s
+The correction affected 192 Dane rows. Keys, geometries, stack IDs and
+lead flags matched byte for byte. Adjacency ran on the first import only.
+The store builder's adjacency step produced 372,298 touches in 1,103.99 s
 (18 min 24 s), peaking at 1,056,661,504 bytes. This is 78.15% fewer links
 than 1,703,952 in 31 min in §10, with a mean degree of 3.94 per lead.
 The comparison also includes selection, build and machine-load differences.
