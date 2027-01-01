@@ -9,7 +9,7 @@ from .conform import conform
 from .fetch import Client, fetch, probe
 from .record import load, tables_of
 from .stamp import Table, stamp
-from .suppress import suppress
+from .suppress import given_list, suppress
 from .work import PipelineError, Report, Work
 from .write import write
 
@@ -43,6 +43,8 @@ def run(
         return stage
 
     try:
+        # A list that cannot be read stops the run before anything is fetched or written.
+        given_list(suppression)
         sources = [record, *tables_of(record, tables)]
         for source in sources:
             if not done(f"probe {source.id}", probe(source, work, client)).detail["reachable"]:

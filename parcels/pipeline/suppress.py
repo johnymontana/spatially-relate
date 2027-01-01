@@ -28,18 +28,23 @@ def suppress(work: Work, path: str | Path | None = None) -> Report:
     """Apply the list at `path`, or at $PARCELS_SUPPRESSION_LIST, to normalised/ and full/.
 
     Without a list nothing changes and the report says so. Stacks are computed again over
-    the parcels that stay, and the keys of those do not change.
+    the parcels that stay, and the keys of those do not change. When a list was given and the
+    stage fails, normalised/ is removed: it may hold the parcels the list names.
     """
     report = Report("suppress")
-    path = path or os.environ.get(VARIABLE)
-    if not path:
-        report.detail["applied"] = False
-        report.warn(f"no suppression list: nothing was suppressed (set --list or {VARIABLE})")
-        return report.save(work)
-    path = Path(path).resolve()
-    if path.is_relative_to(REPOSITORY):
-        raise PipelineError("the suppression list lies inside the repository: move it out")
-    keys, owners = read_list(path)
+    try:
+        listed = given_list(path)
+        if listed is not None:
+            return _apply(work, *listed, report)
+    except BaseException:
+        work.clear(TREES["public"])
+        raise
+    report.detail["applied"] = False
+    report.warn(f"no suppression list: nothing was suppressed (set --list or {VARIABLE})")
+    return report.save(work)
+
+
+def _apply(work: Work, keys, owners, report: Report) -> Report:
     files = {
         profile: {
             p.parent.name.partition("=")[2]: p
@@ -94,6 +99,17 @@ def suppress(work: Work, path: str | Path | None = None) -> Report:
         report.warn("some entries of the list match no parcel")
     report.detail["applied"] = True
     return report.save(work)
+
+
+def given_list(path: str | Path | None = None) -> tuple[set[str], set] | None:
+    """The entries of the list at `path` or at $PARCELS_SUPPRESSION_LIST; None without one."""
+    path = path or os.environ.get(VARIABLE)
+    if not path:
+        return None
+    path = Path(path).resolve()
+    if path.is_relative_to(REPOSITORY):
+        raise PipelineError("the suppression list lies inside the repository: move it out")
+    return read_list(path)
 
 
 def read_list(path: Path) -> tuple[set[str], set[tuple[str | None, str]]]:
