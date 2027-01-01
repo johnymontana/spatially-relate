@@ -110,6 +110,7 @@ release tag before relying on a feature in an installed package.
 | [0091](ADR/0091.md) | Import | Probe the next parcel vintage and share source downloads within a harvest | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/fetch.py) · [Evidence](ADR/0091.md#evidence) |
 | [0092](ADR/0092.md) | Import | Prepare census boundaries and names one region at a time | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/areas.py) · [Evidence](ADR/0092.md#evidence) |
 | [0093](ADR/0093.md) | Import | Build county parcel stores by running the installed extensions | proposed · maintainer review pending | implemented | [Source](../../parcels/pipeline/store.py) · [Evidence](ADR/0093.md#evidence) |
+| [0094](ADR/0094.md) | Import | Dispatch parcel operations manually and seal harvests before staging | proposed · maintainer review pending | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0094.md#evidence) |
 | [0095](ADR/0095.md) | Import | Expose parcel release permissions and define removal when no rows remain | proposed · maintainer review pending | planned | [Source](../../parcels/schema/release.md) · [Evidence](ADR/0095.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.

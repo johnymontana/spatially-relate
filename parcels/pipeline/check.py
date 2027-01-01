@@ -20,7 +20,7 @@ from .. import schema
 from ..schema import check as reference
 from . import geometry as geo
 from .work import PipelineError, Report, Work, sql_name, sql_text
-from .write import TREES
+from .write import TREES, input_rows
 
 _PART = re.compile(r"^part-(0|[1-9]\d*)\.parquet$")
 KINDS = {0: "Point", 3: "Polygon", 6: "MultiPolygon"}
@@ -277,7 +277,7 @@ def check_public_text(con, place: Path, parts, named: list[Path], bad, report) -
             f"(list_contains(public_withheld, {sql_text(c)}) AND f.{sql_name(c)} IS NOT NULL)"
             for c in schema.PUBLIC_TEXT
         )
-        count = con.execute(f"""SELECT count(*) FROM f JOIN {read([audit])} p
+        count = con.execute(f"""SELECT count(*) FROM f JOIN {input_rows(audit)} p
             ON sha256(f.key) = p.fingerprint
             WHERE public_drop OR (anonymous AND f.owner_name IS NOT NULL) OR {restored}""").fetchall()[
             0

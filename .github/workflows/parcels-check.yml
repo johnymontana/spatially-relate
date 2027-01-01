@@ -1,32 +1,55 @@
-# The parcel contract and the pipeline that writes it, on synthetic fixtures. The tests
-# start their own HTTP server and reach no other host.
-name: parcels-check
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - parcels/**
-      - fixtures/parcels/**
-      - .github/workflows/parcels-check.yml
-  pull_request:
-    paths:
-      - parcels/**
-      - fixtures/parcels/**
-      - .github/workflows/parcels-check.yml
-
-permissions:
-  contents: read
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install GDAL (the first step of conform runs ogr2ogr)
-        run: sudo apt-get update && sudo apt-get install -y gdal-bin
-      - run: pip install -r parcels/requirements.txt
-      - run: python3 -m pytest parcels/tests -q
+{
+  "name": "parcels-check",
+  "on": {
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "parcels-check",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "test": {
+      "if": "github.repository == 'johnymontana/spatially-relate' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 120,
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "name": "Install pipeline tools",
+          "run": "sudo apt-get update && sudo apt-get install -y gdal-bin && python3 -m pip install -r parcels/requirements.txt"
+        },
+        {
+          "uses": "./.github/actions/install-relate",
+          "with": {
+            "version": "v1.7.0"
+          }
+        },
+        {
+          "name": "Build the extensions for host tests",
+          "run": "rustup toolchain install 1.99.0 --profile minimal && cargo +1.99.0 build --locked -p parcel-to-graph -p geo-enrich"
+        },
+        {
+          "name": "Run all parcel tests",
+          "run": "python3 -m pytest parcels/tests -q",
+          "env": {
+            "SPATIALLY_RELATE_REQUIRE_HOST": "1"
+          }
+        }
+      ]
+    }
+  }
+}

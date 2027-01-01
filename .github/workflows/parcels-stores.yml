@@ -1,0 +1,177 @@
+{
+  "name": "parcels-stores",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "areas": {
+          "description": "All US county or place selectors, comma-separated (up to 200)",
+          "type": "string",
+          "required": true
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "parcels-bucket",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "select": {
+      "if": "github.repository == 'johnymontana/spatially-relate' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      "outputs": {
+        "items": "${{ steps.selection.outputs.items }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "name": "Install pipeline tools",
+          "run": "sudo apt-get update && sudo apt-get install -y gdal-bin && python3 -m pip install -r parcels/requirements.txt"
+        },
+        {
+          "name": "Run areas",
+          "run": "python3 -m parcels.operations areas >/dev/null 2>&1 || { echo '::error::Parcel operation failed. Check the stage and protected configuration privately.'; exit 1; }",
+          "env": {
+            "SELECTION": "${{ inputs.areas }}"
+          },
+          "id": "selection"
+        }
+      ]
+    },
+    "build": {
+      "if": "github.repository == 'johnymontana/spatially-relate' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 350,
+      "environment": "parcels",
+      "needs": "select",
+      "strategy": {
+        "matrix": {
+          "item": "${{ fromJSON(needs.select.outputs.items) }}"
+        },
+        "fail-fast": false,
+        "max-parallel": 3
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Free runner space for one source",
+          "run": "sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc && df -h /"
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "name": "Install pipeline tools",
+          "run": "sudo apt-get update && sudo apt-get install -y gdal-bin && python3 -m pip install -r parcels/requirements.txt"
+        },
+        {
+          "uses": "./.github/actions/install-relate",
+          "with": {
+            "version": "v1.7.0"
+          }
+        },
+        {
+          "name": "Build store tools",
+          "run": "rustup toolchain install 1.99.0 --profile minimal && cargo +1.99.0 build --release --locked -p parcel-to-graph -p geo-enrich"
+        },
+        {
+          "name": "Read the current release and link stack leads",
+          "run": "python3 -m parcels.pipeline store --work \"$RUNNER_TEMP/build\" --release \"$PUBLIC_BASE\" --area \"$AREA\" --binaries target/release --out \"$RUNNER_TEMP/archives\" >/dev/null 2>&1",
+          "env": {
+            "AREA": "${{ matrix.item }}",
+            "PUBLIC_BASE": "${{ secrets.PARCELS_PUBLIC_BASE }}"
+          }
+        },
+        {
+          "name": "Report aggregate measurements for approval",
+          "run": "python3 -m parcels.operations store-summary >/dev/null 2>&1",
+          "env": {
+            "AREA": "${{ matrix.item }}"
+          }
+        },
+        {
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "store-${{ strategy.job-index }}",
+            "path": "${{ runner.temp }}/archives",
+            "retention-days": 1,
+            "if-no-files-found": "error",
+            "compression-level": 0
+          }
+        }
+      ]
+    },
+    "catalogue": {
+      "if": "github.repository == 'johnymontana/spatially-relate' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 350,
+      "environment": "parcels",
+      "needs": "build",
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Free runner space for one source",
+          "run": "sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc && df -h /"
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "name": "Install pipeline tools",
+          "run": "sudo apt-get update && sudo apt-get install -y gdal-bin && python3 -m pip install -r parcels/requirements.txt -r parcels/requirements-publish.txt"
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "with": {
+            "pattern": "store-*",
+            "merge-multiple": true,
+            "path": "${{ runner.temp }}/parcels/archives"
+          }
+        },
+        {
+          "name": "Run catalogue",
+          "run": "python3 -m parcels.operations catalogue >/dev/null 2>&1 || { echo '::error::Parcel operation failed. Check the stage and protected configuration privately.'; exit 1; }",
+          "env": {
+            "SELECTION": "${{ inputs.areas }}",
+            "PARCELS_S3_ENDPOINT": "${{ secrets.PARCELS_S3_ENDPOINT }}",
+            "PARCELS_S3_BUCKET": "${{ secrets.PARCELS_S3_BUCKET }}",
+            "AWS_ACCESS_KEY_ID": "${{ secrets.AWS_ACCESS_KEY_ID }}",
+            "AWS_SECRET_ACCESS_KEY": "${{ secrets.AWS_SECRET_ACCESS_KEY }}",
+            "PARCELS_PUBLIC_BASE": "${{ secrets.PARCELS_PUBLIC_BASE }}"
+          }
+        }
+      ]
+    }
+  }
+}
