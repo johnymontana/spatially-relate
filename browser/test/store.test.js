@@ -28,7 +28,9 @@ async function run(store, command, flags, input) {
 
 test("the public command and flag table tracks the shared manifests", () => {
   const extensions = new URL("../../extensions/", import.meta.url);
-  assert.deepEqual([...commands].sort(), readdirSync(extensions).filter(name => name !== "geo-analyze").sort());
+  // The native commands that browser/scripts/build.mjs leaves out.
+  const native = ["geo-analyze", "parcel-to-graph"];
+  assert.deepEqual([...commands].sort(), readdirSync(extensions).filter(name => !native.includes(name)).sort());
   for (const name of commands) {
     const spec = JSON.parse(readFileSync(new URL(name + "/package/extension.json", extensions)));
     const controls = ["geo-import", "osm-to-graph", "gtfs-to-graph", "overture-to-graph"].includes(name)
