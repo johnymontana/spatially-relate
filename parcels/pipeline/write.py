@@ -51,7 +51,7 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
             for profile in profiles:
                 if profile == "public" and reason:
                     continue
-                relation = f"read_parquet({sql_text(path)})"
+                relation = input_rows(path)
                 if profile == "full":
                     # Preserve the decisions that cannot be inferred from the winning source.
                     # Keep this beside the private tree, even after suppress clears conformed/.
@@ -87,6 +87,20 @@ def write(record: str | Path | Record, work: Work, profiles=schema.PROFILES) -> 
         report.warn(f"no public file for {len(refused)} jurisdictions: {reasons}")
     report.detail["withheldFromPublic"] = refused
     return report.save(work)
+
+
+def input_rows(path: Path) -> str:
+    """Use the same whole-line decision for output and for the private audit.
+
+    Older conformed and stamped files can mark just one part of the line
+    after matching an owner across fields. Never reconstruct its other parts.
+    """
+    line = "[" + ", ".join(map(sql_text, schema.ADDRESS_LINE)) + "]"
+    return f"""(SELECT * REPLACE (
+        CASE WHEN list_has_any({PUBLIC_WITHHELD}, {line})
+             THEN list_distinct(list_concat({PUBLIC_WITHHELD}, {line}))
+             ELSE {PUBLIC_WITHHELD} END AS {PUBLIC_WITHHELD}
+        ) FROM read_parquet({sql_text(path)}))"""
 
 
 def public_relation(con, relation: str) -> str:
