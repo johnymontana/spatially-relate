@@ -1,6 +1,6 @@
 ---
 name: spatially-relate
-description: Build and query spatial graphs in a Relate store with the spatially-relate extension packages (geo-inspect, geo-import, geo-enrich, geo-route, geo-analyze, geo-export, geo-describe, overture-to-graph, osm-to-graph, gtfs-to-graph). Use when the user wants to load geospatial files or Overture Maps / OpenStreetMap / GTFS data into Relate, relate features spatially (within, touches, near, nearest), compute walk-sheds, routes or transit trips, or answer "what is near / inside / reachable from" questions with Cypher.
+description: Build and query spatial graphs in a Relate store with the spatially-relate extension packages (geo-inspect, geo-import, geo-enrich, geo-route, geo-analyze, geo-export, geo-describe, overture-to-graph, osm-to-graph, gtfs-to-graph, parcel-to-graph). Use when the user wants to load geospatial files or Overture Maps / OpenStreetMap / GTFS data into Relate, relate features spatially (within, touches, near, nearest), compute walk-sheds, routes or transit trips, or answer "what is near / inside / reachable from" questions with Cypher.
 ---
 
 # spatially-relate
@@ -19,7 +19,7 @@ Every package runs as `relate run <package> [args] -d <store>`. This skill assum
    count, extent, columns and a ready-to-run import command. `relate run geo-describe -d
    <store>` reports what a store already holds and how it got there.
 2. **Import.** `geo-import` for any file; `overture-to-graph`, `osm-to-graph`,
-   `gtfs-to-graph` for those datasets.
+   `gtfs-to-graph` for those datasets; `parcel-to-graph` for normalised parcel files.
 3. **Size, then enrich.** `geo-enrich … --dry-run` says how many relationships a join
    would write. Then run it without `--dry-run`.
 4. **Query with Cypher.** `relate query -d <store> --mode jsonl "MATCH …"`.

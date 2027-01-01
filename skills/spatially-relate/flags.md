@@ -4,7 +4,7 @@
 Booleans are bare flags; everything else is `--flag value`. Every package takes `--json`
 (print the run summary as one JSON object) and the host's `-d <store>`.
 
-The four import commands accept `--plan` for a read-only preflight.
+The five import commands accept `--plan` for a read-only preflight.
 Reapply `--max-transfer-bytes`, `--max-decoded-bytes` and `--max-features`
 on execution. Zero disables a limit. Earlier batches can survive a refusal.
 See [import controls](../../docs/native-imports.md).
@@ -119,6 +119,33 @@ One service day of a transit feed.
 | `--max-trips`, `--offset` | A window of trips for the timetable (only with `--time-expanded`) |
 | `--plan` | Read-only preflight: estimate transfer, decoded bytes and features. Writes nothing and records no run |
 | `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). Pass the same values to the plan and the execution. A refusal never advances the source cursor |
+| `--json` | Print the run summary as one JSON object and nothing else |
+
+## parcel-to-graph `<PATH_OR_URL>`
+
+Land parcels in the [parcel schema](../../parcels/schema/parcel.md), from one GeoParquet file
+or a directory of them, to `Parcel` nodes. Local files only: no public parcel release exists
+yet.
+
+| Flag | Meaning |
+| --- | --- |
+| `--area` | Repeatable: import the parcels that lie in this area, `<country>/<kind>/<code>`, such as `us/county/55025` or `gb/lad/E09000033`. Repeats are a union. `--list-areas` shows the codes present |
+| `--bbox` | `minLon,minLat,maxLon,maxLat`. Keeps parcels whose bounds meet the box |
+| `--polygon` | WKT, or a file of GeoJSON or WKT polygons, in WGS 84. Keeps parcels that intersect one of them |
+| `--list-areas` | Read-only: count the selected parcels in each area and write nothing. Takes the selection flags only |
+| `--max-rows`, `--offset` | A window of parcels, counted in file order after the selection |
+| `--label` | The node label (default `Parcel`) |
+| `--field` | Repeatable: keep only these property groups (`address`, `use`, `value`, `tax`, `improvements`, `lot`, `sale`, `owner`, `stack`, `area`) or single columns. Identity and geometry are always written |
+| `--owners` | Also write `(:Owner)` nodes and `OWNED_BY`, where the file holds a name. Takes away links that a later file no longer gives |
+| `--history` | Also write an `(:Assessment)` node for the roll year and `HAS_ASSESSMENT` |
+| `--sales` | Also write a `(:Sale)` node for the last sale and `HAS_SALE` |
+| `--raw-props` | Keep the unmapped source columns as the JSON text `raw`, which only full-profile files hold |
+| `--provenance` | Keep the day the source was retrieved, as `retrieved` |
+| `--simplify-m` | Simplify boundaries with this tolerance in metres. Neighbours can then stop touching |
+| `--max-vertices` | Skip (and name) a parcel with more vertices than this after simplification (default 50000, 0 for no cap) |
+| `--strict` | Fail on the first parcel that cannot be read or stored instead of skipping it |
+| `--plan` | Read-only: estimate parcels, nodes, relationships and the memory to open the store. Writes nothing and records no run |
+| `--max-transfer-bytes`, `--max-decoded-bytes`, `--max-features` | Refuse to go past this budget (0, the default, disables it). `--max-features` counts rows sent. A refusal never advances the source cursor |
 | `--json` | Print the run summary as one JSON object and nothing else |
 
 ## geo-enrich

@@ -10,7 +10,7 @@ which places are near each building.
 ## Before you start
 
 You need the `relate` command and the extensions installed. Follow
-[install all ten extensions](../../README.md#install-all-ten-extensions), then
+[install all eleven extensions](../../README.md#install-all-eleven-extensions), then
 run every command below from the repository root.
 
 The output shown here was recorded with the 0.4.0 packages and Relate 1.7.0.
