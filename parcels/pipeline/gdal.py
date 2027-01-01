@@ -6,8 +6,11 @@ FlatGeobuf. Reading the GeoPackage as Arrow keeps a state out of memory.
 
 from __future__ import annotations
 
+import csv
+import functools
 import json
 import re
+import shutil
 import sqlite3
 import subprocess
 import zipfile
@@ -55,8 +58,38 @@ VIRTUAL = re.compile(r"\s*CREATE(?>\s|/\*.*?\*/|--[^\n]*\n)+VIRTUAL\b", re.IGNOR
 INDEX = re.compile(r'CREATE VIRTUAL TABLE ("[^"]*"|\w+) USING (rtree|fts\d)\s*\(', re.IGNORECASE)
 
 
-def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report: Report) -> Path:
-    """Convert one downloaded file (or a directory of ArcGIS pages) of `record`.
+GML_OPTIONS = ["DOWNLOAD_SCHEMA=NO", "USE_SCHEMA_IMPORT=NO"]
+
+
+def _isolated_gml(source: Path, directory: Path) -> Path:
+    """Do not let adjacent schemas and .gfs files control the GML driver."""
+    directory.mkdir()
+    return shutil.copyfile(source, directory / source.name)
+
+
+def _headed(source: Path, header: list[str], directory: Path) -> Path:
+    """Prepend headers without loading, re-quoting or type-converting the rows."""
+    directory.mkdir()
+    file = directory / (source.stem + ".csv")
+    with file.open("w", encoding="utf-8", newline="") as out:
+        csv.writer(out).writerow(header)
+    with file.open("ab") as out, source.open("rb") as data:
+        if data.read(3) != b"\xef\xbb\xbf":
+            data.seek(0)
+        shutil.copyfileobj(data, out)
+    return file
+
+
+def to_geopackage(
+    record: Record,
+    source: Path,
+    scratch: Path,
+    name: str,
+    report: Report,
+    part: str | None = None,
+) -> Path:
+    """Convert one downloaded file (or a directory of ArcGIS pages) of `record`, that of
+    the jurisdiction `part` when the source has parts.
 
     Curves become lines, coordinates WGS 84 longitude and latitude, and rows keep the
     order of the source. Every row that GDAL could not carry over is counted.
@@ -64,6 +97,7 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
     out = scratch / f"{name}.gpkg"
     access = record.access
     spatial = record.joins is None
+    srs = record.srs(part) if spatial else None
     where = access.get("where")
     options: list[str] = []
     marked = False
@@ -71,15 +105,26 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
         files = sorted(source.glob("page-*.json"))
         if not files:
             raise PipelineError(f"{record.id}: {source} holds no pages: run fetch")
+        expected = 0
+        for page in files:
+            given = json.loads(page.read_text("utf-8"))
+            expected += len(given["features"])
+            own = given.get("spatialReference") or {}
+            code = own.get("latestWkid") or own.get("wkid")
+            if srs and code:
+                authority = "ESRI" if int(code) >= 37000 else "EPSG"
+                _compare_srs(record, page.name, f"{authority}:{code}", srs)
         for i, page in enumerate(files):
-            _ogr2ogr(f"ESRIJSON:{page}", None, out, record, spatial, None, [], i > 0, report)
-        expected = sum(len(json.loads(p.read_text("utf-8"))["features"]) for p in files)
+            _ogr2ogr(f"ESRIJSON:{page}", None, out, record, srs, None, [], i > 0, report)
     else:
         dataset: str | Path = _dataset(source, access, scratch / f"{name}-zip")
-        layer = access.get("layer")
+        layer = record.layer
         if access["format"] == "geoparquet":
-            dataset = _from_geoparquet(dataset, record, scratch / f"{name}-copy.gpkg", report)
+            dataset = _from_geoparquet(dataset, record, srs, scratch / f"{name}-copy.gpkg", report)
             layer = LAYER
+        elif access["format"] == "gml":
+            dataset = _isolated_gml(Path(dataset), scratch / f"{name}-gml")
+            options = GML_OPTIONS
         elif access["format"] == "csv":
             if access.get("encoding", "utf-8") != "utf-8":
                 dataset = encoding.csv_as_utf8(
@@ -87,6 +132,9 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
                 )
             # Text stays text: a leading zero is part of a parcel number.
             options = ["AUTODETECT_TYPE=NO", "EMPTY_STRING_AS_NULL=YES"]
+            if "header" in access:
+                dataset = _headed(Path(dataset), access["header"], scratch / f"{name}-headed")
+                options.append("HEADERS=YES")
             geometry = access.get("geometry", {})
             if "wkt" in geometry:
                 options.append(f"GEOM_POSSIBLE_NAMES={geometry['wkt']}")
@@ -103,8 +151,8 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
                 scratch / f"{name}-marked",
             )
             options = [f"ENCODING={name_of}"]
-        layer, expected = _layer(record, str(dataset), layer, where, options)
-        _ogr2ogr(str(dataset), layer, out, record, spatial, where, options, False, report)
+        layer, expected = _layer(record, str(dataset), layer, where, options, srs)
+        _ogr2ogr(str(dataset), layer, out, record, srs, where, options, False, report)
         if marked:
             encoding.restore(out, LAYER)
     got = pyogrio.read_info(out, layer=LAYER, force_feature_count=True)["features"]
@@ -127,7 +175,13 @@ def to_geopackage(record: Record, source: Path, scratch: Path, name: str, report
 def convert_layer(source: Path, out: Path, layer: str | None = None) -> Path:
     """A boundary layer (blocks, wards) in WGS 84, with a spatial index."""
     dataset = _dataset(source, {"format": None}, out.with_suffix(".zip-contents"))
-    command = ["ogr2ogr", *_only(ANY_LAYER), "-f", "GPKG", str(out), str(dataset), "-nln", LAYER]
+    gml = dataset.suffix.lower() in SUFFIXES["gml"]
+    if gml:
+        dataset = _isolated_gml(dataset, out.with_suffix(".gml-contents"))
+    allowed = _only(DRIVERS["gml"] if gml else tuple(d for d in ANY_LAYER if d != "GML"))
+    if gml:
+        allowed += [x for o in GML_OPTIONS for x in ("-oo", o)]
+    command = ["ogr2ogr", *allowed, "-f", "GPKG", str(out), str(dataset), "-nln", LAYER]
     command += ["-t_srs", "EPSG:4326", "-dim", "XY", "-nlt", "CONVERT_TO_LINEAR"]
     command += ["-nlt", "PROMOTE_TO_MULTI", "-unsetFid", "-lco", f"FID={FID}"]
     command += ["-lco", f"GEOMETRY_NAME={GEOMETRY}", "-gt", "65536"]
@@ -154,6 +208,8 @@ class Batches:
 
 
 def _run(command: list[str]) -> subprocess.CompletedProcess:
+    if command[0] in ("ogr2ogr", "ogrinfo"):
+        command = [command[0], "--config", "GML_SKIP_RESOLVE_ELEMS", "ALL", *command[1:]]
     try:
         return subprocess.run(
             command, capture_output=True, text=True, errors="replace", check=False
@@ -173,7 +229,7 @@ def _quiet(stderr: str) -> str:
     return " | ".join(list(lines)[:3])
 
 
-def _ogr2ogr(dataset, layer, out, record, spatial, where, options, append, report) -> None:
+def _ogr2ogr(dataset, layer, out, record, srs, where, options, append, report) -> None:
     command = ["ogr2ogr", *_only(DRIVERS[record.access["format"]])]
     command += ["-f", "GPKG", str(out), dataset]
     command += [layer] if layer else []
@@ -185,10 +241,10 @@ def _ogr2ogr(dataset, layer, out, record, spatial, where, options, append, repor
         command.append("-append")
     else:
         command += ["-lco", f"FID={FID}"]
-        if spatial:
+        if srs:
             command += ["-lco", f"GEOMETRY_NAME={GEOMETRY}", "-lco", "SPATIAL_INDEX=NO"]
-    if spatial:
-        command += ["-s_srs", record.conform["srs"], "-t_srs", "EPSG:4326"]
+    if srs:
+        command += ["-s_srs", srs, "-t_srs", "EPSG:4326"]
         command += ["-dim", "XY", "-nlt", "CONVERT_TO_LINEAR"]
     else:
         command += ["-nlt", "NONE"]
@@ -207,7 +263,7 @@ def _ogr2ogr(dataset, layer, out, record, spatial, where, options, append, repor
         report.warn(f"{record.id}: GDAL: {_quiet(done.stderr)}")
 
 
-def _layer(record, dataset, layer, where, options) -> tuple[str, int]:
+def _layer(record, dataset, layer, where, options, srs=None) -> tuple[str, int]:
     """The layer to read and its number of rows under `where`."""
     extra = _only(DRIVERS[record.access["format"]])
     extra += [x for o in options for x in ("-oo", o)]
@@ -238,7 +294,85 @@ def _layer(record, dataset, layer, where, options) -> tuple[str, int]:
         for name in re.findall(r'"([^"]+)"', re.sub(r"'[^']*'", "", where)):
             if name.lower() not in names and not name.lower().startswith("ogr_"):
                 raise PipelineError(f"{record.id}: access.where: no field {name}")
+    if srs:
+        for geometry in found.get("geometryFields", ()):
+            own = (geometry.get("coordinateSystem") or {}).get("wkt")
+            _compare_srs(record, f"layer {layer}", own, srs)
     return layer, count
+
+
+def _compare_srs(record: Record, where: str, own: str | None, srs: str) -> None:
+    """The coordinate system that a file names for itself must be that of the record: a wrong
+    one moves every parcel, and no later stage can tell. `own` is None for a file that names
+    none, such as a shapefile without a .prj file."""
+    if not own:
+        return
+    found, wanted = _srs(own), _srs(srs)
+    if found[1] is not None and found[1] == wanted[1]:
+        return
+    raise PipelineError(
+        f"{record.id}: {where} says its coordinates are in {found[0]}, and the record says "
+        f"{srs}, {wanted[0]}"
+    )
+
+
+#: What the name of a datum says about its realisation: PROJ's short form gives all of these
+#: the same numbers, and they differ by a metre or two.
+DATUMS = (
+    (re.compile(r"HARN|High Accuracy", re.IGNORECASE), "NAD83(HARN)"),
+    (re.compile(r"2011"), "NAD83(2011)"),
+    (re.compile(r"NSRS ?2007|National Spatial Reference System 2007", re.IGNORECASE), "NAD83(NSRS2007)"),
+    (re.compile(r"CSRS|Canadian Spatial", re.IGNORECASE), "NAD83(CSRS)"),
+    (re.compile(r"North.American.(Datum.)?1983|^NAD_?83$", re.IGNORECASE), "NAD83"),
+    (re.compile(r"North.American.(Datum.)?1927|^NAD_?27$", re.IGNORECASE), "NAD27"),
+    (re.compile(r"World Geodetic System 1984|WGS.?(19)?84", re.IGNORECASE), "WGS84"),
+)
+
+
+@functools.cache
+def _srs(text: str) -> tuple[str, dict | None]:
+    """A coordinate system: its name, and what two descriptions of the same one share. The
+    second is None when PROJ has no short form for it."""
+    # gdalsrsinfo also accepts paths. Never let a downloaded CRS select a file or URL.
+    if not isinstance(text, str) or not re.match(
+        r"^(?:(?:ESRI|EPSG):[0-9]+$|OGC:CRS84$|[A-Z][A-Z0-9_]*\s*\[|\{)", text
+    ):
+        raise PipelineError("unsupported coordinate system declaration")
+    done = _run(["gdalsrsinfo", "--single-line", "-o", "projjson", text])
+    short = _run(["gdalsrsinfo", "-o", "proj4", text])
+    try:
+        full = json.loads(done.stdout)
+    except ValueError:
+        raise PipelineError("GDAL does not know the coordinate system") from None
+    full = full.get("source_crs", full)
+    flat = next(
+        (c for c in full.get("components", ()) if "vertical" not in c["type"].lower()), full
+    )
+    base = flat.get("base_crs", flat)
+    name = (base.get("datum") or base.get("datum_ensemble") or {}).get("name", "")
+    label = str(full.get("name"))
+    if code := full.get("id"):
+        label += f" ({code['authority']}:{code['code']})"
+    parts = dict(x.lstrip("+").partition("=")[::2] for x in short.stdout.split())
+    if not parts:
+        return label, None
+    datum = next((d for rule, d in DATUMS if rule.search(name)), name)
+    for other in ("no_defs", "wktext", "towgs84", "nadgrids", "type", "datum", "ellps", "vunits"):
+        parts.pop(other, None)
+    numbers = {k: _number(v) for k, v in parts.items()}
+    if "lat_2" in numbers:  # two standard parallels have no order
+        numbers["lat_1"], numbers["lat_2"] = sorted(
+            (numbers.get("lat_1", 0), numbers["lat_2"]), key=str
+        )
+    return label, {"datum": datum, **{k: v for k, v in numbers.items() if v != 0}}
+
+
+def _number(text: str) -> float | str:
+    """A parameter without the digits in which two writers of one number differ."""
+    try:
+        return float(f"{float(text):.9g}")
+    except ValueError:
+        return text
 
 
 def _dataset(source: Path, access: dict, into: Path) -> Path:
@@ -320,17 +454,20 @@ def _unpacked(source: Path, access: dict, into: Path) -> Path:
     return found[0]
 
 
-def _from_geoparquet(source: Path, record: Record, out: Path, report: Report) -> Path:
+def _from_geoparquet(
+    source: Path, record: Record, srs: str | None, out: Path, report: Report
+) -> Path:
     """A GeoPackage copy of a GeoParquet file: GDAL is often built without that driver."""
     try:
         file = pq.ParquetFile(source)
     except (pa.ArrowException, OSError) as e:
         raise PipelineError(f"{record.id}: not a Parquet file: {type(e).__name__}") from None
     schema = file.schema_arrow
-    geometry = None
+    about, geometry = {}, None
     if record.joins is None:
         try:
-            geometry = json.loads(schema.metadata[b"geo"])["primary_column"]
+            about = json.loads(schema.metadata[b"geo"])
+            geometry = about["primary_column"]
         except (KeyError, TypeError, ValueError):
             raise PipelineError(f"{record.id}: no GeoParquet metadata") from None
     keep = [f.name for f in schema if not pa.types.is_nested(f.type)]
@@ -342,7 +479,12 @@ def _from_geoparquet(source: Path, record: Record, out: Path, report: Report) ->
         for batch in file.iter_batches(65_536, columns=keep):
             yield pa.Table.from_batches([batch]).cast(fields).combine_chunks().to_batches()[0]
 
-    options = {"layer": LAYER, "driver": "GPKG", "crs": record.conform.get("srs")}
+    if geometry and srs:
+        given = about.get("columns", {}).get(geometry, {})
+        # Without a member `crs` a GeoParquet file is in longitude and latitude; null is unknown.
+        own = given.get("crs", "OGC:CRS84")
+        _compare_srs(record, source.name, json.dumps(own) if isinstance(own, dict) else own, srs)
+    options = {"layer": LAYER, "driver": "GPKG", "crs": srs}
     if geometry:
         options |= {"geometry_name": geometry, "geometry_type": "Unknown"}
     reader = pa.RecordBatchReader.from_batches(fields, batches())
