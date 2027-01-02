@@ -125,6 +125,7 @@ release tag before relying on a feature in an installed package.
 | [0106](ADR/0106.md) | Import | Verify bounded ArcGIS revisions and retain native vector evidence | proposed · maintainer review pending | implemented | [Source](../../terrain/vectors.py) · [Evidence](ADR/0106.md#evidence) |
 | [0107](ADR/0107.md) | Geometry | Stage versioned regional layers and shared terrain lattices | proposed · maintainer review pending | implemented | [Source](../../terrain/atlas.py) · [Evidence](ADR/0107.md#evidence) |
 | [0108](ADR/0108.md) | Geometry | Bound skyline surveys and preserve validity in optical composites | proposed · maintainer review pending | implemented | [Source](../../terrain/skyline.py) · [Evidence](ADR/0108.md#evidence) |
+| [0109](ADR/0109.md) | Geometry | Generate registered paper coordinates, contours and masked profiles | proposed · maintainer review pending | implemented | [Source](../../terrain/cartography.py) · [Evidence](ADR/0109.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
