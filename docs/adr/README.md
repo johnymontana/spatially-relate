@@ -131,8 +131,8 @@ release tag before relying on a feature in an installed package.
 | [0112](ADR/0112.md) | Import | Keep historical fire reports separate from annual burn severity | proposed · maintainer review pending | implemented | [Source](../../terrain/history.py) · [Evidence](ADR/0112.md#evidence) |
 | [0113](ADR/0113.md) | Browser | Import parcels from a release in the browser with the importer's own checks | accepted | implemented | [Source](../../crates/relate-geo-web/src/parcels.rs) · [Evidence](ADR/0113.md#evidence) |
 | [0114](ADR/0114.md) | Enrichment | Use the signed geodesic area to choose the enclosed pole | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/longitude.rs) · [Evidence](ADR/0114.md#evidence) |
-| [0115](ADR/0115.md) | Import | Keep New Jersey parcel numbers that end in QFARM or CONDO | proposed · maintainer review pending | implemented | [Source](../../parcels/schema/parcel.md) · [Evidence](ADR/0115.md#evidence) |
-| [0116](ADR/0116.md) | Import | Release the presumed parcel sources of Montana and Ohio | proposed · maintainer review pending | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0116.md#evidence) |
+| [0115](ADR/0115.md) | Import | Keep New Jersey parcel numbers that end in QFARM or CONDO | accepted | implemented | [Source](../../parcels/schema/parcel.md) · [Evidence](ADR/0115.md#evidence) |
+| [0116](ADR/0116.md) | Import | Release the presumed parcel sources of Montana and Ohio | accepted | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0116.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
