@@ -173,9 +173,9 @@ fixtures/                 small, original or synthetic test data
 ## Status
 
 Shipped: `geo-import`, `geo-enrich`, `geo-inspect`, `geo-describe`, `osm-to-graph`,
-`gtfs-to-graph`, `overture-to-graph`, `parcel-to-graph` (normalised parcel files; no
-public parcel release exists yet), `geo-route`, `geo-export`, and the browser app
-(`web/` over the `crates/relate-geo-web` bridge, which also runs enrich, route and describe
+`gtfs-to-graph`, `overture-to-graph`, `parcel-to-graph` (normalised parcel files; the
+first public release covers Wisconsin), `geo-route`, `geo-export`, and the browser app
+(`web/` over the `crates/relate-geo-web` bridge, which also imports parcels from a release, runs enrich, route and describe
 and holds an in-memory router; ADR 0015). Curated stores reach the browser as packs
 (ADR 0016). Deliberately deferred, with the deferral noted in the relevant package docs:
 contraction hierarchies (`fast_paths`), OSM boundary relations (ring assembly) and

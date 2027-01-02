@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mockParcels } from "../test/landing-parcels.ts";
 
 // Under the release gate every package URL must resolve in the tarball's
 // consumer tree, including the worker's relative imports and WASM assets.
@@ -52,6 +53,10 @@ const capture = `export const output = [];
 // Module workers do not inherit the page's import map. Resolve their bare
 // imports to the same package exports while keeping the real WASM URLs.
 const resolve = code => code.replace(/from "(@[^"]+)"/g, (_, name) => `from "${imports[name]}"`);
+// The synthetic parcel release covers open water, not the guide's Madison box.
+const madison = "-89.390,43.070,-89.378,43.078";
+assert.ok(data.js.some(code => code.includes(madison)));
+const overWater = code => code.replace(madison, "-87.500,43.200,-87.490,43.205");
 // The routing guide asks readers to reuse the data guide's GTFS feed.
 const modules = new Map([
   ...[["", "first-graph"], ["-stores", "stores"], ["-stores", "borrow"], ["-ontology", "ontology"]]
@@ -61,7 +66,7 @@ const modules = new Map([
   ["/fieldwork.js", [capture, ...fieldwork.js]],
   ["/project.worker.js", [resolve(opfs.js[0])]],
   [imports[pkg.name], [resolve(read("browser/index.js").toString())]],
-  ["/data.js", [...data.js, "export { feed, graph, layers, preview };"]],
+  ["/data.js", [capture, ...data.js.map(overWater), "export { feed, graph, layers, preview };"]],
   ["/routing.js", [capture, 'import { feed } from "./data.js";', ...routing.js,
     "export { layer, steps, snapped, bus, preview, collection, streets, assignments, removeDownload };"]],
 ]);
@@ -102,6 +107,7 @@ try {
     if (!/^\/(browser|fixtures)\//.test(path)) return route.abort();
     return route.fulfill({ path: asset(path.slice(1)) });
   });
+  const parcels = await mockParcels(page);
   await page.goto("http://localhost/");
 
   const output = name => page.evaluate(async id => (await import(`/${id}.js`)).output, name);
@@ -123,21 +129,25 @@ try {
 
   section = "javascript-data.qmd · zoning and imports";
   const imported = await page.evaluate(async () => {
-    const { graph, layers, preview } = await import("/data.js");
+    const { graph, layers, preview, output } = await import("/data.js");
+    // The parcel snippet logs its node count, then the credits to show.
+    const credits = output.findIndex(value => JSON.stringify(value)?.includes("us-zz-example"));
     const count = async pattern => (await graph.query(`MATCH ${pattern} RETURN count(*) AS n`)).rows[0].n;
     return {
       zones: (await graph.query("MATCH (b:Building)-[:WITHIN]->(z:Zone) RETURN b.key AS b,z.key AS z ORDER BY b")).rows,
       layers: layers.map(x => x.name), preview: preview.details.pairs,
       joined: await count("(:Building)-[:WITHIN]->(:Zone)"), visible: await count("(:VisibleBuilding)"),
       sites: await count("(:ProjectedSite)"), shelves: await count("(:Shelf)-[:NEAREST]->(:Charger)"),
+      parcels: credits > 0 && output[credits - 1] > 0,
       segments: await count("()-[:SEGMENT]->()"), rides: await count("()-[:RIDE]->()"),
     };
   });
   if (process.env.SPATIAL_TEST_WRONG_PAIR === "1") imported.zones[0].z = "wrong-zone";
   assert.deepEqual(imported, {
     zones: [{b:"b1",z:"z-cx"},{b:"b2",z:"z-cx"},{b:"b3",z:"z-cx"},{b:"b4",z:"z-rx"}],
-    layers: ["sites", "sites_utm"], preview: 4, joined: 4, visible: 3, sites: 5, shelves: 84, segments: 27, rides: 1,
+    layers: ["sites", "sites_utm"], preview: 4, joined: 4, visible: 3, sites: 5, shelves: 84, parcels: true, segments: 27, rides: 1,
   });
+  assert.ok(parcels.some(path => path.endsWith(".parquet") && path.includes("jurisdiction=")), parcels.join(", "));
   await page.locator("#source").setInputFiles("../fixtures/downtown-buildings.geojson");
   await page.waitForFunction(() => document.querySelector("#report").textContent.includes("GeoJSON"));
   await page.evaluate(async () => (await import("/data.js")).graph.close());

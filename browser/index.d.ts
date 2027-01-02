@@ -75,6 +75,7 @@ export interface QueryResult {
 }
 type Input<C> = C extends "geo-inspect" | "geo-import" ? Source
   : C extends "overture-to-graph" ? Source | { polygon: object | string }
+  : C extends "parcel-to-graph" ? { polygon: object | string }
   : C extends "osm-to-graph" ? Upload
   : C extends "gtfs-to-graph" ? Upload | Files : never;
 type Output<C> = C extends "geo-inspect" ? Inspection
@@ -96,7 +97,7 @@ export interface SpatialStore extends LineOperations, Crossings {
     ...args: F extends { mode: "pairs" } ? [csv: Upload | string, options?: ExecutionOptions]
       : [input?: undefined, options?: ExecutionOptions]): Promise<RouteReport<F["mode"]>>;
   run<C extends NonRoute>(command: C, ...args: Args<C>): Promise<Output<C>>;
-  plan<C extends "overture-to-graph" | "geo-import" | "gtfs-to-graph" | "osm-to-graph">(command: C, flags: CommandFlags[C], input?: Input<C>, options?: Omit<ExecutionOptions,"plan">): Promise<ImportPlan>;
+  plan<C extends "overture-to-graph" | "parcel-to-graph" | "geo-import" | "gtfs-to-graph" | "osm-to-graph">(command: C, flags: CommandFlags[C], input?: Input<C>, options?: Omit<ExecutionOptions,"plan">): Promise<ImportPlan>;
   featurePage(options: ColumnRequest): Promise<FeaturePage>;
   reconcile(flags: Omit<CommandFlags["geo-enrich"],"scope"|"facts">, scope: DerivationScope, facts?: readonly DerivedFact[], options?: ExecutionOptions): Promise<EnrichReport>;
   query(statement: string, params?: Record<string, unknown>): Promise<QueryResult>;

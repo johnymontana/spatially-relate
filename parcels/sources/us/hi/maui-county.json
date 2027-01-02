@@ -5,7 +5,7 @@
     "region": "hi",
     "jurisdiction": "15009"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "http",
     "url": "https://files.hawaii.gov/dbedt/op/gis/data/maucotmk.shp.zip",
@@ -18,7 +18,11 @@
     "url": "https://planning.hawaii.gov/gis/download-gis-data-expanded/",
     "text": "The contents of this web page are public domain and to the extent indicated otherwise in the Terms of Use, are exempt from Terms of Use policy restrictions. There are no expressed warranties associated with the release of this data or product. Specifically, no warranty is made that the GIS data or any subsequent updates will be error free and no warranty is made regarding the positional or thematic accuracy of the GIS data. The GIS data and any features depicted do not represent or confer any legal rights, privileges, benefits, boundaries or claims of any kind. The Office of Planning and Sustainable Development encourages users to report any discrepancies or errors found.",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": false

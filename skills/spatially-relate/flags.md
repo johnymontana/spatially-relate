@@ -129,7 +129,7 @@ release exists yet, and no address is built in.
 
 | Flag | Meaning |
 | --- | --- |
-| `--release` | Read a published release instead of the positional: an `https` address or a local directory, with or without a release id at its end. Needs `--area`, `--bbox` or `--polygon`, except with `--list-areas`. Its files are checked against its manifest before anything is written |
+| `--release` | Read a published release instead of the positional: an `https` address or a local directory, with or without a release id at its end. `latest` or a bare release id reads this project's address, which has no release yet. Needs `--area`, `--bbox` or `--polygon`, except with `--list-areas`. Its files are checked against its manifest before anything is written |
 | `--area` | Repeatable: import the parcels that lie in this area, `<country>/<kind>/<code>`, such as `us/county/55025` or `gb/lad/E09000033`. Repeats are a union. `--list-areas` shows the codes present |
 | `--bbox` | `minLon,minLat,maxLon,maxLat`. Keeps parcels whose bounds meet the box |
 | `--polygon` | WKT, or a file of GeoJSON or WKT polygons, in WGS 84. Keeps parcels that intersect one of them |

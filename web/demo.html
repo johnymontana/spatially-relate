@@ -216,6 +216,8 @@
             <option value="transit">Nearest transit stops</option>
             <option value="footprints">Addresses in buildings</option>
             <option value="parks">Buildings near green spaces</option>
+            <option value="land">Places on parcels</option>
+            <option value="lots">Neighbouring parcels</option>
             <option value="grid">H3 grid of places</option>
             <option value="mesh">Street junction mesh</option>
             <option value="route">Walking route</option>
@@ -235,7 +237,8 @@
             </select>
           </label>
           <p>
-            Features load from Overture Maps inside your drawing. Larger results are sampled to keep the
+            Features load from Overture Maps inside your drawing, and parcels from this project's
+            release. Larger results are sampled to keep the
             graph readable. Zoom in for more detail.
           </p>
           <button class="forward" id="configure" data-icon="process">Choose processing →</button>
@@ -484,6 +487,15 @@
           download="Foursquare-NOTICE.txt"
           >notice</a
         >, <a id="apache" download="Apache-2.0.txt">Apache 2.0</a>).
+      </p>
+      <p>
+        Parcels come from this project's
+        <a href="https://github.com/johnymontana/spatially-relate/blob/main/docs/parcel-catalogue.md"
+          target="_blank" rel="noopener">parcel release</a>, made from the
+        <a href="https://www.sco.wisc.edu/parcels/data/" target="_blank" rel="noopener"
+          >Wisconsin statewide parcel database</a
+        >, which is in the public domain. Parcels that share a footprint appear as one. They are not a
+        survey, and must not be used for decisions about credit, employment, insurance or tenancy.
       </p>
       <p>
         Basemap and place search ©
