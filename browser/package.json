@@ -55,7 +55,11 @@
       "types": "./zarr.d.ts",
       "default": "./zarr.js"
     },
-    "./spatial.wasm": "./generated/relate_geo_web_bg.wasm"
+    "./spatial.wasm": "./generated/relate_geo_web_bg.wasm",
+    "./footprints": {
+      "types": "./footprints.d.ts",
+      "default": "./footprints.js"
+    }
   },
   "files": [
     "LICENSE",

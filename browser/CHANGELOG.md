@@ -6,6 +6,8 @@
 - The ontology has a `parcel-to-graph` profile, and the `workspace` profile describes `Owner`, `Assessment` and `Sale`.
 - `geo-enrich` joins now follow the same edge as the stored `bbox` when a bare ring encircles a pole and an edge to that pole spans more than 180° on the map. Earlier joins could take the long way around. Run affected joins again on a copy of the store without the old join results. Otherwise pairs that no longer match can remain. The stored features need no new import (#344).
 - Bare rings that circle a pole once can change their stored `bbox`, `loc` and joins when long, steep edges put the smaller geodesic region around the other pole. Import affected layers again and repeat their joins. The `areaM2` value stays the same. Joins also refuse rings whose geodesic sides are nearly equal (#317).
+- The `/footprints` subpath measures uncertain projected paths and discs against versioned lines and polygons. It reports all contacts and flags incomplete surveys.
+
 - The `/bearings` subpath computes forward intersections, weighted fits,
   sighting fans and lateral errors in a shared local metre frame. No store
   or WASM initialisation is required.
