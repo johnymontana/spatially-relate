@@ -5,7 +5,7 @@
 //! `execute(query, paramsJson)`). All Cypher comes from
 //! `relate-geo-child::statements` through the packages themselves
 //! (`geo-import`, `geo-inspect`, `geo-export`, `osm-to-graph`,
-//! `gtfs-to-graph`); every count in a summary is the engine's own
+//! `gtfs-to-graph`, `parcel-to-graph`); every count in a summary is the engine's own
 //! envelope stats; every import stores the `GeoImportRun` record of
 //! `docs/conventions.md`.
 //!
@@ -23,6 +23,7 @@ mod columns;
 mod crossings;
 mod linear;
 mod overture;
+mod parcels;
 mod private_track;
 mod remote;
 mod router;
@@ -30,6 +31,7 @@ mod session;
 mod stac;
 mod uploads;
 mod urls;
+pub use parcels::*;
 pub use uploads::*;
 pub use urls::*;
 
@@ -591,6 +593,11 @@ fn run_import(
         session.fail(&e);
         return Err(JsError::new(&e));
     }
+    summary(session)
+}
+
+/// A finished run as its JSON object.
+fn summary(session: &WebSession) -> Result<String, JsError> {
     let Some((summary, starters)) = session.summary() else {
         return Err(JsError::new("the import ended without finishing its run"));
     };

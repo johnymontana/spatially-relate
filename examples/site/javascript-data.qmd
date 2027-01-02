@@ -151,6 +151,7 @@ writes. The selected uploads must still fit in memory.
 | `geo-import` | `limit`, `offset` | Features after bounding-box selection |
 | `osm-to-graph` | `max-ways`, `offset` | Selected ways |
 | `overture-to-graph` | `max-rows`, `offset` | Places, selected Base types, buildings and parts, or transport segments. Divisions require a whole run |
+| `parcel-to-graph` | `max-rows`, `offset` | Parcels after selection. Every window fetches its files again |
 | `gtfs-to-graph` | `max-trips`, `offset` | Trips in the optional timetable. Each run rebuilds the base graph |
 | `geo-enrich` | `from-limit`, `from-cursor` | Source nodes, except whole-set H3 and mesh operations |
 
@@ -644,6 +645,33 @@ GeoParquet URL as the third argument with `theme` and `bbox` in the flags.
 Even a small box can involve many file footers. The browser caps selected
 compressed ranges for transportation and divisions at 192 MiB. The decoded
 features and graph need additional memory.
+
+### Import land parcels {#parcels}
+
+`parcel-to-graph` reads this project's [parcel release](how-to/parcels.qmd),
+which covers Wisconsin. Select parcels with `bbox`, a `{ polygon }` as the third
+argument, or `area` codes. `list-areas` finds the code of a place by its name.
+
+```js
+const land = await openSpatial();
+try {
+  const found = await land.run("parcel-to-graph", {
+    release: "latest", "list-areas": true, "area-name": "madison"
+  });
+  console.log(found.details.areas);
+  const result = await land.run("parcel-to-graph", {
+    release: "latest", bbox: "-89.390,43.070,-89.378,43.078",
+    field: ["address", "use", "value"]
+  });
+  console.log(result.nodesCreated, result.details.sources);
+} finally {
+  await land.close();
+}
+```
+
+Show the credits in `details.sources` wherever you show the parcels. The run
+checks each file against the release's manifest and fetches all it needs before
+it writes. A selection over 192 MiB is refused.
 
 ::: {.callout-note}
 ## Check remote access

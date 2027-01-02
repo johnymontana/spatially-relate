@@ -10,10 +10,26 @@ pending job with a later one even when running jobs cannot be cancelled.
 1. Turn on private reporting and notifications. Rehearse a synthetic request
    and removal before approving a real release. Follow the
    [removal procedure](parcel-removal.md). Keep the private list outside Git.
-2. Create the public release bucket on its own HTTPS domain, a separate
-   private staging bucket and a token restricted to the release bucket.
-   Test byte ranges, strong ETags and deletion with synthetic data. Confirm
-   a mirror can delete within 72 hours before adding it.
+2. Create the public release bucket on its own HTTPS domain and a token that
+   can read, write and delete objects in that bucket only. On Cloudflare, add a
+   cache rule that bypasses the cache for the hostname, or removed stores can
+   stay available. No staging bucket is needed: harvests are passed on as
+   encrypted artifacts. Test byte ranges, strong ETags and deletion with
+   synthetic data, then empty the bucket so that no synthetic release ID
+   enters the real pointer. Confirm a mirror can delete within 72 hours
+   before adding it.
+   Browsers read a release only if the bucket allows cross-origin reads
+   ([ADR 0113](adr/ADR/0113.md)). On Cloudflare R2 this is the bucket's CORS policy:
+
+   ```json
+   [{
+     "AllowedOrigins": ["*"],
+     "AllowedMethods": ["GET", "HEAD"],
+     "AllowedHeaders": ["Range", "If-Range", "If-Match", "If-None-Match"],
+     "ExposeHeaders": ["ETag", "Content-Length", "Content-Range", "Accept-Ranges"],
+     "MaxAgeSeconds": 3600
+   }]
+   ```
 3. In Settings → Environments, create `parcels`, limit deployments to
    `main` and require a human reviewer. Set environment secrets
    `PARCELS_S3_ENDPOINT`, `PARCELS_S3_BUCKET`, `AWS_ACCESS_KEY_ID`,

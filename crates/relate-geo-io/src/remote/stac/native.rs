@@ -33,7 +33,7 @@ fn lookup(release: &str, url: &str, traffic: &Traffic, cache: &Cache) -> io::Res
     if reply.truncated {
         return Err(io::Error::other("STAC index too large"));
     }
-    let parsed = Arc::new(parse(reply.body, release).map_err(io::Error::other)?);
+    let parsed = Arc::new(parse(reply.body.into(), release).map_err(io::Error::other)?);
     let mut cached = cache.lock().unwrap();
     if cached.len() >= 2 {
         cached.pop_first();

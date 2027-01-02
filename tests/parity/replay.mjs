@@ -14,6 +14,8 @@ const queries = {
   buildings:"MATCH (n:Building) RETURN n.key AS key, n.geom AS geom, n.areaM2 AS areaM2, n.height AS height",
   arcs:"MATCH (a:Junction)-[r:SEGMENT]->(b:Junction) RETURN r.key AS key,a.key AS a,b.key AS b,r.foot AS foot,r.bike AS bike,r.car AS car,r.geom AS geom,r.lengthM AS lengthM",
   joins:"MATCH (a:Street)-[r:NEAR]->(b:Building) RETURN a.key + '/' + b.key AS key,r.distanceM AS distanceM",
+  touches:"MATCH (a:Area)-[r:TOUCHES]->(b:Area) RETURN a.key + '/' + b.key AS key,r.sharedBoundaryM AS sharedBoundaryM",
+  within:"MATCH (a:Area)-[:WITHIN]->(b:Area) RETURN a.key + '/' + b.key AS key",
   routes:"MATCH (n:RoutePath) RETURN n.key AS key,n.geom AS geom,n.cost AS cost,n.lengthM AS lengthM,n.unit AS unit",
   steps:"MATCH (p:RoutePath)-[r:ROUTE_STEP]->(j) RETURN r.seq AS key,j.key AS junction"
 };
@@ -52,6 +54,10 @@ async function workflow(command,query,resume,analyze) {
   assert.equal(owner.details.pairs,1);
   const pairs = await query("MATCH (a:Seam)-[:CLOSE_PAIR]->(b:Seam) RETURN a.key AS a,b.key AS b");
   assert.deepEqual(pairs,[{a:"pin",b:"track"}]);
+  // Use the same unfiltered self-joins as the MCP comparison.
+  await run("geo-import",{label:"Area",key:"id",strict:true},"public/fixtures/circumpolar.csv");
+  await run("geo-enrich",{from:"Area",to:"Area",predicate:"touches",props:["sharedBoundaryM"]});
+  await run("geo-enrich",{from:"Area",to:"Area",predicate:"within"});
   const local = {key:"name",frame:"Bench","wkt-column":"shape"};
   await run("geo-import",{...local,label:"Item"},"public/fixtures/predicates/items.csv");
   await run("geo-import",{...local,label:"Yard"},"public/fixtures/predicates/zone.csv");
@@ -72,6 +78,8 @@ async function workflow(command,query,resume,analyze) {
   }
   assert.ok(graph.buildings.shared.geom.includes("),("),"lost hole");
   assert.ok(Object.values(graph.arcs).filter(r => r.a === "n3").length > 1);
+  assert.ok(graph.touches["boreal/siberia"].sharedBoundaryM > 0);
+  assert.ok(graph.within["cap/arctic"]);
   graph.analyses = await analyses(analyze);
   return graph;
 }

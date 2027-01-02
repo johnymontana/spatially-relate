@@ -108,6 +108,14 @@ function place({ id: key, label, props }: NodeRow, h3?: H3): Place {
     "source",
     "provider",
     "license",
+    "parcelId",
+    "locality",
+    "useClass",
+    "totalValue",
+    "valueKind",
+    "currency",
+    "stackSize",
+    "rollYear",
   ]) {
     const value = props[key];
     if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
