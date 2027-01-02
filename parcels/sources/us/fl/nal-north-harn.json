@@ -4,7 +4,7 @@
     "country": "us",
     "region": "fl"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "http",
     "url": "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Tax%20Roll%20Data%20Files/NAL/2026F/{part}%20Final%20NAL%202026.zip",
@@ -27,7 +27,11 @@
     "url": "https://floridarevenue.com/Pages/conditions.aspx",
     "text": "No material from MyFlorida.com or any Web site owned, operated, licensed or controlled by THE STATE OF FLORIDA or DMS may be copied, reproduced, republished, uploaded, posted, transmitted, or distributed in any way. Materials may be downloaded on any single personal computer, for non-commercial use only providing all copyright and other proprietary notices are kept intact.",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": true
