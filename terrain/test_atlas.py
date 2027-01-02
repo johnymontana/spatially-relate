@@ -55,3 +55,12 @@ class AtlasTest(unittest.TestCase):
                              np.array([1, 0]), np.array([1, 1]))
         self.assertEqual(values[0], 1.5)
         self.assertTrue(np.isnan(values[1]))
+
+    def test_control_spacing_and_halo(self):
+        from .atlas import focus_grid
+        e, n = np.meshgrid(np.arange(-25, 26)*64., np.arange(-25, 26)*64.)
+        x, y = focus_grid(e, n, 64, dict(anchor=(0,0), target=(20,-15), radius=23, spacing=8))
+        self.assertEqual((x[25,25], y[25,25], x[25,26]), (20,-15,28))
+        self.assertTrue((np.diff(x, axis=1) > 0).all() and (np.diff(y, axis=0) > 0).all())
+        self.assertTrue(np.array_equal(x[:3], e[:3]))
+        self.assertTrue(np.array_equal(y[:,:3], n[:,:3]))

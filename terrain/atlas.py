@@ -89,8 +89,26 @@ def _subdivide(z):
     return out
 
 
+def focus_grid(east, north, step, focus):
+    """Refine an interior control without moving a shared boundary or halo.
+
+    Inside the inner radius the lattice is centred on the control at the
+    requested spacing. The outer annulus blends back to the original lattice.
+    All distances except coordinate pairs and spacing are in grid intervals.
+    """
+    ax, ay = focus["anchor"]
+    dx, dy = east - ax, north - ay
+    d = np.hypot(dx, dy) / step
+    r = focus["radius"]
+    t = np.clip((r - d) / (.65 * r), 0, 1)
+    weight = t*t*(3 - 2*t)
+    ex, ny = focus["target"]
+    k = focus["spacing"] / step
+    return east + (ex + k*dx - east)*weight, north + (ny + k*dy - north)*weight
+
+
 def pyramid(region, sample, centre, *, cells, levels, finest, scale, offset,
-            sources, dependencies=()):
+            sources, dependencies=(), controls=()):
     """Concentric levels. Every central quartet has sixteen children.
 
     Vertices are sampled on the same absolute lattice, including a one-sample
@@ -105,6 +123,7 @@ def pyramid(region, sample, centre, *, cells, levels, finest, scale, offset,
         offset=offset, units="m", mask="packed-valid-lsb", dtype="<u2",
         error="maximum vertical error at half steps plus half a quantization unit",
         sources=sources)
+    focused = set()
     for level in range(levels):
         step = finest * 2 ** (levels - level - 1)
         for y in range(4):
@@ -112,7 +131,23 @@ def pyramid(region, sample, centre, *, cells, levels, finest, scale, offset,
                 west = centre[0] + (x - 2) * cells * step
                 north = centre[1] - (y - 2) * cells * step
                 i = np.arange(-2, 2 * cells + 3) * (step / 2)
-                z = sample(*np.meshgrid(west + i, north - i))
+                e, n = np.meshgrid(west + i, north - i)
+                extra = {}
+                for idx, (target, at, radius, spacing) in enumerate(controls):
+                    if level != at:
+                        continue
+                    col, row = round((target[0]-west)/step), round((north-target[1])/step)
+                    if not (0 < col < cells and 0 < row < cells):
+                        continue
+                    if (extra or not 0 < spacing <= step or radius < 8 or
+                            min(col,row,cells-col,cells-row) <= radius+1 or
+                            (x in (1,2) and y in (1,2) and level+1 < levels)):
+                        raise ValueError("Control must fit within a retained tile")
+                    extra["focus"] = dict(anchor=[west+col*step, north-row*step],
+                                         target=target, radius=radius, spacing=spacing)
+                    e, n = focus_grid(e, n, step, extra["focus"])
+                    focused.add(idx)
+                z = sample(e, n)
                 coarse = z[::2, ::2]
                 residual = np.abs(z - _subdivide(coarse))
                 error = float(np.nanmax(residual)) if np.isfinite(residual).any() else 0
@@ -121,4 +156,7 @@ def pyramid(region, sample, centre, *, cells, levels, finest, scale, offset,
                            kind="terrain", depends=[parent] if parent else dependencies,
                            level=level, x=x, y=y, west=west, north=north, step=step,
                            maxErrorM=math.ceil((error + scale/2)*1000)/1000,
-                           gaps=int(np.isnan(coarse).sum()))
+                           gaps=int(np.isnan(coarse).sum()), **extra)
+
+    if len(focused) != len(controls):
+        raise ValueError("Unplaced control")

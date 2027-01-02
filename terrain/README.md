@@ -87,3 +87,10 @@ There are `(cells + 3)²` vertices including both borders and a one-cell halo.
 Use the bitmap even when a height code is zero. Distribute the SHA-256
 returned by `finish()` separately and check every file before use. See
 [test_atlas.py](test_atlas.py) for a tilted plane and rejection cases.
+
+For an interior control, pass a list of `(target_xy, level, radius, spacing)`
+tuples to `pyramid`. Choose a retained tile with enough room for the radius
+in lattice intervals. Apply `focus_grid` to vertex locations from a focused
+page before rendering. The inner 35 percent uses the finer spacing and the
+outer annulus expands back to regular vertices. The reported half-step
+residual uses this same transformation.
