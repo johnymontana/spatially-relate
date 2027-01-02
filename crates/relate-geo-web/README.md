@@ -223,6 +223,13 @@ groups read against total.
   (`--release needs --bbox`). (`importUrl` takes `allow-full-remote` in
   its `optsJson`, as `geo-import` does; `importOverture` has no such
   flag.)
+- `await importParcels(db, optsJson)` runs `parcel-to-graph` over a published
+  release (ADR 0113). `optsJson` holds its flags: `release`, and `area`,
+  `bbox` or `polygon`, or `list-areas`. The importer reads from a `Supply` of
+  bytes already fetched, the bridge fetches what it misses, and nothing is
+  written before everything has arrived and passed the importer's checks. It
+  refuses a selection over 192 MiB. The server must allow cross-origin `GET`
+  with `Range` and `If-Range`, and expose `ETag` and `Content-Range`.
 - `await inspectUrl(url, optsJson?)` runs `geo-inspect` without a store.
   Include `bbox` to limit the scan. `await importUrl(db, url, optsJson?)`
   accepts the `geo-import` flags, including `types`, `srid`, `props` and

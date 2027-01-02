@@ -173,7 +173,9 @@ function downloader(options, report, check, progress, guard, tags) {
     if (cache) report.evictedBytes += await exchange(cache,{op:"evict",url},signal) ?? 0;
   };
   let reserved = 0, listingPages = 0;
-  return async ({url, range, footer}) => {
+  // strict: a file of a host that the user named. It may be absent, and no
+  // redirect is followed from it.
+  return async ({url, range, footer, strict, maxBytes}) => {
     const target = new URL(url);
     const share = cache && range && /^https?:$/.test(target.protocol) && !target.search && !target.hash && !target.username && !target.password;
     const index = target.hostname === "stac.overturemaps.org";
@@ -208,8 +210,12 @@ function downloader(options, report, check, progress, guard, tags) {
           const [a,b] = range.slice(6).split("-").map(Number);
           reserve(b-a+1);
         }
-        response = await fetch(url, {method: "GET", credentials: "omit", headers, signal});
+        response = await fetch(url, {method: "GET", credentials: "omit", headers, signal, redirect: strict ? "error" : "follow"});
         const {status} = response;
+        if (strict && status === 404) {
+          await response.body?.cancel();
+          return [404, null, new Uint8Array(), false];
+        }
         const header = response.headers.get("content-range");
         const length = response.headers.get("content-length");
         const declared = length != null && !response.headers.has("content-encoding") ? Number(length) : Infinity;
@@ -221,6 +227,7 @@ function downloader(options, report, check, progress, guard, tags) {
         const actual = range && status === 206 ? interval(range, header) : null;
         const expected = actual?.size ?? declared;
         if (Number.isFinite(declared) && expected !== declared) throw Error("Invalid response length");
+        if (strict && Number.isFinite(expected) && expected > maxBytes) throw Error("Response exceeded " + maxBytes + " bytes");
         if (Number.isFinite(expected) && !pending) reserve(expected);
         const tag = response.headers.get("etag");
         const etag = /^"[^"]*"$/.test(tag) ? tag : null;
@@ -239,6 +246,7 @@ function downloader(options, report, check, progress, guard, tags) {
           received += n;
           if (index) report.indexBytes += n;
           if (footer || index || target.searchParams.has("list-type")) report.metadataBytes += n;
+          if (strict && received > maxBytes) throw Error("Response exceeded " + maxBytes + " bytes");
           if (index && received > 8 * 1024 * 1024) throw Error("STAC index too large");
           check("maxTransferBytes", report.networkBytes + reserved);
           progress("fetch", report.networkBytes, "bytes");
@@ -271,7 +279,7 @@ function downloader(options, report, check, progress, guard, tags) {
 }
 
 let sequence = 0;
-const importers = new Set(["geo-import", "overture-to-graph", "osm-to-graph", "gtfs-to-graph"]);
+const importers = new Set(["geo-import", "overture-to-graph", "osm-to-graph", "gtfs-to-graph", "parcel-to-graph"]);
 const canonical = value => JSON.stringify(value, (_, item) =>
   item && typeof item === "object" && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]])) : item);
@@ -337,7 +345,8 @@ export async function executeOperation(db, command, flags, input, options = {}, 
   let queries = 0, selected = 0;
   const cursors = {
     "geo-import": ["limit","offset"], "overture-to-graph": ["max-rows","offset"],
-    "osm-to-graph": ["max-ways","offset"], "geo-enrich": ["from-limit","from-cursor"]
+    "osm-to-graph": ["max-ways","offset"], "geo-enrich": ["from-limit","from-cursor"],
+    "parcel-to-graph": ["max-rows","offset"]
   };
   const validate = () => {
     if (plan && (plan.signature !== report.signature || plan.release !== report.release ||
@@ -394,7 +403,7 @@ export async function executeOperation(db, command, flags, input, options = {}, 
     flags = flagsFor(command, flags);
     progress("start", 0, "operations");
     if (signal) await pause(0, signal);
-    const remote = typeof input === "string" || input instanceof URL || flags.release || (!input && flags.segments);
+    const remote = command === "parcel-to-graph" || typeof input === "string" || input instanceof URL || flags.release || (!input && flags.segments);
     if (importers.has(command) && !remote) {
       let uploads = Array.isArray(input) ? input : input?.files ?? [input];
       if (command === "overture-to-graph") uploads = overtureFiles(flags, uploads);
@@ -441,7 +450,9 @@ export async function executeOperation(db, command, flags, input, options = {}, 
         if (!(result.nextOffset > report.resume[cursor])) throw Error("Non-advancing import cursor");
         flags[cursor] = result.nextOffset;
         report.resume = { [cursor]: result.nextOffset };
-        if (flags.release === "latest") flags.release = report.release;
+        // A later window reads the release that the first one resolved.
+        if (command === "parcel-to-graph") flags.release = result.source;
+        else if (flags.release === "latest") flags.release = report.release;
         await pause(0, signal);
       } while (true);
     } else {

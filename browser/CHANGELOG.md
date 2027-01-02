@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `parcel-to-graph` imports land parcels from a [published release](https://github.com/johnymontana/spatially-relate/blob/main/docs/parcels.md), selected by area code, box or polygon. `release: "latest"` reads this project's release, which covers Wisconsin. `list-areas` lists the areas of a release, and `plan()` weighs an import before it. Nothing is written until every file has passed the checks that the native command makes. A selection over 192 MiB is refused.
+- The ontology has a `parcel-to-graph` profile, and the `workspace` profile describes `Owner`, `Assessment` and `Sale`.
+
 ## 1.0.0 - 2027-01-01
 
 ### Upgrading from 0.6.0

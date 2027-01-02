@@ -294,7 +294,7 @@ See [use with a coding agent](https://johnymontana.github.io/spatially-relate/ag
 
 [JavaScript developer guide and editable Cypher examples](https://johnymontana.github.io/spatially-relate/javascript.html) · [Import and enrich](https://johnymontana.github.io/spatially-relate/javascript-data.html) · [Route and export](https://johnymontana.github.io/spatially-relate/javascript-routing.html)
 
-The [`@johnymontana/spatially-relate` npm package](browser/README.md) runs nine commands in
+The [`@johnymontana/spatially-relate` npm package](browser/README.md) runs ten commands in
 WebAssembly and provides the `geo-analyze` operations through typed store and raster methods. Import a selected file, run spatial operations and query the graph
 in the same tab. Open a second instance for an independent graph. A dedicated
 worker can persist either graph in OPFS.

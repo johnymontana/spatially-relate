@@ -43,7 +43,7 @@ For the Python helper, install from a checkout with
 `python -m pip install -e "examples/py[geo]"`. Add `arrow` for Arrow columns
 or `widget` for notebook maps. The read-only client only needs the binding.
 
-The first column names the extension after `relate run`. For the nine
+The first column names the extension after `relate run`. For the ten
 browser commands, use `await graph.run(name, flags, input)` with the same
 flag names without leading dashes. File inputs use browser files or bytes.
 The Python column uses `run` for
@@ -59,7 +59,7 @@ workflow, which can cover a subset of the flags.
 | `overture-to-graph` `--theme` | Extract or release → selected features or network and report | `run`, `plan` | `run` | Import | Plan |
 | `osm-to-graph` FILE `--network drive` | PBF → junctions and directed segments, optional POIs and report | `run`, `plan` | `run`, then `to_networkx` | Import | Plan |
 | `gtfs-to-graph` FILE `--date` | Feed → service-day graph and report | `run`, `plan` | `run`, then `trips` | Import, Time | Plan |
-| `parcel-to-graph` PATH `--area` | Normalised parcel files → parcels, and on request owners, assessments and sales, and report | — | `run` | — | Plan |
+| `parcel-to-graph` PATH `--area` | Normalised parcel files → parcels, and on request owners, assessments and sales, and report | `run`, `plan` for a release | `run` | — | Plan |
 | `geo-enrich` `--from` `--predicate` | Two layers → spatial links or cells and report. `match` compares sources. `--dry-run` previews | `run`, `reconcile` | `run`, then `relationships` | Build | Match |
 | `geo-route` `--mode` | Network → pairs, snap, isochrone, matrix, nearest facility or transit results. Use `--no-write` where supported to avoid storing results | `run`, `router` | `run`, `routes`, `isochrones` | Build, Time | Only the searches below |
 | `geo-analyze` `--operation` | JSON request → read-only operation result under `details.result` | Typed APIs below, no command | `run` | — | Analysis |
