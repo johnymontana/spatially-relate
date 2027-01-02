@@ -62,8 +62,9 @@ $ relate run parcel-to-graph --release https://data.example.org/parcels --list-a
 $ relate run parcel-to-graph --release https://data.example.org/parcels/2027.01 --area us/county/55025 -d ./parcels
 ```
 
-`data.example.org` stands for a host. No host is built in, so `--release latest` and a bare
-id are refused. `http` is accepted for this machine only, and an address with a query, a
+`data.example.org` stands for a host. `--release latest` and a bare id such as `2027.01` read
+this project's own address, `https://parcels.spatially-relate.org`. Nothing is published there
+yet, so both end with an error until the first release. `http` is accepted for this machine only, and an address with a query, a
 fragment or a user name is refused. A local directory works in the same way: pass
 `./mirror`, or `./2027.01` for one release.
 
@@ -72,7 +73,7 @@ fragment or a user name is refused. A local directory works in the same way: pas
   hold a selected parcel, and then the needed columns of the row groups that can. A file of
   at most 256 KiB is fetched whole. No directory is listed and nothing is sent but the
   requests.
-- **From where.** Only the host in the address. A redirect is not followed and ends the run,
+- **From where.** Only the host in the address, or this project's for `latest` and a bare id. A redirect is not followed and ends the run,
   so give the address that it leads to. An `http` address on this machine is read directly,
   also when the environment names a proxy.
 - **What is checked.** Before anything is written, each file must be the one the manifest
