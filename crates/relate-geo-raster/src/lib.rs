@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 use axes::{Axis, Slice, MAX_AXES};
 
 pub mod axes;
+pub mod horizon;
 pub mod sample;
 pub mod series;
 pub mod stats;

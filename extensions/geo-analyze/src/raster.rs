@@ -1,6 +1,7 @@
 //! Adapt caller-supplied JSON pixels to the same array reader and analysis
 //! kernels as the browser. The command never opens a raster source itself.
 use relate_geo_raster::{
+    horizon::HorizonQuery,
     sample::{surface_from_height, Points, Profile, Samples},
     series::{PointSeries, Reduced, ZoneSeries},
     stats::Zones,
@@ -173,6 +174,17 @@ pub fn run(operation: &str, mut request: Value) -> Result<Value, String> {
             let size = series.valid.len().saturating_mul(12);
             check_expansion(size.saturating_add(passed_bytes(&series.reduced)))?;
             serde_json::to_value(series).map_err(|e| e.to_string())?
+        }
+        "horizon" => {
+            let q: HorizonQuery = serde_json::from_value(input).map_err(|e| e.to_string())?;
+            let rows = q
+                .observers
+                .len()
+                .saturating_sub(q.offset)
+                .saturating_mul(q.targets.len())
+                .min(q.max_rays);
+            check_expansion(rows.saturating_mul(128))?;
+            serde_json::to_value(ready(grid.horizon(q))?).map_err(|e| e.to_string())?
         }
         "visibility" => {
             let q: SightLines = serde_json::from_value(input).map_err(|e| e.to_string())?;

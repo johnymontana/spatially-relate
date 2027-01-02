@@ -25,6 +25,7 @@ contents directly when using MCP.
 | [point-series](../examples/terrain/native/point-series.json) | `pointSeries` | The first point warms by 0.5 K a year. The second has a gap, so its trend is `null`. The first is above 10.5 K in one of three years and at least 10.5 K in two. |
 | [zone-series](../examples/terrain/native/zone-series.json) | `zoneSeries` | Slice means `[10.5,11.5,12]`. Coverage falls to 0.5 in the last year. Two of the three means are above 11 K. |
 | [visibility](../examples/terrain/native/visibility.json) | `visibility` | A shed blocks the first two views. The model has incomplete obstacle coverage. |
+| [horizon](../examples/terrain/native/horizon.json) | `horizon` | The ridge requires a target six metres above ground. |
 | [surface-from-height](../examples/terrain/native/surface-from-height.json) | `surfaceFromHeight` | The height mask removes the middle sample, giving `[3,null,39]`. |
 
 For a route crossing multiple assets, [prepare a verified corridor](../examples/terrain/README.md#prepare-a-verified-corridor)
@@ -90,7 +91,7 @@ band are the defaults of 1,000,000 work units (`maxCells`) and 67,108,864
 decoded bytes (`maxBytes`). You can lower them but not raise them. See
 [what fits on a global grid](#check-what-fits-on-a-global-grid). The
 default `tileSize` is 128 and `cacheTiles` is 8. Byte and cell
-exhaustion fail the call. For visibility,
+exhaustion fail the call. For visibility and horizon,
 `input.maxRays` can stop before an observer. Check `complete` and resume
 with `input.offset` set to `nextStation`. Allow enough rays for every
 target point at one station. Check `completeObstacles` separately before
@@ -114,6 +115,7 @@ native raster limits cannot exceed maxCells 1000000 and maxBytes 67108864
 | `point-series` | One per point and slice |
 | `zone-series` | The candidate centres once, as in `zones`, then one per included cell on the grid and slice, and at least one per zone and slice |
 | `visibility` | One per ray, and one per terrain cell a ray crosses |
+| `horizon` | One per observer and target pair, then one for each interior sample and the endpoint |
 
 All zones of a request share the budget. For one zone over the whole
 globe this gives:
@@ -236,10 +238,32 @@ Raise `maxBytes` as well for more than eight slices of this grid. The
 work, and the memory for the grid and the cells of a zone, then have no
 bound but yours.
 
+## Read a large ground raster in windows
+
+The [horizon example](../crates/relate-geo-raster/examples/horizon.rs) reads a
+local, uncompressed little-endian Float32 grid in row order. Supply the
+same JSON `band`, `input` and optional `limits` as the
+[horizon operation](terrain.md#measure-the-terrain-horizon), omitting
+`data` and `valid`. Use NaN for gaps. The example accepts one layer
+without extra axes. Its output contains one page of rays and cache usage.
+
+```sh
+cargo run --locked --release -p relate-geo-raster --example horizon -- ground.f32 request.json
+```
+
+To prepare a complete square-cell grid, use the separate
+[NumPy reference-plane sweep](../terrain/viewshed.py).
+`bake` takes absolute eye elevations and observer cell indices. Reuse the
+same directory and inputs after a pause. The manifest pins the input digest
+and observer list. Read `run.paths` only after `run.complete` is true.
+See [resuming each observer](../terrain/test_viewshed.py) for a small
+example. The sweep snaps to cell centres and interpolates a supporting
+plane. Compare borderline cells with individual bilinear rays.
+
 ## Compare with the browser
 
 See [terrain conventions](terrain.md) for coverage and sight-line
 semantics and [native geometry](native-geometry.md) for route encounters.
 With the browser package built and the extension installed, run
-`node examples/terrain/native/compare.mjs` to compare all seven complete
+`node examples/terrain/native/compare.mjs` to compare all eight complete
 results, including metadata, against the browser WASM API.

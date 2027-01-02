@@ -90,6 +90,12 @@ fn raster_examples_are_read_only_and_return_the_browser_columns() {
     assert_eq!(sight["windows"].as_array().unwrap().len(), 3);
     assert_eq!(sight["completeObstacles"], false);
 
+    let horizon = run("horizon");
+    assert_eq!(horizon["rows"][0]["state"], "blocked");
+    assert_eq!(horizon["rows"][1]["minimumHeightM"], 6.);
+    assert_eq!(horizon["rows"][2]["state"], "visible");
+    assert_eq!(horizon["rows"][2]["crest"]["distanceM"], 2.);
+
     let surface = run("surface-from-height");
     assert_eq!(surface["values"], json!([3.0, null, 39.0]));
     assert_eq!(surface["valid"], json!([1, 0, 1]));

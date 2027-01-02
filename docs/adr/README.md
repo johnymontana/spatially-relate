@@ -118,6 +118,10 @@ release tag before relying on a feature in an installed package.
 | [0099](ADR/0099.md) | Import | Reserve New Brunswick release keys for assessment accounts | proposed · maintainer review pending | implemented | [Source](../../parcels/sources/ca/nb/assessment.json) · [Evidence](ADR/0099.md#evidence) |
 | [0100](ADR/0100.md) | Import | Keep verified stores across protected batches of one parcel release | proposed · maintainer review pending | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0100.md#evidence) |
 | [0101](ADR/0101.md) | Browser | Load live Overture tiles and replay the landing page graph | proposed · maintainer review pending | implemented | [Source](../../web/src/landing/ingest.ts) · [Evidence](ADR/0101.md#evidence) |
+| [0102](ADR/0102.md) | Import | Resolve public elevation and optical surveys during preparation | proposed · maintainer review pending | implemented | [Source](../../terrain/catalog.py) · [Evidence](ADR/0102.md#evidence) |
+| [0103](ADR/0103.md) | Geometry | Prepare bounded metric windows with GDAL and PROJ outside the runtime | proposed · maintainer review pending | implemented | [Source](../../terrain/projected.py) · [Evidence](ADR/0103.md#evidence) |
+| [0104](ADR/0104.md) | Geometry | Expose ellipsoidal controls and convergence in the preparation frame | proposed · maintainer review pending | implemented | [Source](../../terrain/frame.py) · [Evidence](ADR/0104.md#evidence) |
+| [0105](ADR/0105.md) | Geometry | Measure sampled terrain horizons and prepare resumable height grids | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/horizon.rs) · [Evidence](ADR/0105.md#evidence) |
 | [0113](ADR/0113.md) | Browser | Import parcels from a release in the browser with the importer's own checks | accepted | implemented | [Source](../../crates/relate-geo-web/src/parcels.rs) · [Evidence](ADR/0113.md#evidence) |
 | [0114](ADR/0114.md) | Enrichment | Use the signed geodesic area to choose the enclosed pole | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/longitude.rs) · [Evidence](ADR/0114.md#evidence) |
 

@@ -88,6 +88,7 @@ export async function openRaster(spec, pixels, { rasterWasm } = {}) {
     pointSeries: (input, options) => run("pointSeries", input, options),
     zoneSeries: (input, options) => run("zoneSeries", input, options),
     visibility: (input, options) => run("visibility", input, options),
+    horizon: (input, options) => run("horizon", input, options),
   };
 }
 

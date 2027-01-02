@@ -91,6 +91,7 @@ tools do not expose all these analyses.
 | `points`, `profile`, `zones` | Raster methods with the same names | Supplied grid and mask → samples, longitudinal profile or zonal summaries |
 | `point-series`, `zone-series` | Raster methods `pointSeries` and `zoneSeries` | Stacked grid with time or level axes → values per slice, means, extremes, sums, trends and counts of slices past a threshold |
 | `surface-from-height`, `visibility` | Raster module `surfaceFromHeight` and raster `visibility` | Ground and height samples or sightlines → surface or visibility evidence |
+| `horizon` | Raster method `horizon` | Projected elevation grid and absolute targets → limiting crest, minimum height, signed clearance and model completeness |
 
 See [Roads, routes and visibility](javascript-fieldwork.qmd) for data
 shapes. Browser raster work loads a second WASM module. Supplying pixels

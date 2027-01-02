@@ -451,3 +451,48 @@ test("observer identity and exact stations survive paging across targets", async
   assert.deepEqual([...first.rows,...last.rows].map(r=>[r.observerIndex,r.stationM]),
     observers.flatMap(({stationM},i)=>targets.map(()=>[i,stationM])));
 });
+
+test("horizon keeps metre offsets, uncertainty and complete observer pages", async () => {
+  const { band, data, input } = JSON.parse(readFileSync(
+    new URL("../../examples/terrain/native/horizon.json", import.meta.url)));
+  const dem = await grid(band, data);
+  const { rows } = await dem.horizon(input);
+  assert.deepEqual(rows.map(r => r.state), ["blocked", "visible", "visible"]);
+  assert.deepEqual(rows.map(r => r.marginM), [-1, 0, 1]);
+  assert.deepEqual(rows.map(r => r.minClearanceM), [-0.5, 0, 0.5]);
+  assert.deepEqual(rows[0].crest.point, [2, 2, 104]);
+  assert.equal(rows[0].minimumHeightM, 6);
+  assert.equal(rows[0].azimuthDeg, 90);
+  const partial = await dem.horizon({ ...input, completeObstacles: false });
+  assert.equal(partial.rows[2].state, "unknown");
+  assert.equal(partial.rows[2].reason, "partialModel");
+  assert.equal(partial.rows[2].minimumHeightM, 6);
+  const pair = { ...input, observers: [...input.observers, { deck: [0, 2, 103], eyeHeightM: 1 }] };
+  const first = await dem.horizon(pair);
+  assert.equal(first.nextStation, 1);
+  const rest = await dem.horizon({ ...pair, offset: first.nextStation });
+  assert.equal(rest.rows[0].observerIndex, 1);
+  assert.equal(rest.complete, true);
+  const all = await dem.horizon({ ...pair, maxRays: 6 });
+  assert.deepEqual(first.rows.concat(rest.rows), all.rows);
+  await assert.rejects(dem.horizon(pair, { maxCells: 4 }), /budget/);
+});
+
+test("horizon reads bounded windows and reports missing tiles without a false crest", async () => {
+  const { band, input } = JSON.parse(readFileSync(
+    new URL("../../examples/terrain/native/horizon.json", import.meta.url)));
+  const dem = await openRaster(band, {
+    readWindow({ x, width, height }) {
+      assert.ok(width <= 2 && height <= 2);
+      return { data: new Float32Array(width * height).fill(x === 2 ? NaN : 100) };
+    },
+  }, assets);
+  const result = await dem.horizon(input, { tileSize: 2, cacheTiles: 2 });
+  assert.ok(result.usage.peakCacheBytes <= 64);
+  for (const row of result.rows) {
+    assert.equal(row.state, "unknown");
+    assert.equal(row.reason, "terrainGap");
+    assert.equal(row.crest, null);
+    assert.equal(row.minimumHeightM, null);
+  }
+});

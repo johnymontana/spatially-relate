@@ -585,6 +585,11 @@ Visibility rows include the absolute zero-based observerIndex even after resumin
 at nextStation. Pair it with target for identity. Strictly increasing finite
 stationM values also round-trip exactly across the JSON boundary.
 
+Use [`horizon`](https://github.com/johnymontana/spatially-relate/blob/main/docs/terrain.md#measure-the-terrain-horizon)
+for a bilinear terrain profile in projected metres. Each ray gives a limiting
+crest, minimum visible height above ground and signed clearance. An otherwise
+clear ray through a partial obstacle model reports `unknown`.
+
 ### Sampling a Zarr array
 
 The `/zarr` entry point opens one array of a Zarr store over HTTP and returns

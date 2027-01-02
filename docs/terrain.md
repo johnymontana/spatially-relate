@@ -324,7 +324,7 @@ const aloft = await warming.points({ frame: "WGS84", points: [[10, 40]],
 console.log(aloft.values[0], aloft.selection[1]); // 262, { axis: "level", index: 1, value: 500 }
 ```
 
-`points`, `profile`, `zones` and `visibility` read one slice. Name it in
+`points`, `profile`, `zones`, `horizon` and `visibility` read one slice. Name it in
 `select`, with one selector per axis. An axis of a single slice may be
 left out. Omitting any other axis is an error.
 
@@ -645,14 +645,60 @@ range succeeds. An accepted window can be keyed by route revision,
 target and occurrence and attached as a `VisibilityWindow` to both a
 route and its target, including the model version and tested resolution.
 
+## Measure the terrain horizon
+
+Use the [five-column ridge](../examples/terrain/native/horizon.json) as
+`request`. The deck is 100.5 m above the datum and the eye sits 1.5 m
+above it. At a distance of two metres the ridge reaches 104 m. Continuing
+that line to four metres gives 106 m, six metres above the target ground.
+
+```js
+const grid = await openRaster(request.band, { data: Float32Array.from(request.data) });
+const result = await grid.horizon(request.input);
+console.table(result.rows.map(r => [r.minimumHeightM, r.marginM, r.state]));
+// [6, -1, "blocked"], [6, 0, "visible"], [6, 1, "visible"]
+```
+
+Supply a local ground grid in metres, a matching frame and a known
+vertical datum. Each observer has an absolute `deck` triple and relative
+`eyeHeightM`. Targets are absolute XYZ triples. Order them around a
+station for a horizon profile. `azimuthDeg` runs clockwise from grid +Y.
+The maximum apparent slope along each ray gives `horizonDeg` and its
+first limiting sample gives `crest`. Combine `band.layer`, `crest.kind`
+and `crest.point` to locate the blocker. The target surface can itself
+set the horizon.
+
+The ray samples bilinear ground at even intervals through the exact target.
+An interval spans at most `stepM` metres and at most half a grid spacing
+on either pixel axis. Narrow peaks can fall between samples. Each apparent
+elevation subtracts `curvatureCoefficient * distanceM² / (2 * 6378137)`.
+The default coefficient is zero. Use 1 for unrefracted curvature. For a
+sensitivity check, `canopyM` adds uniform height at distances greater than
+or equal to `clearingM`, including the target. Both default to zero.
+
+`minimumHeightM` is the required height above target ground. `marginM`
+is the requested height above ground minus that threshold. Zero counts
+as a grazing clearance. `minClearanceM` is the smallest vertical gap between
+the ray and any interior sample. Evaluate margins against terrain and
+position uncertainty before relying on a sighting. A buried eye gives
+`blockedEye`. Coincident positions and missing terrain return `unknown`
+with no threshold. A clear ray also returns `unknown` with `partialModel`
+and the sampled threshold unless you declare `completeObstacles: true`
+for the model in question. Use `visibility` for explicit building prisms.
+
+Supply `maxRays` large enough for at least one observer. Resume an
+incomplete result at `offset: result.nextStation` with the original input.
+Pair each absolute `observerIndex` with `targetIndex`. A reader failure
+or exhausted cell budget fails the page without moving its cursor.
+
 ## Run the same operations natively
 
 The Rust APIs are `relate_geo::overlay::{Overlay, coverage}`,
 `relate_geo::crossing::Crossing` and `relate_geo_raster::Raster`. Deserialize
 the same JSON requests or construct typed arguments. Call `Overlay::run`
 or `cursor()?.advance(limit)`, `Crossing::assess` and the async raster
-methods `points`, `profile`, `zones`, `point_series`, `zone_series` and
-`visibility`. Use
+methods `points`, `profile`, `zones`, `point_series`, `zone_series`,
+`horizon` and `visibility`. Use
 `Raster::from_array` for row-major data, or implement `Reader` for custom
 windows. Native missing samples use `Option`. Check `Band::compatible`
 before combining grids, or call `sample::surface_from_height` to validate and
