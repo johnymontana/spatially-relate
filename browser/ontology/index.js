@@ -1,4 +1,4 @@
-import { geometry, nodes, osm, relationships, spatialMeasures } from "./model.js";
+import { geometry, nodes, osm, parcel, relationships, spatialMeasures } from "./model.js";
 import { profiles } from "./profiles.js";
 
 export const ontologyProfiles = Object.freeze(Object.keys(profiles));
@@ -33,6 +33,12 @@ function nodeFor(profile, label) {
     return {
       description: "Tagged OpenStreetMap node. The key is n followed by the source node id. Additional tags are string properties.",
       properties: structuredClone({ ...geometry, ...osm }),
+    };
+  }
+  if (profile === "parcel-to-graph" && label === "Parcel") {
+    return {
+      description: "One piece of land as a land or tax office records it. Its source can publish a polygon or only a point.",
+      properties: structuredClone({ ...geometry, ...parcel }),
     };
   }
   const entry = structuredClone(nodes[label]);

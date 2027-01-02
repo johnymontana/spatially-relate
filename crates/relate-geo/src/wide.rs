@@ -533,12 +533,13 @@ impl Ring {
                 // The side that the stored box takes as well.
                 let sides = edges.iter().zip(&steps);
                 let mean = mean_sine(sides.map(|(e, s)| (*s, e.a.y, e.b.y)));
-                if mean.abs() < 1e-3 {
+                let side = longitude::polar_side(ring, net > 0, mean);
+                if side.ambiguous {
                     return Err(HEMISPHERE);
                 }
                 Ok(Self {
                     edges,
-                    cap: Some(mean > 0.0),
+                    cap: Some(side.north),
                 })
             }
             _ => Err(TURNS),
@@ -583,33 +584,16 @@ impl Ring {
 }
 
 /// The edges of a path, its net turns around the globe and its steps.
-/// Each step between two longitudes is the one that the stored box takes
-/// ([`longitude::steps`]). Longitude means nothing at a pole, so if that
-/// leaves a ring open, an edge there goes whichever way closes it.
+/// Keep the steps of the stored box ([`longitude::steps`]), even when a
+/// ring goes around the globe and one of its vertices is on a pole.
 fn path(line: &LineString, ring: bool) -> Result<(Vec<Edge>, i32, Vec<f64>), Refusal> {
     let points = &line.0;
-    let polar = |c: Coord| c.y.abs() >= 90.0;
-    let mut steps = longitude::steps(line, ring);
+    let steps = longitude::steps(line, ring);
     let around = |(w, step): (&[Coord], &f64)| step.abs() == 360.0 && !along_pole(w[0], w[1]);
     if points.windows(2).zip(&steps).any(around) {
         return Err(FULL_EDGE);
     }
-    let net = |steps: &[f64]| (steps.iter().sum::<f64>() / 360.0).round() as i32;
-    let mut turns = net(&steps);
-    if ring && turns != 0 {
-        for (w, step) in points.windows(2).zip(&mut steps) {
-            let drawn = w[1].x - w[0].x;
-            if drawn.abs() <= 180.0 || !(polar(w[0]) || polar(w[1])) {
-                continue;
-            }
-            let other = *step - 360.0 * f64::from(turns);
-            if other.abs() <= 360.0 {
-                *step = other;
-                turns = 0;
-                break;
-            }
-        }
-    }
+    let turns = (steps.iter().sum::<f64>() / 360.0).round() as i32;
     let (edges, steps) = points
         .windows(2)
         .zip(&steps)
@@ -1725,6 +1709,106 @@ mod tests {
             );
             MultiPolygon(vec![r.to_polygon()])
         }
+    }
+
+    // Each edge starts in [-180, 180] and reaches at most 180° away.
+    // Include neighbouring copies when looking for intersections on the globe.
+    fn copies(edge: Line) -> [Line; 3] {
+        [-360., 0., 360.].map(|dx| edge.map_coords(|c| Coord { x: c.x + dx, ..c }))
+    }
+
+    fn crosses_itself(edges: &[Line]) -> bool {
+        use geo::line_intersection::{line_intersection, LineIntersection};
+
+        for (i, &a) in edges.iter().enumerate() {
+            for (j, &b) in edges.iter().enumerate().skip(i + 1) {
+                for b in copies(b) {
+                    match line_intersection(a, b) {
+                        None => {}
+                        Some(LineIntersection::SinglePoint { .. })
+                            if (j == i + 1 && a.end == b.start)
+                                || (i == 0 && j + 1 == edges.len() && a.start == b.end) => {}
+                        _ => return true,
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn rings_with_one_vertex_on_a_pole_join_as_their_boxes_read_them() {
+        use crate::rejections::{fault, Fault};
+        use geo::Intersects;
+
+        let mut seed = Seed(344);
+        let (mut refused, mut crossing, mut checked) = (0, 0, 0);
+        for i in 0..20_000 {
+            let mut vertices = vec![Coord {
+                x: (seed.below(37) * 10 - 180) as f64,
+                y: if i % 2 == 0 { -90. } else { 90. },
+            }];
+            for _ in 0..3 + seed.below(3) {
+                vertices.push(Coord {
+                    x: (seed.below(37) * 10 - 180) as f64,
+                    y: (seed.below(17) * 10 - 80) as f64,
+                });
+            }
+            let polygon = Polygon::new(LineString(vertices), vec![]);
+            let ring = polygon.exterior();
+            let steps = longitude::steps(ring, true);
+            if steps.iter().sum::<f64>() == 0. {
+                continue;
+            }
+            let g = Geometry::Polygon(polygon.clone());
+            assert_eq!(fault(&g, WGS), Some(Fault::GoesRound), "{ring:?}");
+            let Ok(joined) = Shape::prepare(g, WGS) else {
+                refused += 1;
+                continue;
+            };
+            // With just one pole vertex no edge follows the pole. A 360°
+            // step between the signs of 180° would have been refused.
+            assert!(steps.iter().all(|dx| dx.abs() <= 180.), "{ring:?}");
+            let edges: Vec<_> = ring
+                .lines()
+                .zip(steps)
+                .map(|(mut edge, dx)| {
+                    edge.end.x = edge.start.x + dx;
+                    edge
+                })
+                .filter(|edge| edge.start != edge.end)
+                .collect();
+            if crosses_itself(&edges) {
+                crossing += 1;
+                continue;
+            }
+            checked += 1;
+            // Start outside, at the pole opposite the one the box encloses.
+            // Each crossing on the way to the sample changes sides.
+            let mean = mean_sine(edges.iter().map(|e| (e.dx(), e.start.y, e.end.y)));
+            let outside = if mean > 0. { -90. } else { 90. };
+            let lines: Vec<_> = edges.into_iter().flat_map(copies).collect();
+            // No vertex lies on a sample meridian. With 10° grid vertices,
+            // an edge's latitude there has denominator at most 18.
+            for x in [-177., -91., 3., 81., 177.] {
+                for y in [-80., -40., 0., 40., 80.] {
+                    let sample = Point::new(x, y + 1. / 32.);
+                    assert!(!lines.iter().any(|e| e.intersects(&sample)));
+                    let ray = Line::new(Point::new(x, outside), sample);
+                    let cuts = lines.iter().filter(|e| e.intersects(&ray)).count();
+                    let pin = Shape::Narrow(Geometry::Point(sample));
+                    assert_eq!(
+                        holds("within", &pin, &joined),
+                        cuts % 2 == 1,
+                        "{sample:?} {ring:?}"
+                    );
+                }
+            }
+        }
+        eprintln!(
+            "Rings around the globe: {refused} refused, {crossing} crossing, {checked} checked"
+        );
+        assert!(refused > 0 && checked > 3_000);
     }
 
     /// Shapes under 180° have a planar answer. Cut them as if they were

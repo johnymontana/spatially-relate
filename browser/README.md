@@ -1,6 +1,6 @@
 # @johnymontana/spatially-relate
 
-Run nine [spatial Relate commands](https://github.com/johnymontana/spatially-relate/tree/main/extensions)
+Run ten [spatial Relate commands](https://github.com/johnymontana/spatially-relate/tree/main/extensions)
 in a browser. Each store owns its graph and ontology. A page can hold several
 in memory or keep named databases in the origin private file system (OPFS).
 The npm package contains JavaScript, TypeScript declarations and the compiled
@@ -79,6 +79,7 @@ command. Query the shipped manifest definitions at runtime with
 | [geo-inspect](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-inspect) | File, files or URL | Feature schema, extent, sample and warnings. PBF and GTFS uploads return headline counts. |
 | [geo-import](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-import) | GeoJSON, CSV, Shapefile, FlatGeobuf, GeoParquet, GeoPackage or GPX | Features with stable keys, points, WKT, bounds and measures. Supports WGS 84 and named local frames. |
 | [overture-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/overture-to-graph) | Local extract, URL or public release | Places, buildings and parts, Base layers, transportation and divisions. Select fields, provenance and directed intervals. Set `audit-limit` to review omitted Transportation pieces and unsupported turns. |
+| [parcel-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/parcel-to-graph) | Published release, by `release` with `area`, `bbox` or a polygon | Land parcels with their address, use, value and area codes. Set `list-areas` to find an area's code. |
 | [osm-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/osm-to-graph) | One `.osm.pbf` file or a current-state OSM 0.6 XML extract up to 8 MiB | Junctions and directed arcs, optional POIs, selected way tags and turn restrictions. Use `turns: true` for supported via-node rules on ordered paths. |
 | [gtfs-to-graph](https://github.com/johnymontana/spatially-relate/tree/main/extensions/gtfs-to-graph) | Zip or array of unzipped feed tables | Service-day network, optional time-expanded timetable and walking links. |
 | [geo-enrich](https://github.com/johnymontana/spatially-relate/tree/main/extensions/geo-enrich) | Stored layers | Spatial joins, proximity, nearest neighbors, H3, Delaunay or Voronoi. Review cross-source matches or replace a complete derived partition. |
@@ -154,6 +155,28 @@ or MultiPolygon clip. For an uploaded extract, omit `release` and supply
 files. Preserve `type=segment/` and `type=connector/` directories for
 transportation, or select uploaded paths through `segments` and `connectors`.
 Division inputs use `type=division/` and `type=division_area/`.
+
+`parcel-to-graph` reads land parcels from a release of this project's
+[parcel files](https://github.com/johnymontana/spatially-relate/blob/main/docs/parcels.md),
+which covers Wisconsin. Find an area's code, weigh the import, then run it:
+
+```js
+const found = await graph.run("parcel-to-graph", {
+  release: "latest", "list-areas": true, "area-name": "madison"
+});
+console.log(found.details.areas);
+const box = { release: "latest", bbox: "-89.390,43.070,-89.378,43.078", field: ["address", "use", "value"] };
+const plan = await graph.plan("parcel-to-graph", box);
+console.log(plan.transferBytes);
+const parcels = await graph.run("parcel-to-graph", box, undefined, { plan });
+console.log(parcels.details.sources);
+```
+
+Show the credits in `details.sources` with the data. A release can also be
+selected by `area`, such as `["us/place/5548000"]`, or by `{ polygon }` as the
+third argument. The files hold up to 20,480 parcels per piece, so a small box
+can still fetch several megabytes. Over 192 MiB the import is refused. The
+command reads releases only: pass your own parcel file to `geo-import`.
 
 See the [tested source and geometry matrix](https://github.com/johnymontana/spatially-relate/blob/main/docs/source-matrix.md) for sidecars, projected layers and conversions.
 
@@ -275,7 +298,7 @@ const current = await graph.getOntology(); // stored, canonical Relate document
 await graph.refreshOntology({ exact: true }); // after direct Cypher edits
 ```
 
-`spatialOntology(profile)` includes templates for the nine commands,
+`spatialOntology(profile)` includes templates for the ten commands,
 `fixtures`, `warehouse`, `borders`, `pdx`, `h3-fusion`, `districts`,
 `conflation`, `one-way-out`, `trace`, `pdx-raw`, `workspace` and `all`.
 Choose an initial template with `openSpatial({ profile: "fixtures" })`.
@@ -438,7 +461,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 Open [the local example](http://127.0.0.1:8000/browser/example/) and switch
 between databases to compare the same four buildings before and after a join.
 The browser test compiles a TypeScript consumer against the tarball, bundles
-a worker and runs all nine commands in Chrome. Set `CHROME_BIN` to use a
+a worker and runs nine commands in Chrome. Set `CHROME_BIN` to use a
 specific Chromium executable. `npm pack` rebuilds the package and writes
 the tarball in `browser/`. It does not publish it.
 

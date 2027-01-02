@@ -2,8 +2,9 @@
 
 Load land parcels for one area, add their owners and ask three questions in Cypher.
 
-**No public parcel release exists yet.** See the [parcel catalogue](parcel-catalogue.md)
-for downloads as they become available. This guide uses the repository's
+The [parcel catalogue](parcel-catalogue.md) lists what is published, which is Wisconsin so
+far. `relate run parcel-to-graph --release latest --bbox -89.395,43.066,-89.372,43.084
+-d ./madison` imports about 5,500 parcels of downtown Madison. Published files name no owner, so this guide uses the repository's
 [synthetic parcels](../fixtures/parcels/README.md). Every parcel, name and address in them is
 invented, and state 99 is not a place. The same commands work on any file in
 [the parcel schema](../parcels/schema/parcel.md). To load parcels you have in another

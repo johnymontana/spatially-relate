@@ -7,6 +7,7 @@ export type Kind =
   | "building"
   | "green"
   | "address"
+  | "parcel"
   | "stop"
   | "junction"
   | "cell"

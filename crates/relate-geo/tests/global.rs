@@ -535,6 +535,38 @@ fn a_join_takes_the_side_of_a_polar_ring_that_its_box_takes() {
     }
 }
 
+/// The edge from the pole crosses 180° at latitude 75° in each hemisphere.
+#[test]
+fn a_join_keeps_the_short_edge_to_a_pole_in_a_ring_around_the_globe() {
+    for (ring, sign) in [
+        ("-100 -90,100 -60,0 -50,-100 -60,-100 -90", -1.),
+        ("-100 -90,-100 -60,0 -50,100 -60,-100 -90", -1.),
+        ("-100 90,100 60,0 50,-100 60,-100 90", 1.),
+        ("-100 90,-100 60,0 50,100 60,-100 90", 1.),
+    ] {
+        let g = parse(&format!("POLYGON(({ring}))")).unwrap();
+        assert_eq!(fault(&g, WGS), Some(Fault::GoesRound), "{ring}");
+        let stored = StoredGeometry::encode(&g).unwrap();
+        let (south, north) = if sign < 0. { (-90., -50.) } else { (50., 90.) };
+        assert_eq!(stored.bbox, [-180., south, 180., north], "{ring}");
+        assert_eq!(
+            (stored.lon, stored.lat),
+            (39.1489362, sign * 74.3262411),
+            "{ring}"
+        );
+        // Storage normalises winding. Check both the original and the stored ring.
+        for polygon in [g, parse(&stored.geom).unwrap()] {
+            let shape = Shape::prepare(polygon, WGS).unwrap();
+            assert!(
+                holds("within", &pin(stored.lon, stored.lat), &shape),
+                "{ring}"
+            );
+            assert!(holds("within", &pin(180., sign * 80.), &shape), "{ring}");
+            assert!(!holds("within", &pin(180., sign * 70.), &shape), "{ring}");
+        }
+    }
+}
+
 /// A belt with one edge from 180 to -180 is stored with a full box, while
 /// a join names that edge. Vertices along it settle the matter.
 #[test]

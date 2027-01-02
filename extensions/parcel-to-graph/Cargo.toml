@@ -9,12 +9,16 @@ license.workspace = true
 # The contract, the selection and the row builders are session-free and
 # unit-tested; the session half only writes rows.
 
+[features]
+default = ["remote"]
+# --release reads a published release over http. Without it the caller
+# supplies the bytes (`import_supplied`), as the browser bridge does.
+remote = ["relate-geo-io/remote"]
+
 [dependencies]
 relate-geo = { path = "../../crates/relate-geo" }
 relate-geo-io = { path = "../../crates/relate-geo-io", default-features = false, features = [
-    "geoparquet",
-    # --release reads a published release over http.
-    "remote",
+    "ranges",
 ] }
 relate-geo-child = { path = "../../crates/relate-geo-child" }
 serde = { workspace = true }
