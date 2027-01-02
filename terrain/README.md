@@ -17,3 +17,15 @@ to verify a bounded slice. Use one writer per output path. The reader signs
 approved Planetary Computer assets in memory. Never print signed links.
 Inspect or discard quarantined state after an object changes. The caller
 reviews redistribution terms. No browser or extension depends on these tools.
+
+## Projected windows
+
+Install NumPy and GDAL 3.11+ with PROJ and HTTPS support. Run
+`terrain.projected.inspect` against registered 3DEP objects and XML digests
+then `window` with west, south, east, north pixel edges and a metre step.
+Window order is last-valid-wins inside a project. Keep the overlap through
+resampling. Use `mosaic` on co-registered arrays in priority order (first
+valid wins), retaining its one-based source mask. Zero means a gap. Reserve
+a one-cell halo when calling `derivatives`. Use nearest for class codes.
+Call `terrain.ortho.crop` with exact native edges and ground sampling distance
+for unmasked RGB assets. Output cell centres start half a pixel inward.
