@@ -61,6 +61,7 @@ works on the current graph. Flag names are the CLI's, without the leading dashes
 | --- | --- |
 | `geo-inspect`, `geo-import` | A `File`, a list of files, a URL or `{ name, bytes }` |
 | `overture-to-graph` | The same, or `{ polygon }` for a remote release |
+| `parcel-to-graph` | Nothing, or `{ polygon }`. Set `release` in the flags |
 | `osm-to-graph` | One PBF upload |
 | `gtfs-to-graph` | A zip upload or the feed's files |
 | `geo-route` | A CSV for `mode: "pairs"`, otherwise nothing |

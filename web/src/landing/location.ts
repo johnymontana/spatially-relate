@@ -1,6 +1,7 @@
 /** Camera shortcuts only. The live loader treats them like any typed coordinate. */
 const destinations: [string, number, number][] = [
   ["Portland, OR", 45.519, -122.6783],
+  ["Madison, WI", 43.0742, -89.3858],
   ["New York", 40.722, -73.998],
   ["London", 51.5135, -0.1325],
   ["Tokyo", 35.6595, 139.7005],
@@ -103,6 +104,8 @@ export function locations(jump: (lon: number, lat: number) => void) {
   };
   return {
     reset: () => visit(...destinations[0]),
+    /** A city that the published parcels cover. */
+    parcels: () => visit(...destinations[1]),
     selected: () => {
       el("location-name").textContent = label?.caption ?? "Drawn area";
       el("location").title = (label?.name ?? "Drawn area") + " · Search worldwide";

@@ -53,7 +53,7 @@ def check():
     for name, args, browser in rows:
         for flag in re.findall(r"--([a-z-]+)", args):
             require(flag in manifests[name], f"Unknown flag for {name}: {flag}")
-        require(("`run`" in browser) == (name not in ("geo-analyze", "parcel-to-graph")), f"Check npm support for {name}")
+        require(("`run`" in browser) == (name != "geo-analyze"), f"Check npm support for {name}")
     for node in ast.parse(read("mcp/server.py")).body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("OPERATIONS", "ROUTES"):
             for operation in ast.literal_eval(node.value):
@@ -66,7 +66,7 @@ def check():
         require((ROOT / folder / target).is_file(), "Broken runtime link: " + target)
     for line in read("examples/mcp/analysis.jsonl").splitlines():
         json.loads(line)
-    print("Checked runtime metadata, 11 native and 9 browser commands, guide targets and transcript")
+    print("Checked runtime metadata, 11 native and 10 browser commands, guide targets and transcript")
     return engine
 
 

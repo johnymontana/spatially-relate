@@ -10,6 +10,7 @@ export const layers = {
   Stop: "Transit stops",
   GreenSpace: "Green spaces",
   Junction: "Street network",
+  Parcel: "Parcels",
 };
 export type Layer = keyof typeof layers;
 
@@ -148,6 +149,7 @@ export function selectFeatures(
   const steps: Step[] = [];
   const counts = new Map<Layer, number>();
   const notes: string[] = [];
+  let parcels: Place[] = [];
   const available = new Map<Layer, number>();
   let junctions: Place[] = [];
   for (const label of s.layers) {
@@ -159,10 +161,15 @@ export function selectFeatures(
       label === "Junction" ? streets(source, input.segments ?? [], s.limit) : spread(source, s.limit);
     counts.set(label, selected.length);
     if (!selected.length) {
-      notes.push("No " + layers[label].toLowerCase() + " here.");
+      notes.push(
+        label === "Parcel"
+          ? "No parcels here. They cover Wisconsin so far."
+          : "No " + layers[label].toLowerCase() + " here.",
+      );
       continue;
     }
     if (label === "Junction") junctions = selected;
+    if (label === "Parcel") parcels = selected;
     const features = selected.map(({ id, name, kind, geometry, at, properties }) => ({
       type: "Feature",
       id,
@@ -186,12 +193,12 @@ export function selectFeatures(
     });
   } else if (junctions.length) notes.push("Include both ends of a street segment to connect junctions.");
 
-  return { steps, counts, available, notes, junctions, segments };
+  return { steps, counts, available, notes, junctions, segments, parcels };
 }
 
 /** One ordered, replayable description for WASM, JavaScript and the CLI. */
 export function recipe(ring: Ring, s: Settings, input: Dataset) {
-  const { steps, counts, available, notes, junctions, segments } = selectFeatures(ring, s, input);
+  const { steps, counts, available, notes, junctions, segments, parcels } = selectFeatures(ring, s, input);
   const { from, to, profile, weight, k } = s;
   const enrich = (options: Options) => steps.push({ tool: "geo-enrich", options: { from, ...options } });
   const directed: Options = s.directed ? { directed: true } : {};
@@ -253,5 +260,17 @@ export function recipe(ring: Ring, s: Settings, input: Dataset) {
       }
     }
   }
-  return { ring, settings: s, steps, counts, available, notes, choices, release: input.release };
+  return {
+    ring,
+    settings: s,
+    steps,
+    counts,
+    available,
+    notes,
+    choices,
+    release: input.release,
+    parcels,
+    parcelRelease: input.parcelRelease,
+    parcelCredit: input.parcelCredit,
+  };
 }

@@ -107,6 +107,16 @@ async function overture(db, args, input) {
   return bridge.importOvertureFiles(db, await listOf(overtureFiles(args, files)), JSON.stringify(args));
 }
 
+async function parcels(db, args, input) {
+  if (!args.release) throw new Error("parcel-to-graph reads a published release. Set release to latest, a release id or an https address");
+  if (input != null) {
+    const {polygon} = input;
+    if (!polygon || args.polygon) throw new Error("parcel-to-graph takes no input but one polygon");
+    args.polygon = typeof polygon === "string" ? polygon : JSON.stringify(polygon);
+  }
+  return bridge.importParcels(db, JSON.stringify(args));
+}
+
 async function load(db, command, opts, input) {
   if (!input) throw new Error(command + " needs an input");
   const inspect = command === "geo-inspect";
@@ -149,6 +159,8 @@ async function dispatch(db, command, args, input) {
       return load(db, command, opts, input);
     case "overture-to-graph":
       return overture(db, args, input);
+    case "parcel-to-graph":
+      return parcels(db, args, input);
     case "geo-route": {
       if (input == null && args.pairs) throw new Error("Pass the pairs CSV as the third argument");
       let csv;

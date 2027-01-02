@@ -31,6 +31,7 @@ use areas::{Kind, Matching, LISTED};
 use relate_geo_child::statements::{self, parcels};
 use relate_geo_child::upload::Upload;
 use relate_geo_child::Session;
+use relate_geo_io::remote::supply::Supply;
 use relate_geo_io::Window;
 use release::Address;
 use select::{Selection, Windowed};
@@ -40,6 +41,7 @@ use shape::{Shape, DEFAULT_LABEL};
 use source::{Credit, Source};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Parcels per round of writes, which is also the host's rows per call.
 const CHUNK: usize = 1000;
@@ -340,27 +342,110 @@ impl Envelope {
     }
 }
 
+fn purpose(envelope: &Envelope) -> release::Purpose {
+    match (envelope.list_areas, envelope.upload.plan) {
+        (true, _) => release::Purpose::List,
+        (_, true) => release::Purpose::Plan,
+        _ => release::Purpose::Import,
+    }
+}
+
+fn open(
+    opts: &Opts,
+    purpose: release::Purpose,
+    supply: Option<&Arc<Supply>>,
+) -> Result<Source, String> {
+    match &opts.input {
+        Input::Path(path) => source::open(path, opts.no_share_alike),
+        Input::Release(address) => release::open(
+            address,
+            &opts.selection,
+            opts.no_share_alike,
+            purpose,
+            opts.max_transfer,
+            supply,
+        ),
+    }
+}
+
+/// What an import or a listing of a release reads, known once the release
+/// has been opened and checked.
+pub struct Reads {
+    pub release: String,
+    pub cost: source::Cost,
+    source: Source,
+}
+
+impl Reads {
+    /// Open the release through `supply`, as far as its footers.
+    pub fn of(envelope: &Envelope, supply: &Arc<Supply>) -> Result<Self, String> {
+        let opts = envelope.opts()?;
+        match &opts.input {
+            Input::Release(address) if address.remote() => {}
+            _ => return Err("expected --release with the address of a published release".into()),
+        }
+        let mut source = open(&opts, purpose(envelope), Some(supply))?;
+        if envelope.list_areas {
+            source.narrow(&area_columns(), &opts.selection)?;
+        } else {
+            source.narrow(&import_columns(&opts), &opts.selection)?;
+        }
+        Ok(Self {
+            release: source
+                .release
+                .as_ref()
+                .map(|r| r.id.clone())
+                .unwrap_or_default(),
+            cost: source.cost(opts.max_transfer, opts.max_decoded)?,
+            source,
+        })
+    }
+
+    /// Ask the supply for all of it.
+    pub fn request(&mut self) -> Result<(), String> {
+        self.source.request_all()
+    }
+}
+
+/// The columns an import or its plan reads.
+fn import_columns(opts: &Opts) -> Vec<&'static str> {
+    let mut columns = opts.shape.read();
+    columns.extend(opts.selection.columns());
+    columns
+}
+
+/// The columns that hold a parcel's area codes.
+fn area_columns() -> Vec<&'static str> {
+    let kinds = contract::area_kinds();
+    kinds.iter().map(|k| k.column.as_str()).collect()
+}
+
 /// One import, listing or plan over the session.
 pub fn import(session: &mut impl Session, envelope: Envelope) -> Result<(), String> {
+    run(session, envelope, None)
+}
+
+/// The same of a release whose bytes `supply` has. Reads that it lacks end
+/// the run, so [`Reads`] finds them out before anything is written.
+pub fn import_supplied(
+    session: &mut impl Session,
+    envelope: Envelope,
+    supply: &Arc<Supply>,
+) -> Result<(), String> {
+    run(session, envelope, Some(supply))
+}
+
+fn run(
+    session: &mut impl Session,
+    envelope: Envelope,
+    supply: Option<&Arc<Supply>>,
+) -> Result<(), String> {
     // Before validation, so a refused request stores nothing either.
     session.run().read_only = envelope.list_areas || envelope.upload.plan;
     let mut opts = envelope.opts()?;
     session.run().window = envelope.window_label();
     session.run().source = opts.input.text();
-    let mut source = match &opts.input {
-        Input::Path(path) => source::open(path, opts.no_share_alike)?,
-        Input::Release(address) => release::open(
-            address,
-            &opts.selection,
-            opts.no_share_alike,
-            match (envelope.list_areas, envelope.upload.plan) {
-                (true, _) => release::Purpose::List,
-                (_, true) => release::Purpose::Plan,
-                _ => release::Purpose::Import,
-            },
-            opts.max_transfer,
-        )?,
-    };
+    let mut source = open(&opts, purpose(&envelope), supply)?;
     if let Some(release) = &source.release {
         let run = session.run();
         // From here on the run is about this release, whatever is current
@@ -480,9 +565,7 @@ fn load(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
         ));
     }
 
-    let mut columns = shape.read();
-    columns.extend(opts.selection.columns());
-    source.narrow(&columns, &opts.selection)?;
+    source.narrow(&import_columns(opts), &opts.selection)?;
     let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
     session.run().detail("uploadBytes", cost.upload);
 
@@ -793,8 +876,7 @@ fn count_areas(
     source: &mut Source,
 ) -> Result<(Vec<BTreeMap<String, u64>>, u64), String> {
     let kinds = contract::area_kinds();
-    let columns: Vec<&str> = kinds.iter().map(|k| k.column.as_str()).collect();
-    source.narrow(&columns, &opts.selection)?;
+    source.narrow(&area_columns(), &opts.selection)?;
     source.cost(opts.max_transfer, opts.max_decoded)?;
     let mut codes: Vec<BTreeMap<String, u64>> = vec![BTreeMap::new(); kinds.len()];
     let mut parcels = 0_u64;
@@ -834,9 +916,7 @@ fn finish_scan(session: &mut impl Session, window: &mut Windowed) -> Result<(), 
 fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
     let shape = &opts.shape;
     // What the import itself reads, so that the same parcels are left out.
-    let mut columns = shape.read();
-    columns.extend(opts.selection.columns());
-    source.narrow(&columns, &opts.selection)?;
+    source.narrow(&import_columns(opts), &opts.selection)?;
     let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
 
     let (mut parcels, mut links, mut assessments, mut sales) = (0_u64, 0_u64, 0_u64, 0_u64);
@@ -932,9 +1012,7 @@ fn plan(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(
 /// and the footers of its files. No parcel is read, so the plan gives the
 /// most there can be and not what there is.
 fn plan_release(session: &mut impl Session, opts: &Opts, mut source: Source) -> Result<(), String> {
-    let mut columns = opts.shape.read();
-    columns.extend(opts.selection.columns());
-    source.narrow(&columns, &opts.selection)?;
+    source.narrow(&import_columns(opts), &opts.selection)?;
     let cost = source.cost(opts.max_transfer, opts.max_decoded)?;
     let release = source.release.as_ref().ok_or("no release is open")?;
     let rows = [release.indexed, opts.limit]

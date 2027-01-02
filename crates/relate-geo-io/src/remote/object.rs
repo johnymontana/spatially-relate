@@ -88,6 +88,22 @@ impl ObjectSource {
             .sum())
     }
 
+    /// Ask for everything a pass reads, and keep none of it. With a
+    /// [`super::supply::Supply`] this names what is still to be fetched.
+    pub fn request_all(&mut self) -> io::Result<()> {
+        let batches = self.batches()?;
+        self.reader.release();
+        let mut waiting = None;
+        for batch in &batches {
+            match self.reader.prefetch(&batch.ranges) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => waiting = Some(e),
+                other => other?,
+            }
+            self.reader.release();
+        }
+        waiting.map_or(Ok(()), Err)
+    }
+
     fn open_next(&mut self, batch: &DataPlan) -> io::Result<Rows> {
         self.reader.release();
         self.reader.prefetch(&batch.ranges)?;

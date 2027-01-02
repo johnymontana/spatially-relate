@@ -13,12 +13,23 @@ import cdla from "./CDLA-Permissive-2.0.txt?raw";
 import { LANDING_EDGES, LANDING_NODES } from "../store/queries";
 import type { Options, Step } from "./model";
 
+type Sources = Pick<
+  ReturnType<typeof recipe>,
+  "steps" | "release" | "parcels" | "parcelRelease" | "parcelCredit"
+>;
+
 /** Attribute what actually ran. A layer enabled in the UI can be empty. */
-export function credits(steps: Step[], release: string): string {
+export function credits({ steps, release, parcels, parcelRelease, parcelCredit }: Sources): string {
   const layers = steps.flatMap((step) =>
-    step.tool === "geo-import" ? [String(step.options.label)] : [],
+    step.tool === "geo-import" && step.options.label !== "Parcel" ? [String(step.options.label)] : [],
   );
-  if (!layers.length) return "";
+  const land = parcels.length
+    ? [
+        "Parcels " + parcelRelease + " · " + parcelCredit + ".",
+        "https://parcels.spatially-relate.org/" + parcelRelease + "/ATTRIBUTION.md",
+      ]
+    : [];
+  if (!layers.length) return land.join("\n\n");
   const lines = [
     "Overture Maps " + release + " · " + layers.join(", ") + ".",
     archiveDirectory(release),
@@ -26,7 +37,7 @@ export function credits(steps: Step[], release: string): string {
   ];
   if (layers.includes("Place")) lines.push(cdla.trimEnd(), notice.trimEnd(), apache.trimEnd());
   if (layers.includes("Address")) lines.push(addresses.trimEnd());
-  return lines.join("\n\n");
+  return [...lines, ...land].join("\n\n");
 }
 
 // One record per line, including in a shell heredoc. Large selections would
@@ -115,15 +126,15 @@ function javascriptProgram(steps: Step[], setup: string, inputs?: string[]): str
 })(${inputs ? "{\n" + inputs.join(",\n") + "\n}" : ""});`;
 }
 
-export function javascript(steps: Step[], runtimeUrl: string, release: string): string {
-  const sources = credits(steps, release);
+export function javascript(plan: Sources, runtimeUrl: string): string {
+  const sources = credits(plan);
   const setup = `const { openDemo } = await import(
     ${JSON.stringify(runtimeUrl)}
   );
   const { db, importFile, enrich, route } = await openDemo();`;
   return (
     "// Run in the docs console. Call db.free() when finished.\n" +
-    javascriptProgram(steps, setup, []) +
+    javascriptProgram(plan.steps, setup, []) +
     (sources ? "\n\n// " + sources.replaceAll("\n", "\n// ") : "")
   );
 }
@@ -189,11 +200,11 @@ printf 'Graph saved in %s/graph\\n' "$PWD"${sources ? "\n\n: <<'DATA_SOURCES'\n"
 )`;
 }
 
-export function cli(steps: Step[], release: string): string {
-  return shellProgram(steps, credits(steps, release));
+export function cli(plan: Sources): string {
+  return shellProgram(plan.steps, credits(plan));
 }
 
-type Plan = Pick<ReturnType<typeof recipe>, "ring" | "settings" | "release" | "steps">;
+type Plan = Sources & Pick<ReturnType<typeof recipe>, "ring" | "settings">;
 const quote = (value: unknown) => JSON.stringify(value);
 const url = (path: string) => quote(new URL(path, document.baseURI).href);
 
@@ -214,8 +225,27 @@ const selection = {
   ],
   layers: ${quote(layers)},
   limit: ${limit}, // per layer
-  kinds: ${quote(kinds)},${pairs.length ? "\n  pairs: " + quote(pairs[0]) + "," : ""}
+  kinds: ${quote(kinds)},${pairs.length ? "\n  pairs: " + quote(pairs[0]) + "," : ""}${
+    plan.parcels.length ? "\n  parcels: parcelRecords()," : ""
+  }
 };`;
+}
+
+// The live module reads Overture's tiles only. The parcels of the drawing go
+// along as records, at the end, with the command that imports all of them.
+function parcelRecords({ ring, parcels, parcelRelease, parcelCredit }: Plan) {
+  if (!parcels.length) return "";
+  const lng = ring.map(([x]) => x);
+  const lat = ring.map(([, y]) => y);
+  const bbox = [Math.min(...lng), Math.min(...lat), Math.max(...lng), Math.max(...lat)];
+  return `
+
+// Parcels ${parcelRelease} · ${parcelCredit}.
+// To import every parcel here:
+// relate run parcel-to-graph --release ${parcelRelease} --bbox ${bbox.join(",")} -d ./graph
+function parcelRecords() {
+  return ${data(parcels)};
+}`;
 }
 
 // Both Node and browsers support subresource integrity on fetch. Verify the
@@ -260,7 +290,7 @@ function liveProgram(plan: Plan, assets: string) {
 // Query db with db.execute(). Call db.free() when finished.
 ${javascriptProgram(plan.steps, setup)}
 
-${assets}`;
+${assets}${parcelRecords(plan)}`;
 }
 
 export function liveJavaScript(plan: Plan): string {
@@ -335,7 +365,7 @@ for (const [file, value] of Object.entries(files)) {
   await writeFile(file, typeof value === "string" ? value : JSON.stringify(value));
 }
 
-${standalone || local ? bundledHelper() : remoteHelper()}
+${standalone || local ? bundledHelper() : remoteHelper()}${parcelRecords(plan)}
 SPATIAL_FETCH`;
   return shellProgram(plan.steps, "", load);
 }

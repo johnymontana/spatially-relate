@@ -8,8 +8,8 @@ columns, keys and units.
 
 A **release** is a published set of such files with a
 [manifest](../../parcels/schema/release.md), a list of them with their sizes and digests.
-No public parcel release exists yet. The files and the release in this repository are
-[synthetic](../../fixtures/parcels/README.md). For parcels in any other format, use
+The [catalogue](../../docs/parcel-catalogue.md) says what is published, which is Wisconsin so
+far. The files and the release in this repository are [synthetic](../../fixtures/parcels/README.md). For parcels in any other format, use
 [`geo-import`](../geo-import/README.md).
 
 ```
@@ -63,8 +63,7 @@ $ relate run parcel-to-graph --release https://data.example.org/parcels/2027.01 
 ```
 
 `data.example.org` stands for a host. `--release latest` and a bare id such as `2027.01` read
-this project's own address, `https://parcels.spatially-relate.org`. Nothing is published there
-yet, so both end with an error until the first release. `http` is accepted for this machine only, and an address with a query, a
+this project's own address, `https://parcels.spatially-relate.org`. `http` is accepted for this machine only, and an address with a query, a
 fragment or a user name is refused. A local directory works in the same way: pass
 `./mirror`, or `./2027.01` for one release.
 

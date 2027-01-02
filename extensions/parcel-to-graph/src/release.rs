@@ -11,7 +11,9 @@ use crate::select::Selection;
 use crate::source::{self, Credit, ParcelFile, Part, Rest, Source, SHARE_ALIKE};
 use geo::Rect;
 use relate_geo_io::geoparquet::GeoparquetSource;
-use relate_geo_io::remote::{budget::Budget, object::ObjectSource, RangeReader, Reach};
+use relate_geo_io::remote::{
+    budget::Budget, object::ObjectSource, supply::Supply, RangeReader, Reach,
+};
 use relate_geo_io::table::Table;
 use relate_geo_io::{rects_intersect, ReadOptions, ReadStats};
 use serde::Deserialize;
@@ -21,6 +23,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The largest `latest.json` and `manifest.json` that are read.
 const MAX_LATEST: u64 = 64 * 1024;
@@ -139,7 +142,7 @@ impl Address {
         self.pinned.as_deref()
     }
 
-    fn remote(&self) -> bool {
+    pub fn remote(&self) -> bool {
         self.base.contains("://")
     }
 
@@ -215,7 +218,7 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 impl Files {
-    fn new(address: &Address, limit: u64) -> Self {
+    fn new(address: &Address, limit: u64, supply: Option<&Arc<Supply>>) -> Self {
         if !address.remote() {
             return Self::Local { opened: 0, limit };
         }
@@ -226,7 +229,10 @@ impl Files {
             Reach::Machine
         };
         let limit = (limit != 0).then_some(limit);
-        Self::Remote(Box::new(Budget::reaching(limit, reach)))
+        Self::Remote(Box::new(match supply {
+            Some(supply) => Budget::supplied(limit, reach, supply.clone()),
+            None => Budget::reaching(limit, reach),
+        }))
     }
 
     /// Count a local file that is opened, and refuse one over the budget.
@@ -785,15 +791,16 @@ fn union(a: Rect<f64>, b: Rect<f64>) -> Rect<f64> {
 
 /// Read a release as far as its footers, and check all of it.
 /// `no_share_alike` leaves out the objects of that licence class, which
-/// are then not opened either.
+/// are then not opened either. A `supply` answers in place of the network.
 pub fn open(
     address: &Address,
     selection: &Selection,
     no_share_alike: bool,
     purpose: Purpose,
     max_transfer: u64,
+    supply: Option<&Arc<Supply>>,
 ) -> Result<Source, String> {
-    let mut files = Files::new(address, max_transfer);
+    let mut files = Files::new(address, max_transfer, supply);
     let list = purpose == Purpose::List;
     let (id, manifest, manifest_sha256) = manifest(&mut files, address)?;
     let index = (list || !selection.areas.is_empty())
@@ -912,6 +919,23 @@ pub fn is_release_dir(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::contract::parse_area;
+
+    fn open(
+        address: &Address,
+        selection: &Selection,
+        no_share_alike: bool,
+        purpose: Purpose,
+        max_transfer: u64,
+    ) -> Result<Source, String> {
+        super::open(
+            address,
+            selection,
+            no_share_alike,
+            purpose,
+            max_transfer,
+            None,
+        )
+    }
 
     const BASE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1312,7 +1336,7 @@ mod tests {
         let dir = copy();
         let base = dir.path().display().to_string();
         let open = |value: &str| {
-            super::open(
+            open(
                 &Address::parse(value).unwrap(),
                 &selection(&["us/county/99001"], None),
                 false,
@@ -1407,7 +1431,7 @@ mod tests {
             let base = dir.path().display().to_string();
             std::fs::write(dir.path().join("latest.json"), pointer.to_string()).unwrap();
             let address = Address::parse(&base).unwrap();
-            let mut files = Files::new(&address, 0);
+            let mut files = Files::new(&address, 0, None);
             assert!(latest(&mut files, &address).is_err(), "{pointer}");
             assert_eq!(
                 missing(&mut files, &address, "2026.12"),
