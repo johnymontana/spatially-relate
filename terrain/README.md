@@ -2,6 +2,7 @@
 
 Use Python 3.11+ from the repository root with OGR 3.10+ on PATH.
 Run `python3 -m unittest discover -s terrain -t .` for offline fixtures.
+See [fire history](HISTORY.md) for FPA FOD reports and MTBS annual grids.
 
 Call `terrain.catalog.plan(spec, cache, live=True)` for an opt-in metadata
 dry run. Pass a local JSON filename as cache. Omit live for offline replay.

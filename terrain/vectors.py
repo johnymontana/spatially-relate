@@ -15,7 +15,9 @@ from xml.etree import ElementTree
 from .catalog import NoRedirect
 
 NAMES = "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/DomesticNames/"
+FPA_FIELDS = ("fod_id", "fire_year", "discovery_date", "nwcg_general_cause", "mtbs_id")
 CATALOG = {
+    "fpa7": "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_FireOccurrenceCurrentEdition_01/MapServer/0",
     "nfs-trails": "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_TrailNFSPublish_01/MapServer/0",
     "id-plss-first": "https://gis.blm.gov/idarcgis/rest/services/cadastral/BLM_ID_CADNSDI_PLSS_First_Division/FeatureServer/0",
     "gnis": NAMES + "DomesticNames_{state}_Text.zip",
@@ -56,6 +58,8 @@ def arcgis(layer, bbox, epsg, fields, fetch=read, *, page_size=100, limit=10_000
     """
     if layer not in CATALOG or layer == "gnis":
         raise Unsupported("Not an ArcGIS feature layer")
+    if layer == "fpa7" and tuple(fields) != FPA_FIELDS:
+        raise Unsupported("Unexpected occurrence fields")
     if (len(bbox) != 4 or not all(map(math.isfinite, bbox)) or bbox[0] >= bbox[2]
             or bbox[1] >= bbox[3] or type(epsg) is not int or epsg < 1 or page_size < 1):
         raise ValueError("Invalid query window")
@@ -94,8 +98,14 @@ def arcgis(layer, bbox, epsg, fields, fetch=read, *, page_size=100, limit=10_000
     sr = about.get("extent", {}).get("spatialReference", {})
     native = sr.get("latestWkid", sr.get("wkid"))
     kind = about.get("geometryType")
-    if (not oid or not native or not set(fields) <= schema.keys()
-            or kind not in ("esriGeometryPolyline", "esriGeometryPolygon")):
+    if layer == "fpa7":
+        if (kind != "esriGeometryPoint" or oid != "objectid" or native != 4269
+                or about.get("name") != "Fire_FPA_FOD_7th_Fires"
+                or about.get("timeInfo", {}).get("timeExtent") != [694224000000, 1735603200000]):
+            raise Unsupported("Unexpected occurrence edition or schema")
+    elif kind not in ("esriGeometryPolyline", "esriGeometryPolygon"):
+        raise Unsupported("Unsupported geometry")
+    if not oid or not native or not set(fields) <= schema.keys():
         raise Unsupported("Unknown fields, geometry, object ID or native CRS")
     attrs = list(dict.fromkeys([oid, *fields]))
     step = min(page_size, about.get("maxRecordCount") or 100, 100)
@@ -120,6 +130,8 @@ def arcgis(layer, bbox, epsg, fields, fetch=read, *, page_size=100, limit=10_000
                 raise Inconsistent("Truncated page")
             for row in rows:
                 attr = row.get("attributes", {})
+                if layer == "fpa7" and attr.keys() != set(attrs):
+                    raise Inconsistent("Unexpected occurrence attributes")
                 if type(attr.get(oid)) is not int or not set(attrs) <= attr.keys():
                     raise Inconsistent("Missing attributes")
             rows.sort(key=lambda f: f["attributes"][oid])
@@ -136,9 +148,12 @@ def arcgis(layer, bbox, epsg, fields, fetch=read, *, page_size=100, limit=10_000
         raise Inconsistent("Layer revision or membership changed")
     # Keep raw unsupported objects in the snapshot. Never treat a missing
     # geometry or true curve as a supported line or a missing object ID.
-    expected = "paths" if kind == "esriGeometryPolyline" else "rings"
-    unsupported = [row["attributes"][oid] for row in data
-                   if not (row.get("geometry") or {}).get(expected)]
+    def supported(geom):
+        if kind == "esriGeometryPoint":
+            return geom.keys() == {"x", "y"} and all(map(math.isfinite, geom.values()))
+        return geom.get("paths" if kind == "esriGeometryPolyline" else "rings")
+
+    unsupported = [row["attributes"][oid] for row in data if not supported(row.get("geometry") or {})]
     return dict(url=url, envelope=list(bbox), inSR=epsg, nativeEPSG=native,
                 unsupported=unsupported,
                 fields={k: schema[k] for k in attrs}, oid=oid, ids=manifest,
