@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The `/bearings` subpath computes forward intersections, weighted fits,
+  sighting fans and lateral errors in a shared local metre frame. No store
+  or WASM initialisation is required.
+
 ## 1.0.0 - 2027-01-01
 
 ### Upgrading from 0.6.0

@@ -33,6 +33,10 @@
       "types": "./analysis.d.ts",
       "default": "./analysis.js"
     },
+    "./bearings": {
+      "types": "./bearings.d.ts",
+      "default": "./bearings.js"
+    },
     "./local": {
       "types": "./local.d.ts",
       "default": "./local.js"
