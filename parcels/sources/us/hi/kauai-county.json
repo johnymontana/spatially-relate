@@ -5,7 +5,7 @@
     "region": "hi",
     "jurisdiction": "15007"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "http",
     "url": "https://files.hawaii.gov/dbedt/op/gis/data/kauctytmk.shp.zip",
@@ -18,7 +18,11 @@
     "url": "https://www.arcgis.com/home/item.html?id=7c33fd8248fc4c87a1b3a179810ec3b6",
     "text": "The Geographic Information Systems (GIS) maps and data are made available solely for informational purposes. The GIS data is not the official representation of any of the information included, and do not replace a site survey or legal document descriptions. [...] In no event shall the County become liable for any errors or omissions in the GIS, and will not under any circumstances be liable for any direct, indirect, special, incidental, consequential, or other loss, injury or damage caused by its use or otherwise arising in connection with its use, even if specifically advised of the possibility of such loss, injury or damage. The data and or functionality on this site may change periodically and without notice. In using the GIS data, users agree to indemnify, defend, and hold harmless the County for any and all liability of any nature arising out of or resulting from the lack of accuracy or correctness of the data, or the use of the data.",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": true

@@ -10,8 +10,9 @@ from urllib.parse import parse_qsl, urlsplit
 import jsonschema
 import pytest
 
-from parcels import schema
+from parcels import operations, schema
 from parcels.pipeline import record
+from parcels.pipeline.work import PipelineError
 
 SOURCES = Path(__file__).resolve().parents[1] / "sources"
 #: `lookups` directories hold shared tables, which are not records.
@@ -82,6 +83,19 @@ def test_a_record_is_a_candidate_until_its_license_is_reviewed(path):
     data = read(path)
     if "reviewed" not in data["license"]:
         assert data["status"] == "candidate"
+
+
+def test_only_reviewed_grants_can_be_harvested():
+    """A review records who read the terms. It does not lift a class or a missing probe."""
+    ready = set()
+    for name, r in operations.catalogue().items():
+        try:
+            operations.reviewed(name)
+        except PipelineError:
+            continue
+        ready.add(r.region)
+        assert r.data["license"]["class"] in {"open", "attribution"}
+    assert ready == {"ct", "ms", "ut", "va", "wa", "wi"}
 
 
 @each_record

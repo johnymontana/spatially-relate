@@ -10,7 +10,7 @@ toc-depth: 2
 
 Use `@johnymontana/spatially-relate` to build a zoning lookup, test a street
 closure or match warehouse shelves to charging stations. The package runs
-nine shared commands. The [fieldwork guide](javascript-fieldwork.qmd)
+ten shared commands. The [fieldwork guide](javascript-fieldwork.qmd)
 shows how typed methods and the raster module cover native `geo-analyze`
 operations. Files that users select can stay on their devices throughout the workflow.
 
@@ -178,6 +178,7 @@ works on the current graph. Each guide below includes runnable examples.
 | Load a file, directory or remote feature collection | [geo-import](javascript-data.qmd#import) |
 | Build directed streets with selected way tags | [osm-to-graph](javascript-data.qmd#streets) |
 | Load Base layers, places, buildings and parts, divisions or streets | [overture-to-graph](javascript-data.qmd#overture) |
+| Load land parcels from a published release | [parcel-to-graph](javascript-data.qmd#parcels) |
 | Model a service day or a timetable | [gtfs-to-graph](javascript-data.qmd#gtfs) |
 | Connect layers by containment, distance or shared boundaries | [geo-enrich](javascript-data.qmd#joins) |
 | Build routes, travel bands or a matrix | [geo-route](javascript-routing.qmd#pairs) |

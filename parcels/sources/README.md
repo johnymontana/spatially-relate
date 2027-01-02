@@ -18,7 +18,12 @@ has no polygons and adds columns to the geometry source that its `joins` names.
 | `broken` | Was verified, now fails |
 | `retired` | No longer used, kept for old releases |
 
-**Every record here is a candidate.** The licence class is a first reading and not a review.
+**The US records are verified, except Texas.** The maintainer reviewed the terms of every US
+source on 2027-01-02 and confirmed its class. Texas stays a candidate because nobody has opened
+its official files. Being verified does not open a release to a source: Hawaii is `presumed` and
+Florida is `restricted`, and both stay out.
+
+**The Canadian and UK records are candidates.** Their class is a first reading and not a review.
 It stays so until a person reads the terms at `license.url`, settles the open points in
 `notes`, and adds `license.reviewed`. Where two texts of one publisher disagree, the record has
 the more restrictive class and its `notes` say why.
@@ -103,7 +108,7 @@ Neither source supplies an open cadastral polygon here.
 | Wisconsin | `us-wi-statewide` | `open` | yes | 3,574,646 | Page, schema document, terms, file size. Fields from an earlier copy of the same size. Thirteen counties run |
 
 "A sample run" means that rows went through the stages `conform`, `write` and `check` without
-a fault. No record has been run on a whole state except `us-hi-parcels`, and no sample went
+a fault. Only `us-hi-parcels` and `us-wi-statewide` have been run on a whole state, and no sample went
 through `stamp`. Several mappings were corrected after the sample runs. The notes of a record
 say what was inferred and not read.
 
@@ -157,20 +162,20 @@ fresh collection. The Virginia tables now share a download for identical URLs.
 
 - **Florida** is `restricted`. The Department of Revenue's page on this data says that there
   are no restrictions on the use of tax rolls, and its Conditions of Use page forbids copying
-  any state web site. A person must decide which applies. Until then Florida has no public file
-  and its records are a recipe: a user runs the pipeline on their own machine.
+  any state web site. The maintainer kept the stricter class on 2027-01-02, so Florida has no
+  public file and its records are a recipe: a user runs the pipeline on their own machine.
 - **Hawaii** is `presumed` in every record and waits for the legal review. The State's notice
   calls the data public domain and exempts it from the portal's Terms of Use, which forbid
   commercial use. The maintainer decided on 2027-01-01 to hold Hawaii until the review settles
   which text applies. This is an exception to the rule above that a record takes the more
   restrictive class. Kauai County's and Honolulu's tables carry terms of their own as well.
-- **Texas** remains unverified. The download host answered HTTP 403. No official county
+- **Texas** remains unverified, though its licence has been reviewed. The download host answered HTTP 403. No official county
   archive was opened. [Check a local county archive](#check-a-texas-county-archive) before
   considering this source for a release.
 - **Washington** has three known rows with a person's name in the address field. The record
   leaves those parcels out. The pipeline also checks [public text](../schema/parcel.md#public-text).
 - **Wisconsin** lets a judicial officer ask for removal of personal information. The notes name
-  the statute, which a person must read.
+  the statute. Handle such a request through the [removal guide](../../docs/parcel-removal.md).
 
 ## Check a Texas county archive
 

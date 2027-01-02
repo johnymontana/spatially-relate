@@ -60,7 +60,7 @@ export function replay(current: () => { plan: ReturnType<typeof recipe>; snapsho
     const { snapshot, plan } = current();
     const writes = cypher(snapshot);
     const verify = verifySnapshot(snapshot);
-    const terms = credits(plan.steps, plan.release);
+    const terms = credits(plan);
     const comments = terms ? "// " + terms.replaceAll("\n", "\n// ") + "\n" : "";
     fullScript = [...writes, comments + verify].map((q) => q + ";").join("\n\n");
     statements = [fullScript, ...writes, verify, previewSnapshot(snapshot)];
@@ -74,7 +74,7 @@ export function replay(current: () => { plan: ReturnType<typeof recipe>; snapsho
   }
   function show(tab: Language) {
     const { plan, snapshot } = current();
-    const { steps, release } = plan;
+    const { release, parcels, parcelRelease } = plan;
     const live = input.value === "live";
     const plain = tab === "cypher-tab";
     mode = tab;
@@ -91,14 +91,16 @@ export function replay(current: () => { plan: ReturnType<typeof recipe>; snapsho
       el("expected").textContent =
         snapshot.nodes.length + " nodes and " + snapshot.edges.length + " relationships";
     } else if (tab === "js") {
-      source = live ? liveJavaScript(plan) : javascript(steps, runtime.href, release);
+      source = live ? liveJavaScript(plan) : javascript(plan, runtime.href);
       instructions.textContent = live
         ? "Paste in this page’s console to fetch the selected area again. For a standalone Node.js 22+ script, download and run node spatial-graph.mjs. Query db, then call db.free()."
         : "Paste in this page’s console to import the exact records using the docs WASM runtime. Query db, then call db.free().";
     } else {
-      source = live ? liveCli(plan) : cli(steps, release);
+      source = live ? liveCli(plan) : cli(plan);
       instructions.textContent =
-        (live ? "Node.js 22+ fetches the tiles. " : "Data is included. ") +
+        (live
+          ? "Node.js 22+ fetches the tiles. " + (parcels.length ? "Parcels are included. " : "")
+          : "Data is included. ") +
         "Paste into Bash or zsh with Relate 1.7.0 and the ";
       const install = document.createElement("a");
       install.href = "https://github.com/johnymontana/spatially-relate#install-all-eleven-extensions";
@@ -114,7 +116,11 @@ export function replay(current: () => { plan: ReturnType<typeof recipe>; snapsho
         ? "Download .sh"
         : "Download .mjs";
     el("size").textContent =
-      "Overture " + release + " · " + Math.ceil(new Blob([source]).size / 1024) + " KB shown";
+      "Overture " +
+      release +
+      (parcels.length ? " · parcels " + parcelRelease : "") +
+      " · " +
+      Math.ceil(new Blob([source]).size / 1024) + " KB shown";
     el("code-stats").textContent =
       snapshot.nodes.length + " nodes · " + snapshot.edges.length + " relationships";
     renderCode(pre, source);

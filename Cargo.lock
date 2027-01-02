@@ -1896,6 +1896,7 @@ dependencies = [
  "js-sys",
  "osm-to-graph",
  "overture-to-graph",
+ "parcel-to-graph",
  "parquet",
  "relate-geo",
  "relate-geo-child",

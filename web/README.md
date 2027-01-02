@@ -80,7 +80,9 @@ Select up to 2 km per axis within Web Mercator, on one side of the date line.
 A nine-tile limit per theme can require smaller areas at high latitudes.
 The default is 40 features per layer, adjustable to 200. Compare loaded and
 matching counts in **Layers**. Coverage, tile clipping and sampling affect
-results. Routes are illustrative. See [sources and licences](../docs/design/landing-demo/sources.md).
+results. Routes are illustrative. The **Parcels** layer reads this project's
+[parcel release](../docs/parcel-catalogue.md), which covers Wisconsin: start at
+**Madison, WI**. See [sources and licences](../docs/design/landing-demo/sources.md).
 
 The [worker](src/landing/worker.ts) builds a fresh in-memory Relate WASM graph,
 reads back the full result and releases the database. It leaves the explorer’s
@@ -99,7 +101,8 @@ shows individual nodes. Dense views still simplify links. **Results** and
 ### Reproduce a selection
 
 Under **Show code**, **Fetch live data** reruns the selection and spatial
-operations against the same Overture release. Choose **Embed records** to
+operations against the same Overture release. Parcels are always included as
+records, with the `parcel-to-graph` command that imports all of them. Choose **Embed records** to
 keep the exact inputs if the release becomes unavailable.
 
 - **JavaScript** runs in the docs browser console. For Node.js 22+, download
