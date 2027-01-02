@@ -107,7 +107,7 @@ try {
   assert.ifError(scenario.error);
   assert.deepEqual(scenario.results, [["yard",1,10], ["yard",2,5], ["plant",1,16], ["plant",2,8]]);
   await roadside(browser,root,pkg);
-  console.log("Packed ESM and TypeScript consumer passed in Chromium (nine commands, OPFS, memory and ontologies).");
+  console.log("Packed ESM and TypeScript consumer passed in Chromium (ten commands, OPFS, memory and ontologies).");
   // The raster-only build must have just the original single-worker entry.
   writeFileSync(join(root, "main.js"), main);
   await testRaster(config(), page, server.resolvedUrls.local[0]);

@@ -18,6 +18,18 @@ pending job with a later one even when running jobs cannot be cancelled.
    synthetic data, then empty the bucket so that no synthetic release ID
    enters the real pointer. Confirm a mirror can delete within 72 hours
    before adding it.
+   Browsers read a release only if the bucket allows cross-origin reads
+   ([ADR 0113](adr/ADR/0113.md)). On Cloudflare R2 this is the bucket's CORS policy:
+
+   ```json
+   [{
+     "AllowedOrigins": ["*"],
+     "AllowedMethods": ["GET", "HEAD"],
+     "AllowedHeaders": ["Range", "If-Range", "If-Match", "If-None-Match"],
+     "ExposeHeaders": ["ETag", "Content-Length", "Content-Range", "Accept-Ranges"],
+     "MaxAgeSeconds": 3600
+   }]
+   ```
 3. In Settings → Environments, create `parcels`, limit deployments to
    `main` and require a human reviewer. Set environment secrets
    `PARCELS_S3_ENDPOINT`, `PARCELS_S3_BUCKET`, `AWS_ACCESS_KEY_ID`,
