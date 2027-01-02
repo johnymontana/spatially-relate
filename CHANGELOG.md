@@ -7,6 +7,8 @@ The [browser package](browser/CHANGELOG.md) and the
 ## Unreleased
 
 - `geo-enrich` joins now follow the same edge as the stored `bbox` when a bare ring encircles a pole and an edge to that pole spans more than 180° on the map. Earlier joins could take the long way around. Run affected joins again on a copy of the store without the old join results. Otherwise pairs that no longer match can remain. The stored features need no new import (#344).
+- Bare rings that circle a pole once can change their stored `bbox`, `loc` and joins when long, steep edges put the smaller geodesic region around the other pole. Import affected layers again and repeat their joins. The `areaM2` value stays the same. Joins also refuse rings whose geodesic sides are nearly equal (#317).
+
 - First prebuilt packages, for macOS and Linux on amd64 and arm64. One [install script](docs/native-releases.md#install-a-release) installs or upgrades all eleven extensions or the ones you name. No Rust toolchain is needed.
 - Linux builds run on glibc 2.34 or newer, the same floor as Relate itself.
 - The read-only [MCP adapter](mcp/README.md) is packaged as `spatially-relate-mcp`, so it no longer needs a checkout.

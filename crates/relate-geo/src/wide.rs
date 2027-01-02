@@ -533,12 +533,13 @@ impl Ring {
                 // The side that the stored box takes as well.
                 let sides = edges.iter().zip(&steps);
                 let mean = mean_sine(sides.map(|(e, s)| (*s, e.a.y, e.b.y)));
-                if mean.abs() < 1e-3 {
+                let side = longitude::polar_side(ring, net > 0, mean);
+                if side.ambiguous {
                     return Err(HEMISPHERE);
                 }
                 Ok(Self {
                     edges,
-                    cap: Some(mean > 0.0),
+                    cap: Some(side.north),
                 })
             }
             _ => Err(TURNS),

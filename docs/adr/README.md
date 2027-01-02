@@ -119,6 +119,7 @@ release tag before relying on a feature in an installed package.
 | [0100](ADR/0100.md) | Import | Keep verified stores across protected batches of one parcel release | proposed · maintainer review pending | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0100.md#evidence) |
 | [0101](ADR/0101.md) | Browser | Load live Overture tiles and replay the landing page graph | proposed · maintainer review pending | implemented | [Source](../../web/src/landing/ingest.ts) · [Evidence](ADR/0101.md#evidence) |
 | [0113](ADR/0113.md) | Browser | Import parcels from a release in the browser with the importer's own checks | accepted | implemented | [Source](../../crates/relate-geo-web/src/parcels.rs) · [Evidence](ADR/0113.md#evidence) |
+| [0114](ADR/0114.md) | Enrichment | Use the signed geodesic area to choose the enclosed pole | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/longitude.rs) · [Evidence](ADR/0114.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
