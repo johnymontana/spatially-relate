@@ -126,6 +126,7 @@ release tag before relying on a feature in an installed package.
 | [0107](ADR/0107.md) | Geometry | Stage versioned regional layers and shared terrain lattices | proposed · maintainer review pending | implemented | [Source](../../terrain/atlas.py) · [Evidence](ADR/0107.md#evidence) |
 | [0108](ADR/0108.md) | Geometry | Bound skyline surveys and preserve validity in optical composites | proposed · maintainer review pending | implemented | [Source](../../terrain/skyline.py) · [Evidence](ADR/0108.md#evidence) |
 | [0109](ADR/0109.md) | Geometry | Generate registered paper coordinates, contours and masked profiles | proposed · maintainer review pending | implemented | [Source](../../terrain/cartography.py) · [Evidence](ADR/0109.md#evidence) |
+| [0110](ADR/0110.md) | Import | Prepare public land, vegetation and atmospheric windows off the runtime path | proposed · maintainer review pending | implemented | [Source](../../terrain/land.py) · [Evidence](ADR/0110.md#evidence) |
 | [0113](ADR/0113.md) | Browser | Import parcels from a release in the browser with the importer's own checks | accepted | implemented | [Source](../../crates/relate-geo-web/src/parcels.rs) · [Evidence](ADR/0113.md#evidence) |
 | [0114](ADR/0114.md) | Enrichment | Use the signed geodesic area to choose the enclosed pole | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/longitude.rs) · [Evidence](ADR/0114.md#evidence) |
 
