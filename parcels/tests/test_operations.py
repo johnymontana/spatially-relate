@@ -210,3 +210,19 @@ def test_main_moved_during_approval(monkeypatch):
     monkeypatch.setattr(subprocess, "check_output", changed)
     with pytest.raises(PipelineError, match="Main changed"):
         authorize()
+
+
+def test_a_store_needs_a_release_with_no_other_gate_lifted():
+    from parcels.operations import check_gate
+
+    for lifted in ([], ["--allow-presumed"]):
+        check_gate({"gate": {"lifted": lifted}})
+    for other in (
+        ["--publish-organisation-names"],
+        ["--allow-countries ca"],
+        ["--allow-presumed", "--allow-uk-sale-prices"],
+    ):
+        with pytest.raises(PipelineError, match="release gate"):
+            check_gate({"gate": {"lifted": other}})
+    with pytest.raises(PipelineError, match="release gate"):
+        check_gate({})

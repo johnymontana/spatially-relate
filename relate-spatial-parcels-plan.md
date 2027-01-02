@@ -80,7 +80,7 @@ B building facts, S last sale.
 | WV | 1.39 M | A O M | Disclaimer only | live |
 | CT | 1.32 M | A O M V L B S | CC0 | live |
 | NE | 1.15 M | A V L B S | "For official, internal use" | live |
-| MT | 0.92 M | A O M V L | Open; state law bars use as a mailing list | live |
+| MT | 0.92 M | A O M V L | Disclaimer only; state law limits use as a mailing list | live |
 | ND | 0.74 M | ownership class | Limits in metadata, not read | live |
 | NH | 0.62 M | A L | None stated | live |
 | DE | 0.46 M | parcel number only | None stated | live |

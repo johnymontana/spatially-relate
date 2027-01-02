@@ -243,6 +243,10 @@ names, which it counts as `organisationNamesWithheld`. Each flag lifts one part:
 | `--allow-uk-sale-prices` | `last_sale_price` in parcels of `gb` |
 | `--allow-other-layers` (of `stores`) | Stores with a layer that is not from the release |
 
+The release workflow gives `--allow-presumed`, and no other flag, when a harvest holds a source in
+`PRESUMED_CLEARED` of [`operations.py`](../operations.py). The harvest refuses every other
+`presumed` source. [ADR 0116](../../docs/adr/ADR/0116.md) names the sources and says how to add one.
+
 The stage report lists the flags given under `gate.lifted`. The release itself has no place for
 them.
 

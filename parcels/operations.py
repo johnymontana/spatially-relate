@@ -27,7 +27,7 @@ from .pipeline.conform import conform
 from .pipeline.fetch import Client, fetch, probe
 from .pipeline.publish import STORE_LIMIT, publish, publish_stores, remote_latest
 from .pipeline.record import load, tables_of
-from .pipeline.release import _copy, entry_of, read_names, release, verify
+from .pipeline.release import Gate, _copy, entry_of, read_names, release, verify
 from .pipeline.stores import restore_stores, stores
 from .pipeline.suppress import given_list, suppress
 from .pipeline.withdraw import _local, withdraw
@@ -39,6 +39,9 @@ ROOT = Path(__file__).resolve().parent
 PUBLIC = re.compile(
     r"normalised/country=us/region=[a-z]{2}/jurisdiction=[0-9]+/part-[0-9]+\.parquet"
 )
+#: The sources of the class `presumed` whose legal review has passed. Each needs a decision
+#: record, and these are in ADR 0116. Hawaii is not one of them.
+PRESUMED_CLEARED = frozenset({"us-mt-cadastral", "us-oh-statewide"})
 AREA = re.compile(r"us/(?:county/[0-9]{5}|place/[0-9]{7})")
 
 
@@ -60,6 +63,21 @@ def catalogue():
     return {r.id: r for r in map(load, sorted((ROOT / "sources").glob("*/*/*.json")))}
 
 
+def presumed(item):
+    """Whether the source has no licence and its own legal review allows a release."""
+    return item.data["license"]["class"] == "presumed" and item.id in PRESUMED_CLEARED
+
+
+def gate_for(items):
+    """What a release of these records lifts. No other part of the gate opens here."""
+    return Gate(presumed=any(presumed(item) for item in items))
+
+
+def check_gate(manifest):
+    allowed = [{"lifted": g.lifted()} for g in (Gate(), Gate(presumed=True))]
+    require(manifest.get("gate") in allowed, "Unexpected release gate")
+
+
 def reviewed(name):
     r = catalogue().get(name)
     require(r and not r.joins and r.country == "us", "Expected a US geometry source")
@@ -67,10 +85,13 @@ def reviewed(name):
         require(
             item.data["status"] == "verified"
             and item.data["license"].get("reviewed")
-            and item.data["license"]["class"] in {"open", "attribution", "share-alike"}
+            and (
+                item.data["license"]["class"] in {"open", "attribution", "share-alike"}
+                or presumed(item)
+            )
             and item.access["protocol"] != "file"
             and item.country == "us",
-            "Every contributing source needs an explicit reviewed grant and verification",
+            "Every contributing source needs verification and a reviewed grant, or a legal review",
         )
     return r
 
@@ -396,7 +417,7 @@ def check_archives(archives, selection):
 def promote(root, base, bucket):
     listed = private_list(root)
     names = root / "names.csv"
-    inputs = []
+    inputs, records = [], []
     with names.open("w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["area", "name"])
@@ -411,6 +432,7 @@ def promote(root, base, bucket):
                 {p.name for p in downloads},
             )
             for item in [r, *tables_of(r)]:
+                records.append(item)
                 write_json(work.dir("records") / (item.id + ".json"), item.data)
             with work.path("area-names.csv").open() as f:
                 for row in csv.DictReader(f):
@@ -423,7 +445,7 @@ def promote(root, base, bucket):
     if current:
         write_json(base / "latest.json", current)
     work = Work(root / "release")
-    release(work, inputs, base, suppression=listed, area_names=names)
+    release(work, inputs, base, gate=gate_for(records), suppression=listed, area_names=names)
     require(not publish(work, base).detail["skipped"], "Publish skipped")
 
 
@@ -438,7 +460,7 @@ def catalogue_stores(root, base, bucket):
     check_archives(archives, selected)
     with work.scratch("catalogue") as scratch, work.duckdb(scratch) as con:
         manifest = verify(con, directory, current["release"], entry_of(current))
-    require(manifest.get("gate") == {"lifted": []}, "Expected the default release gate")
+    check_gate(manifest)
     data = bucket.read(f"{directory.name}/stores.json", STORE_LIMIT)
     if data is not None:
         require(len(data) <= STORE_LIMIT, "Previous store catalogue is too large")

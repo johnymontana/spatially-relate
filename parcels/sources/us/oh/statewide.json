@@ -1,0 +1,184 @@
+{
+  "id": "us-oh-statewide",
+  "coverage": {
+    "country": "us",
+    "region": "oh"
+  },
+  "status": "verified",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services2.arcgis.com/MlJ0G8iWUyC7jAmu/arcgis/rest/services/OhioStatewidePacels_full_view/FeatureServer/0",
+    "format": "esri-json"
+  },
+  "cadence": "unknown",
+  "license": {
+    "class": "presumed",
+    "url": "https://www.arcgis.com/home/item.html?id=26ab5fad8d5d4258a7492a14de83bc0e",
+    "text": "The State of Ohio’s geospatial data are available for public use at the user’s own risk and provided for informational purposes only. The State of Ohio provides these data “as is” and does not warrant or guarantee that these data are complete, accurate or error free. The State of Ohio disclaims any warranties regarding these data and assumes no liability for the use of or reliance on these data.",
+    "attribution": false,
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
+  },
+  "owners": {
+    "present": false
+  },
+  "nulls": [
+    "NULL"
+  ],
+  "non_parcel": {
+    "field": "LocalParcelID",
+    "pattern": "(?i)[^0-9]+|0+|9{6,}|#\\d+(-.*)?|\\d+ ?(ROW|RR|UNK)|(ORD|VACATED)\\b.*"
+  },
+  "conform": {
+    "srs": "EPSG:3735",
+    "parcel_id": {
+      "field": "LocalParcelID",
+      "nulls": [
+        "unknown",
+        "unkown",
+        "Unk",
+        "UNKNOWN",
+        "UNIDENTIFIED",
+        "UNLINKED NO OWNER INFORMATION",
+        "UNKNOWN - AREA NOT COVERED BY",
+        "unknown / USA",
+        "U/I",
+        "U/II",
+        "U/U/I",
+        "U/I-USA",
+        "UII",
+        "N/A",
+        "NA",
+        "NO PARCEL NUMBER",
+        "NO-ARCLL",
+        "<New parcel>",
+        "?",
+        "State Of Ohio ODOT",
+        "STATE OF OHIO",
+        "City of WCH",
+        "CITY OF WASHINGTON",
+        "CEMETERY",
+        "ParNotCarriedCC",
+        "UNDEEDED",
+        "UNCLAIMED",
+        "NO DEED REF"
+      ]
+    },
+    "jurisdiction": {
+      "field": "County",
+      "lookup": {
+        "Adams": "39001",
+        "Allen": "39003",
+        "Ashland": "39005",
+        "Ashtabula": "39007",
+        "Athens": "39009",
+        "Auglaize": "39011",
+        "Belmont": "39013",
+        "Brown": "39015",
+        "Butler": "39017",
+        "Carroll": "39019",
+        "Champaign": "39021",
+        "Clark": "39023",
+        "Clermont": "39025",
+        "Clinton": "39027",
+        "Columbiana": "39029",
+        "Coshocton": "39031",
+        "Crawford": "39033",
+        "Cuyahoga": "39035",
+        "Darke": "39037",
+        "Defiance": "39039",
+        "Delaware": "39041",
+        "Erie": "39043",
+        "Fairfield": "39045",
+        "Fayette": "39047",
+        "Franklin": "39049",
+        "Fulton": "39051",
+        "Gallia": "39053",
+        "Geauga": "39055",
+        "Greene": "39057",
+        "Guernsey": "39059",
+        "Hamilton": "39061",
+        "Hancock": "39063",
+        "Hardin": "39065",
+        "Harrison": "39067",
+        "Henry": "39069",
+        "Highland": "39071",
+        "Hocking": "39073",
+        "Holmes": "39075",
+        "Huron": "39077",
+        "Jackson": "39079",
+        "Jefferson": "39081",
+        "Knox": "39083",
+        "Lake": "39085",
+        "Lawrence": "39087",
+        "Licking": "39089",
+        "Logan": "39091",
+        "Lorain": "39093",
+        "Lucas": "39095",
+        "Madison": "39097",
+        "Mahoning": "39099",
+        "Marion": "39101",
+        "Medina": "39103",
+        "Meigs": "39105",
+        "Mercer": "39107",
+        "Miami": "39109",
+        "Monroe": "39111",
+        "Montgomery": "39113",
+        "Morgan": "39115",
+        "Morrow": "39117",
+        "Muskingum": "39119",
+        "Noble": "39121",
+        "Ottawa": "39123",
+        "Paulding": "39125",
+        "Perry": "39127",
+        "Pickaway": "39129",
+        "Pike": "39131",
+        "Portage": "39133",
+        "Preble": "39135",
+        "Putnam": "39137",
+        "Richland": "39139",
+        "Ross": "39141",
+        "Sandusky": "39143",
+        "Scioto": "39145",
+        "Seneca": "39147",
+        "Shelby": "39149",
+        "Stark": "39151",
+        "Summit": "39153",
+        "Trumbull": "39155",
+        "Tuscarawas": "39157",
+        "Union": "39159",
+        "Van Wert": "39161",
+        "Vinton": "39163",
+        "Warren": "39165",
+        "Washington": "39167",
+        "Wayne": "39169",
+        "Williams": "39171",
+        "Wood": "39173",
+        "Wyandot": "39175"
+      }
+    },
+    "address": {
+      "field": "SitusAddressAll",
+      "nulls": [
+        "0",
+        "* NOT ON FILE *"
+      ]
+    },
+    "use_code": {
+      "field": "StateLUC",
+      "lookup": "oh-land-use-code"
+    },
+    "use_desc": {
+      "field": "StateLUC",
+      "lookup": "oh-land-use-desc"
+    },
+    "use_class": {
+      "field": "StateLUC",
+      "lookup": "oh-land-use-class"
+    }
+  },
+  "notes": "Publisher: Ohio Geographically Referenced Information Program (OGRIP), from the counties' parcel maps and auditors' records. Item: 26ab5fad8d5d4258a7492a14de83bc0e, Ohio Statewide Parcels Public View. Checked live on 2027-01-02: layer 0, Parcels, has 6,313,610 polygons, pages 2,000 at a time in EPSG:3735 (feet) and was last edited on 2026-12-10. The URL spells Pacels. No page states a cadence. CurrentTo is the date of each county's file: 40,000 rows from 20 places in the layer had dates from May to November 2023. The data can therefore be three years older than the layer's last edit, which a release should say.\n\nTerms: the item's licenseInfo, in full. It says that the data are available for public use. It neither grants nor forbids redistribution, so the class is presumed. No other page with terms for this layer was found. The maintainer confirmed on 2027-01-02 a review of the terms and of the legal requirements that apply to this source. ADR 0116 opens the release to it. The source is removed when OGRIP asks.\n\nOwners: neither the layer nor its table Cama (layer 1, 6,238,795 rows) has an owner's name. Name in that table is the county code and the parcel number. The Mail fields are the owner's mailing address and not the parcel's, so none is mapped. Because no name can be read, the pipeline cannot compare the public text with one.\n\nParcel numbers: LocalParcelID is the county's own number. StateParcelID puts the county code before it. Some numbers repeat on several polygons. 27,514 rows have a blank number or 0. About 310 labels without a digit stand in the field, the largest ROW (2,932 rows), and some are names of cemeteries, churches and people. non_parcel takes every one of them, and zeros, runs of nines, county numbers with ROW, RR or UNK behind them, map room notes that start with #, and vacated streets. The labels that name land whose number is missing (U/I, unknown, UNIDENTIFIED) are dropped as well and counted with the others.\n\nAddress: SitusAddressAll is one line. In about half of the rows sampled it ends with the place and the ZIP code without a comma, and no field holds them apart, so locality and postcode are not mapped. Some counties write the word NULL in place of a missing part of the line. A record cannot remove it. A house number of 0 stands for none.\n\nUse: StateLUC holds the state's three-digit land use code and a short text. The three lookups split it. They have all 327 values in the layer. Custom Code is the publisher's wording for a county's own code. use_class follows the hundreds of the code: 100 agricultural, 200 and 300 industrial, 400 commercial, 500 residential. Apartments (401 to 403) are residential, the vacant codes 300, 400 and 500 are vacant, land of a government, a school board, a park district or a housing authority is public, and other exempt land and utilities are other. Abated property (700s) and the bare code 999 are unknown.\n\nLandArea is not mapped. Its alias gives no unit. Most counties sampled use acres, but in Franklin County the median is 4.4 times the area of the polygon, and one record cannot have a unit for each county. There is no value, sale or building field."
+}

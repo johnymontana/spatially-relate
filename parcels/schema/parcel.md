@@ -353,6 +353,13 @@ contains only letters and is absent from the generic and street word lists.
   elsewhere in a number. Dotted initials count separately too.
   All other checks still apply. [ADR 0097](../../docs/adr/ADR/0097.md)
   gives the evidence and limits.
+- A second exception covers `us-nj-parcels-modiv` in `us/nj`. A number may end in one of
+  [`new_jersey_qualifiers`](public_text.json), `QFARM` or `CONDO`, when the whole number is
+  four digits, a block, a lot and the qualifier, joined by `_`. Block and lot are ASCII digits
+  with at most one decimal part. The first two digits are the state's code of the county,
+  01 to 21, and must agree with the jurisdiction. Drop the row if the qualifier can be
+  assembled from the tokens of a contributing owner, as above. All other checks still apply.
+  [ADR 0115](../../docs/adr/ADR/0115.md) gives the evidence and limits.
 - Withhold the line, number, street and unit together for a name, malformed
   component, role, line break, missing street or trailing state and ZIP
   where a locality or postal code exists. Check the locality and postal

@@ -86,7 +86,8 @@ def test_a_record_is_a_candidate_until_its_license_is_reviewed(path):
 
 
 def test_only_reviewed_grants_can_be_harvested():
-    """A review records who read the terms. It does not lift a class or a missing probe."""
+    """A review records who read the terms. It does not lift a class or a missing probe.
+    The sources of ADR 0116 have a legal review of their own."""
     ready = set()
     for name, r in operations.catalogue().items():
         try:
@@ -94,8 +95,20 @@ def test_only_reviewed_grants_can_be_harvested():
         except PipelineError:
             continue
         ready.add(r.region)
-        assert r.data["license"]["class"] in {"open", "attribution"}
-    assert ready == {"ct", "ms", "ut", "va", "wa", "wi"}
+        cleared = r.id in operations.PRESUMED_CLEARED
+        assert r.data["license"]["class"] in ({"presumed"} if cleared else {"open", "attribution"})
+    assert ready == {"ct", "ms", "mt", "nj", "oh", "ut", "va", "wa", "wi"}
+
+
+def test_a_legal_review_opens_one_presumed_source_and_not_the_class():
+    records = operations.catalogue()
+    assert operations.PRESUMED_CLEARED == {"us-mt-cadastral", "us-oh-statewide"}
+    hawaii = records["us-hi-parcels"]
+    assert hawaii.data["license"]["class"] == "presumed" and "reviewed" in hawaii.data["license"]
+    with pytest.raises(PipelineError):
+        operations.reviewed(hawaii.id)
+    assert operations.gate_for([records["us-oh-statewide"]]).lifted() == ["--allow-presumed"]
+    assert operations.gate_for([hawaii, records["us-nj-parcels-modiv"]]).lifted() == []
 
 
 @each_record

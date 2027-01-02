@@ -389,7 +389,7 @@ release 2027.01 was withdrawn from https://data.example.org/parcels. The current
 
 | Item | Rule |
 | --- | --- |
-| Before the legal review | A release holds only US sources, none of the class `presumed`, and `owner_name` is null in every row. Names of organisations, `presumed` sources and sale prices of the United Kingdom wait for the review. The synthetic fixture shows the whole format and does not keep this rule |
+| Before the legal review | A release holds only US sources, none of the class `presumed` except the sources that [ADR 0116](../../docs/adr/ADR/0116.md) lists, and `owner_name` is null in every row. Names of organisations, other `presumed` sources and sale prices of the United Kingdom wait for the review. The synthetic fixture shows the whole format and does not keep this rule |
 | Order | Data objects, then `areas.parquet`, `sources.json` and `ATTRIBUTION.md`, then `manifest.json`, then `latest.json`. So a reader never sees an address that does not work yet |
 | Range requests | The host answers them, and sends a strong `ETag` and no `Content-Encoding` |
 | `Cache-Control` | `max-age` of at most 60 seconds on `latest.json` and `stores.json`, and of at most one day on the rest. A longer time would keep a deleted object alive in caches. Not `no-store` or `private`, which turn off the importer's range cache |

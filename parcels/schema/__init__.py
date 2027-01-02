@@ -447,16 +447,17 @@ def _municipal_codes() -> re.Pattern:
 
 @lru_cache(maxsize=32)
 def _prefix_parts(code: str) -> tuple[Counter, ...]:
-    """The eight ways to split a four-letter prefix, preserving repeated initials."""
+    """Every way to split a code into runs of letters, preserving repeated initials."""
     splits = []
-    for mask in range(8):
-        cuts = [0, *(i + 1 for i in range(3) if mask & (1 << i)), 4]
+    gaps = len(code) - 1
+    for mask in range(1 << gaps):
+        cuts = [0, *(i + 1 for i in range(gaps) if mask & (1 << i)), len(code)]
         splits.append(Counter(code[i:j] for i, j in pairwise(cuts)))
     return tuple(splits)
 
 
 def _prefix_owner(code: str, name: str) -> bool:
-    """Match one to four owner tokens in any order, or a code embedded in a name."""
+    """Match the owner tokens that spell a code in any order, or a code inside a name."""
     folded = _folded(name)
     if code in re.sub(r"[^A-Z]", "", folded):
         return True
@@ -487,6 +488,32 @@ def _wisconsin_number(row: Mapping[str, Any], number: str) -> bool:
     return county == "55133" and re.fullmatch(r"[0-9]{7}(?:[0-9]{3})?", suffix) is not None
 
 
+@cache
+def _new_jersey_layout() -> re.Pattern:
+    codes = "|".join(map(re.escape, _load("public_text.json")["new_jersey_qualifiers"]))
+    part = r"[0-9]+(?:\.[0-9]+)?"
+    return re.compile(rf"([0-9]{{2}})[0-9]{{2}}_{part}_{part}_({codes})")
+
+
+def _new_jersey_qualifier(row: Mapping[str, Any], number: str) -> str | None:
+    """The qualifier of a number in the one layout reviewed in ADR 0115, or None.
+
+    A number starts with the state's code of its county, and the codes 01 to 21 follow the
+    order of the county FIPS codes 34001 to 34041."""
+    if (
+        row.get("source_id") != "us-nj-parcels-modiv"
+        or row.get("country") != "us"
+        or row.get("region") != "nj"
+    ):
+        return None
+    found = _new_jersey_layout().fullmatch(number)
+    if not found or not 1 <= int(found[1]) <= 21:
+        return None
+    if row.get("jurisdiction") != str(34000 + 2 * int(found[1]) - 1):
+        return None
+    return found[2]
+
+
 def public_faults(
     row: Mapping[str, Any], names: Iterable[str] = (), *, address_withheld: bool = False
 ) -> dict[str, str]:
@@ -514,11 +541,10 @@ def public_faults(
         )
     ):
         municipal = not address_withheld and _wisconsin_number(row, number)
-        if not municipal:
+        code = number[:4] if municipal else _new_jersey_qualifier(row, number)
+        if code is None:
             faults["parcel_id"] = "free text"
-        elif any(
-            holds_name(number[:4], n) or _prefix_owner(number[:4], n) for n in names
-        ):
+        elif any(holds_name(code, n) or _prefix_owner(code, n) for n in names):
             faults["parcel_id"] = "owner name"
 
     parts = " ".join(row[c] for c in ADDRESS_LINE[1:] if row[c] is not None)
