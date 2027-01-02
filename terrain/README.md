@@ -29,3 +29,9 @@ valid wins), retaining its one-based source mask. Zero means a gap. Reserve
 a one-cell halo when calling `derivatives`. Use nearest for class codes.
 Call `terrain.ortho.crop` with exact native edges and ground sampling distance
 for unmasked RGB assets. Output cell centres start half a pixel inward.
+
+For geodetic controls install pyproj. Use `terrain.frame.Frame(epsg)` with
+a projected metre CRS. Geographic pairs are longitude then latitude. Use
+`inverse` and `forward` for WGS84 bearings and metres. A grid bearing plus
+the observer's convergence gives a local true tangent. Use the inverse
+geodesic for long distances.

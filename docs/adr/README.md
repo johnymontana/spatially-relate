@@ -120,6 +120,7 @@ release tag before relying on a feature in an installed package.
 | [0101](ADR/0101.md) | Browser | Load live Overture tiles and replay the landing page graph | proposed · maintainer review pending | implemented | [Source](../../web/src/landing/ingest.ts) · [Evidence](ADR/0101.md#evidence) |
 | [0102](ADR/0102.md) | Import | Resolve public elevation and optical surveys during preparation | proposed · maintainer review pending | implemented | [Source](../../terrain/catalog.py) · [Evidence](ADR/0102.md#evidence) |
 | [0103](ADR/0103.md) | Geometry | Prepare bounded metric windows with GDAL and PROJ outside the runtime | proposed · maintainer review pending | implemented | [Source](../../terrain/projected.py) · [Evidence](ADR/0103.md#evidence) |
+| [0104](ADR/0104.md) | Geometry | Expose ellipsoidal controls and convergence in the preparation frame | proposed · maintainer review pending | implemented | [Source](../../terrain/frame.py) · [Evidence](ADR/0104.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
