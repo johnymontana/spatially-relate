@@ -444,6 +444,43 @@ bounding box. On budget refusal split the batch or build smaller regional
 indexes with a halo for widths and query radii, retaining stable IDs. Treat
 a refused check as unresolved.
 
+### Intersecting bearings
+
+The `/bearings` entry point in the source tree runs without a store,
+WASM or a projection library. Supply observations in one named planar
+metre frame. Both angles are degrees clockwise from true north.
+`convergenceDeg` is the true azimuth of grid north at each station.
+For a surveyed local frame use its fixed +y azimuth. For projected maps
+use the convergence at each observer. The grid direction equals
+`trueDeg - convergenceDeg`. Verify the straight-ray approximation on
+geodesic controls over the working area before using it farther afield.
+
+```js
+import { intersect, fan } from "@johnymontana/spatially-relate/bearings";
+
+const a = { frame: "yard", origin: [10, 20], trueDeg: 2, convergenceDeg: 2 };
+const b = { frame: "yard", origin: [2, 31], trueDeg: 92, convergenceDeg: 2 };
+const crossing = intersect(a, b);  // forward at [10, 31], ranges [11, 8] m
+const outline = fan(a, 20, 0.5);  // closed counterclockwise triangle
+```
+
+- `forward(a, rangeM)` travels a nonnegative distance along the grid
+  direction. At that station `lateralError(rangeM, errorDeg)` gives the
+  width to **one** side, equal to distance times tangent of the half-angle
+  in degrees. The half-angle must be at least zero and below 90°.
+  `fan` requires positive width and places the right and left vertices
+  on a line perpendicular to the centre direction.
+- `intersect` returns the smaller crossing angle and a point only for
+  positive ranges on both rays. `parallel` and `opposite` include
+  collinear rays (absolute sine below 1e-12). `backward` includes
+  intersections at an origin. Each of these has null point and ranges.
+- `fit([{ ...a, weight: 1 }, { ...b, weight: 1 }, ...])` minimises weighted
+  squared perpendicular distances for at least two observations. Supply
+  positive finite weights. Returns a point with along-ray ranges and signed
+  residuals in input order (metres, positive to the right), or null for a
+  singular, numerically unstable or non-forward solution. Inspect residuals,
+  angle, frame extent and observation quality before accepting a location.
+
 ## Development
 
 Use Node.js 22 (the CI version), stable Rust 1.99+, Clang/LLVM, `wasm-pack` and the
