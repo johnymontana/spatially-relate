@@ -56,6 +56,29 @@ const feature = (description, properties = {}) => ({
 const object = (description, id, properties) => ({
   description, properties: { key: key(id), ...properties },
 });
+const value = {
+  landValue: real("Value of the land."), improvementValue: real("Value of the buildings."),
+  totalValue: real("Value of the whole parcel. Comparable only where valueKind and currency are the same."),
+  valueKind: { ...text("What the values are."), one_of: ["market", "assessed", "taxable", "acquisition"] },
+  valueYear: integer("Year the values are of."), marketValue: real("Market value, when the source gives it beside another kind."),
+  currency: text("ISO 4217 code of the values."),
+  taxAmount: real("Tax for taxYear."), taxYear: integer("Year of the tax."),
+};
+/** A parcel of parcel-to-graph. Area codes are properties that start with area. */
+export const parcel = {
+  parcelId: text("The land or tax office's own number."), country: text("Country code: us, ca or gb."),
+  region: text("State, province or nation code."), jurisdiction: text("Code of the office that numbers the parcel. An area property says where the parcel lies."),
+  source: text("Id of the source of the geometry."), rollYear: integer("Year of the tax roll."),
+  address: text("Site address."), number: text("House number."), street: text("Street name."), unit: text("Unit."),
+  locality: text("Town or city of the address."), postcode: text("Postal code."),
+  useCode: text("The source's own use code."), useDesc: text("The source's words for the use."), useClass: text("Use in the classes that all sources share."),
+  ...value,
+  yearBuilt: integer("Year of construction."), ownerKind: { ...text("Kind of owner."), one_of: ["individual", "company", "government", "unknown"] },
+  stackId: text("Names the parcels that share one footprint."), stackSize: integer("Parcels in the stack."),
+  stackLead: flag("True for one parcel of each footprint. Filter on it to count or measure land once."),
+  areaCounty: text("County code where the parcel lies."), areaPlace: text("City or town code where the parcel lies."),
+  retrieved: text("Day the source was read."), releaseId: text("Release the parcel was imported from."),
+};
 export const osm = {
   name,
   amenity: text("OpenStreetMap amenity tag."),
@@ -250,6 +273,14 @@ export const nodes = {
     ASSESSVAL: real("Assessed property value in US dollars."),
     TOTALVAL: real("Total property value in US dollars."),
   }),
+  Owner: object("The name that a land record gives as an owner, within one jurisdiction. Public releases hold none.", "owner/, the jurisdiction and a hash of the normalised name.", {
+    name, kind: { ...text("Kind of owner."), one_of: ["individual", "company", "government", "unknown"] },
+  }),
+  Assessment: object("What one roll says of a parcel.", "Parcel key and roll year.", { year: integer("Roll year."), ...value }),
+  Sale: object("The last sale that the source records for a parcel.", "Parcel key and the date, month or year of the sale.", {
+    date: text("Date of the sale, when the source gives the day."), year: integer("Year of the sale."),
+    month: integer("Month of the sale."), price: real("Price in the unit of currency."), currency: value.currency,
+  }),
   Country: feature("Natural Earth country polygon at 1:110m scale.", {
     name, population, nameLong: text("Long country name."), continent: text("Continent."), subregion: text("Geographic subregion."),
     income: text("Income grouping."), gdpMd: integer("Estimated GDP in millions of US dollars."),
@@ -305,6 +336,12 @@ const nameSim = real("Similarity of the two normalized names.");
 const district = text("District identifier common to both tracts.");
 
 export const relationships = {
+  OWNED_BY: edge("Parcel to an owner that its source names. An absent link does not say that nobody owns the parcel.", {
+    rank: integer("1 for the first owner the source names and 2 for the second."),
+    mailing: text("Mailing address of the owner for this parcel."),
+  }),
+  HAS_ASSESSMENT: edge("Parcel to its assessment of one roll year."),
+  HAS_SALE: edge("Parcel to a sale."),
   SEGMENT: edge("One traversable direction of a street piece. Reverse travel needs its own arc. Filter on foot, bike or car for a particular mode.", {
     key: text("Source key, piece number and f or r relative to digitized direction, separated by slashes."),
     sourceKey: text("OpenStreetMap way key or Overture segment GERS id."),

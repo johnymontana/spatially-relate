@@ -1,4 +1,5 @@
-/** Bounded reads from Overture's public vector archives. Each area keeps
+/** Overture's layers. Parcels have their own release, in parcels.ts.
+ * Bounded reads from Overture's public vector archives. Each area keeps
  * its downloaded features apart from the graph, so a new processing
  * recipe can start from the same input without another network request. */
 import { VectorTile, type VectorTileFeature } from "@mapbox/vector-tile";
@@ -27,6 +28,8 @@ export interface Segment {
 
 export type Dataset = Partial<Record<Layer, Place[]>> & {
   release: string;
+  parcelRelease?: string;
+  parcelCredit?: string;
   segments?: Segment[];
 };
 
@@ -38,7 +41,8 @@ const themes = {
   GreenSpace: "base",
   Junction: "transportation",
 } as const;
-type Theme = (typeof themes)[Layer];
+type OvertureLayer = keyof typeof themes;
+type Theme = (typeof themes)[OvertureLayer];
 const layers = {
   places: ["place"],
   buildings: ["building"],
@@ -339,7 +343,7 @@ async function currentRelease(signal: AbortSignal) {
 
 export async function download(
   ring: Ring,
-  requested: Layer[],
+  requested: OvertureLayer[],
   signal: AbortSignal,
   progress: (text: string) => void,
   pinnedRelease?: string,

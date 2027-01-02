@@ -1,8 +1,8 @@
 //! One transfer allowance and one set of counters for an import, including
 //! release resolution, index lookups, listings, suffixes and data requests.
 use super::{
-    entries, fetch, parallel, releases_counted, shown, source::RemoteSource, status_error, Ask,
-    Class, RangeReader, Reach, Traffic, Verb, DEFAULT_TAIL, WORKERS,
+    entries, fetch, parallel, releases_counted, shown, source::RemoteSource, status_error,
+    supply::Supply, Ask, Class, RangeReader, Reach, Traffic, Verb, DEFAULT_TAIL, WORKERS,
 };
 use crate::{FeatureSource, ReadOptions, ReadStats};
 use geo::Rect;
@@ -51,6 +51,19 @@ impl Budget {
         }
     }
 
+    /// The same, answered by `supply` instead of the network.
+    pub fn supplied(max_transfer_bytes: Option<u64>, reach: Reach, supply: Arc<Supply>) -> Self {
+        Self {
+            traffic: Arc::new(Traffic {
+                max_transfer_bytes,
+                reach,
+                supply: Some(supply),
+                ..Traffic::default()
+            }),
+            metadata_bytes: 0,
+        }
+    }
+
     /// A small file whole, or `None` when the server says that it is not
     /// there: 404, or the 403 of a bucket that hides what is missing. One
     /// larger than `max` bytes is an error, and is not read out.
@@ -75,7 +88,7 @@ impl Budget {
                 "{}: larger than the {max} bytes that such a file may have",
                 shown(url)
             ))),
-            200 => Ok(Some(reply.body)),
+            200 => Ok(Some(reply.body.into())),
             403 | 404 => Ok(None),
             _ => Err(status_error(url, &reply)),
         }

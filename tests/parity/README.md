@@ -35,6 +35,13 @@ The tolerance on measured numbers is 1e-8 times the larger of 1 and the
 absolute reference value. Run `node --test tests/parity/compare.test.mjs`
 to see the sensitivity checks.
 
+The [circumpolar fixture](../../fixtures/circumpolar.csv) includes regions
+that span every longitude. The replay joins the entire fixture to itself
+and compares the endpoint keys of every `within` and `touches` pair, plus
+`sharedBoundaryM` for `touches`. A point touching a region has no shared
+length. The [MCP test](../e2e/tests/spatial_mcp.rs) compares the same
+unfiltered joins with the CLI on a second store.
+
 The [OSM network](../../fixtures/osm/README.md), crossing lines and
 [buildings](../../examples/roadside/make_fixture.py) are synthetic.
 Real street linework comes from [portland.json](../../web/src/guide/portland.json),

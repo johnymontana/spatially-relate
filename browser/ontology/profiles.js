@@ -47,6 +47,13 @@ const commands = {
   "gtfs-to-graph": profile("GTFS service day",
     "Agency routes and trips, aggregate connections, optional walking access and a time-expanded timetable. Service-day times can continue past midnight.",
     ["Route", "Trip", "GeoImportRun"], transit),
+  "parcel-to-graph": profile("Parcels",
+    "Parcels of a published release. Owners, assessments and sales are written on request, and public releases name no owner.",
+    ["Parcel", "GeoImportRun"], [
+      ["Parcel", "OWNED_BY", "Owner"],
+      ["Parcel", "HAS_ASSESSMENT", "Assessment"],
+      ["Parcel", "HAS_SALE", "Sale"],
+    ]),
   "geo-enrich": profile("Spatial relationships",
     "Feature stands for the chosen endpoint labels. Symmetric self-joins store one direction per pair by default. Match them undirected. Directed predicates follow the source-to-target order.",
     ["Frame", "GeoImportRun", "GeoDerivation"], [...topology, ["Feature", "GEO_ASSERTION", "Feature"], ["Feature", "IN_CELL", "H3Cell"], lattice]),
@@ -127,7 +134,7 @@ function union(name, description, sources) {
 
 export const profiles = {
   ...commands, ...stories,
-  workspace: union("Spatial workspace", "The nine spatial commands share a geometry convention. Feature stands for a caller-selected label.", commands),
+  workspace: union("Spatial workspace", "The ten spatial commands share a geometry convention. Feature stands for a caller-selected label.", commands),
   all: union("Spatially Relate", "Spatial command vocabulary and the example datasets. Endpoints are directed. Some relationship types join several pairs of labels.", {
     ...commands, ...stories, readme: profile("", "", [], [["Building", "WITHIN", "Zoning"]]),
   }),

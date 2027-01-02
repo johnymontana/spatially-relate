@@ -42,8 +42,7 @@ const lines = [
 for (const entry of readdirSync(extensions, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
   if (!entry.isDirectory()) continue;
   // Native geo-analyze wraps the typed store methods and separately loaded raster module.
-  // The bridge does not import parcels.
-  if (["geo-analyze", "parcel-to-graph"].includes(entry.name)) continue;
+  if (entry.name === "geo-analyze") continue;
   const json = readFileSync(join(extensions, entry.name, "package/extension.json"), "utf8");
   const {name, flags: declared, positional} = JSON.parse(json);
   // store.plan() and execution options handle these outside the browser envelope.

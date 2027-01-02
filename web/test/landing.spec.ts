@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { mockParcels } from "./landing-parcels";
 import { mockTiles } from "./landing-tiles";
 import { LANDING_EDGES } from "../src/store/queries";
 import { overview, positions } from "../src/landing/overview";
@@ -304,6 +305,61 @@ test("search and coordinate entry move the live request, and reset returns home"
   await page.locator("#source-mode").selectOption("embedded");
   await expect(page.locator("#snippet")).toContainText("Paris Café");
   await expect(page.locator("#snippet")).not.toContainText("Portland Café");
+});
+
+test("parcels of the release join the graph, the map and the copied code", async ({ page }) => {
+  await demo(page);
+  const reads = await mockParcels(page);
+  await page.locator("#layers").click();
+  await page.locator("#preset").selectOption("lots");
+  // Nothing is published for Portland. Only the manifest says so.
+  await expect(page.locator("#status")).toContainText("No parcels here. They cover Wisconsin so far.");
+  expect(reads).toEqual(["latest.json", "2027.01/manifest.json"]);
+  await expect(page.locator("#status button")).toHaveText("Go to Madison, WI");
+  await page.locator("#done").click();
+  await page.locator("#status button").click();
+  await expect(page.locator("#location-name")).toHaveText("Madison");
+
+  await page.locator("#location").click();
+  await page.locator("#query").fill("43.2025, -87.497");
+  await page.locator("#find").click();
+  const parcels = page.locator("#markers [data-kind=parcel]");
+  await expect(page.locator("#stats")).toBeVisible();
+  const shown = parseInt(await page.locator("#nodes").innerText());
+  expect(shown).toBeGreaterThan(10);
+  await expect(page.locator("#features path")).toHaveCount(shown);
+  expect(parseInt(await page.locator("#edges").innerText())).toBeGreaterThan(10);
+  await parcels.first().click();
+  await expect(page.locator("#attributes")).toContainText("parcel id · ");
+  await expect(page.locator("#attributes")).not.toContainText("owner");
+  await expect(page.locator("#nearby button").first()).toContainText("TOUCHES");
+  await page.locator("#dismiss").click();
+
+  // Changing the processing keeps the download.
+  const before = reads.length;
+  await page.locator("#processing").click();
+  await page.locator("#metrics").uncheck();
+  await expect(page.locator("#stats")).toBeVisible();
+  expect(reads).toHaveLength(before);
+  await page.locator("#done").click();
+
+  const edges = parseInt(await page.locator("#edges").innerText());
+  await page.locator("#show-code").click();
+  const live = (await page.locator("#snippet").textContent())!;
+  expect(live).toContain("relate run parcel-to-graph --release 2027.01 --bbox ");
+  expect(live).toContain("Parcels 2027.01 · us-zz-");
+  const sizes = await page.evaluate(async (source) => {
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    const rows: number[] = [];
+    const replay = new AsyncFunction("console", source + "\ndb.free();");
+    await replay({ table: (result: unknown[]) => rows.push(result.length) });
+    return rows;
+  }, live);
+  expect(sizes).toEqual([shown, edges]);
+  await page.locator("#cli").click();
+  await expect(page.locator("#snippet")).toContainText("relate run geo-import Parcel.geojson");
+  await page.locator("#source-mode").selectOption("embedded");
+  await expect(page.locator("#snippet")).toContainText("2027.01/ATTRIBUTION.md");
 });
 
 test("a failed area read clears stale results and offers retry", async ({ page }) => {

@@ -37,6 +37,15 @@ export const LANDING_EDGES =
   "  b.key AS `to`, labels(b)[0] AS toLabel, type(r) AS type, properties(r) AS props\n" +
   "ORDER BY coalesce(r.rank, r.seq, r.distanceM, r.costS, r.lengthM)";
 
+/** One record for each footprint. Condominiums share one, so a stack gives its
+ * lead, with the first address that any of its parcels has. */
+export const LANDING_PARCELS =
+  "MATCH (p:Parcel)\n" +
+  "WITH coalesce(p.stackId, p.key) AS lot, p ORDER BY NOT coalesce(p.stackLead, true), p.key\n" +
+  "WITH lot, collect(properties(p)) AS parcels\n" +
+  "RETURN parcels[0] AS props, [q IN parcels WHERE q.address IS NOT NULL | q.address][0] AS address\n" +
+  "ORDER BY props.key";
+
 /** What the store holds, by label set and by relationship pattern: how a
  * reopened store tells which pack parts it loaded before. */
 export const INVENTORY_NODES = "MATCH (n) RETURN labels(n) AS labels, count(*) AS n";

@@ -5,8 +5,8 @@ collect parcel records that agencies already publish, put them in one common for
 them as free files. This page explains what those files will hold, what they will never hold
 and why.
 
-**No parcel file has been published yet.** This is the policy for when one is. It is proposed,
-and the maintainer still has to accept it. It is not legal advice.
+**No parcel file has been published yet.** This is the policy for when one is. The
+maintainer accepted it on 2027-01-02. It is not legal advice.
 
 ## In short
 
