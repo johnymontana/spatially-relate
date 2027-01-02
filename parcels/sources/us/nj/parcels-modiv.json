@@ -1,0 +1,242 @@
+{
+  "id": "us-nj-parcels-modiv",
+  "coverage": {
+    "country": "us",
+    "region": "nj"
+  },
+  "status": "candidate",
+  "access": {
+    "protocol": "esri",
+    "url": "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0",
+    "format": "esri-json"
+  },
+  "cadence": "irregular",
+  "license": {
+    "class": "attribution",
+    "url": "https://geoapps.nj.gov/njgin/documents/NJGIN_Disclaimer.pdf",
+    "text": "Data that the NJ Office of Information Technology, Office of GIS (NJOGIS) publishes for public access is available for public use, including commercial use, without fee, license, agreement, or permission, subject only to the Derivative Products requirement below. Users do not need to contact NJOGIS before using it. Users may download, store, display, process, combine, and redistribute this data, including in paid products and services. [...] Acknowledgement of the publisher, NJ Office of Information Technology, Office of GIS (NJOGIS), is requested for maps, data, or other products derived from data NJOGIS publishes. For example: \"Source: NJ Office of Information Technology, Office of GIS.\" Credit does not imply endorsement of any product by NJOGIS or the State of New Jersey. [...] If you modify this data (for example, by adding, deleting, or recalculating features or attributes, or by combining it with other data) and publish or share the result, whether publicly or privately, you must update the metadata and credits to identify the result as a derivative product, describe the changes made, and identify who made them. Modified data must not be presented as original NJOGIS data, and the original NJOGIS metadata must not be republished unchanged for modified data. NJOGIS is not responsible for derivative products. [...] The data and metadata are provided \"as is.\" No warranty of any kind, implied, expressed, or statutory, including but not limited to the warranties of non-infringement of third party rights, title, merchantability, fitness for a particular purpose, and freedom from computer virus, is given with respect to the data and metadata, or its hyperlinks to other Internet resources.",
+    "attribution": true,
+    "attribution_text": "Source: NJ Office of Information Technology, Office of GIS. This is a derivative product made by the spatially-relate project and not original NJOGIS data. Changes: rows that are not parcels were removed, fields were selected, renamed, converted and in part withheld, census area codes were added, and boundaries were repaired and converted to WGS 84.",
+    "share-alike": false
+  },
+  "owners": {
+    "present": false
+  },
+  "withheld": {
+    "use": {
+      "values": [
+        "15F"
+      ]
+    }
+  },
+  "non_parcel": [
+    {
+      "field": "PCLBLOCK",
+      "values": [
+        "0",
+        "Overlap",
+        "PIPE.LINE",
+        "PIPLN",
+        "TRAIL"
+      ]
+    },
+    {
+      "field": "PCLLOT",
+      "values": [
+        "0",
+        "-",
+        ",",
+        "GORE",
+        "Insert",
+        "NONE",
+        "Overlap",
+        "ROW",
+        "STREAM",
+        "TRAIL"
+      ]
+    }
+  ],
+  "conform": {
+    "srs": "EPSG:3857",
+    "parcel_id": "PAMS_PIN",
+    "jurisdiction": {
+      "field": "PCL_MUN",
+      "lookup": "nj-municipality-county"
+    },
+    "address": {
+      "field": "PROP_LOC",
+      "nulls": [
+        "UNKNOWN"
+      ]
+    },
+    "locality": "MUN_NAME",
+    "use_code": "PROP_CLASS",
+    "use_desc": {
+      "field": "PROP_CLASS",
+      "lookup": {
+        "1": "Vacant Land",
+        "2": "Residential",
+        "3A": "Farm (Regular)",
+        "3B": "Farm (Qualified)",
+        "4A": "Commercial",
+        "4B": "Industrial",
+        "4C": "Apartment",
+        "5A": "Class 1 Railroad Property",
+        "5B": "Class II Railroad Property",
+        "6A": "Personal property Telephone",
+        "15A": "Public School Property",
+        "15B": "Other School Property",
+        "15C": "Public Property",
+        "15D": "Church & Charitable Property",
+        "15E": "Cemeteries & Graveyards"
+      }
+    },
+    "use_class": {
+      "field": "PROP_CLASS",
+      "lookup": {
+        "1": "vacant",
+        "2": "residential",
+        "3A": "agricultural",
+        "3B": "agricultural",
+        "4A": "commercial",
+        "4B": "industrial",
+        "4C": "residential",
+        "5A": "other",
+        "5B": "other",
+        "6A": "other",
+        "15A": "public",
+        "15B": "other",
+        "15C": "public",
+        "15D": "other",
+        "15E": "other"
+      }
+    },
+    "land_value": {
+      "field": "LAND_VAL",
+      "kind": "assessed"
+    },
+    "improvement_value": {
+      "field": "IMPRVT_VAL",
+      "kind": "assessed"
+    },
+    "total_value": {
+      "sum": [
+        "LAND_VAL",
+        "IMPRVT_VAL"
+      ],
+      "kind": "assessed"
+    },
+    "tax_amount": {
+      "field": "LAST_YR_TX",
+      "nulls": [
+        "0"
+      ]
+    },
+    "year_built": {
+      "field": "YR_CONSTR",
+      "nulls": [
+        "1",
+        "100",
+        "101",
+        "117",
+        "126",
+        "131",
+        "140",
+        "148",
+        "150",
+        "151",
+        "172",
+        "194",
+        "196",
+        "198",
+        "200",
+        "210",
+        "250",
+        "275",
+        "600",
+        "738",
+        "800",
+        "877",
+        "930",
+        "950",
+        "980",
+        "1000",
+        "1040",
+        "1049",
+        "1050",
+        "1051",
+        "1083",
+        "1089",
+        "1095",
+        "1111",
+        "1198",
+        "1220",
+        "1290",
+        "1292",
+        "1342",
+        "1392",
+        "1440",
+        "1560",
+        "1589",
+        "2028",
+        "2032",
+        "2060",
+        "2082",
+        "2100",
+        "2131",
+        "2165",
+        "2200",
+        "2204",
+        "2289",
+        "2378",
+        "2528",
+        "3000",
+        "3005",
+        "3100",
+        "3170",
+        "3550",
+        "3706",
+        "3920",
+        "4498",
+        "4622",
+        "4647",
+        "4972",
+        "5040",
+        "5182",
+        "5456",
+        "5655",
+        "5769",
+        "5876",
+        "6000",
+        "6087",
+        "6666",
+        "6940",
+        "6941",
+        "6958",
+        "7000",
+        "8000",
+        "8500",
+        "8505",
+        "9000",
+        "9150",
+        "9870",
+        "9999"
+      ]
+    },
+    "units": "DWELL",
+    "lot_area_m2": {
+      "field": "CALC_ACRE",
+      "nulls": [
+        "0"
+      ],
+      "scale": 4046.8564224
+    },
+    "last_sale_date": {
+      "field": "DEED_DATE",
+      "format": "%y%m%d",
+      "pivot": 26
+    },
+    "last_sale_price": "SALE_PRICE"
+  },
+  "notes": "Publisher: NJ Office of Information Technology, Office of GIS (NJOGIS), from the counties' parcel maps and the assessors' MOD-IV tax list of the Division of Taxation. Landing page: https://nj.gov/njgin/edata/parcels/. Item: 533599bbfbaa4748bf39faf1375a8a9c. Checked live on 2027-01-02: layer 0 has 3,481,240 polygons, pages 2,000 at a time in EPSG:3857 and was last edited on 2026-08-18. NJOGIS says it updates about three times a year, with the tax list each summer. The state plane service https://maps.nj.gov/arcgis/rest/services/Framework/Cadastral/MapServer/0 has the same count and pages 1,000. The statewide geodatabase https://geoapps.nj.gov/njgin/parcel/parcels_MOD4_Statewide.gdb.zip (990 MB) is dated 2026-06-30, older than the layer, and was not opened.\n\nTerms: the NJGIN Data Policy of 2026-12-11, a PDF. license.text joins passages of it with [...]. The landing page repeats the grant in short. The licence field of the ArcGIS item is older, asks for the same credit and holds no limit on redistribution. The policy asks a derivative product to say that it is one, what changed and who made it, so attribution_text does. Whoever changes the pipeline or publishes under another name must revise that line.\n\nOwners: the layer has OWNER_NAME, and it is blank in every row, because the publisher removes it under Daniel's Law (P.L. 2020, c. 125). Never fill it from a county or the tax list. ST_ADDRESS, CITY_STATE, ZIP_CODE and ZIP5 are the owner's mailing address and not the parcel's, so none is mapped. There is no situs postcode. Because no name can be read, the pipeline cannot compare the public text with one.\n\nWithheld use: class 15F is other exempt property. 17,244 of its 43,305 rows name a disabled veteran, or the surviving spouse of one, in FAC_NAME, and the contract withholds such a status. So the code and its wording are withheld for all of 15F, and 15F is left out of the use_class lookup, where it counts as unknown. A tax of 0 tells the same thing (40,064 of those rows), so it is null. FAC_NAME, PROP_USE and NET_VALUE, which is net of exemptions, are not mapped.\n\nJurisdiction: the municipality numbers the parcels, and PAMS_PIN starts with its four-digit code, so a number is unique in the state apart from repeats. The county is used as the jurisdiction, from the first two digits of PCL_MUN. They number the 21 counties in alphabetical order. The lookup has all 564 codes in the layer.\n\nParcel numbers: PAMS_PIN is municipality, block, lot and qualifier. The qualifier QFARM, farmland assessed apart from its house lot, is on 23,427 rows and CONDO on 8,328. Both are runs of four letters, so the public text rule drops these rows from the public profile. Releasing them needs a change to that rule and an ADR. The full profile keeps them. non_parcel takes lot and block 0 and the labels for gores, rights of way, streams and overlaps, about 280 rows.\n\n403,260 rows have no matching MOD-IV record and so no address, class or value. They are kept. PAMS_PIN, block, lot and municipality are never blank.\n\nValues: LAND_VAL and IMPRVT_VAL are assessed values. Municipalities assess at different ratios to market value, so do not compare values across them. total_value is the sum of the two and not NET_VALUE. LAST_YR_TX is the net tax of the year before the list. No field states the year of the list, so roll_year, value_year and tax_year are not mapped.\n\nYR_CONSTR has 261,456 rows outside 1650 to 2026, nearly all 0. The other values found are nulls. A new one would pass. DEED_DATE is YYMMDD with a pivot of 26, which needs raising with the year. SALE_PRICE 1 marks a nominal consideration. CALC_ACRE can come from a deed's dimensions and can differ from the polygon."
+}

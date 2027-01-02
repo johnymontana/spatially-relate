@@ -18,9 +18,11 @@ has no polygons and adds columns to the geometry source that its `joins` names.
 | `broken` | Was verified, now fails |
 | `retired` | No longer used, kept for old releases |
 
-**The US records are verified, except Texas.** The maintainer reviewed the terms of every US
-source on 2027-01-02 and confirmed its class. Texas stays a candidate because nobody has opened
-its official files. Being verified does not open a release to a source: Hawaii is `presumed` and
+**The US records are verified, except those of Montana, New Jersey, Ohio and Texas.** The
+maintainer reviewed the terms of the other US sources and of Texas on 2027-01-02 and confirmed
+their class. Texas stays a candidate because nobody has opened its official files. The records
+of Montana, New Jersey and Ohio were added later that day, and a person has yet to read their
+terms. Being verified does not open a release to a source: Hawaii is `presumed` and
 Florida is `restricted`, and both stay out.
 
 **The Canadian and UK records are candidates.** Their class is a first reading and not a review.
@@ -93,6 +95,9 @@ Neither source supplies an open cadastral polygon here.
 | Hawaii | `us-hi-honolulu-addresses` (table) | `presumed` | no | 205,018 | Fields, counts, terms. A sample run |
 | Mississippi | `us-ms-west` | `open` | yes | 878,999 | Terms, page, all attribute rows. Geometry of a sample |
 | Mississippi | `us-ms-east` | `open` | yes | 1,127,050 | Terms, page, two thirds of the attribute rows. Geometry of a sample |
+| Montana | `us-mt-cadastral` | `presumed` | yes | 921,255 | Layer, fields, counts, terms, on 2027-01-02. A sample run of 10,000 rows |
+| New Jersey | `us-nj-parcels-modiv` | `attribution` | no, blanked by the publisher | 3,481,240 | Layer, fields, counts, terms, on 2027-01-02. A sample run of 12,000 rows |
+| Ohio | `us-oh-statewide` | `presumed` | no | 6,313,610 | Layer, fields, counts, terms, on 2027-01-02. A sample run of 14,000 rows |
 | Texas | `us-tx-stratmap` | `open` | yes | about 14.8 million (a third party's 2025 copy) | Catalogue, file list, schema document, licence. **Not the files**: their host refuses automated requests |
 | Utah | `us-ut-parcels` | `attribution` | no | 1,605,612 | Layer, counts, terms. A sample run |
 | Utah | `us-ut-lir`, `us-ut-lir-buildings` (tables) | `attribution` | no | 28 and 27 county layers | Fields and counts of every layer, terms. A sample run |
@@ -169,6 +174,15 @@ fresh collection. The Virginia tables now share a download for identical URLs.
   commercial use. The maintainer decided on 2027-01-01 to hold Hawaii until the review settles
   which text applies. This is an exception to the rule above that a record takes the more
   restrictive class. Kauai County's and Honolulu's tables carry terms of their own as well.
+- **Montana** and **Ohio** are `presumed`. Each publisher offers the data to the public with a
+  disclaimer and says nothing about redistribution. Both wait for the legal review. Montana's
+  notice also cites a state law on lists of persons, and the dates in Ohio's layer that were
+  sampled are from 2023.
+- **New Jersey** grants redistribution, also in paid products, and asks a derivative product to
+  say so, which the credit line does. A person must still read the policy and add
+  `license.reviewed`. About 31,800 rows have the qualifier `QFARM` or `CONDO` in their number,
+  and the rule for [public text](../schema/parcel.md#public-text) drops them. Most of them are
+  the state's farmland.
 - **Texas** remains unverified, though its licence has been reviewed. The download host answered HTTP 403. No official county
   archive was opened. [Check a local county archive](#check-a-texas-county-archive) before
   considering this source for a release.
