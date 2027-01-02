@@ -122,6 +122,10 @@ release tag before relying on a feature in an installed package.
 | [0103](ADR/0103.md) | Geometry | Prepare bounded metric windows with GDAL and PROJ outside the runtime | proposed · maintainer review pending | implemented | [Source](../../terrain/projected.py) · [Evidence](ADR/0103.md#evidence) |
 | [0104](ADR/0104.md) | Geometry | Expose ellipsoidal controls and convergence in the preparation frame | proposed · maintainer review pending | implemented | [Source](../../terrain/frame.py) · [Evidence](ADR/0104.md#evidence) |
 | [0105](ADR/0105.md) | Geometry | Measure sampled terrain horizons and prepare resumable height grids | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/horizon.rs) · [Evidence](ADR/0105.md#evidence) |
+| [0106](ADR/0106.md) | Import | Verify bounded ArcGIS revisions and retain native vector evidence | proposed · maintainer review pending | implemented | [Source](../../terrain/vectors.py) · [Evidence](ADR/0106.md#evidence) |
+| [0107](ADR/0107.md) | Geometry | Stage versioned regional layers and shared terrain lattices | proposed · maintainer review pending | implemented | [Source](../../terrain/atlas.py) · [Evidence](ADR/0107.md#evidence) |
+| [0108](ADR/0108.md) | Geometry | Bound skyline surveys and preserve validity in optical composites | proposed · maintainer review pending | implemented | [Source](../../terrain/skyline.py) · [Evidence](ADR/0108.md#evidence) |
+| [0109](ADR/0109.md) | Geometry | Generate registered paper coordinates, contours and masked profiles | proposed · maintainer review pending | implemented | [Source](../../terrain/cartography.py) · [Evidence](ADR/0109.md#evidence) |
 | [0113](ADR/0113.md) | Browser | Import parcels from a release in the browser with the importer's own checks | accepted | implemented | [Source](../../crates/relate-geo-web/src/parcels.rs) · [Evidence](ADR/0113.md#evidence) |
 | [0114](ADR/0114.md) | Enrichment | Use the signed geodesic area to choose the enclosed pole | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/longitude.rs) · [Evidence](ADR/0114.md#evidence) |
 
