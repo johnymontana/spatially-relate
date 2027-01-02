@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bare rings that circle a pole once can change their stored `bbox`, `loc` and joins when long, steep edges put the smaller geodesic region around the other pole. Import affected layers again and repeat their joins. The `areaM2` value stays the same. Joins also refuse rings whose geodesic sides are nearly equal (#317).
+
 ## 1.0.0 - 2027-01-01
 
 ### Upgrading from 0.6.0
