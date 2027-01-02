@@ -128,6 +128,7 @@ release tag before relying on a feature in an installed package.
 | [0109](ADR/0109.md) | Geometry | Generate registered paper coordinates, contours and masked profiles | proposed · maintainer review pending | implemented | [Source](../../terrain/cartography.py) · [Evidence](ADR/0109.md#evidence) |
 | [0110](ADR/0110.md) | Import | Prepare public land, vegetation and atmospheric windows off the runtime path | proposed · maintainer review pending | implemented | [Source](../../terrain/land.py) · [Evidence](ADR/0110.md#evidence) |
 | [0111](ADR/0111.md) | Geometry | Measure swept discs against versioned metric layers | proposed · maintainer review pending | implemented | [Source](../../browser/footprints.js) · [Evidence](ADR/0111.md#evidence) |
+| [0112](ADR/0112.md) | Import | Keep historical fire reports separate from annual burn severity | proposed · maintainer review pending | implemented | [Source](../../terrain/history.py) · [Evidence](ADR/0112.md#evidence) |
 | [0113](ADR/0113.md) | Browser | Import parcels from a release in the browser with the importer's own checks | accepted | implemented | [Source](../../crates/relate-geo-web/src/parcels.rs) · [Evidence](ADR/0113.md#evidence) |
 | [0114](ADR/0114.md) | Enrichment | Use the signed geodesic area to choose the enclosed pole | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo/src/longitude.rs) · [Evidence](ADR/0114.md#evidence) |
 
