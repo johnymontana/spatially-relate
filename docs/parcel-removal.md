@@ -5,7 +5,7 @@ agency's data withdrawn. [What we publish and why](parcel-data-policy.md) is a s
 
 **Private reporting is open.** This project has not published a parcel release yet.
 The steps below describe how we plan to handle removals. The
-[policy](adr/ADR/0086.md) still awaits maintainer approval.
+maintainer accepted the [policy](adr/ADR/0086.md) on 2027-01-02.
 
 ## Before you start
 
