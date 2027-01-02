@@ -198,6 +198,29 @@ export interface Visibility extends Metadata {
   rows: (View & { observerIndex: number; stationM: number })[];
   windows: (View & { startM: number; endM: number; occurrence: number })[];
 }
+export interface HorizonQuery {
+  frame: string; datum: string;
+  observers: readonly { deck: XYZ; eyeHeightM: number }[];
+  /** Absolute points including target elevation. */
+  targets: readonly XYZ[];
+  stepM: number; curvatureCoefficient?: number;
+  canopyM?: number; clearingM?: number;
+  completeObstacles?: boolean; maxRays: number; offset?: number; select?: Select;
+}
+export interface Horizon extends Metadata {
+  offset: number; complete: boolean; nextStation: number | null; completeObstacles: boolean;
+  rows: {
+    observerIndex: number; targetIndex: number; distanceM: number;
+    /** Clockwise from the positive Y axis in the projected grid. */
+    azimuthDeg: number | null;
+    state: "visible" | "blocked" | "unknown";
+    reason: "coincident" | "terrainGap" | "blockedEye" | "terrain" | "canopy" |
+      "partialModel" | "modelClear";
+    groundM: number | null; minimumHeightM: number | null; marginM: number | null;
+    minClearanceM: number | null; horizonDeg: number | null;
+    crest: { kind: "terrain" | "canopy"; point: XYZ; distanceM: number; groundM: number } | null;
+  }[];
+}
 export interface Raster {
   readonly band: OpenBand;
   points(input: Points, options?: Options): Promise<Samples>;
@@ -208,6 +231,7 @@ export interface Raster {
   /** Summarise zones in every slice of a run along one axis. */
   zoneSeries(input: ZoneSeries, options?: Options): Promise<ZoneColumns>;
   visibility(input: SightLines, options?: Options): Promise<Visibility>;
+  horizon(input: HorizonQuery, options?: Options): Promise<Horizon>;
 }
 export function openRaster(spec: Band, pixels: Pixels | TileReader,
   options?: { rasterWasm?: InitInput }): Promise<Raster>;

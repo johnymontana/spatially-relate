@@ -30,6 +30,7 @@ pub fn analyze(session: &mut impl Session, args: Envelope) -> Result<(), String>
         | "point-series"
         | "zone-series"
         | "visibility"
+        | "horizon"
         | "surface-from-height" => raster::run(op, input)?,
         "corridor" | "substring" | "project" | "overlay" | "overlay-windows"
         | "interior-metres" | "assess-crossing" => geometry::run(op, input)?,
@@ -44,7 +45,7 @@ pub fn analyze(session: &mut impl Session, args: Envelope) -> Result<(), String>
             return Err(concat!(
                 "choose --operation corridor, substring, project, overlay, overlay-windows, ",
                 "interior-metres, assess-crossing, points, profile, zones, ",
-                "point-series, zone-series, visibility, surface-from-height, ",
+                "point-series, zone-series, visibility, horizon, surface-from-height, ",
                 "buffer, union, clip, difference, simplify or feature-page"
             )
             .into());

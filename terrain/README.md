@@ -35,3 +35,16 @@ a projected metre CRS. Geographic pairs are longitude then latitude. Use
 `inverse` and `forward` for WGS84 bearings and metres. A grid bearing plus
 the observer's convergence gives a local true tangent. Use the inverse
 geodesic for long distances.
+
+## Sightlines and area
+
+Use the [Rust horizon example](../crates/relate-geo-raster/examples/horizon.rs)
+to query specific rays across a local Float32 grid. See the
+[native reference](../docs/native-terrain.md) for units and paging. For an
+entire square-cell grid use `terrain.viewshed.bake` with a path, a dedicated
+scratch directory, grid shape, cell size and one or more `Observer` objects.
+Eye elevations are absolute. A finite `max_batches` pauses after that many
+strips. Call again with the same inputs and directory to resume. Read
+`overlaps` only after completion. This uses one Float64 per cell and observer
+on disk plus an active strip. [Fixtures](test_viewshed.py) demonstrate
+missing samples, checkpoint checks and multi-observer resumption.

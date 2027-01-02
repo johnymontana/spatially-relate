@@ -36,6 +36,7 @@ OPERATIONS = {
     "point-series": "band, data, valid?, input (points, along, select?, reduce?, series?), limits?",
     "zone-series": "band, data, valid?, input (zones, along, select?, reduce?, weights?), limits?",
     "visibility": "band, data, valid?, input, limits?",
+    "horizon": "band, data, valid?, input, limits?",
     "surface-from-height": "ground, height, input, limits?",
 }
 ROUTES = ["waypoints", "alternatives", "match-track", "access"]

@@ -121,6 +121,7 @@ release tag before relying on a feature in an installed package.
 | [0102](ADR/0102.md) | Import | Resolve public elevation and optical surveys during preparation | proposed · maintainer review pending | implemented | [Source](../../terrain/catalog.py) · [Evidence](ADR/0102.md#evidence) |
 | [0103](ADR/0103.md) | Geometry | Prepare bounded metric windows with GDAL and PROJ outside the runtime | proposed · maintainer review pending | implemented | [Source](../../terrain/projected.py) · [Evidence](ADR/0103.md#evidence) |
 | [0104](ADR/0104.md) | Geometry | Expose ellipsoidal controls and convergence in the preparation frame | proposed · maintainer review pending | implemented | [Source](../../terrain/frame.py) · [Evidence](ADR/0104.md#evidence) |
+| [0105](ADR/0105.md) | Geometry | Measure sampled terrain horizons and prepare resumable height grids | proposed · maintainer review pending | implemented | [Source](../../crates/relate-geo-raster/src/horizon.rs) · [Evidence](ADR/0105.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

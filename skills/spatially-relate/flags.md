@@ -185,7 +185,7 @@ Read-only command. Use [geometry and terrain examples](../../extensions/geo-anal
 
 | Flag | Meaning |
 | --- | --- |
-| `--operation` | `corridor`, `substring`, `project`, `overlay`, `overlay-windows`, `interior-metres`, `assess-crossing`, `feature-page`, `points`, `profile`, `zones`, `point-series`, `zone-series`, `visibility` or `surface-from-height` |
+| `--operation` | `corridor`, `substring`, `project`, `overlay`, `overlay-windows`, `interior-metres`, `assess-crossing`, `feature-page`, `points`, `profile`, `zones`, `point-series`, `zone-series`, `visibility`, `horizon` or `surface-from-height` |
 | `--request` | Inline JSON or an explicit `@file`. Read the reply from `details.result` with `--json`. |
 | `--json` | Print the run summary as one JSON object and nothing else |
 

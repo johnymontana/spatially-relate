@@ -1,5 +1,5 @@
 // Run from a checkout after building the browser package and installing
-// geo-analyze. All seven requests use the same grids in both hosts.
+// geo-analyze. All requests use the same grids in both hosts.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -33,7 +33,7 @@ const asJSON = result => JSON.parse(JSON.stringify(result, (_, value) =>
 
 const dir = mkdtempSync(join(tmpdir(), "relate-terrain-"));
 try {
-  for (const op of ["points", "profile", "zones", "point-series", "zone-series", "visibility", "surface-from-height"]) {
+  for (const op of ["points", "profile", "zones", "point-series", "zone-series", "visibility", "horizon", "surface-from-height"]) {
     const path = fileURLToPath(new URL(`./${op}.json`, import.meta.url));
     const request = JSON.parse(readFileSync(path, "utf8"));
     const actual = execFileSync(process.env.RELATE_BIN || "relate", [

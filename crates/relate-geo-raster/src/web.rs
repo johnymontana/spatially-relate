@@ -217,6 +217,7 @@ pub async fn query(
         "points" => samples(grid.points(serde_json::from_str(&request)?).await?, &grid),
         "profile" => samples(grid.profile(serde_json::from_str(&request)?).await?, &grid),
         "zones" => report(grid.zones(serde_json::from_str(&request)?).await?, &grid),
+        "horizon" => report(grid.horizon(serde_json::from_str(&request)?).await?, &grid),
         "pointSeries" => point_series(
             grid.point_series(serde_json::from_str(&request)?).await?,
             &grid,
