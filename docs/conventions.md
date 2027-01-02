@@ -65,7 +65,7 @@ Rules:
   [seeded test](../crates/relate-geo/tests/polar.rs) found no disagreement
   in 100,000 extreme rings, down from 5,855 with the old midpoint rule.
   The two ambiguity checks refused 464 rings, including all 260 refused
-  by the old midpoint check. See [ADR 0110](adr/ADR/0110.md).
+  by the old midpoint check. See [ADR 0114](adr/ADR/0114.md).
   One edge from 180° to −180°
   that its `bbox` takes all the way around is stored as written, but a
   predicate refuses it in a feature this wide unless it follows a pole.
@@ -104,7 +104,7 @@ only circles the pole (0°, 90°, 180°, −90° and back to 0°) has no inside
 on a flat map. It is stored with the longitudes `[-180, 180]` and
 latitudes up to the pole on the smaller geodesic side. An exact tie or
 an area too small to distinguish its sign reliably keeps the earlier
-midpoint choice ([ADR 0110](adr/ADR/0110.md)). A join refuses a ring
+midpoint choice ([ADR 0114](adr/ADR/0114.md)). A join refuses a ring
 whose two sides are nearly equal by either measure. `--validate` rejects
 bare rings. If a layer includes bare rings with long, steep edges, import
 it again and repeat its joins. Its `bbox` and `loc` may change (#317).
