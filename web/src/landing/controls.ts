@@ -16,6 +16,7 @@ const layerIcons: Record<Layer, Kind> = {
   Stop: "stop",
   GreenSpace: "green",
   Junction: "junction",
+  Parcel: "parcel",
 };
 const descriptions: Record<Layer, string> = {
   Place: "Points of interest",
@@ -24,13 +25,20 @@ const descriptions: Record<Layer, string> = {
   Stop: "Stations and stops",
   GreenSpace: "Park and garden boundaries",
   Junction: "Junctions and directed streets",
+  Parcel: "Land records, Wisconsin only",
 };
+
+// The layers whose features are polygons.
+const areas: Layer[] = ["Building", "GreenSpace", "Parcel"];
 
 const presets: Record<string, Partial<Settings> & { layers: Layer[] }> = {
   nearby: { layers: ["Place"], near: true },
   transit: { layers: ["Place", "Stop"], nearest: true },
   footprints: { layers: ["Address", "Building"], topology: "within" },
   parks: { layers: ["Building", "GreenSpace"], near: true, geometry: true },
+  // Most of the places lie on some parcel, so most of the parcels are needed.
+  land: { layers: ["Place", "Parcel"], topology: "within", limit: 200 },
+  lots: { layers: ["Parcel"], topology: "touches", metrics: true, limit: 120 },
   grid: { layers: ["Place"], cells: true },
   mesh: { layers: ["Junction"], mesh: "delaunay" },
   route: { layers: ["Junction"], path: true },
@@ -161,7 +169,7 @@ export function controls(onchange: () => void) {
     el("processing").querySelector("b")!.textContent = String(count);
     summary.textContent = count > 1 ? count + " operations" : String(labels[0] || "Layers only");
     summary.title = labels.join(", ");
-    const polygonPair = [from.value, to.value].every((v) => v === "Building" || v === "GreenSpace");
+    const polygonPair = [from.value, to.value].every((v) => areas.includes(v as Layer));
     input("metrics").parentElement!.hidden = !polygonPair || !select("topology").value;
     select("tolerance").parentElement!.hidden =
       select("topology").value !== "touches" &&
@@ -174,7 +182,7 @@ export function controls(onchange: () => void) {
     select("band").disabled = !enabled("reach");
     select("k").disabled = !(enabled("nearest") || enabled("matrix") || enabled("facility"));
     select("snapLimit").disabled = !(enabled("matrix") || enabled("snap") || enabled("facility"));
-    const area = [from.value, to.value].some((v) => v === "Building" || v === "GreenSpace");
+    const area = [from.value, to.value].some((v) => areas.includes(v as Layer));
     el("measure").hidden = !area || !enabled("near");
     input("directed").parentElement!.hidden =
       from.value !== to.value ||
@@ -205,7 +213,7 @@ export function controls(onchange: () => void) {
     ] as const)
       input(key).checked = !!p[key];
     distance.value = radius.value = "125";
-    select("limit").value = "40";
+    select("limit").value = String(p.limit ?? 40);
     select("k").value = String(p.k ?? 2);
     select("mesh").value = p.mesh ?? "";
     select("topology").value = p.topology ?? "";

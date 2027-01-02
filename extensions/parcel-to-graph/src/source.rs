@@ -32,6 +32,10 @@ pub trait ParcelFile: FeatureSource {
     fn transfer_bytes(&mut self) -> io::Result<u64> {
         Ok(0)
     }
+    /// Ask a server for all of that read, and keep none of it.
+    fn request_all(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl ParcelFile for GeoparquetSource {
@@ -80,6 +84,9 @@ impl ParcelFile for ObjectSource {
     }
     fn transfer_bytes(&mut self) -> io::Result<u64> {
         ObjectSource::transfer_bytes(self)
+    }
+    fn request_all(&mut self) -> io::Result<()> {
+        ObjectSource::request_all(self)
     }
 }
 
@@ -453,6 +460,19 @@ impl Source {
             cost.upload = release.files.uploaded();
         }
         Ok(cost)
+    }
+
+    /// Ask for the columns of every part, so that a supply notes them all
+    /// in one round.
+    pub fn request_all(&mut self) -> Result<(), String> {
+        let mut waiting = None;
+        for part in &mut self.parts {
+            match part.file.request_all() {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => waiting = Some(e),
+                other => other.map_err(|e| named(&part.name, e))?,
+            }
+        }
+        waiting.map_or(Ok(()), |e| Err(e.to_string()))
     }
 
     /// What the last pass over the parts read.

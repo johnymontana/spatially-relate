@@ -241,6 +241,69 @@ fn roadside_script_plans_imports_and_returns_one_geometry_per_building() {
 }
 
 #[test]
+fn circumpolar_joins_match_the_command() {
+    let Some(env) = Env::new() else { return };
+    env.install("geo-import");
+    env.install("geo-enrich");
+    let mcp = env.store("lab");
+    let cli = env.store("cli");
+    for store in [&mcp, &cli] {
+        env.run_checked(
+            "geo-import",
+            store,
+            &[
+                &e2e::fixture("circumpolar.csv"),
+                "--label",
+                "Area",
+                "--key",
+                "id",
+                "--strict",
+            ],
+        );
+    }
+
+    // MCP has no side filters. Join the entire fixture on both stores.
+    let mut lines = String::from(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+"#,
+    );
+    for (id, predicate) in [(2, "touches"), (3, "within")] {
+        let mut flags = vec!["--from", "Area", "--to", "Area", "--predicate", predicate];
+        let mut args = json!({"from":"Area","to":"Area","predicate":predicate});
+        if predicate == "touches" {
+            flags.extend(["--props", "sharedBoundaryM"]);
+            args["props"] = json!(["sharedBoundaryM"]);
+        }
+        env.run_checked("geo-enrich", &cli, &flags);
+        lines += &format!(
+            "{}\n",
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"geo-enrich","arguments":args}})
+        );
+    }
+    let all = exchange(&env, &lines, &["--allow-writes"]);
+    for id in [2, 3] {
+        assert_eq!(success(&all, id)["recorded"], true);
+    }
+
+    let touches = "MATCH (a:Area)-[r:TOUCHES]->(b:Area) RETURN a.key AS a, b.key AS b, \
+                   r.sharedBoundaryM AS m ORDER BY a.key, b.key";
+    let within = "MATCH (a:Area)-[:WITHIN]->(b:Area) RETURN a.key AS a, b.key AS b \
+                  ORDER BY a.key, b.key";
+    let pairs = env.query(&cli, touches);
+    assert!(pairs.as_array().unwrap().iter().any(|row| {
+        row["a"] == "boreal" && row["b"] == "siberia" && row["m"].as_f64().is_some_and(|m| m > 0.)
+    }));
+    assert_eq!(env.query(&mcp, touches), pairs);
+    let pairs = env.query(&cli, within);
+    assert!(pairs
+        .as_array()
+        .unwrap()
+        .contains(&json!({"a":"cap","b":"arctic"})));
+    assert_eq!(env.query(&mcp, within), pairs);
+}
+
+#[test]
 fn a_pinned_release_alias_only_applies_to_overture() {
     let Some(env) = Env::new() else { return };
     env.install("overture-to-graph");

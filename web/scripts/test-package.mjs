@@ -90,7 +90,7 @@ try {
   const { runs, ...facts } = result;
   assert.equal(runs.length, 3);
   assert.deepEqual(facts, {
-    commands: 9, positional: "FILE", joined: 4, reopened: 4, csv: true,
+    commands: 10, positional: "FILE", joined: 4, reopened: 4, csv: true,
     fixture: "spatially-relate-fixtures", profile: "spatially-relate-workspace",
     isolated: 0, layers: 2, sites: 5, places: 5, bands: 2, stops: 2,
     fetched: 4, ranged: 6, zarr: [36, 19, "degC", 1363, 1300, 7],
@@ -107,7 +107,7 @@ try {
   assert.ifError(scenario.error);
   assert.deepEqual(scenario.results, [["yard",1,10], ["yard",2,5], ["plant",1,16], ["plant",2,8]]);
   await roadside(browser,root,pkg);
-  console.log("Packed ESM and TypeScript consumer passed in Chromium (nine commands, OPFS, memory and ontologies).");
+  console.log("Packed ESM and TypeScript consumer passed in Chromium (ten commands, OPFS, memory and ontologies).");
   // The raster-only build must have just the original single-worker entry.
   writeFileSync(join(root, "main.js"), main);
   await testRaster(config(), page, server.resolvedUrls.local[0]);

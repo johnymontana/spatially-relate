@@ -125,16 +125,23 @@ pub fn geodesic_length_m(ls: &LineString<f64>) -> f64 {
 /// enclosing more than a hemisphere is therefore measured as its
 /// complement; that is the documented limit.
 fn ring_area_perimeter(ring: &LineString<f64>) -> (f64, f64) {
+    let (signed, perimeter) = signed_ring_area_perimeter(ring, &Geodesic::wgs84());
+    (signed.abs(), perimeter)
+}
+
+/// With counterclockwise winding, a positive area puts the smaller
+/// geodesic region on the left. Use this same measurement to pick the
+/// pole when a ring winds once around the globe.
+pub(crate) fn signed_ring_area_perimeter(ring: &LineString, earth: &Geodesic) -> (f64, f64) {
     if ring.0.len() < 3 {
         return (0.0, 0.0);
     }
-    let g = Geodesic::wgs84();
-    let mut pa = PolygonArea::new(&g, Winding::CounterClockwise);
+    let mut pa = PolygonArea::new(earth, Winding::CounterClockwise);
     for c in &ring.0 {
         pa.add_point(c.y, c.x);
     }
     let (perimeter, area, _) = pa.compute(true);
-    (area.abs(), perimeter)
+    (area, perimeter)
 }
 
 /// Geodesic area of a polygon in square metres (holes subtract).

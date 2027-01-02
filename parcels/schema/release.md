@@ -46,7 +46,7 @@ reader never needs a directory listing.
 | --- | --- |
 | A base: `https://data.example.org/parcels`, `./mirror` | The release that `<base>/latest.json` names |
 | A base and a release id: `https://data.example.org/parcels/2027.01` | That release, **pinned**. `latest.json` is not read |
-| `latest`, or a release id alone | The same two, at the project's own base. There is none yet, so the importer refuses them and says so. A local directory with such a name is written `./2027.01` |
+| `latest`, or a release id alone | The same two, at the project's own base, `https://parcels.spatially-relate.org`. A local directory with such a name is written `./2027.01` |
 
 - A slash at the end is ignored. The value is pinned exactly when its last segment matches
   the pattern of a release id.

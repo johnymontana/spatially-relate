@@ -5,6 +5,7 @@ import { StreetMap, type MapStyle } from "./map";
 import { controls } from "./controls";
 import { locations } from "./location";
 import { download } from "./ingest";
+import { parcels } from "./parcels";
 import { recipe } from "./recipe";
 import { replay } from "./replay";
 import type { Kind, Link, Place, Request, Result, Ring } from "./model";
@@ -100,7 +101,7 @@ function select(id: string | null) {
   inspector.querySelector("h3")!.textContent = place.name;
   const attributes = el("attributes");
   attributes.textContent = Object.entries(place.properties ?? {})
-    .map(([k, v]) => k.replaceAll("_", " ") + " · " + String(v).replaceAll("_", " "))
+    .map(([k, v]) => k.replaceAll("_", " ").replace(/[A-Z]/g, (c) => " " + c.toLowerCase()) + " · " + String(v).replaceAll("_", " "))
     .join("  /  ");
   attributes.hidden = !attributes.textContent;
   const nearby = el("nearby");
@@ -115,6 +116,10 @@ function select(id: string | null) {
     nearby.append(item);
   }
   if (!nearby.childElementCount) nearby.textContent = "No connections for this feature.";
+}
+
+function releases({ release, parcels, parcelRelease }: typeof active) {
+  return "Overture " + release + (parcels.length ? ", parcels " + parcelRelease : "");
 }
 
 async function run(ring: Ring) {
@@ -136,7 +141,7 @@ async function run(ring: Ring) {
   el("engine").hidden = true;
   el("release").textContent = "";
   legend([]);
-  progress("Fetching live data from Overture Maps…");
+  progress("Fetching live data…");
   if (data) {
     graph.draw([], []);
     map.show([]);
@@ -157,13 +162,18 @@ async function run(ring: Ring) {
         });
       };
     }
-    const input = await download(ring, settings.layers, controller.signal, progress);
+    const overture = settings.layers.filter((label) => label !== "Parcel");
+    const input = await download(ring, overture, controller.signal, progress);
+    if (settings.layers.includes("Parcel")) {
+      progress("Downloading parcels…");
+      Object.assign(input, await parcels(ring, controller.signal));
+    }
     if (id !== serial) return;
     progress("Building graph in Relate WASM…");
     const plan = (active = recipe(ring, settings, input));
     options.counts(plan.counts, plan.available);
     options.endpoints(plan.choices);
-    el("release").textContent = "Overture release " + plan.release + ".";
+    el("release").textContent = releases(plan) + ".";
     worker.postMessage({ id, steps: plan.steps } satisfies Request);
   } catch (error) {
     if (id === serial)
@@ -201,8 +211,17 @@ function receive(result: Result) {
   const loaded = [...active.counts.values()].reduce((a, b) => a + b, 0);
   const total = [...active.available.values()].reduce((a, b) => a + b, 0);
   el("engine").title =
-    "Overture " + active.release + " · " + loaded + " of " + total + " matching features loaded";
+    releases(active) + " · " + loaded + " of " + total + " matching features loaded";
   el("engine").textContent = loaded < total ? loaded + " of " + total + " loaded" : "Relate WASM";
+  if (active.settings.layers.includes("Parcel") && !active.parcels.length) {
+    const visit = document.createElement("button");
+    visit.textContent = "Go to Madison, WI";
+    visit.onclick = location.parcels;
+    if (!nodes.length) {
+      status.textContent = active.notes.join(" ") + " ";
+      status.append(visit);
+    }
+  }
   if (nodes.length && active.notes.length) {
     el("notice").textContent = active.notes.join(" ");
     el("notice").hidden = false;
@@ -231,8 +250,7 @@ el("view").onclick = () => {
   for (const edge of edges) types.set(edge.type, 1 + (types.get(edge.type) ?? 0));
   const breakdown = [...types].map(([type, n]) => n + " " + type).join(", ");
   el("summary").textContent = nodes.length
-    ? "Overture " +
-      active.release +
+    ? releases(active) +
       ". " +
       [...active.counts]
         .map(([key, n]) => key + " (" + n + " of " + active.available.get(key) + ")")

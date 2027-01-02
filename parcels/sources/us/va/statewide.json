@@ -4,7 +4,7 @@
     "country": "us",
     "region": "va"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "http",
     "url": "https://www.arcgis.com/sharing/rest/content/items/29627d7c051a47dc8ce71b4484531ab3/data",
@@ -18,7 +18,11 @@
     "url": "https://www.arcgis.com/home/item.html?id=29627d7c051a47dc8ce71b4484531ab3",
     "text": "https://creativecommons.org/publicdomain/zero/1.0/",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": false
@@ -168,5 +172,5 @@
       }
     }
   },
-  "notes": "Verified live on 2027-01-01: the item (2026 Q4, modified 2026-12-17, 993,501,450 bytes), the directory of the archive, the layer definition and the first 9,000 features of the geodatabase read through byte ranges, and the count of 4,178,658 features, equal in the geodatabase and in the map service. The whole file was not downloaded. VGIN collects the layer from localities, which are asked to send data twice a year; LASTUPDATE runs from 2017 (Martinsville) and 2021 (Lee County) to December 2026. Rappahannock County is not in the layer. The layer has two numbers. PARCELID is used here. In 19 localities it is blank, a map sheet or an internal number that many parcels share, and PTM_ID (the tax map number) tells at least 5 points more of the rows apart: us-va-tax-map has those, and access.where leaves them out. Smyth County (51173) would qualify, but its PTM_ID holds free text with names of owners, so it stays here with a PARCELID that repeats often. About 98,000 of the 3,721,841 rows have no number and drop out: all of Lee County (51105, 59,637), Amelia (51007, 10,586) and Buena Vista (51530, 3,662), and 8,401 in Stafford. The non_parcel pattern takes every PARCELID without a digit, because such a text is a label (ROW, CEMETERY, FOREST, sometimes a name) and parcel_id is public. Loosening it could publish a person's name. The towns Bedford, Colonial Beach, Culpeper and Farmville have a 7-digit FIPS of their own and are mapped to the county. 221 numbers of Colonial Beach are also in Westmoreland County, and a repeat gets #2 unless it is an exact duplicate. Farmville lies partly in Cumberland County; all of it goes to Prince Edward. license.text is the whole licence field of the item, which is the CC0 URL. The metadata of the layer inside the geodatabase says the same in words, as its use limitation: \"As of October 2026, VGIN Base Map data publications leverage to the CC0 license:  https://creativecommons.org/publicdomain/zero/1.0/\". Some localities publish their own copy under stricter terms, and the metadata of the tables of Bath and Accomack counties in the companion file asks for approval before redistribution: a reviewer should weigh that against the CC0 statement of VGIN. Attributes come from the companion file of local tables, with one record for each locality that is mapped."
+  "notes": "Verified live on 2027-01-01: the item (2026 Q4, modified 2026-12-17, 993,501,450 bytes), the directory of the archive, the layer definition and the first 9,000 features of the geodatabase read through byte ranges, and the count of 4,178,658 features, equal in the geodatabase and in the map service. The whole file was not downloaded. VGIN collects the layer from localities, which are asked to send data twice a year; LASTUPDATE runs from 2017 (Martinsville) and 2021 (Lee County) to December 2026. Rappahannock County is not in the layer. The layer has two numbers. PARCELID is used here. In 19 localities it is blank, a map sheet or an internal number that many parcels share, and PTM_ID (the tax map number) tells at least 5 points more of the rows apart: us-va-tax-map has those, and access.where leaves them out. Smyth County (51173) would qualify, but its PTM_ID holds free text with names of owners, so it stays here with a PARCELID that repeats often. About 98,000 of the 3,721,841 rows have no number and drop out: all of Lee County (51105, 59,637), Amelia (51007, 10,586) and Buena Vista (51530, 3,662), and 8,401 in Stafford. The non_parcel pattern takes every PARCELID without a digit, because such a text is a label (ROW, CEMETERY, FOREST, sometimes a name) and parcel_id is public. Loosening it could publish a person's name. The towns Bedford, Colonial Beach, Culpeper and Farmville have a 7-digit FIPS of their own and are mapped to the county. 221 numbers of Colonial Beach are also in Westmoreland County, and a repeat gets #2 unless it is an exact duplicate. Farmville lies partly in Cumberland County; all of it goes to Prince Edward. license.text is the whole licence field of the item, which is the CC0 URL. The metadata of the layer inside the geodatabase says the same in words, as its use limitation: \"As of October 2026, VGIN Base Map data publications leverage to the CC0 license:  https://creativecommons.org/publicdomain/zero/1.0/\". Some localities publish their own copy under stricter terms, and the metadata of the tables of Bath and Accomack counties in the companion file asks for approval before redistribution: the maintainer reviewed the terms on 2027-01-02 and confirmed the class under the CC0 statement of VGIN. Attributes come from the companion file of local tables, with one record for each locality that is mapped."
 }

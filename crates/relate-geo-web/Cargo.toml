@@ -20,6 +20,7 @@ relate-geo-io = { path = "../relate-geo-io", default-features = false, features 
     "shapefile",
     "flatgeobuf",
     "geoparquet",
+    "ranges",
     "geopackage",
     "gpx",
 ] }
@@ -32,6 +33,8 @@ geo-describe = { path = "../../extensions/geo-describe" }
 osm-to-graph = { path = "../../extensions/osm-to-graph" }
 gtfs-to-graph = { path = "../../extensions/gtfs-to-graph" }
 overture-to-graph = { path = "../../extensions/overture-to-graph" }
+# Without its own transport: src/parcels.rs supplies the bytes.
+parcel-to-graph = { path = "../../extensions/parcel-to-graph", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 wasm-bindgen = "0.2"

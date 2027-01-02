@@ -145,7 +145,7 @@ struct Reply {
     body: Vec<u8>,
 }
 
-async fn fetch_once(url: &str, range: Option<&str>) -> Result<Reply, String> {
+async fn fetch_once(url: &str, range: Option<&str>, follow: bool) -> Result<Reply, String> {
     let fetch = fetch_fn()?;
     let init = js_sys::Object::new();
     Reflect::set(
@@ -157,6 +157,9 @@ async fn fetch_once(url: &str, range: Option<&str>) -> Result<Reply, String> {
     // The default, "same-origin", can send cookies for an app-hosted
     // upload. The command contract calls for anonymous reads everywhere.
     Reflect::set(&init, &"credentials".into(), &"omit".into()).map_err(|e| js_text(&e))?;
+    if !follow {
+        Reflect::set(&init, &"redirect".into(), &"error".into()).map_err(|e| js_text(&e))?;
+    }
     let headers = js_sys::Object::new();
     if let Some(range) = range {
         Reflect::set(&headers, &JsValue::from_str("Range"), &range.into())
@@ -212,8 +215,26 @@ async fn get(
     traffic: &Traffic,
     footer: bool,
 ) -> Result<Reply, String> {
+    exchange(url, range, traffic, footer, None).await
+}
+
+/// The same. `strict` is for a file of a host that the user named: no
+/// redirect is followed, a missing file is a reply with its status, and a
+/// body longer than this is refused.
+async fn exchange(
+    url: &str,
+    range: Option<String>,
+    traffic: &Traffic,
+    footer: bool,
+    strict: Option<u64>,
+) -> Result<Reply, String> {
     if traffic.control.is_some() {
-        let request = traffic.tell("fetch", json!({"url":url,"range":range,"footer":footer}))?;
+        let mut ask = json!({"url":url,"range":range,"footer":footer});
+        if let Some(max) = strict {
+            ask["strict"] = json!(true);
+            ask["maxBytes"] = json!(max);
+        }
+        let request = traffic.tell("fetch", ask)?;
         let result = JsFuture::from(Promise::unchecked_from_js(request))
             .await
             .map_err(|e| js_text(&e))?;
@@ -235,7 +256,7 @@ async fn get(
             sleep(200 * u32::pow(attempt, 2)).await;
         }
         traffic.request(footer);
-        match fetch_once(url, range.as_deref()).await {
+        match fetch_once(url, range.as_deref(), strict.is_none()).await {
             Ok(reply) => {
                 traffic.received(footer, reply.body.len());
                 if matches!(reply.status, 429 | 500 | 502 | 503 | 504) {
@@ -323,6 +344,37 @@ async fn get_range(
         )),
         s => Err(status_error(url, s)),
     }
+}
+
+/// Fetch what a [`Supply`](io_remote::supply::Supply) could not answer, a
+/// few requests at a time.
+pub(crate) async fn fill(
+    supply: &io_remote::supply::Supply,
+    wanted: Vec<io_remote::supply::Want>,
+    traffic: &Traffic,
+) -> Result<(), String> {
+    in_parallel(wanted, PARALLEL, |want| async move {
+        let range = want.part.header();
+        let reply = exchange(&want.url, range, traffic, want.metadata, Some(want.max))
+            .await
+            .map_err(|e| {
+                format!(
+                    "{}: {e}. The server must allow cross-origin range requests for a browser \
+                     to read it",
+                    shown(&want.url)
+                )
+            })?;
+        supply
+            .put(
+                &want,
+                reply.status,
+                reply.content_range.as_deref(),
+                reply.body,
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map(|_| ())
 }
 
 /// Run `work` over `items`, at most `n` at a time; results in input

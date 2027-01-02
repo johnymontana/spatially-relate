@@ -2,7 +2,7 @@
 //! time from the row groups whose statistics can hold what is wanted.
 
 use crate::fatal;
-#[cfg(feature = "remote")]
+#[cfg(feature = "ranges")]
 use crate::remote::RangeReader;
 use arrow_array::cast::AsArray;
 use arrow_array::types::{Float64Type, Int64Type};
@@ -102,7 +102,7 @@ impl Table {
     }
 
     /// A remote object.
-    #[cfg(feature = "remote")]
+    #[cfg(feature = "ranges")]
     pub fn remote(label: impl Into<String>, reader: RangeReader) -> io::Result<Self> {
         let label = label.into();
         let meta = load(&label, &reader)?;
