@@ -5,7 +5,7 @@
     "region": "va",
     "jurisdiction": "51700"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "http",
     "url": "https://www.arcgis.com/sharing/rest/content/items/523d89ebf23d4d84957f9fe5b9158bd9/data",
@@ -18,7 +18,11 @@
     "url": "https://www.arcgis.com/home/item.html?id=523d89ebf23d4d84957f9fe5b9158bd9",
     "text": "https://creativecommons.org/publicdomain/zero/1.0/",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": true,

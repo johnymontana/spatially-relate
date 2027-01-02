@@ -41,7 +41,7 @@ function roundtrip(db, doc) {
 test("Relate accepts every command and story ontology without materializing nodes", () => {
   const db = new RelateDb(false, "ontology");
   try {
-    assert.equal(ontologyProfiles.length, 21);
+    assert.equal(ontologyProfiles.length, 22);
     for (const profile of ontologyProfiles) roundtrip(db, spatialOntology(profile));
     assert.equal(query(db, "MATCH (n) RETURN count(*) AS n")[0].n, 0);
     const doc = spatialOntology("pdx");

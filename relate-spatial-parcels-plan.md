@@ -638,6 +638,7 @@ parcel, and adjacency adds about 11 bytes a link.
 
 The browser bridge does not gain parcel imports in this plan. A browser user loads a
 prebuilt pack or uploads a normalised file through the existing GeoParquet path.
+ADR 0113 amends this: the bridge imports from a published release.
 
 ## 6. Decision records to write
 

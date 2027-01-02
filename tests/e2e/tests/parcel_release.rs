@@ -362,7 +362,6 @@ fn a_release_that_is_gone_says_so() {
         "{error}"
     );
     refused(&env, &with(&base, COUNTY), "latest.json is missing");
-    refused(&env, &with("latest", COUNTY), "no public release");
     refused(
         &env,
         &with("http://data.example.org/parcels", COUNTY),
