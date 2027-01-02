@@ -4,6 +4,7 @@
 
 - `parcel-to-graph` imports land parcels from a [published release](https://github.com/johnymontana/spatially-relate/blob/main/docs/parcels.md), selected by area code, box or polygon. `release: "latest"` reads this project's release, which covers Wisconsin. `list-areas` lists the areas of a release, and `plan()` weighs an import before it. Nothing is written until every file has passed the checks that the native command makes. A selection over 192 MiB is refused.
 - The ontology has a `parcel-to-graph` profile, and the `workspace` profile describes `Owner`, `Assessment` and `Sale`.
+- `geo-enrich` joins now follow the same edge as the stored `bbox` when a bare ring encircles a pole and an edge to that pole spans more than 180° on the map. Earlier joins could take the long way around. Run affected joins again on a copy of the store without the old join results. Otherwise pairs that no longer match can remain. The stored features need no new import (#344).
 
 ## 1.0.0 - 2027-01-01
 
