@@ -5,7 +5,7 @@
     "region": "hi",
     "jurisdiction": "15003"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "esri",
     "url": "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/CadastralTables/FeatureServer/9",
@@ -18,7 +18,11 @@
     "url": "https://www.arcgis.com/home/item.html?id=11a667cc8ab0434c9c40c8566dc0d375",
     "text": "Information contained in these files is derived from public records that are constantly undergoing change. The City and County of Honolulu does not guarantee the positional or thematic accuracy of the data. These files and the features therein are not legal representations and do not replace a site survey. Any implied warranties, including those of merchantability or fitness for a particular purpose, shall be expressly excluded. The City and County of Honolulu encourages GIS data users to verify the suitability of the data before use.",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": false

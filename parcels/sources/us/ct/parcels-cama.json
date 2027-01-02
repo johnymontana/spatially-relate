@@ -4,7 +4,7 @@
     "country": "us",
     "region": "ct"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "esri",
     "url": "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer/FeatureServer/0",
@@ -17,7 +17,11 @@
     "url": "https://www.arcgis.com/home/item.html?id=82a733423a244c43a9d4bf552954cea9",
     "text": "CC0\nThe State of Connecticut assume no legal responsibility for the information contained herein.",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": true,
