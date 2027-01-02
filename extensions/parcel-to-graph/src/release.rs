@@ -38,6 +38,10 @@ const SLACK: f64 = 1e-9;
 
 // ---- the address --------------------------------------------------------
 
+/// Where this project publishes its releases (ADR 0087). `latest` and a bare
+/// release id are read from here.
+pub const PROJECT: &str = "https://parcels.spatially-relate.org";
+
 /// What `--release` names: a base, and perhaps one release of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Address {
@@ -106,11 +110,12 @@ impl Address {
 
     fn local(value: &str) -> Result<Self, String> {
         let trimmed = value.trim_end_matches(separator);
+        // A local directory with such a name is written with a path: ./latest.
         if trimmed == "latest" || is_release_id(trimmed) {
-            return Err(format!(
-                "--release {trimmed}: the project has no public release yet, so an address goes \
-                 before it. Name a local directory with a path, such as ./{trimmed}"
-            ));
+            return Ok(Self {
+                base: PROJECT.to_string(),
+                pinned: is_release_id(trimmed).then(|| trimmed.to_string()),
+            });
         }
         if trimmed.is_empty() {
             return Ok(Self {
@@ -551,17 +556,30 @@ pub struct Release {
     pub indexed: Option<u64>,
 }
 
+/// Why a base has no pointer. At the project's own address the user has made
+/// no mistake: nothing is published there.
+fn no_pointer(address: &Address) -> String {
+    let at = address.at("latest.json");
+    if address.base == PROJECT {
+        return format!(
+            "{at} is missing: this project has no public parcel release now. Name another \
+             address, or a local directory with a path, such as ./2027.01"
+        );
+    }
+    format!(
+        "{at} is missing: --release takes the address that holds it, or that and a \
+         release id, such as {}",
+        address.at("2027.01")
+    )
+}
+
 /// Read the same pointer for resolution and for a missing pin's diagnostic.
 /// Only an explicit null, with history and no manifest fields, means empty.
 fn latest(files: &mut Files, address: &Address) -> Result<Latest, String> {
     let at = address.at("latest.json");
-    let text = files.whole(&at, MAX_LATEST)?.ok_or_else(|| {
-        format!(
-            "{at} is missing: --release takes the address that holds it, or that and a \
-             release id, such as {}",
-            address.at("2027.01")
-        )
-    })?;
+    let text = files
+        .whole(&at, MAX_LATEST)?
+        .ok_or_else(|| no_pointer(address))?;
     let mut pointer: Value = parse(&at, &text)?;
     let withdrawn: Vec<String> = serde_json::from_value(pointer["withdrawn"].take())
         .map_err(|e| format!("{at}: invalid withdrawn list: {e}"))?;
@@ -952,6 +970,13 @@ mod tests {
             ("./2027.01", ".", Some("2027.01")),
             ("/2027.01", "/", Some("2027.01")),
             ("a/b/2027.02.1/", "a/b", Some("2027.02.1")),
+            // The project's own base, unless the name has a path.
+            ("latest", PROJECT, None),
+            (" latest/ ", PROJECT, None),
+            ("2027.01", PROJECT, Some("2027.01")),
+            ("2027.02.1/", PROJECT, Some("2027.02.1")),
+            ("./latest", "./latest", None),
+            ("latest/2027.01", "latest", Some("2027.01")),
         ] {
             assert_eq!(
                 address(value),
@@ -961,6 +986,20 @@ mod tests {
         }
         assert_eq!(Address::parse("./2027.01").unwrap().text(), "./2027.01");
         assert_eq!(Address::parse("/2027.01").unwrap().text(), "/2027.01");
+        assert_eq!(
+            Address::parse("2027.01").unwrap().text(),
+            format!("{PROJECT}/2027.01")
+        );
+    }
+
+    #[test]
+    fn a_base_without_a_pointer_says_whose_it_is() {
+        // The project's address passes the rules for any other.
+        assert_eq!(address(PROJECT), (PROJECT.to_string(), None));
+        let says = |value| no_pointer(&Address::parse(value).unwrap());
+        assert!(says("latest").contains("no public parcel release now"));
+        assert!(says(PROJECT).contains("no public parcel release now"));
+        assert!(says("./mirror").contains("--release takes the address that holds it"));
     }
 
     #[test]
@@ -978,9 +1017,6 @@ mod tests {
             ("http://localhost\\.d.example/x", "not an address"),
             ("https:///x", "not an address"),
             ("s3://bucket/x", "not s3://"),
-            ("latest", "no public release yet"),
-            ("2027.01", "./2027.01"),
-            ("latest/", "no public release yet"),
         ] {
             let e = Address::parse(value).unwrap_err();
             assert!(e.contains(says) && !e.contains("CANARY"), "{value}: {e}");

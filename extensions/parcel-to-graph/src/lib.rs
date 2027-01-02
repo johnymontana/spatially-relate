@@ -1102,8 +1102,8 @@ mod tests {
                 "--max-features",
             ),
             (
-                json!({"release": "latest", "area": area}),
-                "no public release",
+                json!({"release": "latest", "area": area, "offset": 5}),
+                "https://parcels.spatially-relate.org/2027.01",
             ),
         ] {
             let e = of(flags.clone()).unwrap_err();
