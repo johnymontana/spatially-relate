@@ -15,11 +15,15 @@ flatgeobuf = ["dep:flatgeobuf", "dep:geo-traits"]
 geoparquet = ["dep:parquet", "dep:arrow-array", "dep:arrow-schema"]
 geopackage = ["dep:rusqlite"]
 gpx = ["dep:gpx"]
+# The range reader without a transport: it reads through bytes that the
+# caller supplies (`remote::supply`), which is how the browser bridge
+# reads a parcel release. Pure Rust.
+ranges = ["geoparquet", "dep:sha2"]
 # Remote GeoParquet over HTTP range requests (`https://`, public `s3://`).
 # Brings in `ureq` with rustls + `ring` (C/assembly): the one approved
 # non-pure-Rust exception besides the bundled SQLite. Off, a remote path
 # is refused with one sentence.
-remote = ["geoparquet", "dep:ureq", "dep:sha2"]
+remote = ["ranges", "dep:ureq"]
 
 [dependencies]
 relate-geo = { path = "../relate-geo" }

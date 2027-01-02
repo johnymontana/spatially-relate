@@ -8,7 +8,7 @@ use parquet::record::{Field, Row};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-#[cfg(feature = "remote")]
+#[cfg(feature = "ranges")]
 pub(super) mod native;
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;

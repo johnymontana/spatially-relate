@@ -267,25 +267,58 @@ fn winding(ring: &LineString, long: bool) -> f64 {
     (turn / 360.).round()
 }
 
-/// The pole a ring encloses when its edges lead all the way round the
-/// globe: the one on the side of the equator where the ring mostly lies
-/// ([`mean_sine`]).
+/// The pole a ring encloses when its edges lead all the way round the globe.
 fn goes_round(ring: &LineString) -> Option<f64> {
     let long = reads_long(ring);
-    if winding(ring, long) == 0. {
+    let turns = winding(ring, long);
+    if turns == 0. {
         return None;
     }
     let edges = ring.0.windows(2);
-    let edges = edges.map(|w| (step(w[0], w[1], long).0, w[0].y, w[1].y));
-    Some(if mean_sine(edges) < 0. { -90. } else { 90. })
+    let midpoint = mean_sine(edges.map(|w| (step(w[0], w[1], long).0, w[0].y, w[1].y)));
+    // Only bare, single-turn rings change. Keep the old interpretation
+    // for explicit closing edges and multiple turns, which joins refuse.
+    let north = if !long && turns.abs() == 1. {
+        polar_side(ring, turns > 0., midpoint).north
+    } else {
+        midpoint >= 0.
+    };
+    Some(if north { 90. } else { -90. })
 }
 
-/// The mean sine of latitude along a ring that goes round the globe, from
-/// the change of longitude and the two latitudes of each edge. The ring
-/// encloses the pole of the same sign, and near zero it about halves the
-/// globe. Joins read the side here too, so that they agree with the stored
-/// box. `areaM2` measures the smaller side of the geodesic polygon. That can
-/// be the other side when edges are very long.
+pub(crate) struct PolarSide {
+    pub north: bool,
+    pub ambiguous: bool,
+}
+
+/// A single eastward turn has north on the left. Reversing the ring
+/// changes both the direction and the sign, leaving the pole unchanged.
+/// Keep the midpoint guard and also refuse joins when the two geodesic
+/// sides differ by less than one thousandth of the ellipsoid.
+pub(crate) fn polar_side(ring: &LineString, east: bool, midpoint: f64) -> PolarSide {
+    let mut side = PolarSide {
+        north: midpoint >= 0.,
+        ambiguous: midpoint.abs() < 1e-3,
+    };
+    if ring.0.iter().any(|&p| at_pole(p)) {
+        return side;
+    }
+    let earth = geographiclib_rs::Geodesic::wgs84();
+    let (signed, _) = crate::measure::signed_ring_area_perimeter(ring, &earth);
+    let difference = 1. - 2. * (signed.abs() / earth.area());
+    // PolygonArea subtracts half the ellipsoid on a polar crossing.
+    // A tiny cap can then have either sign, even a nonzero one. Retain
+    // the old side within one ellipsoid-scale rounding unit per edge.
+    let roundoff = earth.area() * f64::EPSILON * (ring.0.len() - 1) as f64;
+    if signed.abs() > roundoff && difference > 0. {
+        side.north = east == (signed > 0.);
+    }
+    side.ambiguous |= difference < 1e-3;
+    side
+}
+
+/// Longitude-weighted mean sine of edge midpoints. Retained for the
+/// original half-globe guard and for rings without a unique smaller side.
 pub(crate) fn mean_sine(edges: impl Iterator<Item = (f64, f64, f64)>) -> f64 {
     let (area, turn) = edges.fold((0., 0.), |(area, turn), (dx, a, b)| {
         (area + dx * ((a + b) * 0.5).to_radians().sin(), turn + dx)

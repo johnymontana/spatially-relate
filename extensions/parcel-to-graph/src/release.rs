@@ -11,7 +11,9 @@ use crate::select::Selection;
 use crate::source::{self, Credit, ParcelFile, Part, Rest, Source, SHARE_ALIKE};
 use geo::Rect;
 use relate_geo_io::geoparquet::GeoparquetSource;
-use relate_geo_io::remote::{budget::Budget, object::ObjectSource, RangeReader, Reach};
+use relate_geo_io::remote::{
+    budget::Budget, object::ObjectSource, supply::Supply, RangeReader, Reach,
+};
 use relate_geo_io::table::Table;
 use relate_geo_io::{rects_intersect, ReadOptions, ReadStats};
 use serde::Deserialize;
@@ -21,6 +23,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The largest `latest.json` and `manifest.json` that are read.
 const MAX_LATEST: u64 = 64 * 1024;
@@ -37,6 +40,10 @@ const GROUP_ROWS: u64 = 20_480;
 const SLACK: f64 = 1e-9;
 
 // ---- the address --------------------------------------------------------
+
+/// Where this project publishes its releases (ADR 0087). `latest` and a bare
+/// release id are read from here.
+pub const PROJECT: &str = "https://parcels.spatially-relate.org";
 
 /// What `--release` names: a base, and perhaps one release of it.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,11 +113,12 @@ impl Address {
 
     fn local(value: &str) -> Result<Self, String> {
         let trimmed = value.trim_end_matches(separator);
+        // A local directory with such a name is written with a path: ./latest.
         if trimmed == "latest" || is_release_id(trimmed) {
-            return Err(format!(
-                "--release {trimmed}: the project has no public release yet, so an address goes \
-                 before it. Name a local directory with a path, such as ./{trimmed}"
-            ));
+            return Ok(Self {
+                base: PROJECT.to_string(),
+                pinned: is_release_id(trimmed).then(|| trimmed.to_string()),
+            });
         }
         if trimmed.is_empty() {
             return Ok(Self {
@@ -134,7 +142,7 @@ impl Address {
         self.pinned.as_deref()
     }
 
-    fn remote(&self) -> bool {
+    pub fn remote(&self) -> bool {
         self.base.contains("://")
     }
 
@@ -210,7 +218,7 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 impl Files {
-    fn new(address: &Address, limit: u64) -> Self {
+    fn new(address: &Address, limit: u64, supply: Option<&Arc<Supply>>) -> Self {
         if !address.remote() {
             return Self::Local { opened: 0, limit };
         }
@@ -221,7 +229,10 @@ impl Files {
             Reach::Machine
         };
         let limit = (limit != 0).then_some(limit);
-        Self::Remote(Box::new(Budget::reaching(limit, reach)))
+        Self::Remote(Box::new(match supply {
+            Some(supply) => Budget::supplied(limit, reach, supply.clone()),
+            None => Budget::reaching(limit, reach),
+        }))
     }
 
     /// Count a local file that is opened, and refuse one over the budget.
@@ -551,17 +562,30 @@ pub struct Release {
     pub indexed: Option<u64>,
 }
 
+/// Why a base has no pointer. At the project's own address the user has made
+/// no mistake: nothing is published there.
+fn no_pointer(address: &Address) -> String {
+    let at = address.at("latest.json");
+    if address.base == PROJECT {
+        return format!(
+            "{at} is missing: this project has no public parcel release now. Name another \
+             address, or a local directory with a path, such as ./2027.01"
+        );
+    }
+    format!(
+        "{at} is missing: --release takes the address that holds it, or that and a \
+         release id, such as {}",
+        address.at("2027.01")
+    )
+}
+
 /// Read the same pointer for resolution and for a missing pin's diagnostic.
 /// Only an explicit null, with history and no manifest fields, means empty.
 fn latest(files: &mut Files, address: &Address) -> Result<Latest, String> {
     let at = address.at("latest.json");
-    let text = files.whole(&at, MAX_LATEST)?.ok_or_else(|| {
-        format!(
-            "{at} is missing: --release takes the address that holds it, or that and a \
-             release id, such as {}",
-            address.at("2027.01")
-        )
-    })?;
+    let text = files
+        .whole(&at, MAX_LATEST)?
+        .ok_or_else(|| no_pointer(address))?;
     let mut pointer: Value = parse(&at, &text)?;
     let withdrawn: Vec<String> = serde_json::from_value(pointer["withdrawn"].take())
         .map_err(|e| format!("{at}: invalid withdrawn list: {e}"))?;
@@ -767,15 +791,16 @@ fn union(a: Rect<f64>, b: Rect<f64>) -> Rect<f64> {
 
 /// Read a release as far as its footers, and check all of it.
 /// `no_share_alike` leaves out the objects of that licence class, which
-/// are then not opened either.
+/// are then not opened either. A `supply` answers in place of the network.
 pub fn open(
     address: &Address,
     selection: &Selection,
     no_share_alike: bool,
     purpose: Purpose,
     max_transfer: u64,
+    supply: Option<&Arc<Supply>>,
 ) -> Result<Source, String> {
-    let mut files = Files::new(address, max_transfer);
+    let mut files = Files::new(address, max_transfer, supply);
     let list = purpose == Purpose::List;
     let (id, manifest, manifest_sha256) = manifest(&mut files, address)?;
     let index = (list || !selection.areas.is_empty())
@@ -895,6 +920,23 @@ mod tests {
     use super::*;
     use crate::contract::parse_area;
 
+    fn open(
+        address: &Address,
+        selection: &Selection,
+        no_share_alike: bool,
+        purpose: Purpose,
+        max_transfer: u64,
+    ) -> Result<Source, String> {
+        super::open(
+            address,
+            selection,
+            no_share_alike,
+            purpose,
+            max_transfer,
+            None,
+        )
+    }
+
     const BASE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/parcels/release"
@@ -952,6 +994,13 @@ mod tests {
             ("./2027.01", ".", Some("2027.01")),
             ("/2027.01", "/", Some("2027.01")),
             ("a/b/2027.02.1/", "a/b", Some("2027.02.1")),
+            // The project's own base, unless the name has a path.
+            ("latest", PROJECT, None),
+            (" latest/ ", PROJECT, None),
+            ("2027.01", PROJECT, Some("2027.01")),
+            ("2027.02.1/", PROJECT, Some("2027.02.1")),
+            ("./latest", "./latest", None),
+            ("latest/2027.01", "latest", Some("2027.01")),
         ] {
             assert_eq!(
                 address(value),
@@ -961,6 +1010,20 @@ mod tests {
         }
         assert_eq!(Address::parse("./2027.01").unwrap().text(), "./2027.01");
         assert_eq!(Address::parse("/2027.01").unwrap().text(), "/2027.01");
+        assert_eq!(
+            Address::parse("2027.01").unwrap().text(),
+            format!("{PROJECT}/2027.01")
+        );
+    }
+
+    #[test]
+    fn a_base_without_a_pointer_says_whose_it_is() {
+        // The project's address passes the rules for any other.
+        assert_eq!(address(PROJECT), (PROJECT.to_string(), None));
+        let says = |value| no_pointer(&Address::parse(value).unwrap());
+        assert!(says("latest").contains("no public parcel release now"));
+        assert!(says(PROJECT).contains("no public parcel release now"));
+        assert!(says("./mirror").contains("--release takes the address that holds it"));
     }
 
     #[test]
@@ -978,9 +1041,6 @@ mod tests {
             ("http://localhost\\.d.example/x", "not an address"),
             ("https:///x", "not an address"),
             ("s3://bucket/x", "not s3://"),
-            ("latest", "no public release yet"),
-            ("2027.01", "./2027.01"),
-            ("latest/", "no public release yet"),
         ] {
             let e = Address::parse(value).unwrap_err();
             assert!(e.contains(says) && !e.contains("CANARY"), "{value}: {e}");
@@ -1276,7 +1336,7 @@ mod tests {
         let dir = copy();
         let base = dir.path().display().to_string();
         let open = |value: &str| {
-            super::open(
+            open(
                 &Address::parse(value).unwrap(),
                 &selection(&["us/county/99001"], None),
                 false,
@@ -1371,7 +1431,7 @@ mod tests {
             let base = dir.path().display().to_string();
             std::fs::write(dir.path().join("latest.json"), pointer.to_string()).unwrap();
             let address = Address::parse(&base).unwrap();
-            let mut files = Files::new(&address, 0);
+            let mut files = Files::new(&address, 0, None);
             assert!(latest(&mut files, &address).is_err(), "{pointer}");
             assert_eq!(
                 missing(&mut files, &address, "2026.12"),

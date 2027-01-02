@@ -1,7 +1,7 @@
 {
   "name": "@johnymontana/spatially-relate",
   "version": "1.0.0",
-  "description": "Run the nine spatial Relate commands in a browser using WebAssembly, in memory or OPFS",
+  "description": "Run the ten spatial Relate commands in a browser using WebAssembly, in memory or OPFS",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {

@@ -4,7 +4,7 @@
     "country": "us",
     "region": "va"
   },
-  "status": "candidate",
+  "status": "verified",
   "access": {
     "protocol": "esri",
     "url": "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0",
@@ -18,7 +18,11 @@
     "url": "https://www.arcgis.com/home/item.html?id=29627d7c051a47dc8ce71b4484531ab3",
     "text": "https://creativecommons.org/publicdomain/zero/1.0/",
     "attribution": false,
-    "share-alike": false
+    "share-alike": false,
+    "reviewed": {
+      "by": "William Lyon",
+      "on": "2027-01-02"
+    }
   },
   "owners": {
     "present": false
@@ -39,5 +43,5 @@
     },
     "jurisdiction": "FIPS"
   },
-  "notes": "The 19 localities in which PTM_ID identifies parcels and PARCELID does not: see us-va-statewide, which holds the others. 456,817 of the 4,178,658 features on 2027-01-01. Same dataset as the statewide file, read here through the map service because the filter then saves a second download of 1 GB. Only the tables that join this record download more. The licence text is that of the item of the statewide file, which links to this service; the service itself prints no terms. Accomack (51001) and Bath (51017) are in this record. The metadata of their tables in the companion file, which are not read, asks for the county's approval before redistribution: a reviewer should weigh that against the CC0 statement of VGIN. outSR 3968 returns the coordinates of the geodatabase to the tenth of a millimetre, while outSR 4326 shifts them by 0.9 m. The service has no edit date, so a fetch that was cut off starts again and probe compares the count alone. maxRecordCount is 2,000, about 230 requests. About 2,300 rows have no number, most of them in Surry County. A PTM_ID without a digit is a label and is dropped, as in us-va-statewide. Add no locality here before looking for names in its PTM_ID."
+  "notes": "The 19 localities in which PTM_ID identifies parcels and PARCELID does not: see us-va-statewide, which holds the others. 456,817 of the 4,178,658 features on 2027-01-01. Same dataset as the statewide file, read here through the map service because the filter then saves a second download of 1 GB. Only the tables that join this record download more. The licence text is that of the item of the statewide file, which links to this service; the service itself prints no terms. Accomack (51001) and Bath (51017) are in this record. The metadata of their tables in the companion file, which are not read, asks for the county's approval before redistribution: the maintainer reviewed the terms on 2027-01-02 and confirmed the class under the CC0 statement of VGIN. outSR 3968 returns the coordinates of the geodatabase to the tenth of a millimetre, while outSR 4326 shifts them by 0.9 m. The service has no edit date, so a fetch that was cut off starts again and probe compares the count alone. maxRecordCount is 2,000, about 230 requests. About 2,300 rows have no number, most of them in Surry County. A PTM_ID without a digit is a label and is dropped, as in us-va-statewide. Add no locality here before looking for names in its PTM_ID."
 }

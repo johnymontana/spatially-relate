@@ -59,11 +59,14 @@ Rules:
   features at least 180° wide in that interval, and read their edges the
   same way. Neither an edge along a pole nor a cut is a boundary. A cut is
   a stretch of ±180°, or of the meridian where a ring around the globe
-  closes, with the feature on both sides. A ring that only circles a pole
-  encloses the pole of the hemisphere where it mostly lies, as its `bbox`
-  and `loc` do: north when the mean sine of latitude along its edges is
-  positive. `areaM2` measures the smaller side of the geodesic polygon,
-  which can be the other one when edges are very long. One edge from 180° to −180°
+  closes, with the feature on both sides. For a bare ring
+  that circles a pole once, the join, `bbox` and `loc` use the pole on
+  the smaller geodesic side measured by `areaM2`. The
+  [seeded test](../crates/relate-geo/tests/polar.rs) found no disagreement
+  in 100,000 extreme rings, down from 5,855 with the old midpoint rule.
+  The two ambiguity checks refused 464 rings, including all 260 refused
+  by the old midpoint check. See [ADR 0114](adr/ADR/0114.md).
+  One edge from 180° to −180°
   that its `bbox` takes all the way around is stored as written, but a
   predicate refuses it in a feature this wide unless it follows a pole.
   Add vertices along it. Full-shape distances still need a narrower
@@ -99,8 +102,12 @@ A region round a pole is written as one ring with sides along −180° and
 with sides along both meridians, or a box of four corners. A ring that
 only circles the pole (0°, 90°, 180°, −90° and back to 0°) has no inside
 on a flat map. It is stored with the longitudes `[-180, 180]` and
-latitudes up to the pole of the hemisphere where it mostly lies, and
-`geo-enrich` joins it as that region. `--validate` rejects it.
+latitudes up to the pole on the smaller geodesic side. An exact tie or
+an area too small to distinguish its sign reliably keeps the earlier
+midpoint choice ([ADR 0114](adr/ADR/0114.md)). A join refuses a ring
+whose two sides are nearly equal by either measure. `--validate` rejects
+bare rings. If a layer includes bare rings with long, steep edges, import
+it again and repeat its joins. Its `bbox` and `loc` may change (#317).
 
 Builds without #291, which include the browser package up to 0.6.0, judged
 the range left out by the vertices alone. A region that circles the globe
