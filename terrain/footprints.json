@@ -1,0 +1,33 @@
+{
+  "layer": {
+    "frame": "yard-m",
+    "version": "v1",
+    "tileSizeM": 50,
+    "outline": [[0,0],[800,0],[800,400],[420,400],[420,240],[395,240],[395,400],[0,400],[0,0]],
+    "features": [
+      {"id":"sliver","source":"survey","version":"r1","polygons":[[[[80,110],[130,110],[130,110.02],[80,110.02],[80,110]]]]},
+      {"id":"island","source":"survey","version":"r2","polygons":[
+        [[[220,175],[350,175],[350,300],[220,300],[220,175]],[[252,205],[252,252],[312,252],[312,205],[252,205]]],
+        [[[125,250],[150,250],[150,275],[125,275],[125,250]]]
+      ]},
+      {"id":"bank","source":"banks","version":"r3","paths":[[[600,250],[650,250]],[[85,120],[105,120]]]}
+    ]
+  },
+  "cases": [
+    ["centre clear",{"start":[60,100],"end":[150,100]},"complete",[]],
+    ["narrow edge",{"start":[60,100],"end":[150,100],"radiusM":11},"complete",[["sliver","overlap",10]]],
+    ["tangent",{"start":[60,100],"end":[150,100],"radiusM":10},"complete",[["sliver","touch",10]]],
+    ["multiple contacts",{"start":[60,100],"end":[150,100],"radiusM":6,"driftM":10,"uncertaintyM":4},"complete",[["bank","touch",20],["sliver","overlap",10]]],
+    ["inside hole",{"start":[270,225],"end":[290,225],"radiusM":12},"complete",[]],
+    ["touch hole",{"start":[270,225],"radiusM":18},"complete",[["island","touch",18]]],
+    ["other member",{"start":[123,265],"uncertaintyM":5},"complete",[["island","overlap",2]]],
+    ["within interior",{"start":[243,250]},"complete",[["island","overlap",0]]],
+    ["tangent to bank",{"start":[550,158.56],"end":[670,158.56],"bufferM":91.44},"complete",[["bank","touch",91.44]]],
+    ["beyond bank",{"start":[550,158.558],"end":[670,158.558],"bufferM":91.44},"complete",[]],
+    ["near notch",{"start":[405,220],"radiusM":11,"bufferM":9},"unknown",[]],
+    ["survey gap",{"start":[365,330],"end":[450,330],"radiusM":5},"unknown",[]],
+    ["known empty",{"start":[370,70],"radiusM":10},"complete",[]],
+    ["missing neighbor",{"start":[60,100],"end":[150,100],"radiusM":11},"unknown",[["sliver","overlap",10]],["2,2",null]],
+    ["stale neighbor",{"start":[60,100],"end":[150,100],"radiusM":11},"unknown",[["sliver","overlap",10]],["2,2","v2"]]
+  ]
+}

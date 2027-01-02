@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The `/footprints` subpath measures uncertain projected paths and discs against versioned lines and polygons. It reports all contacts and flags incomplete surveys.
+
 - The `/bearings` subpath computes forward intersections, weighted fits,
   sighting fans and lateral errors in a shared local metre frame. No store
   or WASM initialisation is required.

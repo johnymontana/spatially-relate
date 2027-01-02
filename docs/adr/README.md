@@ -127,6 +127,7 @@ release tag before relying on a feature in an installed package.
 | [0108](ADR/0108.md) | Geometry | Bound skyline surveys and preserve validity in optical composites | proposed · maintainer review pending | implemented | [Source](../../terrain/skyline.py) · [Evidence](ADR/0108.md#evidence) |
 | [0109](ADR/0109.md) | Geometry | Generate registered paper coordinates, contours and masked profiles | proposed · maintainer review pending | implemented | [Source](../../terrain/cartography.py) · [Evidence](ADR/0109.md#evidence) |
 | [0110](ADR/0110.md) | Import | Prepare public land, vegetation and atmospheric windows off the runtime path | proposed · maintainer review pending | implemented | [Source](../../terrain/land.py) · [Evidence](ADR/0110.md#evidence) |
+| [0111](ADR/0111.md) | Geometry | Measure swept discs against versioned metric layers | proposed · maintainer review pending | implemented | [Source](../../browser/footprints.js) · [Evidence](ADR/0111.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 

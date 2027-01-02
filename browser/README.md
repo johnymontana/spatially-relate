@@ -421,6 +421,13 @@ bounding box. On budget refusal split the batch or build smaller regional
 indexes with a halo for widths and query radii, retaining stable IDs. Treat
 a refused check as unresolved.
 
+### Checking a projected footprint
+
+Use [`/footprints`](https://github.com/johnymontana/spatially-relate/blob/main/terrain/FOOTPRINTS.md)
+for all contacts along a projected path with a radius, including uncertainty, drift
+and a separate source buffer. The standalone module works in a worker without
+initialising the WASM bridge. Always check coverage before interpreting an empty result.
+
 ### Intersecting bearings
 
 The `/bearings` entry point in the source tree runs without a store,
