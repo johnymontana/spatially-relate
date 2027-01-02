@@ -18,11 +18,9 @@ has no polygons and adds columns to the geometry source that its `joins` names.
 | `broken` | Was verified, now fails |
 | `retired` | No longer used, kept for old releases |
 
-**The US records are verified, except those of Montana, New Jersey, Ohio and Texas.** The
-maintainer reviewed the terms of the other US sources and of Texas on 2027-01-02 and confirmed
-their class. Texas stays a candidate because nobody has opened its official files. The records
-of Montana, New Jersey and Ohio were added later that day, and a person has yet to read their
-terms. Being verified does not open a release to a source: Hawaii is `presumed` and
+**The US records are verified, except Texas.** The maintainer reviewed the terms of every US
+source on 2027-01-02 and confirmed its class. Texas stays a candidate because nobody has opened
+its official files. Being verified does not open a release to a source: Hawaii is `presumed` and
 Florida is `restricted`, and both stay out.
 
 **The Canadian and UK records are candidates.** Their class is a first reading and not a review.
@@ -36,7 +34,7 @@ the more restrictive class and its `notes` say why.
 | --- | --- |
 | `open` | An explicit grant without conditions |
 | `attribution` | An explicit grant that asks for credit |
-| `presumed` | Public with a disclaimer and no licence. Waits for the legal review |
+| `presumed` | Public with a disclaimer and no licence. Each source waits for its own legal review |
 | `restricted` | The terms forbid redistribution or commercial use. Never in a public release |
 
 [`source.md`](../schema/source.md#licence-classes) has the full definitions. A joined table
@@ -175,14 +173,15 @@ fresh collection. The Virginia tables now share a download for identical URLs.
   which text applies. This is an exception to the rule above that a record takes the more
   restrictive class. Kauai County's and Honolulu's tables carry terms of their own as well.
 - **Montana** and **Ohio** are `presumed`. Each publisher offers the data to the public with a
-  disclaimer and says nothing about redistribution. Both wait for the legal review. Montana's
-  notice also cites a state law on lists of persons, and the dates in Ohio's layer that were
-  sampled are from 2023.
+  disclaimer and says nothing about redistribution. The maintainer reviewed both on 2027-01-02,
+  and [ADR 0116](../../docs/adr/ADR/0116.md) opens the release to them. They are removed when
+  the publisher asks. Montana's notice cites a state law on lists of persons, and the dates in
+  Ohio's layer that were sampled are from 2023.
 - **New Jersey** grants redistribution, also in paid products, and asks a derivative product to
-  say so, which the credit line does. A person must still read the policy and add
-  `license.reviewed`. About 31,800 rows have the qualifier `QFARM` or `CONDO` in their number,
-  and the rule for [public text](../schema/parcel.md#public-text) drops them. Most of them are
-  the state's farmland.
+  say so, which the credit line does. 31,657 rows, most of them farmland, have the qualifier
+  `QFARM` or `CONDO` in their number. An exception to the rule for
+  [public text](../schema/parcel.md#public-text) keeps them. Another 99 do not fit it and are
+  dropped.
 - **Texas** remains unverified, though its licence has been reviewed. The download host answered HTTP 403. No official county
   archive was opened. [Check a local county archive](#check-a-texas-county-archive) before
   considering this source for a release.

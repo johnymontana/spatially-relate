@@ -56,7 +56,7 @@ name contains `token`, `secret`, `password`, `signature` or `credential`, ends i
 | `open` | An explicit grant with no conditions | Yes |
 | `attribution` | An explicit grant that asks for credit | Yes, with `attribution_text` |
 | `share-alike` | A grant that binds derived data to the same terms | Separate files, never merged with other terms |
-| `presumed` | Public with a disclaimer and no licence. A person read the terms and found nothing that forbids redistribution | After the legal review, flagged, removed on request |
+| `presumed` | Public with a disclaimer and no licence. A person read the terms and found nothing that forbids redistribution | After a legal review [of that source](../../docs/adr/ADR/0116.md), flagged, removed on request |
 | `restricted` | The terms forbid redistribution, resale or commercial use | Never. The record is a recipe for the user's own machine |
 
 When the sources of a jurisdiction have classes that may not share a public file (a

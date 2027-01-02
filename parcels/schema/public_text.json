@@ -1,5 +1,9 @@
 {
   "description": "The words that decide whether a public text column may be published. parcel.md states the rules under Profiles; public_faults in __init__.py is the reference. Words and phrases are in the normalised form of an owner name and match whole words. protected_uses are regular expressions that are searched in the same form.",
+  "new_jersey_qualifiers": {
+    "CONDO": "Condominium unit",
+    "QFARM": "Qualified farmland"
+  },
   "wisconsin_municipalities": {
     "55131": {
       "GTNV": "VILLAGE OF GERMANTOWN"

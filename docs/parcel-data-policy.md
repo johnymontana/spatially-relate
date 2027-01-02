@@ -65,7 +65,7 @@ A person reads the terms of each source and puts it in one of five classes.
 | Open | Anyone may use the data, without conditions | Publish it |
 | Attribution | Anyone may use it and must give credit | Publish it with the credit |
 | Share-alike | Anyone may use it, and what is made from it must carry the same terms | Publish it in separate files |
-| Presumed | A disclaimer, but no licence. Nothing forbids passing the data on | Publish it after the legal review, marked as presumed. Remove it when the agency asks |
+| Presumed | A disclaimer, but no licence. Nothing forbids passing the data on | Publish it after a legal review of that source, marked as presumed. Remove it when the agency asks |
 | Restricted | The data may not be passed on, sold or used commercially | Never publish it |
 
 For a restricted source we publish instructions only, called a **recipe**. They say where the
@@ -81,13 +81,15 @@ ask for.
    Texas is planned for it, under the same rules. Florida is not in it for now. Its state
    publishes two texts that disagree, and the stricter one forbids copying. Until a person has
    settled which applies, Florida is a recipe only.
-2. **After a legal review** we may add the names of organisations and public bodies, sources of
-   the class presumed, and UK sale prices without addresses.
+2. **After a legal review of each** we may add the names of organisations and public bodies,
+   sources of the class presumed, and UK sale prices without addresses. The review of
+   [two presumed sources](adr/ADR/0116.md), Montana and Ohio, has passed. Hawaii still waits.
 
 Names of people and restricted sources are in no later step.
 
 The program that builds a release keeps to the first step unless it is told otherwise. It leaves
-out every owner name and refuses sources of the class presumed and sources outside the US. It
+out every owner name and refuses sources outside the US and sources of the class presumed,
+except the reviewed two. It
 always refuses a restricted source, and one whose terms nobody has signed off.
 
 We check the address, parcel number and land use for owner names, role
