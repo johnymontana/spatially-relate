@@ -118,6 +118,7 @@ release tag before relying on a feature in an installed package.
 | [0099](ADR/0099.md) | Import | Reserve New Brunswick release keys for assessment accounts | proposed · maintainer review pending | implemented | [Source](../../parcels/sources/ca/nb/assessment.json) · [Evidence](ADR/0099.md#evidence) |
 | [0100](ADR/0100.md) | Import | Keep verified stores across protected batches of one parcel release | proposed · maintainer review pending | implemented | [Source](../../parcels/operations.py) · [Evidence](ADR/0100.md#evidence) |
 | [0101](ADR/0101.md) | Browser | Load live Overture tiles and replay the landing page graph | proposed · maintainer review pending | implemented | [Source](../../web/src/landing/ingest.ts) · [Evidence](ADR/0101.md#evidence) |
+| [0102](ADR/0102.md) | Import | Resolve public elevation and optical surveys during preparation | proposed · maintainer review pending | implemented | [Source](../../terrain/catalog.py) · [Evidence](ADR/0102.md#evidence) |
 
 `status` tracks review. `availability` tracks implementation. An implemented proposal still needs a maintainer decision. Check the linked code and tests for current behavior.
 
